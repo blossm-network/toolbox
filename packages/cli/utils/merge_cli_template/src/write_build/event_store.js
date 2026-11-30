@@ -132,7 +132,7 @@ export default ({
   const runtime = runtimeIdentity(cloudRun);
   // Without a condition choice, gcloud will not add a binding non-interactively
   // to a policy that already holds a conditional one. KMS keys, service
-  // accounts and Cloud Run services accept an explicit unconditional choice,
+  // accounts, Cloud Run services, projects and secrets accept an explicit unconditional choice,
   // which leaves the conditional bindings in place. The GA topic and queue
   // commands have no such flag and must not be given one.
   const unconditional = "--condition=None";
@@ -146,7 +146,8 @@ export default ({
     ],
   });
   // What the running store calls: KMS for blocks, its topics for publication,
-  // and its create-block queue to continue a full block as itself.
+  // its create-block queue to continue a full block as itself, and for
+  // PostgreSQL its database.
   // Callers that enqueue `add` on the store queue hold their own grants.
   const runtimeBindings = [
     ...(encrypts
@@ -165,6 +166,25 @@ export default ({
       flags: [`--location=${region}`],
       role: "roles/cloudtasks.enqueuer",
     },
+    // A PostgreSQL store reaches its instance through the Cloud SQL socket
+    // and reads its password from Secret Manager. Cloud SQL has no policy
+    // per instance, so that role is bound on the project.
+    ...(postgres
+      ? [
+          {
+            group: ["projects"],
+            name: project,
+            flags: [unconditional],
+            role: "roles/cloudsql.client",
+          },
+          {
+            group: ["secrets"],
+            name: postgres.passwordSecret.split(":")[0],
+            flags: [unconditional],
+            role: "roles/secretmanager.secretAccessor",
+          },
+        ]
+      : []),
   ].map((binding) =>
     addIamPolicyBinding({ ...binding, member: runtime, project }),
   );
