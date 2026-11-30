@@ -419,9 +419,33 @@ describe("PostgreSQL event-store deployment", function () {
             ["producer", "roles/cloudkms.publicKeyViewer"],
           ],
         );
+        // A PostgreSQL store is also given its database: the Cloud SQL role
+        // on the project and the password secret.
+        const database = grants
+          .filter((call) => /^(projects|secrets) /.test(call))
+          .map(
+            (call) => `${call.split(" ")[0]} ${call.match(/--role=(\S+)/)[1]}`,
+          );
+        assert.deepEqual(
+          database,
+          adapter == "PostgreSQL"
+            ? [
+                "projects roles/cloudsql.client",
+                "secrets roles/secretmanager.secretAccessor",
+              ]
+            : [],
+        );
+        assert(
+          adapter != "PostgreSQL" ||
+            grants.some((call) =>
+              call.startsWith(
+                "secrets add-iam-policy-binding blossm-postgres-password ",
+              ),
+            ),
+        );
         // One topic, the create-block queue and the invoker. Leave to act as
         // itself is not the build's to give: the deployer grants it.
-        assert.equal(grants.length, (encrypts ? 3 : 2) + 3);
+        assert.equal(grants.length, (encrypts ? 3 : 2) + 3 + database.length);
         assert.equal(count(gcloud, "iam service-accounts"), 0);
         // isPublic never opens the service itself.
         const deployed = gcloud.find((call) => call.startsWith("run deploy "));

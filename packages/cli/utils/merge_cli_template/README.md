@@ -299,13 +299,21 @@ bound on the project, and binding there takes
 `resourcemanager.projects.setIamPolicy`. Give the build identity that through
 `roles/resourcemanager.projectIamAdmin` with a condition that lets it grant
 this one role and no other, and let it set the policy of the one password
-secret. Both are one-time, per environment:
+secret. Both are one-time, per environment. The condition goes in a file
+because gcloud splits `--condition` on the comma in its expression:
 
 ```bash
+cat > cloudsql-grant-condition.json <<'EOF'
+{
+  "title": "grant-cloudsql-client-only",
+  "expression": "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])"
+}
+EOF
+
 gcloud projects add-iam-policy-binding "$PROJECT" \
   --member="serviceAccount:$BUILD" \
   --role=roles/resourcemanager.projectIamAdmin \
-  --condition="title=grant-cloudsql-client-only,expression=api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])"
+  --condition-from-file=cloudsql-grant-condition.json
 
 gcloud secrets add-iam-policy-binding "$PASSWORD_SECRET" \
   --member="serviceAccount:$BUILD" --role=roles/secretmanager.admin \
