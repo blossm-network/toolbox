@@ -1,5 +1,3 @@
-import forwardedToken from "@blossm/forwarded-token";
-
 import deps from "./deps.js";
 
 export default ({
@@ -26,24 +24,24 @@ export default ({
       queryAggregatesFn: queryAggregatesFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(forwardedToken(req) && { token: forwardedToken(req) }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       aggregateFn: aggregateFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(forwardedToken(req) && { token: forwardedToken(req) }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       headersFn: (headers) => res.writeHead(200, headers),
       streamFn: (data) => deps.write(res, data),
       readFactFn: readFactFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(forwardedToken(req) && { token: forwardedToken(req) }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       streamFactFn: streamFactFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(forwardedToken(req) && { token: forwardedToken(req) }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       parallel: req.query.parallel || 100,
     });

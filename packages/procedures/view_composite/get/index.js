@@ -1,4 +1,4 @@
-import forwardedToken from "@blossm/forwarded-token";
+import deps from "./deps.js";
 
 export default ({ mainFn, viewsFn }) => {
   return async (req, res) => {
@@ -8,7 +8,7 @@ export default ({ mainFn, viewsFn }) => {
       viewsFn: viewsFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(forwardedToken(req) && { token: forwardedToken(req) }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
     });
 

@@ -1,5 +1,3 @@
-import forwardedToken from "@blossm/forwarded-token";
-
 import deps from "./deps.js";
 
 const defaultQueryFn = (query) => query;
@@ -96,7 +94,7 @@ export default ({
       group &&
       !bootstrap &&
       (await groupsLookupFn({
-        token: forwardedToken(req),
+        token: deps.forwardedToken(req),
       }));
 
     const query = {
