@@ -1,19 +1,12 @@
-import fact from "@blossm/fact-rpc";
+import state from "./state.js";
 import { invalidCredentials } from "@blossm/errors";
 import { compare } from "@blossm/crypt";
 
 //TODO write unit tests
 export default ({ token }) =>
   async ({ root, secret }) => {
-    const { body: key } = await fact({
-      name: "state",
-      domain: "key",
-      service: "system",
-      ...(process.env.CORE_NETWORK && { network: process.env.CORE_NETWORK }),
-    })
-      .set({ token: { internalFn: token } })
-      // The secret stays here: the fact returns the stored hash to compare with.
-      .read({ root });
+    // The secret stays here: the fact returns the stored hash to compare with.
+    const { body: key } = await state({ root, token });
 
     if (!key) throw invalidCredentials.message("This key wasn't found.");
 
