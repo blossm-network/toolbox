@@ -1,7 +1,7 @@
 {
   "name": "@blossm/mongodb-event-store",
   "description": "A mongodb event store server.",
-  "version": "0.0.571",
+  "version": "0.0.572",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@blossm/hash": "^0.0.14",
-    "@blossm/jwt": "^0.0.72",
+    "@blossm/jwt": "^0.0.73",
     "chai-datetime": "^1.8.1",
     "mocha": "^12.0.3",
     "sinon": "^22.1.0",

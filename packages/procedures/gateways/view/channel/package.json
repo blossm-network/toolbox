@@ -1,7 +1,7 @@
 {
   "name": "@blossm/view-gateway-channel",
   "description": "A view gateway server GET handler for channel subscriptions.",
-  "version": "0.0.26",
+  "version": "0.0.27",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/channel-name": "^0.0.10",
+    "@blossm/channel-name": "^0.0.11",
     "@blossm/errors": "^0.0.41"
   },
   "devDependencies": {

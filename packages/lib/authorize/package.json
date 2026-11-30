@@ -1,6 +1,6 @@
 {
   "name": "@blossm/authorize",
-  "version": "0.0.129",
+  "version": "0.0.130",
   "description": "Authorize requests.",
   "main": "index.js",
   "type": "module",
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@blossm/errors": "^0.0.41",
-    "@blossm/jwt": "^0.0.72",
+    "@blossm/jwt": "^0.0.73",
     "@blossm/tokens-from-req": "^0.0.34"
   },
   "scripts": {

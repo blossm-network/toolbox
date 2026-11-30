@@ -1,7 +1,7 @@
 {
   "name": "@blossm/view-composite",
   "description": "A generic view composite server.",
-  "version": "0.0.39",
+  "version": "0.0.40",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@blossm/server": "^0.0.47",
-    "@blossm/view-composite-get": "^0.0.8"
+    "@blossm/view-composite-get": "^0.0.9"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

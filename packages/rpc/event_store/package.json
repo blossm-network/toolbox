@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store-rpc",
   "description": "Access to an event store.",
-  "version": "0.0.312",
+  "version": "0.0.313",
   "main": "index.js",
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@blossm/request": "^0.0.70",
-    "@blossm/rpc": "^0.0.270"
+    "@blossm/rpc": "^0.0.271"
   },
   "devDependencies": {
     "@blossm/event-outcome-consts": "^0.0.2",

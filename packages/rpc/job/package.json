@@ -1,7 +1,7 @@
 {
   "name": "@blossm/job-rpc",
   "description": "Triggers a job.",
-  "version": "0.0.276",
+  "version": "0.0.277",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/rpc": "^0.0.270"
+    "@blossm/rpc": "^0.0.271"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",
