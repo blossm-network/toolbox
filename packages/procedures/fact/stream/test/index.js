@@ -37,6 +37,7 @@ describe("Fact stream", () => {
     const streamFactFnFake = fake.returns(streamFactFn);
     const aggregateFnFake = fake.returns(aggregateFn);
     const req = {
+      headers: {},
       params,
       query: {
         query,
@@ -176,6 +177,7 @@ describe("Fact stream", () => {
     const streamFactFnFake = fake.returns(readFactFn);
     const aggregateFnFake = fake.returns(aggregateFn);
     const req = {
+      headers: {},
       params,
       query,
     };
@@ -196,6 +198,7 @@ describe("Fact stream", () => {
   });
   it("should redirect correctly with no context", async () => {
     const req = {
+      headers: {},
       query: {},
     };
     const sendFake = fake();
@@ -223,6 +226,7 @@ describe("Fact stream", () => {
   });
   it("should redirect correctly with bad context", async () => {
     const req = {
+      headers: {},
       query: {
         context: {},
       },

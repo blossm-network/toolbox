@@ -1,5 +1,5 @@
 // The caller's token, forwarded in a header so it stays out of request logs.
-const forwardedToken = (req) => req.headers && req.headers["blossm-token"];
+const forwardedToken = (req) => req.headers["blossm-token"];
 
 export default ({ mainFn, viewsFn }) => {
   return async (req, res) => {

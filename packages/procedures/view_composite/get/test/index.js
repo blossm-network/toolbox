@@ -32,6 +32,7 @@ describe("Composite get", () => {
     const viewsFnFake = fake.returns(viewsFnResult);
 
     const req = {
+      headers: {},
       query: {
         query,
       },
@@ -106,6 +107,7 @@ describe("Composite get", () => {
     const viewsFnResult = "some-views-fn-result";
     const viewsFnFake = fake.returns(viewsFnResult);
     const req = {
+      headers: {},
       query,
     };
 
