@@ -1,5 +1,18 @@
 import deps from "./deps.js";
 
+// The caller's address, as Google saw it. Google appends to X-Forwarded-For
+// the address that connected to it, and then the load balancer's own when
+// there is one; CLIENT_ADDRESS_HOPS says how many it appended. Everything
+// before that was written by the caller, so it is never read.
+//
+// A count above one is only right for a service that can't be reached around
+// its load balancer: there it would land on the caller's own text.
+const callerAddress = (req) =>
+  (req.headers["x-forwarded-for"] || "")
+    .split(",")
+    .at(-(process.env.CLIENT_ADDRESS_HOPS ?? 1))
+    ?.trim() || undefined;
+
 export default ({
     name,
     domain,
@@ -48,7 +61,7 @@ export default ({
             headers: { idempotency: headers.idempotency },
           }),
           tx: {
-            ip: req.headers["x-forwarded-for"],
+            ip: callerAddress(req),
             path: [
               {
                 timestamp: deps.dateString(),
