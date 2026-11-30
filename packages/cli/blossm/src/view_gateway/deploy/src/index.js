@@ -4,6 +4,7 @@ import verify from "@blossm/verify-access-token";
 import gcpToken from "@blossm/gcp-token";
 import terminatedSessionCheck from "@blossm/terminated-session-check";
 import deletedSceneCheck from "@blossm/deleted-scene-check";
+import revokedKeyCheck from "@blossm/key-claims/revoked.js";
 import permissionsLookup from "@blossm/permissions-lookup";
 import nodeExternalToken from "@blossm/node-external-token";
 import gcpStorage from "@blossm/gcp-storage";
@@ -33,6 +34,7 @@ export default gateway({
   }),
   terminatedSessionCheckFn: terminatedSessionCheck,
   deletedSceneCheckFn: deletedSceneCheck,
+  revokedKeyCheckFn: revokedKeyCheck,
   verifyFn: ({ key }) =>
     key == "access" && process.env.NODE_ENV != "local"
       ? verify({
