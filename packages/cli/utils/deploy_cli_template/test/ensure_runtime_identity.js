@@ -16,6 +16,7 @@ const run = ({
   withBuildIdentity = true,
   queues = false,
   refuseSelfGrant = false,
+  unknownFor = 0,
   policy,
 } = {}) => {
   const workingDir = mkdtempSync(path.join(tmpdir(), "blossm-identity-"));
@@ -57,6 +58,7 @@ const run = ({
     ensureRuntimeIdentity({
       workingDir,
       project,
+      wait: () => {},
       execFileSync: (command, args) => {
         assert.equal(command, "gcloud");
         calls.push(args.join(" "));
@@ -64,6 +66,10 @@ const run = ({
           throw Object.assign(new Error("failed"), { stderr: describe });
         if (args[2] == "get-iam-policy") return policy;
         if (args[0] == "projects") return "1234\n";
+        if (args[2] == "add-iam-policy-binding" && unknownFor-- > 0)
+          throw Object.assign(new Error("failed"), {
+            stderr: `INVALID_ARGUMENT: Service account ${runtime} does not exist.`,
+          });
         if (
           refuseSelfGrant &&
           args.includes(`--member=serviceAccount:${runtime}`)
@@ -183,6 +189,22 @@ describe("Runtime identity before a deployment", () => {
     assert.equal(
       run({ queues: true, describe: "PERMISSION_DENIED" }).at(-1),
       selfGrant,
+    );
+  });
+
+  it("waits for a new identity to be known before granting on it", () => {
+    const calls = run({ queues: true, describe: "NOT_FOUND", unknownFor: 3 });
+    // Three refusals, then the build identity's grant and the self grant.
+    assert.equal(
+      calls.filter((c) => c.includes("add-iam-policy-binding")).length,
+      5,
+    );
+    assert.equal(calls.at(-1), selfGrant);
+    // An identity that was already there gets one try, and never more than five.
+    assert.throws(() => run({ queues: true, unknownFor: 1 }), /does not exist/);
+    assert.throws(
+      () => run({ queues: true, describe: "NOT_FOUND", unknownFor: 5 }),
+      ({ stderr }) => /does not exist/.test(stderr),
     );
   });
 
