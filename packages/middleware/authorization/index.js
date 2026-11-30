@@ -21,13 +21,7 @@ export default ({
     // A route scoped to a context checks permissions within that context. A
     // token without it would otherwise be checked against every role the
     // principal holds anywhere.
-    if (
-      context &&
-      permissions &&
-      permissions != "none" &&
-      permissionsLookupFn &&
-      !relevantContext
-    )
+    if (context && permissions && permissions != "none" && !relevantContext)
       throw deps.invalidCredentialsError.message(
         "There are missing permissions.",
       );
