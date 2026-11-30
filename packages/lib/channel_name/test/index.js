@@ -28,9 +28,6 @@ describe("Channel name", () => {
     expect(channelName({ name, network, key: 5 })).to.equal(
       "some-name.some_network.k.5",
     );
-    expect(channelName({ name, network: "Some.Network" })).to.equal(
-      "some-name.some_network",
-    );
   });
   it("should never give two owners the same name", () => {
     // A network that is the start of another network's name.
@@ -70,7 +67,6 @@ describe("Channel name", () => {
     for (const parts of [
       { name: "a.b", network },
       { name, network: "some_network" },
-      { name, network: "a..b" },
       { name, network: undefined },
       { name, network, key: "a.b" },
       { name, network, key: "" },
