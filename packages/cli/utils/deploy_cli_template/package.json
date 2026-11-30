@@ -1,6 +1,6 @@
 {
   "name": "@blossm/deploy-cli-template",
-  "version": "0.0.690",
+  "version": "0.0.691",
   "description": "Deploys a template to cloud build.",
   "main": "index.js",
   "type": "module",
