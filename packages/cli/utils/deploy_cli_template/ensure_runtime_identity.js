@@ -11,7 +11,13 @@ import yaml from "yaml";
 // with leave to act as itself. That is granted here too, to a new identity
 // and to an existing one, and only to a service whose build lets it queue.
 // Nothing else about an existing identity is touched.
-export default ({ workingDir, project, execFileSync }) => {
+export default ({
+  workingDir,
+  project,
+  execFileSync,
+  wait = (ms) =>
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+}) => {
   const build = yaml.parse(
     fs.readFileSync(path.resolve(workingDir, "build.yaml"), "utf8"),
   );
@@ -52,6 +58,18 @@ export default ({ workingDir, project, execFileSync }) => {
     "--condition=None",
     "--quiet",
   ];
+  // A new account takes a few seconds to be known to all of IAM, and a grant
+  // on it is refused as "does not exist" until then.
+  const grant = (member) => {
+    for (let tries = created ? 5 : 1; ;)
+      try {
+        return gcloud(...actAs(member));
+      } catch (e) {
+        if (!--tries || !/does not exist|NOT_FOUND/.test(`${e.stderr}`))
+          throw e;
+        wait(3000);
+      }
+  };
   let created;
   if (named)
     try {
@@ -61,9 +79,9 @@ export default ({ workingDir, project, execFileSync }) => {
       // left for the build to report: it deploys as this identity.
       if (/NOT_FOUND/.test(`${e.stderr}`)) {
         gcloud("create", runtime.slice(0, -suffix.length), "--quiet");
-        const buildIdentity = build.serviceAccount?.split("/").pop();
-        if (buildIdentity) gcloud(...actAs(buildIdentity));
         created = runtime;
+        const buildIdentity = build.serviceAccount?.split("/").pop();
+        if (buildIdentity) grant(buildIdentity);
       }
     }
   // Already in place on a redeploy, which then needs no authority over the
@@ -84,7 +102,7 @@ export default ({ workingDir, project, execFileSync }) => {
   };
   if (queues && !actsAsItself())
     try {
-      gcloud(...actAs(runtime));
+      grant(runtime);
     } catch (e) {
       // Deploying anyway would give a service whose every task is refused.
       throw new Error(
