@@ -9,6 +9,8 @@ const strictRouteFacts = [
   { name: "deleted", domain: "scene", service: "core" },
   { name: "roles", domain: "principal", service: "core" },
   { name: "permissions", domain: "role", service: "core" },
+  // Asked when the token holds a key, to refuse a revoked one.
+  { name: "state", domain: "key", service: "system" },
 ].map((fact) => ({ ...fact, procedure: "fact" }));
 
 const isStrict = ({ protection }) =>
