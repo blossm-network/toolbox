@@ -1,3 +1,5 @@
+import deps from "./deps.js";
+
 export default ({ mainFn, viewsFn }) => {
   return async (req, res) => {
     const response = await mainFn({
@@ -6,7 +8,7 @@ export default ({ mainFn, viewsFn }) => {
       viewsFn: viewsFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(req.query.token && { token: req.query.token }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
     });
 

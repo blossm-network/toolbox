@@ -29,22 +29,22 @@ export default ({
       queryAggregatesFn: queryAggregatesFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(req.query.token && { token: req.query.token }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       aggregateFn: aggregateFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(req.query.token && { token: req.query.token }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       readFactFn: readFactFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(req.query.token && { token: req.query.token }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
       streamFactFn: streamFactFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(req.query.token && { token: req.query.token }),
+        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
       }),
     });
 

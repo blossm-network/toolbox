@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@blossm/errors": "^0.0.41",
+    "@blossm/forwarded-token": "^0.0.1",
     "@blossm/json-to-csv": "^0.0.6",
     "@blossm/url-encode-query-data": "^0.0.11"
   },

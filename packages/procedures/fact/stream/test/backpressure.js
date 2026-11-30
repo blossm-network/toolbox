@@ -28,7 +28,7 @@ describe("Fact producer backpressure", () => {
           aggregateFn: helper,
           readFactFn: helper,
           streamFactFn: helper,
-        })({ query: {}, params: {} }, res);
+        })({ headers: {}, query: {}, params: {} }, res);
         await Promise.resolve();
         expect(chunks).to.deep.equal(['{"n":1}']);
         expect(ended).to.equal(false);

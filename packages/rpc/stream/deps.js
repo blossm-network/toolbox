@@ -5,6 +5,7 @@ import networkToken from "@blossm/network-token";
 import networkUrl from "@blossm/network-url";
 import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
+import { header as forwardedTokenHeader } from "@blossm/forwarded-token";
 
 export default {
   operationUrl,
@@ -15,4 +16,5 @@ export default {
   jsonDecoder: request.jsonDecoder,
   hash,
   operationShortName,
+  forwardedTokenHeader,
 };
