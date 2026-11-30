@@ -12,6 +12,7 @@ const allow = "some-allow";
 const permissionsLookupFn = "some-permissions-fn";
 const terminatedSessionCheckFn = "some-terminated-session-check-fn";
 const deletedSceneCheckFn = "some-deleted-scene-check-fn";
+const revokedKeyCheckFn = "some-revoked-key-check-fn";
 const domain = "some-domain";
 const service = "some-service";
 const network = "some-network";
@@ -97,6 +98,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       keyClaimsFn,
       algorithm,
@@ -145,6 +147,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       node: false,
       permissions: privileges.map((privilege) => {
@@ -199,6 +202,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       keyClaimsFn,
       algorithm,
@@ -240,6 +244,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       node: false,
       permissions: privileges.map((privilege) => {
@@ -304,6 +309,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       keyClaimsFn,
       algorithm,
@@ -354,6 +360,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       context,
       permissions: "none",
@@ -403,6 +410,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       keyClaimsFn,
       internalTokenFn,
@@ -482,6 +490,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       keyClaimsFn,
       algorithm,
@@ -537,6 +546,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       context,
       node: false,
@@ -593,6 +603,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       keyClaimsFn,
       redirect,
@@ -611,6 +622,7 @@ describe("Command gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       context,
       node: false,
@@ -630,6 +642,7 @@ describe("Command gateway", () => {
         permissionsLookupFn,
         terminatedSessionCheckFn,
         deletedSceneCheckFn,
+        revokedKeyCheckFn,
       });
       //shouldn't get called
       expect(2).to.equal(1);

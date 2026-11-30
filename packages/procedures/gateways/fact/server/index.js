@@ -8,6 +8,7 @@ export default async ({
   permissionsLookupFn,
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
+  revokedKeyCheckFn,
   verifyFn,
   services,
   internalTokenFn,
@@ -68,6 +69,7 @@ export default async ({
                   permissionsLookupFn,
                   terminatedSessionCheckFn,
                   deletedSceneCheckFn,
+                  revokedKeyCheckFn,
                   internalTokenFn,
                   context,
                   permissions:

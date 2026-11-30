@@ -4,6 +4,7 @@ import gcpKms from "@blossm/gcp-kms";
 import verify from "@blossm/verify-access-token";
 import gcpToken from "@blossm/gcp-token";
 import keyClaims from "@blossm/key-claims";
+import revokedKeyCheck from "@blossm/key-claims/revoked.js";
 import terminatedSessionCheck from "@blossm/terminated-session-check";
 import deletedSceneCheck from "@blossm/deleted-scene-check";
 import permissionsLookup from "@blossm/permissions-lookup";
@@ -12,7 +13,9 @@ import gcpStorage from "@blossm/gcp-storage";
 
 import config from "./config.json" with { type: "json" };
 
-const services = await optionalImport(new URL("./services.js", import.meta.url));
+const services = await optionalImport(
+  new URL("./services.js", import.meta.url),
+);
 
 export default gateway({
   commands: config.commands.map((command) => ({
@@ -37,6 +40,7 @@ export default gateway({
   }),
   terminatedSessionCheckFn: terminatedSessionCheck,
   deletedSceneCheckFn: deletedSceneCheck,
+  revokedKeyCheckFn: revokedKeyCheck,
   ...(services && { services }),
   verifyFn: ({ key }) =>
     // The public key is an access key.

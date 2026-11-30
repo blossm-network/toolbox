@@ -12,6 +12,7 @@ export default async ({
   permissionsLookupFn,
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
+  revokedKeyCheckFn,
   verifyFn,
   keyClaimsFn,
   redirect,
@@ -72,6 +73,7 @@ export default async ({
                   permissionsLookupFn,
                   terminatedSessionCheckFn,
                   deletedSceneCheckFn,
+                  revokedKeyCheckFn,
                   internalTokenFn,
                   context,
                   node,
@@ -86,7 +88,7 @@ export default async ({
             : []),
           ...(multipart ? [deps.uploader(uploadLimits)] : []),
         ],
-      }
+      },
     );
   }
 

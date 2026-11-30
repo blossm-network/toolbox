@@ -299,4 +299,46 @@ describe("Authorization middleware", () => {
 
     expect(nextFake).to.have.been.calledWith(error);
   });
+  it("should throw if the key is revoked, with no privileges needed", async () => {
+    const key = "some-key";
+    const req = { path: "some-path", context: { key } };
+
+    replace(deps, "authorize", fake());
+
+    const error = new Error();
+    const revokedKeyCheckFake = fake.rejects(error);
+    const nextFake = fake();
+
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      revokedKeyCheckFn: revokedKeyCheckFake,
+      internalTokenFn,
+      permissions: "none",
+    })(req, null, nextFake);
+
+    expect(revokedKeyCheckFake).to.have.been.calledOnceWith({
+      key,
+      token: { internalFn: internalTokenFn },
+    });
+    expect(nextFake).to.have.been.calledWith(error);
+  });
+  it("should not check for a revoked key without a key", async () => {
+    const req = { path: "some-path", context: { session } };
+
+    replace(deps, "authorize", fake());
+
+    const revokedKeyCheckFake = fake();
+    const nextFake = fake();
+
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: fake(),
+      revokedKeyCheckFn: revokedKeyCheckFake,
+      internalTokenFn,
+      permissions,
+    })(req, null, nextFake);
+
+    expect(revokedKeyCheckFake).to.not.have.been.called;
+    expect(nextFake).to.have.been.calledWith();
+  });
 });
