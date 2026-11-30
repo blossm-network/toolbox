@@ -1,3 +1,5 @@
+import forwardedToken from "@blossm/forwarded-token";
+
 import deps from "./deps.js";
 
 const defaultQueryFn = (query) => query;
@@ -42,9 +44,6 @@ const parseSpecialValues = (value) => {
     ? entries.map((entry) => entry[1])
     : Object.fromEntries(entries);
 };
-
-// The caller's token, forwarded in a header so it stays out of request logs.
-const forwardedToken = (req) => req.headers["blossm-token"];
 
 export default ({
     findFn,

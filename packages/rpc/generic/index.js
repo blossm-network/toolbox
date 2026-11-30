@@ -1,3 +1,4 @@
+import { header as forwardedTokenHeader } from "@blossm/forwarded-token";
 import logger from "@blossm/logger";
 
 import deps from "./deps.js";
@@ -112,7 +113,9 @@ const common = ({
                 ...((token || tokenInHeader) && {
                   headers: {
                     ...(token && { authorization: `${type} ${token}` }),
-                    ...(tokenInHeader && { "blossm-token": currentToken }),
+                    ...(tokenInHeader && {
+                      [forwardedTokenHeader]: currentToken,
+                    }),
                   },
                 }),
                 ...(onDataFn && { onDataFn }),

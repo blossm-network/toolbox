@@ -15,6 +15,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@blossm/forwarded-token": "^0.0.1",
     "@blossm/network-token": "^0.0.11",
     "@blossm/network-url": "^0.0.8",
     "@blossm/operation-hash": "^0.0.18",

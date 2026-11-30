@@ -15,7 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/errors": "^0.0.41"
+    "@blossm/errors": "^0.0.41",
+    "@blossm/forwarded-token": "^0.0.1"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",
