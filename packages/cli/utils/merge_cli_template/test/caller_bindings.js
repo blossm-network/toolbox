@@ -136,6 +136,7 @@ describe("Caller bindings", () => {
       serviceOf("deleted", "scene", "core", "fact"),
       serviceOf("roles", "principal", "core", "fact"),
       serviceOf("permissions", "role", "core", "fact"),
+      serviceOf("state", "key", "system", "fact"),
     ];
     assert.deepEqual(
       rendered(gateway),
