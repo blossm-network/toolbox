@@ -6,6 +6,7 @@ export default ({
   permissionsLookupFn,
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
+  revokedKeyCheckFn,
   internalTokenFn,
   permissions,
   context,
@@ -63,6 +64,15 @@ export default ({
                 internalFn: internalTokenFn,
                 externalFn: externalTokenFn,
               },
+            }),
+          ]
+        : []),
+      // If there is a key, check if it's revoked.
+      ...(req.context && req.context.key
+        ? [
+            revokedKeyCheckFn({
+              key: req.context.key,
+              token: { internalFn: internalTokenFn },
             }),
           ]
         : []),

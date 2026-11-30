@@ -7,6 +7,7 @@ export default async ({
   permissionsLookupFn,
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
+  revokedKeyCheckFn,
   verifyFn,
   internalTokenFn,
   nodeExternalTokenFn,
@@ -41,6 +42,7 @@ export default async ({
             permissionsLookupFn,
             terminatedSessionCheckFn,
             deletedSceneCheckFn,
+            revokedKeyCheckFn,
             internalTokenFn,
             context,
             permissions:
@@ -93,15 +95,15 @@ export default async ({
                   permissionsLookupFn,
                   terminatedSessionCheckFn,
                   deletedSceneCheckFn,
+                  revokedKeyCheckFn,
                   internalTokenFn,
                   //Authenticate based on this procedures context.
                   context,
                   permissions:
                     permissions instanceof Array
                       ? permissions.map((permission) => {
-                          const [service, domain, privilege] = permission.split(
-                            ":"
-                          );
+                          const [service, domain, privilege] =
+                            permission.split(":");
                           return {
                             service,
                             domain,
@@ -113,7 +115,7 @@ export default async ({
               ]
             : []),
         ],
-      }
+      },
     );
   }
 

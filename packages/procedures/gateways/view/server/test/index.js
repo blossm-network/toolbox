@@ -12,6 +12,7 @@ const allow = "some-allow";
 const permissionsLookupFn = "some-permissions-fn";
 const terminatedSessionCheckFn = "some-terminated-session-check-fn";
 const deletedSceneCheckFn = "some-deleted-scene-check-fn";
+const revokedKeyCheckFn = "some-revoked-key-check-fn";
 const context = "some-context";
 const network = "some-network";
 const algorithm = "some-algorithm";
@@ -41,7 +42,7 @@ describe("View gateway", () => {
     const channelAuthorizationResultFakeResult =
       "some-channel-authorization-result-fake";
     const channelAuthorizationResultFake = fake.returns(
-      channelAuthorizationResultFakeResult
+      channelAuthorizationResultFakeResult,
     );
     const authorizationFake = stub()
       .onFirstCall()
@@ -85,6 +86,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -132,6 +134,7 @@ describe("View gateway", () => {
               permissionsLookupFn,
               terminatedSessionCheckFn,
               deletedSceneCheckFn,
+              revokedKeyCheckFn,
               internalTokenFn,
               context,
               permissions: [
@@ -145,7 +148,7 @@ describe("View gateway", () => {
             channelAuthorizationResultFake.calledWith(
               { ...req, context: reqContext },
               res,
-              next
+              next,
             )
           );
         }),
@@ -167,6 +170,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       context,
       permissions: [
@@ -190,7 +194,7 @@ describe("View gateway", () => {
     const channelAuthorizationResultFakeResult =
       "some-channel-authorization-result-fake";
     const channelAuthorizationResultFake = fake.returns(
-      channelAuthorizationResultFakeResult
+      channelAuthorizationResultFakeResult,
     );
     const authorizationFake = stub()
       .onFirstCall()
@@ -235,6 +239,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -281,6 +286,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       context,
       permissions: [
@@ -304,7 +310,7 @@ describe("View gateway", () => {
     const channelAuthorizationResultFakeResult =
       "some-channel-authorization-result-fake";
     const channelAuthorizationResultFake = fake.returns(
-      channelAuthorizationResultFakeResult
+      channelAuthorizationResultFakeResult,
     );
     const authorizationFake = stub()
       .onFirstCall()
@@ -341,6 +347,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -388,6 +395,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       permissions: "none",
       context,
@@ -405,7 +413,7 @@ describe("View gateway", () => {
     const channelAuthorizationResultFakeResult =
       "some-channel-authorization-result-fake";
     const channelAuthorizationResultFake = fake.returns(
-      channelAuthorizationResultFakeResult
+      channelAuthorizationResultFakeResult,
     );
     const authorizationFake = stub()
       .onFirstCall()
@@ -449,6 +457,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -488,6 +497,7 @@ describe("View gateway", () => {
               permissionsLookupFn,
               terminatedSessionCheckFn,
               deletedSceneCheckFn,
+              revokedKeyCheckFn,
               internalTokenFn,
               context,
               permissions: [
@@ -501,7 +511,7 @@ describe("View gateway", () => {
             channelAuthorizationResultFake.calledWith(
               { ...req, context: reqContext },
               res,
-              next
+              next,
             )
           );
         }),
@@ -572,6 +582,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -638,6 +649,7 @@ describe("View gateway", () => {
       permissionsLookupFn,
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
+      revokedKeyCheckFn,
       internalTokenFn,
       context,
       permissions: [
@@ -660,6 +672,7 @@ describe("View gateway", () => {
         permissionsLookupFn,
         terminatedSessionCheckFn,
         deletedSceneCheckFn,
+        revokedKeyCheckFn,
         algorithm,
       });
       //shouldn't get called
