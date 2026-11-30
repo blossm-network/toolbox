@@ -6,7 +6,7 @@ import deps from "./deps.js";
 // before that was written by the caller, so it is never read.
 //
 // A count above one is only right for a service that can't be reached around
-// its load balancer: there it would land on the caller's own text.
+// its load balancer. Anywhere else it would land on the caller's own text.
 const callerAddress = (req) =>
   (req.headers["x-forwarded-for"] || "")
     .split(",")
