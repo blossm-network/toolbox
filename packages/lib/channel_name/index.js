@@ -11,8 +11,9 @@
 //
 // Parts that cannot be written this way are refused, not bent to fit.
 const plain = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const host =
-  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+// What a network is written with. No underscore, so writing its dots as
+// underscores can be undone only one way.
+const host = /^[A-Za-z0-9.-]+$/;
 
 const refuse = (what) => {
   throw new TypeError(`A channel can't be named with this ${what}.`);
@@ -23,8 +24,8 @@ const part = (value, what) =>
     ? String(value)
     : refuse(what);
 const networkPart = (value, what) =>
-  typeof value == "string" && host.test(value.toLowerCase())
-    ? value.toLowerCase().replaceAll(".", "_")
+  typeof value == "string" && host.test(value)
+    ? value.replaceAll(".", "_")
     : refuse(what);
 
 export default ({ name, network, context, key, principal }) =>
