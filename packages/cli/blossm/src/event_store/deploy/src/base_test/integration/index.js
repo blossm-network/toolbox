@@ -48,7 +48,7 @@ describe("Event store integration tests", () => {
     expect(genesisBlockResponse.statusCode).to.equal(200);
     const parsedGenesisBlockBody = JSON.parse(genesisBlockResponse.body);
     expect(parsedGenesisBlockBody.hash).to.equal(
-      hash(parsedGenesisBlockBody.headers).create()
+      hash(parsedGenesisBlockBody.headers).create(),
     );
 
     const response0 = await request.post(url, {
@@ -87,7 +87,7 @@ describe("Event store integration tests", () => {
     const parsedBody1 = JSON.parse(response1.body);
     for (const property in example0.payload) {
       expect(parsedBody1.state[property]).to.deep.equal(
-        example0.payload[property]
+        example0.payload[property],
       );
     }
 
@@ -122,7 +122,7 @@ describe("Event store integration tests", () => {
     const parsedBody3 = JSON.parse(response3.body);
     for (const property in example1) {
       expect(parsedBody3.state[property]).to.deep.equal(
-        example1.payload[property]
+        example1.payload[property],
       );
     }
 
@@ -144,7 +144,7 @@ describe("Event store integration tests", () => {
       },
       {
         query: {},
-      }
+      },
     );
 
     const root2 = uuid();
@@ -216,7 +216,7 @@ describe("Event store integration tests", () => {
         query: {
           timestamp: now,
         },
-      }
+      },
     );
     expect(aggregateCount).to.equal(2);
 
@@ -225,7 +225,7 @@ describe("Event store integration tests", () => {
     expect(blockResponse.statusCode).to.equal(200);
     const parsedBlockBody = JSON.parse(blockResponse.body);
     expect(parsedBlockBody.hash).to.equal(
-      hash(parsedBlockBody.headers).create()
+      hash(parsedBlockBody.headers).create(),
     );
     expect(parsedBlockBody.headers.pHash).to.equal(parsedGenesisBlockBody.hash);
     expect(parsedBlockBody.headers.number).to.equal(1);
@@ -237,8 +237,8 @@ describe("Event store integration tests", () => {
         .verify(
           Buffer.from(parsedBlockBody.headers.key, "base64").toString("utf8"),
           parsedBlockBody.signature,
-          "base64"
-        )
+          "base64",
+        ),
     ).to.be.true;
 
     ///Test indexes
@@ -266,10 +266,9 @@ describe("Event store integration tests", () => {
 
       const response4 = await request.get(url, {
         query: {
-          pairs:[{
-            key: index,
-            value,
-          }]
+          // The store takes the pairs as JSON, as @blossm/event-store-rpc
+          // sends them, so a value keeps its type.
+          pairs: JSON.stringify([{ key: index, value }]),
         },
       });
 
@@ -557,7 +556,7 @@ describe("Event store integration tests", () => {
   const badArrayValue = async (property, schema) => {
     const element = schema[0];
     const [exampleToUse] = config.testing.examples.filter(
-      (example) => example.payload[property] != undefined
+      (example) => example.payload[property] != undefined,
     );
 
     if (!exampleToUse) return { some: "bad-array" };
@@ -612,7 +611,7 @@ describe("Event store integration tests", () => {
       }
 
       const [exampleToUse] = config.testing.examples.filter(
-        (example) => example.payload[property] != undefined
+        (example) => example.payload[property] != undefined,
       );
 
       if (!exampleToUse) return;
