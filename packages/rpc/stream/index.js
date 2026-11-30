@@ -1,3 +1,4 @@
+import { header as forwardedTokenHeader } from "@blossm/forwarded-token";
 import deps from "./deps.js";
 
 export default ({
@@ -69,7 +70,8 @@ export default ({
               ...(identity?.token && {
                 authorization: `${identity.type} ${identity.token}`,
               }),
-              ...(internal && currentToken && { "blossm-token": currentToken }),
+              ...(internal &&
+                currentToken && { [forwardedTokenHeader]: currentToken }),
             },
           }),
         });

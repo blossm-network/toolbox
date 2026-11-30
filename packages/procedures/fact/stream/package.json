@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@blossm/errors": "^0.0.41",
+    "@blossm/forwarded-token": "^0.0.1",
     "@blossm/server": "^0.0.47"
   },
   "devDependencies": {
