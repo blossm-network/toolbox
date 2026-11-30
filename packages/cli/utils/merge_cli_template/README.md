@@ -179,6 +179,8 @@ earlier revision of the service was given.
 | runtime | `roles/cloudkms.publicKeyViewer` | key `producer` in the same ring | all |
 | runtime | `roles/pubsub.publisher` | each topic `<action>.<domain>.<service>` | all |
 | runtime | `roles/cloudtasks.enqueuer` | queue `event-store-<service>-<domain>-create-block` | all |
+| runtime | `roles/cloudsql.client` | the project | PostgreSQL only |
+| runtime | `roles/secretmanager.secretAccessor` | the pinned `passwordSecret` | PostgreSQL only |
 | runtime | `roles/run.invoker` | the store's Cloud Run service | all |
 
 Only event stores receive these grants and these keys. The builds of other
@@ -284,14 +286,37 @@ compute account, and that account is given the same grant on itself.
 
 The build does not grant, and the operator provisions separately:
 
-- Cloud SQL access for the runtime (`roles/cloudsql.client`), the instance and
-  its database user.
-- Secret Manager access for the runtime to the pinned `passwordSecret`
-  (`roles/secretmanager.secretAccessor`), and for Mongo stores the secret
-  bucket and its KMS key.
+- The Cloud SQL instance and its database user.
+- For Mongo stores, the secret bucket and its KMS key.
 - `roles/cloudtasks.enqueuer` on the `event-store-<service>-<domain>` queue for
   the services that enqueue `add` on it. Those callers, not the store, hold
   that grant.
+
+#### What the build identity needs for a PostgreSQL store
+
+Cloud SQL has no access policy per instance, so `roles/cloudsql.client` is
+bound on the project, and binding there takes
+`resourcemanager.projects.setIamPolicy`. Give the build identity that through
+`roles/resourcemanager.projectIamAdmin` with a condition that lets it grant
+this one role and no other, and let it set the policy of the one password
+secret. Both are one-time, per environment:
+
+```bash
+gcloud projects add-iam-policy-binding "$PROJECT" \
+  --member="serviceAccount:$BUILD" \
+  --role=roles/resourcemanager.projectIamAdmin \
+  --condition="title=grant-cloudsql-client-only,expression=api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])"
+
+gcloud secrets add-iam-policy-binding "$PASSWORD_SECRET" \
+  --member="serviceAccount:$BUILD" --role=roles/secretmanager.admin \
+  --condition=None --project="$PROJECT"
+```
+
+Known risk: the build identity can now give any account in the project the
+Cloud SQL client role and access to the password secret, itself included. It
+could already reach the password by deploying a service that runs as a
+store's identity, so this adds no new reach, but it is one step shorter.
+Reference: [setting limits on granting roles](https://cloud.google.com/iam/docs/setting-limits-on-granting-roles).
 
 `test/event_store_iam.js` runs the generated steps against a `gcloud` double
 and holds the exact grants and flags, their order, both identities, both

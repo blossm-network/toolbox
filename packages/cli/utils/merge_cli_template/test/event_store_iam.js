@@ -54,7 +54,7 @@ const substituted = (arg) => {
 const gcloudSteps = (steps) =>
   steps.flat().filter((step) => step.name == "gcr.io/cloud-builders/gcloud");
 
-const bindings = (member, { encrypts = true } = {}) => {
+const bindings = (member, { encrypts = true, database = false } = {}) => {
   const grant = (resource, account, role) =>
     `${resource} --member=serviceAccount:${account} --role=${role} --project=blossm-dev --quiet`;
   const key = (name) =>
@@ -81,6 +81,20 @@ const bindings = (member, { encrypts = true } = {}) => {
         member,
         "roles/cloudtasks.enqueuer",
       ),
+      ...(database
+        ? [
+            grant(
+              "projects add-iam-policy-binding blossm-dev --condition=None",
+              member,
+              "roles/cloudsql.client",
+            ),
+            grant(
+              "secrets add-iam-policy-binding pg-password --condition=None",
+              member,
+              "roles/secretmanager.secretAccessor",
+            ),
+          ]
+        : []),
     ],
     after: grant(
       "run services add-iam-policy-binding us-east1-store-hash --region=us-east1 --platform=managed --condition=None",
@@ -119,7 +133,7 @@ case "$*" in
   *" describe "*) exit ${exists ? 0 : 1} ;;
 esac
 case "$*" in
-  "kms keys add-iam-policy-binding "*|"iam service-accounts add-iam-policy-binding "*|"run services add-iam-policy-binding "*)
+  "kms keys add-iam-policy-binding "*|"iam service-accounts add-iam-policy-binding "*|"run services add-iam-policy-binding "*|"projects add-iam-policy-binding "*|"secrets add-iam-policy-binding "*)
     case " $* " in *" --condition=None "*) ;; *) exit 2 ;; esac ;;
   "pubsub topics add-iam-policy-binding "*|"tasks queues add-iam-policy-binding "*)
     case "$*" in *--condition*) exit 2 ;; esac ;;
@@ -165,14 +179,16 @@ exit 0
           eventStore({ ...store, ...options, cloudRun, strict: true }),
         );
         assert.equal(status, 0);
-        const { before, after } = bindings(member);
+        const { before, after } = bindings(member, {
+          database: adapter == "PostgreSQL",
+        });
         const iam = calls.filter((call) =>
           call.includes("add-iam-policy-binding"),
         );
-        // Exactly these grants: no project-wide role, no other member.
+        // Exactly these grants: no other member, and on the project only the
+        // Cloud SQL role of a PostgreSQL store.
         assert.deepEqual(iam, [...before, after]);
         assert(!calls.some((call) => call.includes("set-iam-policy")));
-        assert(!calls.some((call) => call.startsWith("projects ")));
 
         const index = (text) => {
           const found = calls.findIndex((call) => call.includes(text));
@@ -208,7 +224,10 @@ exit 0
           eventStore({ ...store, ...options, isPublic, strict: true }),
         );
         assert.equal(status, 0);
-        const { before, after } = bindings(compute, { encrypts: false });
+        const { before, after } = bindings(compute, {
+          encrypts: false,
+          database: adapter == "PostgreSQL",
+        });
         assert.deepEqual(
           calls.filter((call) => call.includes("add-iam-policy-binding")),
           [...before, after],
@@ -226,7 +245,9 @@ exit 0
           eventStore({ ...store, ...options, isPublic, strict: true }),
         );
         assert.equal(status, 0);
-        const { before, after } = bindings(compute);
+        const { before, after } = bindings(compute, {
+          database: adapter == "PostgreSQL",
+        });
         assert.deepEqual(
           calls.filter((call) => call.includes("add-iam-policy-binding")),
           [...before, after],
@@ -332,7 +353,7 @@ exit 0
     const iam = ({ calls }) =>
       calls.filter((call) => call.includes("add-iam-policy-binding"));
     assert.deepEqual(iam(again), iam(first));
-    assert.equal(iam(again).length, 7);
+    assert.equal(iam(again).length, 9);
     // Existing keys, topics and queues are reused, not recreated.
     assert(
       !again.calls.some((call) => / (keys|topics|queues) create /.test(call)),
@@ -344,10 +365,10 @@ exit 0
     const iam = gcloudSteps(eventStore({ ...store, ...postgres, strict: true }))
       .filter((step) => step.args.includes("add-iam-policy-binding"))
       .map((step) => step.args);
-    assert.equal(iam.length, 7);
+    assert.equal(iam.length, 9);
     for (const args of iam) {
       const condition = args.filter((arg) => arg.startsWith("--condition"));
-      const supported = ["kms", "run"].includes(args[0]);
+      const supported = ["kms", "run", "projects", "secrets"].includes(args[0]);
       assert(supported || ["pubsub", "tasks"].includes(args[0]), args[0]);
       assert.deepEqual(
         condition,
@@ -366,7 +387,7 @@ exit 0
         (step) =>
           step.args[0] == group && step.args.includes("add-iam-policy-binding"),
       );
-    for (const group of ["kms", "run"]) {
+    for (const group of ["kms", "run", "projects", "secrets"]) {
       const step = binding(group);
       const args = step.args.filter((arg) => arg != "--condition=None");
       assert.equal(build([step]).status, 0, group);
