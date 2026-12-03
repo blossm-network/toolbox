@@ -417,6 +417,7 @@ describe("PostgreSQL event-store deployment", function () {
               : []),
             ["producer", "roles/cloudkms.signer"],
             ["producer", "roles/cloudkms.publicKeyViewer"],
+            ["producer", "roles/cloudkms.viewer"],
           ],
         );
         // A PostgreSQL store is also given its database: the Cloud SQL role
@@ -445,7 +446,7 @@ describe("PostgreSQL event-store deployment", function () {
         );
         // One topic, the create-block queue and the invoker. Leave to act as
         // itself is not the build's to give: the deployer grants it.
-        assert.equal(grants.length, (encrypts ? 3 : 2) + 3 + database.length);
+        assert.equal(grants.length, (encrypts ? 4 : 3) + 3 + database.length);
         assert.equal(count(gcloud, "iam service-accounts"), 0);
         // isPublic never opens the service itself.
         const deployed = gcloud.find((call) => call.startsWith("run deploy "));
