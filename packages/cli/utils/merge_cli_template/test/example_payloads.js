@@ -31,6 +31,26 @@ describe("Gateway example payloads", () => {
   });
   after(() => rmSync(dir, { recursive: true }));
 
+  it("leaves another workspace inside this one alone", () => {
+    // A nested directory with its own config.yaml, such as test fixtures that
+    // are broken on purpose, is not part of this workspace.
+    const nested = join(dir, "tools", "fixtures");
+    mkdirSync(join(nested, "broken"), { recursive: true });
+    writeFileSync(join(nested, "config.yaml"), "");
+    writeFileSync(join(nested, "broken", "blossm.yaml"), "name: [unclosed\n");
+    try {
+      assert.deepEqual(
+        examplePayloads(
+          { domain: "session", service: "core", commands: [{ name: "none" }] },
+          dir,
+        ),
+        {},
+      );
+    } finally {
+      rmSync(join(dir, "tools"), { recursive: true });
+    }
+  });
+
   it("takes the first valid payload of each of the gateway's own commands", () => {
     assert.deepEqual(
       examplePayloads(
