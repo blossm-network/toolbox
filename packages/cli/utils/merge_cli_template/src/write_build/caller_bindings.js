@@ -31,36 +31,40 @@ const queue = ({ name, domain, service, context, procedure }) => {
   }
 };
 
-// What a procedure declares it does with a key, as the role that allows it.
+// What a procedure declares it does with a key, as the roles that allow it.
+// A signer uses the key's newest enabled version, which it finds by listing
+// the versions: that is all the viewer role adds, and it reads no key material.
 const keyRoles = {
-  sign: "roles/cloudkms.signer",
-  verify: "roles/cloudkms.publicKeyViewer",
-  encrypt: "roles/cloudkms.cryptoKeyEncrypter",
-  decrypt: "roles/cloudkms.cryptoKeyDecrypter",
+  sign: ["roles/cloudkms.signer", "roles/cloudkms.viewer"],
+  verify: ["roles/cloudkms.publicKeyViewer"],
+  encrypt: ["roles/cloudkms.cryptoKeyEncrypter"],
+  decrypt: ["roles/cloudkms.cryptoKeyDecrypter"],
 };
 
 // The declared use of each key, granted to one member. The build identity
 // takes the same grants ahead of the suites, which use the real keys.
 export const keyBindings = ({ keys = [], member, project }) =>
-  keys.map(({ ring, name: key, location = "global", use }) => {
+  keys.flatMap(({ ring, name: key, location = "global", use }) => {
     if (!ring || !key || !keyRoles[use])
       throw new Error(
         `Each entry of keys needs a ring, a name and a use of ${Object.keys(
           keyRoles,
         ).join(", ")}.`,
       );
-    return addIamPolicyBinding({
-      group: ["kms", "keys"],
-      name: key,
-      flags: [
-        `--keyring=${ring}`,
-        `--location=${location}`,
-        "--condition=None",
-      ],
-      member,
-      role: keyRoles[use],
-      project,
-    });
+    return keyRoles[use].map((role) =>
+      addIamPolicyBinding({
+        group: ["kms", "keys"],
+        name: key,
+        flags: [
+          `--keyring=${ring}`,
+          `--location=${location}`,
+          "--condition=None",
+        ],
+        member,
+        role,
+        project,
+      }),
+    );
   });
 
 export default ({

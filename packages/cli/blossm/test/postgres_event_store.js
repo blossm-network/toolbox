@@ -524,8 +524,8 @@ describe("PostgreSQL event-store deployment", function () {
          indexes: store.indexes,
          isPublic: store.isPublic,
          handlers: Object.keys(store.handlers),
-         verified: crypto.createVerify("SHA256").update("block-hash")
-           .verify(Buffer.from(key, "base64").toString("utf8"), signature, "base64"),
+         verified: crypto.verify(null, Buffer.from("block-hash"),
+           Buffer.from(key, "base64").toString("utf8"), Buffer.from(signature, "base64")),
          encrypted: await store.encryptFn("payload"),
          block: await store.createBlockFn(),
          published: await store.publishFn({}, "topic").then(() => true, () => false),

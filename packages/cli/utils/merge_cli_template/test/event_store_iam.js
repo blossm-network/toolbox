@@ -66,6 +66,7 @@ const bindings = (member, { encrypts = true, database = false } = {}) => {
         : []),
       grant(key("producer"), member, "roles/cloudkms.signer"),
       grant(key("producer"), member, "roles/cloudkms.publicKeyViewer"),
+      grant(key("producer"), member, "roles/cloudkms.viewer"),
       grant(
         "pubsub topics add-iam-policy-binding start.session.core",
         member,
@@ -353,7 +354,7 @@ exit 0
     const iam = ({ calls }) =>
       calls.filter((call) => call.includes("add-iam-policy-binding"));
     assert.deepEqual(iam(again), iam(first));
-    assert.equal(iam(again).length, 9);
+    assert.equal(iam(again).length, 10);
     // Existing keys, topics and queues are reused, not recreated.
     assert(
       !again.calls.some((call) => / (keys|topics|queues) create /.test(call)),
@@ -365,7 +366,7 @@ exit 0
     const iam = gcloudSteps(eventStore({ ...store, ...postgres, strict: true }))
       .filter((step) => step.args.includes("add-iam-policy-binding"))
       .map((step) => step.args);
-    assert.equal(iam.length, 9);
+    assert.equal(iam.length, 10);
     for (const args of iam) {
       const condition = args.filter((arg) => arg.startsWith("--condition"));
       const supported = ["kms", "run", "projects", "secrets"].includes(args[0]);

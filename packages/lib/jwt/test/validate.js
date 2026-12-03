@@ -20,7 +20,8 @@ let clock;
 const now = new Date();
 
 const audience = "some-aud";
-const algorithm = "ES256";
+const algorithm = "ML-DSA-65";
+const keyId = "3";
 const options = {
   issuer: "some-iss",
   subject: "some-sub",
@@ -38,7 +39,7 @@ describe("Validate", () => {
   });
   it("it should validate a valid jwt token", async () => {
     const sig = Buffer.from("some-signature").toString("base64");
-    const token = await create({ options, signFn: () => sig });
+    const token = await create({ options, keyId, signFn: () => sig });
     const verifyFn = fake.returns(true);
     const validatedClaims = await validate({
       token,
@@ -51,6 +52,8 @@ describe("Validate", () => {
     expect(verifyFn).to.have.been.calledWith({
       message: `${header}.${payload}`,
       signature: base64url.toBase64(signature),
+      keyId,
+      algorithm,
     });
     expect(validatedClaims).to.exist;
   });
@@ -58,7 +61,7 @@ describe("Validate", () => {
     const value = "value";
     const payload = { key: value };
     const sig = Buffer.from("some-signature").toString("base64");
-    const token = await create({ options, payload, signFn: () => sig });
+    const token = await create({ options, keyId, payload, signFn: () => sig });
     const verifyFn = fake.returns(true);
     const validatedToken = await validate({
       token,
@@ -72,7 +75,7 @@ describe("Validate", () => {
     const value = "value";
     const payload = { key: value };
     const sig = Buffer.from("some-signature").toString("base64");
-    const token = await create({ options, payload, signFn: () => sig });
+    const token = await create({ options, keyId, payload, signFn: () => sig });
     const verifyFn = fake.returns(false);
 
     const error = "some-error";
@@ -97,6 +100,7 @@ describe("Validate", () => {
     const sig = Buffer.from("some-signature").toString("base64");
     const token = await create({
       options,
+      keyId,
       payload,
       signFn: () => sig,
       algorithm: "some-bad-algorithm",
@@ -130,6 +134,7 @@ describe("Validate", () => {
         ...options,
         audience: ["some-other-audience", "yet-another-audience"],
       },
+      keyId,
       payload,
       signFn: () => sig,
       algorithm,
@@ -161,6 +166,7 @@ describe("Validate", () => {
         ...options,
         expiresIn: -1,
       },
+      keyId,
       signFn: () => sig,
     });
     const verifyFn = fake.returns(true);
@@ -190,6 +196,7 @@ describe("Validate", () => {
         ...options,
         activeIn: 1,
       },
+      keyId,
       signFn: () => sig,
     });
     const verifyFn = fake.returns(true);
@@ -215,19 +222,19 @@ describe("Validate", () => {
 });
 
 describe("Signed token time claims", () => {
-  const keys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const tokenFor = (claims) => {
-    const message = [{ alg: algorithm }, claims]
+  const keys = crypto.generateKeyPairSync("ml-dsa-65");
+  const tokenFor = (claims, header) => {
+    const message = [{ alg: algorithm, kid: keyId, ...header }, claims]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .join(".");
     const signature = crypto
-      .sign("sha256", Buffer.from(message), keys.privateKey)
+      .sign(null, Buffer.from(message), keys.privateKey)
       .toString("base64url");
     return `${message}.${signature}`;
   };
   const verifyFn = ({ message, signature }) =>
     crypto.verify(
-      "sha256",
+      null,
       Buffer.from(message),
       keys.publicKey,
       Buffer.from(signature, "base64"),
@@ -276,13 +283,54 @@ describe("Signed token time claims", () => {
       clock.restore();
     }
   });
+  const live = { aud: audience, exp: "9999-01-01T00:00:00.000Z" };
+  it("asks the verifier for the key version the token names", async () => {
+    const verified = fake(verifyFn);
+    await validate({ token: tokenFor(live), verifyFn: verified, audience });
+    expect(verified.firstCall.args[0]).to.include({ keyId, algorithm });
+  });
+  for (const [description, header, message] of [
+    ["no key version", { kid: undefined }, "The token format is invalid."],
+    [
+      "a key version that is not text",
+      { kid: 3 },
+      "The token format is invalid.",
+    ],
+    ["another algorithm", { alg: "ES256" }, "The token algorithm is wrong."],
+    ["no algorithm", { alg: "none" }, "The token algorithm is wrong."],
+  ])
+    it(`rejects a token with ${description} before verification`, async () => {
+      const verified = fake.returns(true);
+      await assert.rejects(
+        validate({
+          token: tokenFor(live, header),
+          verifyFn: verified,
+          audience,
+        }),
+        { message },
+      );
+      expect(verified).to.not.have.been.called;
+    });
+  it("rejects a header that is not an object before verification", async () => {
+    const verified = fake.returns(true);
+    for (const header of ["null", "not json"])
+      await assert.rejects(
+        validate({
+          token: `${Buffer.from(header).toString("base64url")}.e30.c2ln`,
+          verifyFn: verified,
+          audience,
+        }),
+        { message: /^The token (format is invalid|algorithm is wrong)\.$/ },
+      );
+    expect(verified).to.not.have.been.called;
+  });
 });
 
 describe("Compact token encoding", () => {
-  const keys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const keys = crypto.generateKeyPairSync("ml-dsa-65");
   const verify = ({ message, signature }) =>
     crypto.verify(
-      "sha256",
+      null,
       Buffer.from(message),
       keys.publicKey,
       Buffer.from(signature, "base64"),
@@ -291,9 +339,10 @@ describe("Compact token encoding", () => {
   before(async () => {
     token = await create({
       options: { ...options, expiresIn: 60000 },
+      keyId,
       signFn: (message) =>
         crypto
-          .sign("sha256", Buffer.from(message), keys.privateKey)
+          .sign(null, Buffer.from(message), keys.privateKey)
           .toString("base64"),
     });
   });

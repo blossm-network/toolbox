@@ -175,6 +175,7 @@ describe("Caller bindings", () => {
       [
         invoker("own-service", runtime),
         `kms keys global/jwt/access ${runtime} cloudkms.signer`,
+        `kms keys global/jwt/access ${runtime} cloudkms.viewer`,
         `kms keys us-east1/jwt/access ${runtime} cloudkms.publicKeyViewer`,
       ],
     );

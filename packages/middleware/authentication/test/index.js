@@ -476,7 +476,6 @@ describe("Required context authentication", () => {
           ],
         },
         audience: "example.test",
-        algorithm: "ES256",
         verifyFn: () => false,
       })({ headers }, null, next);
       expect(next).to.have.been.calledOnce;
@@ -484,7 +483,6 @@ describe("Required context authentication", () => {
     });
   }
 });
-
 
 describe("Optional context authentication", () => {
   it("continues anonymously when optional context credentials are absent", async () => {

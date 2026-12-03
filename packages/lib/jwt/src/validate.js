@@ -1,5 +1,6 @@
 import base64url from "base64url";
 import decode from "./decode.js";
+import defaultAlgorithm from "./algorithm.js";
 
 import deps from "../deps.js";
 
@@ -12,7 +13,14 @@ const timeClaim = (value) => {
   return timestamp;
 };
 
-export default async ({ token, verifyFn, audience, algorithm }) => {
+export default async ({
+  token,
+  verifyFn,
+  audience,
+  algorithm = defaultAlgorithm,
+}) => {
+  const invalidFormat = () =>
+    deps.invalidCredentialsError.message("The token format is invalid.");
   const parts = typeof token == "string" ? token.split(".") : [];
   if (
     parts.length != 3 ||
@@ -21,21 +29,32 @@ export default async ({ token, verifyFn, audience, algorithm }) => {
         !part || Buffer.from(part, "base64url").toString("base64url") != part,
     )
   )
-    throw deps.invalidCredentialsError.message("The token format is invalid.");
+    throw invalidFormat();
   const [header, payload, signature] = parts;
+
+  // The header says which key version signed. It is read before it is
+  // trusted, and only to choose the key the signature must then satisfy.
+  let headers, claims;
+  try {
+    ({ headers, claims } = decode(token));
+  } catch {
+    throw invalidFormat();
+  }
+
+  if (headers?.alg != algorithm)
+    throw deps.invalidCredentialsError.message("The token algorithm is wrong.");
+
+  if (typeof headers.kid != "string") throw invalidFormat();
 
   const isVerified = await verifyFn({
     message: `${header}.${payload}`,
     signature: base64url.toBase64(signature),
+    keyId: headers.kid,
+    algorithm,
   });
 
   if (!isVerified)
     throw deps.invalidCredentialsError.message("The signature is wrong.");
-
-  const { headers, claims } = decode(token);
-
-  if (headers.alg != algorithm)
-    throw deps.invalidCredentialsError.message("The token algorithm is wrong.");
 
   if (!claims.aud.split(",").includes(audience))
     throw deps.invalidCredentialsError.message(

@@ -67,15 +67,15 @@ describe("KMS client initialization", function () {
         async getPublicKey({name}) {
           assert.equal(name, "project/global/ring/key/2");
           retrievals++;
-          return [{pem: "public-key"}];
+          throw Object.assign(new Error("not found"), {code: 5});
         }
       };
-      deps.crypto = {createVerify: () => ({update: () => ({verify: () => true})})};
       const {default: kms} = await import(${JSON.stringify(entry)});
       assert.equal(constructions, 0);
-      const verify = kms.verify({project: "project", location: "global", ring: "ring", key: "key", version: "2"});
-      assert.equal(await verify({message: "message", signature: "signature"}), true);
-      assert.equal(await verify({message: "message", signature: "signature"}), true);
+      const verify = kms.verify({project: "project", location: "global", ring: "ring", key: "key"});
+      const signed = {message: "message", signature: "signature", keyId: "2", algorithm: "ML-DSA-65"};
+      assert.equal(await verify(signed), false);
+      assert.equal(await verify(signed), false);
       assert.equal(constructions, 1);
       assert.equal(retrievals, 1);
     `);

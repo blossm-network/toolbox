@@ -231,14 +231,12 @@ describe("Event store integration tests", () => {
     expect(parsedBlockBody.headers.number).to.equal(1);
 
     expect(
-      crypto
-        .createVerify("SHA256")
-        .update(parsedBlockBody.hash)
-        .verify(
-          Buffer.from(parsedBlockBody.headers.key, "base64").toString("utf8"),
-          parsedBlockBody.signature,
-          "base64",
-        ),
+      crypto.verify(
+        null,
+        Buffer.from(parsedBlockBody.hash),
+        Buffer.from(parsedBlockBody.headers.key, "base64").toString("utf8"),
+        Buffer.from(parsedBlockBody.signature, "base64"),
+      ),
     ).to.be.true;
 
     ///Test indexes

@@ -122,6 +122,17 @@ keys:
     location: global # the default
 ```
 
+`sign` grants `roles/cloudkms.signer` and `roles/cloudkms.viewer`. A signer
+uses the key's newest enabled ML-DSA version, which it finds by listing the
+key's versions; the viewer role allows that and reads no key material. `verify`
+grants `roles/cloudkms.publicKeyViewer`.
+
+Signing keys are ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
+signature. To rotate one, add a version: signers move to it within five
+minutes. To revoke what a version signed, disable it: verifiers stop accepting
+it within five minutes. Nothing is redeployed either way, except that a running
+event store keeps the version it started with until its next instance.
+
 The runtime-identity grants are only made when the procedure has a configured
 runtime identity. Without one the service runs as the project's default
 account, whose access the build does not manage.
@@ -177,6 +188,7 @@ earlier revision of the service was given.
 | runtime | `roles/cloudkms.cryptoKeyEncrypter` | key `private` in ring `<serviceName>-blockchain` | private only |
 | runtime | `roles/cloudkms.signer` | key `producer` in the same ring | all |
 | runtime | `roles/cloudkms.publicKeyViewer` | key `producer` in the same ring | all |
+| runtime | `roles/cloudkms.viewer` | key `producer` in the same ring | all |
 | runtime | `roles/pubsub.publisher` | each topic `<action>.<domain>.<service>` | all |
 | runtime | `roles/cloudtasks.enqueuer` | queue `event-store-<service>-<domain>-create-block` | all |
 | runtime | `roles/cloudsql.client` | the project | PostgreSQL only |
@@ -204,7 +216,7 @@ encrypts each event payload and snapshot state in the block it exports, using
 the `private` key. A public store exports them in the clear and never calls
 that key. So the build of a public store does not create the `private` key and
 does not grant `roles/cloudkms.cryptoKeyEncrypter`. Every store signs its
-blocks, so the key ring, the `producer` key and its two grants are the same
+blocks, so the key ring, the `producer` key and its three grants are the same
 for both.
 
 `isPublic` does not make the Cloud Run service public. Every store is deployed
