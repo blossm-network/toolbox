@@ -35,6 +35,7 @@ export default ({
     loadBalancer,
     maxInstances,
     minInstances,
+    cpu,
   } = {},
   cloudSqlInstance,
   secrets = {},
@@ -102,6 +103,13 @@ export default ({
         ...(minInstances == undefined
           ? []
           : [`--min-instances=${minInstances}`]),
+        // Cloud Run counts every service's CPU times its most instances
+        // against a regional quota. Under one CPU it serves one request per
+        // instance at a time, and it keeps that limit across deploys, so a
+        // whole CPU states the default again.
+        ...(cpu == undefined
+          ? []
+          : [`--cpu=${cpu}`, `--concurrency=${cpu < 1 ? 1 : "default"}`]),
         ...(cloudSqlInstance
           ? [`--add-cloudsql-instances=${cloudSqlInstance}`]
           : []),

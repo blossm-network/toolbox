@@ -60,6 +60,7 @@ const profile = () => ({
         ingress: { development: "all" },
         maxInstances: { development: 1 },
         minInstances: { development: 0 },
+        cpu: { development: 0.25 },
       },
     },
   },
@@ -111,6 +112,7 @@ describe("PostgreSQL event-store deployment profile", () => {
       ingress: "all",
       maxInstances: 1,
       minInstances: 0,
+      cpu: 0.25,
       loadBalancer: undefined,
     });
     assert.equal(
@@ -138,6 +140,7 @@ describe("PostgreSQL event-store deployment profile", () => {
       ingress: undefined,
       maxInstances: undefined,
       minInstances: undefined,
+      cpu: undefined,
       loadBalancer: undefined,
     });
     // Another environment's explicit choice is not inherited.
@@ -284,6 +287,11 @@ describe("PostgreSQL event-store deployment profile", () => {
       (c) => (c.vendors.cloud.gcp.minInstances.development = -1),
       cloudRun,
     ],
+    ...[0.05, 3, "1", 1.5].map((cpu) => [
+      `a CPU of ${JSON.stringify(cpu)}`,
+      (c) => (c.vendors.cloud.gcp.cpu.development = cpu),
+      cloudRun,
+    ]),
     [
       "min above max",
       (c) => (c.vendors.cloud.gcp.minInstances.development = 2),
@@ -333,6 +341,9 @@ describe("PostgreSQL event-store build", () => {
     ]);
     assert.deepEqual(flag(deploy, "--max-instances"), ["--max-instances=1"]);
     assert.deepEqual(flag(deploy, "--min-instances"), ["--min-instances=0"]);
+    // A fraction of a CPU serves one request at a time.
+    assert.deepEqual(flag(deploy, "--cpu"), ["--cpu=0.25"]);
+    assert.deepEqual(flag(deploy, "--concurrency"), ["--concurrency=1"]);
     assert.deepEqual(variables, {
       ...variables,
       PG_HOST: "/cloudsql/blossm-network-development:us-east1:blossm-pg",
@@ -460,6 +471,8 @@ describe("PostgreSQL event-store build", () => {
     for (const name of [
       "--max-instances",
       "--min-instances",
+      "--cpu",
+      "--concurrency",
       "--add-cloudsql-instances",
       "--set-secrets",
     ])

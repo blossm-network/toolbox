@@ -63,6 +63,10 @@ const optional = (config, key, env, valid, expectation) => {
 const account = (value) =>
   typeof value == "string" && serviceAccount.test(value);
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
+// What Cloud Run accepts: a fraction of a CPU from 0.08, or 1, 2, 4, 6 or 8.
+const cpus = (value) =>
+  typeof value == "number" &&
+  ((value >= 0.08 && value < 1) || [1, 2, 4, 6, 8].includes(value));
 
 export const registry = ({ env, config }) =>
   optional(
@@ -176,6 +180,13 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
     ),
     maxInstances,
     minInstances,
+    cpu: optional(
+      config,
+      "cpu",
+      env,
+      cpus,
+      "a fraction of a CPU from 0.08, or 1, 2, 4, 6 or 8",
+    ),
     loadBalancer: loadBalancer({ env, config }),
   };
 };

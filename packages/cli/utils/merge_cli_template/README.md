@@ -219,6 +219,14 @@ does not grant `roles/cloudkms.cryptoKeyEncrypter`. Every store signs its
 blocks, so the key ring, the `producer` key and its three grants are the same
 for both.
 
+`vendors.cloud.gcp.cpu.<env>` sets the CPU of every service in that
+environment: a fraction from 0.08, or 1, 2, 4, 6 or 8. Without it Cloud Run
+gives one CPU. Cloud Run counts each service's CPU times its most instances
+against a regional quota, so a project with many small services fits by
+giving each a fraction. Under one CPU a service is deployed with
+`--concurrency=1`, which Cloud Run requires: each instance serves one request
+at a time, and more than 512Mi of memory needs at least half a CPU.
+
 `isPublic` does not make the Cloud Run service public. Every store is deployed
 with `--no-allow-unauthenticated --invoker-iam-check` and the configured
 ingress, and the only invoker the build adds is the store's own runtime identity.

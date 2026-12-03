@@ -27,6 +27,7 @@ const mongoProfile = () => {
     "ingress",
     "maxInstances",
     "minInstances",
+    "cpu",
   ])
     delete config.vendors.cloud.gcp[key];
   config.vendors.eventStore = {
