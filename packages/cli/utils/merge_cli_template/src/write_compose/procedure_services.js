@@ -1,48 +1,10 @@
-import yaml from "yaml";
-import path from "path";
-import fs from "fs-extra";
-
 import hash from "@blossm/operation-hash";
 import rootDir from "@blossm/cli-root-dir";
 
 import databaseName from "../database_name.js";
+import procedureConfigs from "../procedure_configs.js";
 import mainService from "./main_service.js";
 import { localPostgresEnv, postgresReady } from "./postgres_service.js";
-
-// Scan this workspace once. Never follow symlinks or installed/generated trees.
-const dependencyConfigs = (dir, configs = [], root = dir) => {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  if (
-    dir !== root &&
-    entries.some(
-      (entry) =>
-        entry.name === "config.yaml" &&
-        (entry.isFile() || entry.isSymbolicLink()),
-    )
-  )
-    return configs;
-  for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-    const filePath = path.join(dir, entry.name);
-    if (entry.isFile() && ["blossm.yaml", "blossm.yml"].includes(entry.name)) {
-      let config;
-      try {
-        config = yaml.parse(fs.readFileSync(filePath, "utf8"));
-      } catch (cause) {
-        throw new Error(`Invalid procedure configuration: ${filePath}`, {
-          cause,
-        });
-      }
-      if (config?.procedure) configs.push({ config, file: filePath });
-    } else if (
-      entry.isDirectory() &&
-      !["node_modules", ".git", ".blossm", ".nx"].includes(entry.name)
-    ) {
-      dependencyConfigs(filePath, configs, root);
-    }
-  }
-  return configs;
-};
 
 const findEnvForDependency = (env, dependency, configs, networks) => {
   // Source identity uses real networks; local aliases belong to Compose routing.
@@ -115,7 +77,7 @@ export default ({
     (dependency) => dependency.procedure !== "http",
   );
   const workspace = needsConfigs ? rootDir.config() : {};
-  const configs = needsConfigs ? dependencyConfigs(rootDir.path()) : [];
+  const configs = needsConfigs ? procedureConfigs(rootDir.path()) : [];
   const networks = {
     source: workspace.network,
     core: workspace.core?.network ?? workspace.network,
