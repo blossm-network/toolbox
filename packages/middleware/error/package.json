@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@blossm/errors": "^0.0.41",
-    "@blossm/logger": "^0.0.14"
+    "@blossm/logger": "^0.0.14",
+    "@blossm/tokens-from-req": "^0.0.34"
   },
   "devDependencies": {
     "mocha": "^12.0.3"

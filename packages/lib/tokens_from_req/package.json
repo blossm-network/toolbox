@@ -15,6 +15,8 @@
     "test": "mocha --recursive"
   },
   "devDependencies": {
-    "mocha": "^12.0.3"
+    "mocha": "^12.0.3",
+    "sinon": "^22.1.0",
+    "sinon-chai": "^4.0.1"
   }
 }

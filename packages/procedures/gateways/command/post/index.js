@@ -77,13 +77,14 @@ export default ({
           },
         });
 
-      // If the response has tokens, send them as cookies.
+      // If the response has tokens, send them as cookies, each in as many
+      // parts as its size needs.
       if (response) {
         if (response._tokens) {
           for (const token of response._tokens) {
             if (!token.network || !token.type || !token.value) continue;
             const { claims } = deps.decode(token.value);
-            res.cookie(token.type, token.value, {
+            deps.writeCookie(req, res, token.type, token.value, {
               domain: token.network,
               httpOnly: true,
               secure: true,
@@ -96,7 +97,7 @@ export default ({
         }
         if (response._revoke) {
           for (const token of response._revoke)
-            res.clearCookie(token.type, {
+            deps.clearCookie(req, res, token.type, {
               domain: token.network,
               httpOnly: true,
               secure: true,

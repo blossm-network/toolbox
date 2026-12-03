@@ -1,8 +1,8 @@
+import { read } from "./cookie.js";
+
 export default (req, { cookieKey } = {}) => {
   const authorization = req.headers.authorization;
-  const cookies = req.cookies || {};
-
-  const token = cookieKey && cookies[cookieKey];
+  const token = cookieKey ? read(req.cookies, cookieKey) : undefined;
 
   const tokens = {
     ...(token != undefined && { cookie: token }),
