@@ -1,6 +1,6 @@
 {
   "name": "@blossm/permissions-lookup",
-  "version": "0.0.181",
+  "version": "0.0.182",
   "description": "Looks up permissions for a role.",
   "main": "index.js",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/errors": "^0.0.41",
     "@blossm/fact-rpc": "^0.0.212",
-    "@blossm/node-external-token": "^0.0.206",
+    "@blossm/node-external-token": "^0.0.207",
     "@blossm/redis": "^0.0.17",
     "@blossm/role-permissions": "^0.0.31",
     "@blossm/uuid": "^0.0.11",

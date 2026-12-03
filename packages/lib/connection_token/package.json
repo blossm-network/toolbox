@@ -1,6 +1,6 @@
 {
   "name": "@blossm/connection-token",
-  "version": "0.0.241",
+  "version": "0.0.242",
   "description": "Opens a connection to get a token to another node.",
   "main": "index.js",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/basic-token": "^0.0.12",
     "@blossm/command-rpc": "^0.0.311",
-    "@blossm/jwt": "^0.0.73",
+    "@blossm/jwt": "^0.0.74",
     "@blossm/redis": "^0.0.17"
   },
   "devDependencies": {
