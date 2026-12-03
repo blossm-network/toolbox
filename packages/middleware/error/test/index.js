@@ -60,6 +60,7 @@ describe("Error middleware", () => {
   });
   it("should remove the token correctly if unauthorized", async () => {
     const req = {};
+    process.env.NETWORK = "some.network";
 
     const statusCode = 401;
     const err = {
@@ -78,7 +79,12 @@ describe("Error middleware", () => {
     await errorMiddleware(err, req, res, nextFake);
     expect(statusFake).to.have.been.calledWith(statusCode);
     expect(sendFake).to.have.been.calledWith(publicError(err));
-    expect(clearCookieFake).to.have.been.calledWith("access");
+    expect(clearCookieFake).to.have.been.calledOnceWith("access", {
+      domain: "some.network",
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+    });
     expect(nextFake).to.have.been.calledWith();
   });
   it("should call correctly with headers already sent", async () => {
