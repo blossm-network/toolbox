@@ -25,8 +25,8 @@ export default (err, req, res, next) => {
     ...(stack && { stack }),
   });
 
-  //If unauthorized, remove cookie; TODO change to 'access'
-  if (error.statusCode === 401) res.clearCookie("access");
+  // If unauthorized, remove the access token, every part of it.
+  if (error.statusCode === 401) deps.clearCookie(req, res, "access");
 
   res.status(error.statusCode).send(error);
   next();

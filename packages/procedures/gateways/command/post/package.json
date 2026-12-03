@@ -19,6 +19,7 @@
     "@blossm/datetime": "^0.0.19",
     "@blossm/errors": "^0.0.41",
     "@blossm/jwt": "^0.0.73",
+    "@blossm/tokens-from-req": "^0.0.34",
     "@blossm/validate-command": "^0.0.79"
   },
   "devDependencies": {
