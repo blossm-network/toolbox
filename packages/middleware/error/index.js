@@ -25,8 +25,16 @@ export default (err, req, res, next) => {
     ...(stack && { stack }),
   });
 
-  // If unauthorized, remove the access token, every part of it.
-  if (error.statusCode === 401) deps.clearCookie(req, res, "access");
+  // If unauthorized, remove the access token, every part of it. A browser
+  // tells cookies apart by domain as well as name, so the token is only
+  // removed when cleared with the domain it was set with: the network.
+  if (error.statusCode === 401)
+    deps.clearCookie(req, res, "access", {
+      domain: process.env.NETWORK,
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+    });
 
   res.status(error.statusCode).send(error);
   next();
