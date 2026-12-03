@@ -40,7 +40,8 @@ describe("Create", () => {
       expiresIn,
       activeIn,
     };
-    const algorithm = "ES256";
+    const algorithm = "ML-DSA-65";
+    const keyId = "3";
     const payload = {
       root,
       a: 1,
@@ -51,17 +52,19 @@ describe("Create", () => {
       payload,
       options,
       signFn: signFnFake,
+      keyId,
       algorithm,
     });
 
     const header = {
       alg: algorithm,
       typ: "JWT",
+      kid: keyId,
     };
 
     const stringifiedHeader = JSON.stringify(header);
     const encodedHeader = base64url.fromBase64(
-      Buffer.from(stringifiedHeader).toString("base64")
+      Buffer.from(stringifiedHeader).toString("base64"),
     );
     const stringifiedPayload = JSON.stringify({
       root,
@@ -75,7 +78,7 @@ describe("Create", () => {
       jti: uuid,
     });
     const encodedPayload = base64url.fromBase64(
-      Buffer.from(stringifiedPayload).toString("base64")
+      Buffer.from(stringifiedPayload).toString("base64"),
     );
     const token = `${encodedHeader}.${encodedPayload}`;
 
@@ -97,7 +100,8 @@ describe("Create", () => {
       expiresIn,
       activeIn,
     };
-    const algorithm = "ES256";
+    const algorithm = "ML-DSA-65";
+    const keyId = "3";
     const payload = {
       root,
       a: 1,
@@ -108,17 +112,19 @@ describe("Create", () => {
       payload,
       options,
       signFn: signFnFake,
+      keyId,
       algorithm,
     });
 
     const header = {
       alg: algorithm,
       typ: "JWT",
+      kid: keyId,
     };
 
     const stringifiedHeader = JSON.stringify(header);
     const encodedHeader = base64url.fromBase64(
-      Buffer.from(stringifiedHeader).toString("base64")
+      Buffer.from(stringifiedHeader).toString("base64"),
     );
     const stringifiedPayload = JSON.stringify({
       root,
@@ -132,7 +138,7 @@ describe("Create", () => {
       jti: uuid,
     });
     const encodedPayload = base64url.fromBase64(
-      Buffer.from(stringifiedPayload).toString("base64")
+      Buffer.from(stringifiedPayload).toString("base64"),
     );
     const token = `${encodedHeader}.${encodedPayload}`;
 
@@ -162,13 +168,13 @@ describe("Create", () => {
     const result = await create({ payload, options, signFn: signFnFake });
 
     const header = {
-      alg: "ES256",
+      alg: "ML-DSA-65",
       typ: "JWT",
     };
 
     const stringifiedHeader = JSON.stringify(header);
     const encodedHeader = base64url.fromBase64(
-      Buffer.from(stringifiedHeader).toString("base64")
+      Buffer.from(stringifiedHeader).toString("base64"),
     );
     const stringifiedPayload = JSON.stringify({
       root,
@@ -182,7 +188,7 @@ describe("Create", () => {
       jti: uuid,
     });
     const encodedPayload = base64url.fromBase64(
-      Buffer.from(stringifiedPayload).toString("base64")
+      Buffer.from(stringifiedPayload).toString("base64"),
     );
     const token = `${encodedHeader}.${encodedPayload}`;
 

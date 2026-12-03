@@ -5,7 +5,7 @@ const { expect } = chai;
 import { create, decode } from "../index.js";
 
 const audience = "some-aud";
-const algorithm = "ES256";
+const algorithm = "ML-DSA-65";
 const options = {
   issuer: "some-iss",
   subject: "some-sub",

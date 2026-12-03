@@ -20,7 +20,7 @@ export default ({ name, ring, location, project }) =>
       `--location=${location}`,
       `--project=${project}`,
       "--purpose=asymmetric-signing",
-      "--default-algorithm=ec-sign-p256-sha256",
+      "--default-algorithm=pq-sign-ml-dsa-65",
       "--quiet",
     ],
   });

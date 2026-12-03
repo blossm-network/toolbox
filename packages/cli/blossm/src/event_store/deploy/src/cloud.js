@@ -8,20 +8,22 @@ import gcpQueue from "@blossm/gcp-queue";
 const blockchainProducerKey = `producer`;
 const blockchainKeyRing = `${process.env.SERVICE_NAME}-blockchain`;
 
-let blockPublisherPublicKey;
-
 export const publishFn = gcpPubsub.publish;
 
-export const signFn = (message) =>
-  gcpKms.sign({
-    message,
-    format: "base64",
-    key: blockchainProducerKey,
-    ring: blockchainKeyRing,
-    location: "global",
-    version: "1",
-    project: process.env.GCP_PROJECT,
-  });
+const producer = {
+  key: blockchainProducerKey,
+  ring: blockchainKeyRing,
+  location: "global",
+  project: process.env.GCP_PROJECT,
+};
+
+// A block carries the public key of the version that signed it, so both come
+// from one lookup. ponytail: the version is fixed for the life of an
+// instance, so a rotated key is picked up by new instances.
+let signing;
+const signer = () => (signing ||= gcpKms.signer(producer));
+
+export const signFn = async (message) => (await signer()).signFn(message);
 
 export const encryptFn = (message) =>
   gcpKms.encrypt({
@@ -41,15 +43,10 @@ export const createBlockFn = () =>
     })
     .createBlock();
 
-export const blockPublisherPublicKeyFn = async () => {
-  if (!blockPublisherPublicKey) {
-    blockPublisherPublicKey = await gcpKms.publicKey({
-      key: blockchainProducerKey,
-      ring: blockchainKeyRing,
-      location: "global",
-      version: "1",
-      project: process.env.GCP_PROJECT,
-    });
-  }
-  return blockPublisherPublicKey;
-};
+let blockPublisherPublicKey;
+
+export const blockPublisherPublicKeyFn = async () =>
+  (blockPublisherPublicKey ||= await gcpKms.publicKey({
+    ...producer,
+    version: (await signer()).keyId,
+  }));

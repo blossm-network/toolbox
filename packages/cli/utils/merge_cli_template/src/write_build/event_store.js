@@ -155,6 +155,8 @@ export default ({
       : []),
     { ...key("producer"), role: "roles/cloudkms.signer" },
     { ...key("producer"), role: "roles/cloudkms.publicKeyViewer" },
+    // To find the newest enabled version, which is the one it signs with.
+    { ...key("producer"), role: "roles/cloudkms.viewer" },
     ...actions.map((action) => ({
       group: ["pubsub", "topics"],
       name: `${action}.${domain}.${service}`,

@@ -315,14 +315,12 @@ describe("Generated PostgreSQL event-store service", function () {
     assert.equal(block.headers.number, previous.headers.number + 1);
     for (const { hash, headers, signature } of [previous, block])
       assert(
-        crypto
-          .createVerify("SHA256")
-          .update(hash)
-          .verify(
-            Buffer.from(headers.key, "base64").toString("utf8"),
-            signature,
-            "base64",
-          ),
+        crypto.verify(
+          null,
+          Buffer.from(hash),
+          Buffer.from(headers.key, "base64").toString("utf8"),
+          Buffer.from(signature, "base64"),
+        ),
       );
   });
 

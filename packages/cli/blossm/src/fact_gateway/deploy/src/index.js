@@ -25,7 +25,6 @@ export default gateway({
     }),
   })),
   allow: config.allow,
-  algorithm: "ES256",
   audience: process.env.NETWORK,
   internalTokenFn: gcpToken,
   nodeExternalTokenFn: nodeExternalToken,
@@ -43,13 +42,11 @@ export default gateway({
     key == "access" && process.env.NODE_ENV != "local"
       ? verify({
           url: process.env.PUBLIC_KEY_URL,
-          algorithm: "SHA256",
         })
       : gcpKms.verify({
           ring: "jwt",
           key,
           location: "global",
-          version: "1",
           project: process.env.GCP_PROJECT,
         }),
   ...(services && { services }),

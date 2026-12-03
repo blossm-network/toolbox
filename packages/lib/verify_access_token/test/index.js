@@ -1,174 +1,138 @@
-import * as chai from "chai";
-import sinonChai from "sinon-chai";
-import { restore, replace, fake, useFakeTimers } from "sinon";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { fake, replace, restore, useFakeTimers } from "sinon";
 import verifyAccessToken from "../index.js";
 
 import deps from "../deps.js";
-import crypto from "crypto";
 
-chai.use(sinonChai);
-const { expect } = chai;
+const message = "a message";
+const algorithm = "ML-DSA-65";
+const keyPair = (type = "ml-dsa-65") => crypto.generateKeyPairSync(type);
+const signed = (key, keyId = "1") => ({
+  message,
+  signature: crypto
+    .sign(null, Buffer.from(message), key.privateKey)
+    .toString("base64"),
+  keyId,
+  algorithm,
+});
+const found = (key) => ({
+  statusCode: 200,
+  body: JSON.stringify({
+    key: key.publicKey.export({ type: "spki", format: "pem" }),
+  }),
+});
+const url = () => `https://keys.test/${crypto.randomUUID()}`;
 
 describe("Verify access token", () => {
-  afterEach(() => {
-    restore();
-  });
-  it("should verify correctly", async () => {
-    const url = "some-url";
-    const message = "some-message";
-    const signature = "some-signature";
-    const publicKey = "some-public-key";
-    const algorithm = "SHA256";
-    const result = "some-result";
-
-    const getFake = fake.returns({ body: JSON.stringify({ key: publicKey }) });
-    replace(deps, "get", getFake);
-
-    const verifyFake = fake.returns(result);
-    const updateFake = fake.returns({
-      verify: verifyFake,
-    });
-
-    const createVerifyFake = fake.returns({
-      update: updateFake,
-    });
-
-    replace(deps, "createVerify", createVerifyFake);
-
-    const response = await verifyAccessToken({ url, algorithm })({
-      message,
-      signature,
-    });
-    expect(response).to.equal(result);
-    expect(getFake).to.have.been.calledWith(url);
-    expect(createVerifyFake).to.have.been.calledWith(algorithm);
-    expect(updateFake).to.have.been.calledWith(message);
-    expect(verifyFake).to.have.been.calledWith(publicKey, signature, "base64");
-    await verifyAccessToken({ url, algorithm })({
-      message,
-      signature,
-    });
-    expect(getFake).to.have.been.calledOnce;
-  });
-  it("should verify correctly with optionals", async () => {
-    const url = "some-url";
-    const message = "some-message";
-    const signature = "some-signature";
-    const publicKey = "some-public-key";
-    const result = "some-result";
-
-    const getFake = fake.returns({ body: JSON.stringify({ key: publicKey }) });
-    replace(deps, "get", getFake);
-
-    const verifyFake = fake.returns(result);
-    const updateFake = fake.returns({
-      verify: verifyFake,
-    });
-
-    const createVerifyFake = fake.returns({
-      update: updateFake,
-    });
-
-    replace(deps, "createVerify", createVerifyFake);
-
-    const response = await verifyAccessToken({ url })({
-      message,
-      signature,
-    });
-    expect(response).to.equal(result);
-    expect(createVerifyFake).to.have.been.calledWith("SHA256");
-    expect(updateFake).to.have.been.calledWith(message);
-    expect(verifyFake).to.have.been.calledWith(publicKey, signature, "base64");
-  });
-
-  // it("should return an empty array if no different elements exist", () => {
-  //   const array1 = ["pizza"];
-  //   const array2 = ["pizza"];
-  //   const array3 = ["pizza"];
-
-  //   const difference = arrayDifference(array1, array2, array3);
-  //   expect(difference).to.be.of.length(0);
-  // });
-});
-
-describe("Public key sources and refresh", () => {
   afterEach(restore);
-  const message = "offline key rotation";
-  const keyPair = () =>
-    crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const signed = (key) => ({
-    message,
-    signature: crypto
-      .sign("sha256", Buffer.from(message), key.privateKey)
-      .toString("base64"),
+
+  it("verifies against the key version the signature names", async () => {
+    const versions = { 1: keyPair(), 2: keyPair() };
+    const get = fake(async (_, { query }) => found(versions[query.version]));
+    replace(deps, "get", get);
+    const source = url();
+    const verify = verifyAccessToken({ url: source });
+    assert.equal(await verify(signed(versions[2], "2")), true);
+    assert.deepEqual(get.firstCall.args, [source, { query: { version: "2" } }]);
+    assert.equal(await verify(signed(versions[2], "1")), false);
+    assert.equal(await verify(signed(versions[1], "1")), true);
+    assert.equal(await verify(signed(versions[2], "2")), true);
+    assert.equal(get.callCount, 2);
   });
-  const response = (key) => ({
-    body: JSON.stringify({
-      key: key.publicKey.export({ type: "spki", format: "pem" }),
-    }),
+
+  it("refuses a version the source does not have, and remembers that", async () => {
+    const get = fake(async () => ({ statusCode: 404, body: "{}" }));
+    replace(deps, "get", get);
+    const verify = verifyAccessToken({ url: url() });
+    assert.equal(await verify(signed(keyPair(), "7")), false);
+    assert.equal(await verify(signed(keyPair(), "7")), false);
+    assert.equal(get.callCount, 1);
   });
+
+  it("refuses a key of an algorithm that was not asked for", async () => {
+    const weaker = keyPair("ml-dsa-44");
+    const curve = crypto.generateKeyPairSync("ec", {
+      namedCurve: "prime256v1",
+    });
+    for (const key of [weaker, curve]) {
+      replace(deps, "get", async () => found(key));
+      const signature = crypto
+        .sign(
+          key == curve ? "sha256" : null,
+          Buffer.from(message),
+          key.privateKey,
+        )
+        .toString("base64");
+      assert.equal(
+        await verifyAccessToken({ url: url() })({
+          message,
+          signature,
+          keyId: "1",
+          algorithm,
+        }),
+        false,
+      );
+      restore();
+    }
+  });
+
+  it("does not read a failing source as a wrong signature", async () => {
+    const key = keyPair();
+    let answer = { statusCode: 503, body: "" };
+    replace(deps, "get", async () => answer);
+    const verify = verifyAccessToken({ url: url() });
+    await assert.rejects(verify(signed(key)), /answered 503/);
+    answer = found(key);
+    assert.equal(await verify(signed(key)), true);
+  });
+
   it("keeps differently configured key sources separate", async () => {
     const a = keyPair();
     const b = keyPair();
-    const urlA = `https://a.test/${crypto.randomUUID()}`;
-    const urlB = `https://b.test/${crypto.randomUUID()}`;
-    const get = fake(async (url) => response(url === urlA ? a : b));
+    const urlA = url();
+    const get = fake(async (source) => found(source === urlA ? a : b));
     replace(deps, "get", get);
     const verifyA = verifyAccessToken({ url: urlA });
-    const verifyB = verifyAccessToken({ url: urlB });
-    expect(await verifyA(signed(a))).to.equal(true);
-    expect(await verifyB(signed(a))).to.equal(false);
-    expect(await verifyB(signed(b))).to.equal(true);
-    expect(get.callCount).to.equal(2);
+    const verifyB = verifyAccessToken({ url: url() });
+    assert.equal(await verifyA(signed(a)), true);
+    assert.equal(await verifyB(signed(a)), false);
+    assert.equal(await verifyB(signed(b)), true);
+    assert.equal(get.callCount, 2);
   });
+
   it("bounds the shared cache and supports bypassing it", async () => {
     const key = keyPair();
-    const get = fake(async () => response(key));
+    const get = fake(async () => found(key));
     replace(deps, "get", get);
-    const prefix = `https://bounded.test/${crypto.randomUUID()}`;
-    for (let index = 0; index < 101; index++) {
-      expect(
-        await verifyAccessToken({ url: `${prefix}/${index}` })(signed(key))
-      ).to.equal(true);
-    }
+    const prefix = url();
+    for (let index = 0; index < 101; index++)
+      assert.equal(
+        await verifyAccessToken({ url: `${prefix}/${index}` })(signed(key)),
+        true,
+      );
     await verifyAccessToken({ url: `${prefix}/100` })(signed(key));
-    expect(get.callCount).to.equal(101);
+    assert.equal(get.callCount, 101);
     await verifyAccessToken({ url: `${prefix}/0` })(signed(key));
-    expect(get.callCount).to.equal(102);
+    assert.equal(get.callCount, 102);
     await verifyAccessToken({ url: `${prefix}/0`, cacheMilliseconds: 0 })(
-      signed(key)
+      signed(key),
     );
-    expect(get.callCount).to.equal(103);
+    assert.equal(get.callCount, 103);
   });
-  it("refreshes an expired cached key without falling back after fetch errors", async () => {
-    const clock = useFakeTimers();
+
+  it("drops a key five minutes after fetching it, so a disabled version stops verifying", async () => {
+    const clock = useFakeTimers(Date.now());
     try {
-      const a = keyPair();
-      const b = keyPair();
-      let active = a;
-      let unavailable = false;
-      const get = fake(async () => {
-        if (unavailable) throw new Error("key source unavailable");
-        return response(active);
-      });
-      replace(deps, "get", get);
-      const verify = verifyAccessToken({
-        url: `https://rotate.test/${crypto.randomUUID()}`,
-        cacheMilliseconds: 100,
-      });
-      expect(await verify(signed(a))).to.equal(true);
-      active = b;
-      clock.tick(100);
-      expect(await verify(signed(a))).to.equal(false);
-      expect(await verify(signed(b))).to.equal(true);
-      clock.tick(100);
-      unavailable = true;
-      try {
-        await verify(signed(b));
-        expect.fail("an expired key must not survive a refresh failure");
-      } catch (error) {
-        expect(error.message).to.equal("key source unavailable");
-      }
+      const key = keyPair();
+      let answer = found(key);
+      replace(deps, "get", async () => answer);
+      const verify = verifyAccessToken({ url: url() });
+      assert.equal(await verify(signed(key)), true);
+      answer = { statusCode: 404, body: "{}" };
+      assert.equal(await verify(signed(key)), true);
+      clock.tick(5 * 60 * 1000);
+      assert.equal(await verify(signed(key)), false);
     } finally {
       clock.restore();
     }

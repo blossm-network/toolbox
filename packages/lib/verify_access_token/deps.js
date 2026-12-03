@@ -1,4 +1,4 @@
-import { createVerify } from "crypto";
+import { createPublicKey, verify } from "crypto";
 import request from "@blossm/request";
 
-export default { get: request.get, createVerify };
+export default { get: request.get, createPublicKey, verify };

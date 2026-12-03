@@ -40,7 +40,7 @@ describe("Transaction token claims", () => {
   });
 
   it("preserves actual signed and validated JWT claims before transaction hashing", async () => {
-    const keys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const keys = crypto.generateKeyPairSync("ml-dsa-65");
     const audience = "test.network";
     const token = await create({
       options: {
@@ -49,18 +49,18 @@ describe("Transaction token claims", () => {
         audience,
         expiresIn: 60000,
       },
+      keyId: "1",
       signFn: (message) =>
         crypto
-          .sign("sha256", Buffer.from(message), keys.privateKey)
+          .sign(null, Buffer.from(message), keys.privateKey)
           .toString("base64"),
     });
     const claims = await validate({
       token,
       audience,
-      algorithm: "ES256",
       verifyFn: ({ message, signature }) =>
         crypto.verify(
-          "sha256",
+          null,
           Buffer.from(message),
           keys.publicKey,
           Buffer.from(signature, "base64"),

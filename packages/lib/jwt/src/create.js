@@ -1,20 +1,24 @@
 import deps from "../deps.js";
 import base64url from "base64url";
+import defaultAlgorithm from "./algorithm.js";
 
 export default async ({
   options: { issuer, subject, audience, expiresIn, activeIn = 0 },
   payload = {},
   signFn,
-  algorithm = "ES256",
+  // The version of the key that signs, which the verifier then looks up.
+  keyId,
+  algorithm = defaultAlgorithm,
 }) => {
   const header = {
     alg: algorithm,
     typ: "JWT",
+    kid: keyId,
   };
 
   const stringifiedHeader = JSON.stringify(header);
   const encodedHeader = base64url.fromBase64(
-    Buffer.from(stringifiedHeader).toString("base64")
+    Buffer.from(stringifiedHeader).toString("base64"),
   );
 
   const stringifiedPayload = JSON.stringify({
@@ -29,7 +33,7 @@ export default async ({
   });
 
   const encodedPayload = base64url.fromBase64(
-    Buffer.from(stringifiedPayload).toString("base64")
+    Buffer.from(stringifiedPayload).toString("base64"),
   );
   const token = `${encodedHeader}.${encodedPayload}`;
 
