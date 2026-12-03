@@ -1,7 +1,6 @@
 import rootDir from "@blossm/cli-root-dir";
-import path from "path";
-import fs from "fs";
-import yaml from "yaml";
+
+import procedureConfigs from "./procedure_configs.js";
 
 const dependencyIsConfig = (dependency, config) => {
   if (config.procedure != dependency.procedure) return false;
@@ -48,24 +47,11 @@ const resolveTransientDependencies = (config) => {
   }
 };
 
-// The blossm.yaml of a procedure in the repository. `null` ends the search of
-// a directory whose own procedure belongs to another domain.
-const findConfig = (dependency, dir) => {
-  for (const file of fs.readdirSync(dir)) {
-    const filePath = path.join(dir, file);
-
-    if (file == "blossm.yaml" || file == "blossm.yml") {
-      const blossmConfig = yaml.parse(fs.readFileSync(filePath, "utf8"));
-
-      //If the domain is not the same, the procedure wont be in this directory.
-      if (blossmConfig.domain != dependency.domain) return null;
-      if (dependencyIsConfig(dependency, blossmConfig)) return blossmConfig;
-    } else if (fs.statSync(filePath).isDirectory()) {
-      const found = findConfig(dependency, filePath);
-      if (found) return found;
-    }
-  }
-};
+// The blossm.yaml of a procedure in the workspace.
+const findConfig = (dependency, dir) =>
+  procedureConfigs(dir).find(({ config }) =>
+    dependencyIsConfig(dependency, config),
+  )?.config;
 
 const findDependenciesAndEventsForDependency = (dependency, dir) => {
   const blossmConfig = findConfig(dependency, dir);
