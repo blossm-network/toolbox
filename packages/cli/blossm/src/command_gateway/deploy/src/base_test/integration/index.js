@@ -57,6 +57,10 @@ describe("Command gateway integration tests", () => {
           }),
         });
 
+        // The fixture is an access token. A command kept by another key must
+        // refuse it, like any token its key didn't sign.
+        if (command.key && command.key != "access")
+          return expect(response0.statusCode).to.equal(401);
         expect(response0.statusCode).to.not.equal(401);
         expect(response0.statusCode).to.be.lessThan(500);
       });
