@@ -109,6 +109,7 @@ describe("PostgreSQL event-store deployment profile", () => {
       serviceAccount:
         "blossm-session@blossm-network-development.iam.gserviceaccount.com",
       vpcConnector: null,
+      vpcNetwork: undefined,
       ingress: "all",
       maxInstances: 1,
       minInstances: 0,
@@ -137,6 +138,7 @@ describe("PostgreSQL event-store deployment profile", () => {
     assert.deepEqual(cloudRun({ env, config }), {
       serviceAccount: undefined,
       vpcConnector: undefined,
+      vpcNetwork: undefined,
       ingress: undefined,
       maxInstances: undefined,
       minInstances: undefined,
@@ -374,7 +376,53 @@ describe("PostgreSQL event-store build", () => {
     ]);
     assert.deepEqual(flag(deploy, "--vpc-connector"), []);
     assert.deepEqual(flag(deploy, "--vpc-egress"), []);
+    // The same holds for a network a procedure no longer names.
+    assert.deepEqual(flag(deploy, "--clear-network"), ["--clear-network"]);
     assert(!JSON.stringify(deploy).includes("allUsers"));
+  });
+
+  it("sends a procedure's private traffic into the network it names", () => {
+    const config = profile();
+    config.vendors.cloud.gcp.vpcConnectors.development = "blossm-connector";
+    const vpcEgress = {
+      development: { network: "some-network", subnet: "some-subnet" },
+    };
+    const { deploy } = deployment(
+      generate({
+        cloudRun: cloudRun({ env, config, procedure: { vpcEgress } }),
+      }),
+    );
+    assert.deepEqual(flag(deploy, "--network"), ["--network=some-network"]);
+    assert.deepEqual(flag(deploy, "--subnet"), ["--subnet=some-subnet"]);
+    assert.deepEqual(flag(deploy, "--vpc-egress"), [
+      "--vpc-egress=private-ranges-only",
+    ]);
+    // It replaces the environment's connector, never joins it.
+    assert.deepEqual(flag(deploy, "--vpc-connector"), []);
+    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), [
+      "--clear-vpc-connector",
+    ]);
+    assert.deepEqual(flag(deploy, "--clear-network"), []);
+    // An environment the map does not name keeps the connector.
+    assert.equal(
+      cloudRun({
+        env,
+        config,
+        procedure: { vpcEgress: { production: vpcEgress.development } },
+      }).vpcNetwork,
+      undefined,
+    );
+    for (const invalid of [
+      null,
+      {},
+      { development: "some-network" },
+      { development: { network: "some-network" } },
+      { production: { network: "Some Network", subnet: "some-subnet" } },
+    ])
+      assert.throws(
+        () => cloudRun({ env, config, procedure: { vpcEgress: invalid } }),
+        /blossm\.yaml vpcEgress.* must be /,
+      );
   });
 
   it("attaches a configured connector beside the Cloud SQL socket", () => {
@@ -388,6 +436,7 @@ describe("PostgreSQL event-store build", () => {
     ]);
     assert.deepEqual(flag(deploy, "--vpc-egress"), ["--vpc-egress=all"]);
     assert.deepEqual(flag(deploy, "--clear-vpc-connector"), []);
+    assert.deepEqual(flag(deploy, "--clear-network"), ["--clear-network"]);
     assert.deepEqual(flag(deploy, "--add-cloudsql-instances"), [
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
     ]);

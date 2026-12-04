@@ -31,6 +31,7 @@ export default ({
   cloudRun: {
     serviceAccount,
     vpcConnector = `${region}-network`,
+    vpcNetwork,
     ingress = "internal",
     loadBalancer,
     maxInstances,
@@ -76,9 +77,24 @@ export default ({
         "--platform=managed",
         `--memory=${memory}`,
         `--timeout=${timeout}`,
-        ...(vpcConnector
-          ? [`--vpc-connector=${vpcConnector}`, `--vpc-egress=all`]
-          : ["--clear-vpc-connector"]),
+        // A service has one way into a VPC or none: a procedure's own
+        // network, else the environment's connector. Whichever is not in use
+        // is cleared, because Cloud Run keeps both across deploys.
+        ...(vpcNetwork
+          ? [
+              "--clear-vpc-connector",
+              `--network=${vpcNetwork.network}`,
+              `--subnet=${vpcNetwork.subnet}`,
+              // Only private addresses go through the network: it has no
+              // route to the internet, which the service still needs.
+              "--vpc-egress=private-ranges-only",
+            ]
+          : [
+              ...(vpcConnector
+                ? [`--vpc-connector=${vpcConnector}`, `--vpc-egress=all`]
+                : ["--clear-vpc-connector"]),
+              "--clear-network",
+            ]),
         // Reachable ingress is never public access: internal services always
         // require an authenticated invoker. A public service turns the invoker
         // check off instead of binding allUsers, which organizations with

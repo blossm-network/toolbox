@@ -113,6 +113,7 @@ describe("PostgreSQL event-store deployment", function () {
       "--memory=512Mi",
       "--timeout=120s",
       "--clear-vpc-connector",
+      "--clear-network",
       "--no-allow-unauthenticated",
       "--invoker-iam-check",
       "--ingress=all",

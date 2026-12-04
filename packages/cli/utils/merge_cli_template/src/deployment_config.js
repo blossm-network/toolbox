@@ -107,10 +107,33 @@ const procedureAccount = ({ env, procedure }) => {
   return Object.hasOwn(accounts, env) ? accounts[env] : undefined;
 };
 
+const resourceName = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/;
+
+// A procedure's blossm.yaml may send its private traffic into a VPC network,
+// per environment, to reach something with no public address. Like the
+// identity above, a configured map must be complete and valid.
+const procedureNetwork = ({ env, procedure }) => {
+  if (!Object.hasOwn(procedure, "vpcEgress")) return undefined;
+  const networks = procedure.vpcEgress;
+  const path = "vpcEgress";
+  const entries =
+    networks != null && typeof networks == "object" && !Array.isArray(networks)
+      ? Object.entries(networks)
+      : [];
+  if (!entries.length)
+    fail(path, "a map of environment to network and subnet", "blossm.yaml");
+  for (const [key, value] of entries)
+    for (const part of ["network", "subnet"])
+      if (typeof value?.[part] != "string" || !resourceName.test(value[part]))
+        fail(`${path}.${key}.${part}`, "a resource name", "blossm.yaml");
+  if (!Object.hasOwn(networks, env)) return undefined;
+  const { network, subnet } = networks[env];
+  return { network, subnet };
+};
+
 // The shared load balancer public gateways sit behind, when one is configured.
 // All four parts are needed: a partial entry fails instead of deploying a
 // gateway that is reachable around its protections.
-const resourceName = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const loadBalancer = ({ env, config }) => {
   const path = `vendors.cloud.gcp.loadBalancers.${env}`;
   const value = config.vendors.cloud.gcp.loadBalancers?.[env];
@@ -171,6 +194,7 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
         "a service account email",
       ),
     vpcConnector,
+    vpcNetwork: procedureNetwork({ env, procedure }),
     ingress: optional(
       config,
       "ingress",
