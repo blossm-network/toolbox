@@ -1,8 +1,9 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
-import { restore, fake } from "sinon";
+import { restore, replace, fake } from "sinon";
 
 import errorMiddleware from "../index.js";
+import deps from "../deps.js";
 import { publicError } from "@blossm/errors";
 
 chai.use(sinonChai);
@@ -86,6 +87,22 @@ describe("Error middleware", () => {
       sameSite: "lax",
     });
     expect(nextFake).to.have.been.calledWith();
+  });
+  it("should log the name and code of a failure and its causes, not their messages", async () => {
+    const errorFake = fake();
+    replace(deps, "logger", { error: errorFake, info: fake() });
+
+    const refused = Object.assign(new Error("some-secret-in-a-message"), {
+      code: "EAUTH",
+    });
+    const err = new TypeError("some-other-secret", { cause: refused });
+    const res = { status: fake.returns({ send: fake() }) };
+
+    await errorMiddleware(err, {}, res, fake());
+
+    const logged = errorFake.lastCall.args[1];
+    expect(logged.causes).to.deep.equal(["TypeError", "Error EAUTH"]);
+    expect(JSON.stringify(logged)).to.not.include("secret");
   });
   it("should call correctly with headers already sent", async () => {
     const req = {};
