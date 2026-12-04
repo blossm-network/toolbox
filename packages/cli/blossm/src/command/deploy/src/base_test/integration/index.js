@@ -37,12 +37,12 @@ const formattedPayload = async (payload) => {
           ring: payload[property].ring,
           location: "global",
           project: process.env.GCP_PROJECT,
-          format: payload[property].format
+          format: payload[property].format,
         });
       } else if (payload[property].type == "hmac") {
         result[property] = await hmac.create({
           secret: await gcpSecret.get(payload[property].secretKey),
-          message: payload[property].message
+          message: payload[property].message,
         });
       } else {
         result[property] = await formattedPayload(payload[property]);
@@ -122,7 +122,6 @@ const executeStep = async (step) => {
   });
 
   if (response.statusCode != step.code) {
-    //eslint-disable-next-line no-console
     console.log("response: ", response);
   }
 
@@ -138,7 +137,6 @@ const executeStep = async (step) => {
   });
 };
 
-//TODO test for root: true config property
 describe("Command handler integration tests", () => {
   it("should return successfully", async () => {
     if (config.contexts) {
@@ -153,14 +151,17 @@ describe("Command handler integration tests", () => {
 
     let i = 0;
     for (const step of config.testing.steps) {
-      //eslint-disable-next-line no-console
       console.log("Executing step ", i++);
       await executeStep(step);
     }
   });
 
   it("should return an error if incorrect params", async () => {
-    if (!config.testing.validate || !config.testing.validate.bad || !config.testing.validate.bad[0])
+    if (
+      !config.testing.validate ||
+      !config.testing.validate.bad ||
+      !config.testing.validate.bad[0]
+    )
       return;
 
     const necessaryContext = {};
@@ -172,6 +173,9 @@ describe("Command handler integration tests", () => {
 
     const response = await request.post(url, {
       body: {
+        // A command that needs a root refuses a request without one before it
+        // looks at the payload.
+        ...(config.root && { root: "some-root" }),
         headers: {
           issued: dateString(),
           accepted: dateString(),
@@ -190,6 +194,26 @@ describe("Command handler integration tests", () => {
     });
 
     expect(response.statusCode).to.equal(409);
+  });
+
+  it("should return an error if a required root is missing", async () => {
+    if (!config.root) return;
+
+    const response = await request.post(url, {
+      body: {
+        headers: {
+          issued: dateString(),
+          accepted: dateString(),
+          id: uuid(),
+        },
+        payload: (config.testing.validate?.ok || [])[0] || {},
+        context: Object.fromEntries(
+          (config.contexts || []).map((c) => [c, "something"]),
+        ),
+      },
+    });
+
+    expect(response.statusCode).to.equal(400);
   });
 });
 
