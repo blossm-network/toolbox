@@ -64,6 +64,34 @@ TEST_POSTGRES_URL=postgres://user:password@127.0.0.1:5432/database \
   yarn lerna run test:integration --scope @blossm/cli --stream
 ```
 
+## Private network per procedure
+
+A procedure that must reach something with no public address names a VPC
+network and subnet in its `blossm.yaml`, per environment:
+
+```yaml
+vpcEgress:
+  development:
+    network: updates
+    subnet: updates-push
+```
+
+The service is deployed with Direct VPC egress into that subnet
+(`--network`, `--subnet`, `--vpc-egress=private-ranges-only`): only traffic to
+private addresses goes through the network, and everything else leaves as
+before. A firewall rule in that network can then admit the subnet's range and
+nothing else. Cloud Run offers no narrower source to match on, so give each
+such procedure a subnet of its own.
+
+`cloudRun` in `src/deployment_config.js` owns the rule. A service has the
+procedure's network, else the environment's `vpcConnectors` connector, else
+neither, and every deploy clears whichever is not in use, because Cloud Run
+keeps both across deploys. An environment the map does not name uses the
+connector setting. A configured map that is null, empty, or that holds an
+entry without a valid `network` and `subnet` fails before a build is
+submitted. The network, subnet and firewall are operator setup; the deployment
+creates none of them.
+
 ## Runtime identity per procedure
 
 `vendors.cloud.gcp.runtimeServiceAccounts.<env>` in `config.yaml` is the
