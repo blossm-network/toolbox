@@ -321,29 +321,7 @@ const topicsForDependencies = (config, events) => {
     .map((e) =>
       e.actions.map((a) => `${a}.${e.domain}.${e.service || config.service}`),
     )
-    .flat()
-    .concat(
-      (config.procedure == "command-gateway" &&
-        config.commands.some(
-          (c) => c.protection == undefined || c.protection == "strict",
-        )) ||
-        (config.procedure == "view-gateway" &&
-          config.views.some(
-            (v) => v.protection == undefined || v.protection == "strict",
-          )) ||
-        (config.procedure == "fact-gateway" &&
-          config.facts.some(
-            (f) => f.protection == undefined || f.protection == "strict",
-          ))
-        ? [
-            "start.session.base",
-            "upgrade.session.base",
-            "register.identity.base",
-            "create.role.base",
-            "add-roles.principal.base",
-          ]
-        : [],
-    );
+    .flat();
   return [...new Set(array)];
 };
 
