@@ -1,7 +1,7 @@
 {
   "name": "@blossm/fact-stream",
   "description": "A fact server GET stream handler.",
-  "version": "0.0.31",
+  "version": "0.0.32",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/errors": "^0.0.41",
     "@blossm/forwarded-token": "^0.0.2",
-    "@blossm/server": "^0.0.49"
+    "@blossm/server": "^0.0.50"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

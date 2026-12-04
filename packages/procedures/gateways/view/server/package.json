@@ -1,7 +1,7 @@
 {
   "name": "@blossm/view-gateway",
   "description": "A gateway server that manages view access.",
-  "version": "0.0.556",
+  "version": "0.0.557",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,10 +15,10 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/authentication-middleware": "^0.0.153",
+    "@blossm/authentication-middleware": "^0.0.154",
     "@blossm/authorization-middleware": "^0.0.149",
     "@blossm/cors-middleware": "^0.0.59",
-    "@blossm/server": "^0.0.49",
+    "@blossm/server": "^0.0.50",
     "@blossm/view-gateway-channel": "^0.0.27",
     "@blossm/view-gateway-get": "^0.0.370"
   },

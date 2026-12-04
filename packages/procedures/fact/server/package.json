@@ -1,7 +1,7 @@
 {
   "name": "@blossm/fact",
   "description": "A generic fact server.",
-  "version": "0.0.84",
+  "version": "0.0.85",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -16,8 +16,8 @@
   },
   "dependencies": {
     "@blossm/fact-get": "^0.0.37",
-    "@blossm/fact-stream": "^0.0.31",
-    "@blossm/server": "^0.0.49"
+    "@blossm/fact-stream": "^0.0.32",
+    "@blossm/server": "^0.0.50"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",
