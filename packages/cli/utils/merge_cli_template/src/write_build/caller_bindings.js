@@ -2,10 +2,11 @@ import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
 
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
+import grantBucketRead from "./steps/grant_bucket_read.js";
 import runtimeIdentity from "./steps/runtime_identity.js";
 
 // The access a deployed procedure needs from its callers, on its callees and
-// on the keys it declares,
+// on the keys it declares and the buckets it reads,
 // granted by its own build. A service that queues tasks also needs leave to
 // act as itself, since its tasks carry its own identity. That one grant is on
 // a service account, which a build has no authority over, so the deployer
@@ -67,9 +68,29 @@ export const keyBindings = ({ keys = [], member, project }) =>
     );
   });
 
+// The buckets a procedure reads: the secrets bucket if it declares it decrypts
+// a secret, the roles bucket if a route of its looks roles up.
+export const bucketBindings = ({
+  keys = [],
+  readsRoles,
+  secretBucket,
+  secretBucketKeyRing,
+  rolesBucket,
+  member,
+  project,
+}) =>
+  [
+    ...(secretBucket &&
+    keys.some((k) => k.ring == secretBucketKeyRing && k.use == "decrypt")
+      ? [secretBucket]
+      : []),
+    ...(rolesBucket && readsRoles ? [rolesBucket] : []),
+  ].map((bucket) => grantBucketRead({ bucket, member, project }));
+
 export default ({
   procedure,
   keys = [],
+  buckets = {},
   name,
   context,
   callees = [],
@@ -128,6 +149,12 @@ export default ({
             }),
           ),
           ...keyBindings({ keys, member: serviceAccount, project }),
+          ...bucketBindings({
+            ...buckets,
+            keys,
+            member: serviceAccount,
+            project,
+          }),
         ]
       : []),
   ];
