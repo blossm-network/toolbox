@@ -20,6 +20,7 @@ export default ({
   name,
   serviceName,
   secretBucket,
+  rolesBucket,
   secretBucketKeyLocation,
   secretBucketKeyRing,
   mongodbUser,
@@ -46,6 +47,8 @@ export default ({
       GCP_PROJECT: project,
       GCP_REGION: region,
       GCP_SECRET_BUCKET: secretBucket,
+      // A gateway reads the roles its routes check from this bucket.
+      GCP_ROLES_BUCKET: rolesBucket,
       GCP_KMS_SECRET_BUCKET_KEY_LOCATION: secretBucketKeyLocation,
       GCP_KMS_SECRET_BUCKET_KEY_RING: secretBucketKeyRing,
       ...envVars,
