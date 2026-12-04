@@ -51,6 +51,10 @@ describe("Fact gateway integration tests", () => {
             },
           }),
         });
+        // The fixture is an access token. A fact kept by another key must
+        // refuse it, like any token its key didn't sign.
+        if (fact.key && fact.key != "access")
+          return expect(response0.statusCode).to.equal(401);
         expect(response0.statusCode).to.not.equal(401);
         expect(response0.statusCode).to.be.lessThan(500);
       });
