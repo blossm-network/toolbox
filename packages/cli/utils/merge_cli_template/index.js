@@ -394,6 +394,28 @@ const addDefaultDependencies = ({ config, localCoreNetwork }) => {
       network: localCoreNetwork,
       procedure: "fact",
     },
+    // A route that requires a privilege asks for the principal's roles.
+    {
+      name: "roles",
+      domain: "principal",
+      service: "core",
+      network: localCoreNetwork,
+      procedure: "fact",
+    },
+    // A token that names a scene is checked against the scene's deletion.
+    {
+      name: "deleted",
+      domain: "scene",
+      service: "core",
+      network: localCoreNetwork,
+      procedure: "fact",
+    },
+    {
+      domain: "scene",
+      service: "core",
+      network: localCoreNetwork,
+      procedure: "event-store",
+    },
   ];
 
   const groupsFactProcedure = {
