@@ -1,6 +1,6 @@
 {
   "name": "@blossm/error-middleware",
-  "version": "0.0.32",
+  "version": "0.0.33",
   "description": "Error middleware for the network.",
   "main": "index.js",
   "type": "module",

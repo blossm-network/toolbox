@@ -1,7 +1,7 @@
 {
   "name": "@blossm/command",
   "description": "A command server.",
-  "version": "0.0.340",
+  "version": "0.0.341",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@blossm/command-post": "^0.0.313",
-    "@blossm/server": "^0.0.48"
+    "@blossm/server": "^0.0.49"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

@@ -1,7 +1,7 @@
 {
   "name": "@blossm/mongodb-view-store",
   "description": "A mongodb view store server.",
-  "version": "0.0.517",
+  "version": "0.0.518",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -21,7 +21,7 @@
     "@blossm/mongodb-database": "^0.0.135",
     "@blossm/uuid": "^0.0.11",
     "@blossm/uuid-validator": "^0.0.4",
-    "@blossm/view-store": "^0.0.362"
+    "@blossm/view-store": "^0.0.363"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",
