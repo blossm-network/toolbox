@@ -897,6 +897,7 @@ const configure = async (workingDir, configFn, env, strict) => {
       domain,
       name,
       secretBucket,
+      rolesBucket,
       secretBucketKeyLocation,
       secretBucketKeyRing,
       envVars,

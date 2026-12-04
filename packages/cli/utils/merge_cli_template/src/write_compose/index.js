@@ -38,6 +38,7 @@ export default ({
   secretBucketKeyLocation,
   secretBucketKeyRing,
   secretBucket,
+  rolesBucket,
   envVars,
   devEnvVars,
   dependencyKeyEnvironmentVariables,
@@ -62,7 +63,7 @@ export default ({
       stores
         .filter((store) => !usesPostgres || store.procedure != "event-store")
         .map(databaseName)
-        .filter(Boolean)
+        .filter(Boolean),
     ),
   ];
 
@@ -112,6 +113,7 @@ export default ({
     localCoreNetwork,
     name,
     secretBucket,
+    rolesBucket,
     secretBucketKeyLocation,
     secretBucketKeyRing,
     mongodbUser,
@@ -140,7 +142,10 @@ export default ({
           usesPostgres && procedure == "event-store"
             ? {
                 ...Object.fromEntries(
-                  dependsOn.map((key) => [key, { condition: "service_started" }])
+                  dependsOn.map((key) => [
+                    key,
+                    { condition: "service_started" },
+                  ]),
                 ),
                 ...postgresReady,
               }
