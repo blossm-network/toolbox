@@ -100,4 +100,17 @@ describe("Contextual Compose dependencies", () => {
       );
     });
   }
+
+  it("gives a fact gateway the domain and service it names its facts by", () => {
+    const { environment } = mainService({
+      procedure: "fact-gateway",
+      domain: "principal",
+      service: "core",
+    });
+    assert.equal(environment.DOMAIN, "principal");
+    assert.equal(environment.SERVICE, "core");
+    assert.ok(
+      !("DOMAIN" in mainService({ procedure: "fact-gateway" }).environment),
+    );
+  });
 });

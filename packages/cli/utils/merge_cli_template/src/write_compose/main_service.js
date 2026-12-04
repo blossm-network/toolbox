@@ -176,6 +176,9 @@ export default ({
         environment: {
           ...common.environment,
           PUBLIC_KEY_URL: publicKeyUrl,
+          // The gateway names each fact it calls by these, as it does deployed.
+          ...(domain && { DOMAIN: domain }),
+          ...(service && { SERVICE: service }),
         },
       };
   }
