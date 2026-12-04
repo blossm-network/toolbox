@@ -6,7 +6,7 @@ import procedureConfigs from "../procedure_configs.js";
 import mainService from "./main_service.js";
 import { localPostgresEnv, postgresReady } from "./postgres_service.js";
 
-const findEnvForDependency = (env, dependency, configs, networks) => {
+const findConfigForDependency = (dependency, configs, networks) => {
   // Source identity uses real networks; local aliases belong to Compose routing.
   const sourceNetwork = (value) =>
     value == undefined || value === networks.local
@@ -24,7 +24,7 @@ const findEnvForDependency = (env, dependency, configs, networks) => {
     throw new Error(
       `Ambiguous dependency procedure configuration: ${matches.map(({ file }) => file).join(", ")}`,
     );
-  return matches[0]?.config.env?.[env];
+  return matches[0]?.config;
 };
 
 export default ({
@@ -72,6 +72,17 @@ export default ({
     MONGODB_PROTOCOL: `${mongodbProtocol}`,
   };
 
+  const httpService = (dependency) => ({
+    ...common,
+    ...(dependency.port && { ports: [`${dependency.port}`] }),
+    build: "./http_dependency",
+    container_name: dependency.host,
+    environment: {
+      PORT: `${port}`,
+      MOCKS: JSON.stringify(dependency.mocks),
+    },
+  });
+
   let services = {};
   const needsConfigs = config.testing.dependencies.some(
     (dependency) => dependency.procedure !== "http",
@@ -85,7 +96,20 @@ export default ({
     localCore: localCoreNetwork,
   };
   for (const dependency of config.testing.dependencies) {
-    const customEnv = findEnvForDependency(env, dependency, configs, networks);
+    const dependencyConfig = findConfigForDependency(
+      dependency,
+      configs,
+      networks,
+    );
+    // A dependency runs here as it does in its own test: with its local
+    // overrides, and with the outside hosts it mocks there.
+    const customEnv = {
+      ...dependencyConfig?.env?.[env],
+      ...dependencyConfig?.devEnv?.[env],
+    };
+    for (const mock of dependencyConfig?.testing?.dependencies ?? [])
+      if (mock.procedure == "http" && !services[mock.host])
+        services[mock.host] = httpService(mock);
 
     const registry =
       localCoreNetwork && dependency.network == localCoreNetwork
@@ -95,19 +119,7 @@ export default ({
 
     switch (dependency.procedure) {
       case "http": {
-        services = {
-          ...services,
-          [dependency.host]: {
-            ...common,
-            ...(dependency.port && { ports: [`${dependency.port}`] }),
-            build: "./http_dependency",
-            container_name: dependency.host,
-            environment: {
-              PORT: `${port}`,
-              MOCKS: JSON.stringify(dependency.mocks),
-            },
-          },
-        };
+        services = { ...services, [dependency.host]: httpService(dependency) };
         break;
       }
       case "view-store":

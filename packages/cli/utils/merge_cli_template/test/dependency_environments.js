@@ -62,6 +62,35 @@ describe("Dependency configuration discovery", () => {
     });
     assert.equal(Object.values(result)[0].environment.PEER, "correct");
   });
+  it("runs a dependency with its local overrides and the hosts it mocks", async () => {
+    const dependency = {
+      procedure: "command",
+      name: "push",
+      domain: "updates",
+      service: "system",
+    };
+    const mock = { procedure: "http", host: "pushpin", mocks: [{ code: 200 }] };
+    config("push", {
+      ...dependency,
+      env: { testing: { PUBLISH_URL: "http://10.0.0.2/", KEPT: "yes" } },
+      devEnv: { testing: { PUBLISH_URL: "http://pushpin/" } },
+      testing: { dependencies: [mock, { procedure: "event-store" }] },
+    });
+    const services = await loadServices(directory);
+    const result = services({
+      config: { testing: { dependencies: [dependency] } },
+      env: "testing",
+      network: "example.test",
+      containerRegistery: "registry",
+    });
+    const [command] = Object.values(result).filter((s) => s.image);
+    assert.equal(command.environment.PUBLISH_URL, "http://pushpin/");
+    assert.equal(command.environment.KEPT, "yes");
+    assert.equal(result.pushpin.container_name, "pushpin");
+    assert.equal(result.pushpin.environment.MOCKS, JSON.stringify(mock.mocks));
+    // Only the outside hosts come along, not the dependency's own callees.
+    assert.equal(Object.keys(result).length, 2);
+  });
   it("rejects ambiguous duplicate procedure identities", async () => {
     const dependency = {
       procedure: "fact",
