@@ -12,7 +12,10 @@ import eventStore from "./event_store.js";
 import job from "./job.js";
 import fact from "./fact.js";
 import viewComposite from "./view_composite.js";
-import callerBindings, { keyBindings } from "./caller_bindings.js";
+import callerBindings, {
+  bucketBindings,
+  keyBindings,
+} from "./caller_bindings.js";
 
 const checkInPath = "_check-in";
 const checkInSchedule = "0 * * * *";
@@ -532,6 +535,7 @@ const imageExtension = ({ service, context, domain, name, procedure }) => {
 
 export default ({
   callees,
+  readsRoles,
   keys,
   cloudRun,
   eventStore: eventStoreKind,
@@ -602,12 +606,27 @@ export default ({
     path.resolve(workingDir, "base_test/integration"),
   );
 
+  const buckets = {
+    readsRoles,
+    secretBucket,
+    secretBucketKeyRing,
+    rolesBucket,
+  };
+
   const build = {
     steps: [
       // The suites use the declared keys as the build identity, in dry runs
       // too. A build on the project's default identity manages its own access.
       ...(buildServiceAccount && procedure != "event-store"
-        ? keyBindings({ keys, member: buildServiceAccount, project })
+        ? [
+            ...keyBindings({ keys, member: buildServiceAccount, project }),
+            ...bucketBindings({
+              ...buckets,
+              keys,
+              member: buildServiceAccount,
+              project,
+            }),
+          ]
         : []),
       ...steps({
         cloudRun,
@@ -668,6 +687,7 @@ export default ({
             context,
             callees,
             keys,
+            buckets,
             cloudRun,
             serviceName: `${region}-${operationName}-${operationHash}`,
             region,

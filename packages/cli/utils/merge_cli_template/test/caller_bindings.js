@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
-import directCallees from "../src/direct_callees.js";
+import directCallees, { readsRoles } from "../src/direct_callees.js";
 import callerBindings, {
+  bucketBindings,
   keyBindings,
 } from "../src/write_build/caller_bindings.js";
 
@@ -197,6 +198,77 @@ describe("Caller bindings", () => {
         "${PROJECT_NUMBER}-compute@developer.gserviceaccount.com",
       ),
     ]);
+  });
+
+  it("grants read of the buckets a procedure uses, and no other", () => {
+    // "<bucket> <member>" per grant.
+    const buckets = (config) =>
+      bucketBindings({
+        keys: config.keys,
+        readsRoles: readsRoles(config),
+        secretBucket: "secrets",
+        secretBucketKeyRing: "secrets-bucket",
+        rolesBucket: "roles",
+        member: runtime,
+        project: "blossm-dev",
+      }).map(({ entrypoint, args }) => {
+        assert.equal(entrypoint, "bash");
+        const command = args.slice(args.indexOf("--") + 1);
+        assert.deepEqual(command.slice(0, 3), [
+          "storage",
+          "buckets",
+          "add-iam-policy-binding",
+        ]);
+        assert(command.includes("--role=roles/storage.objectViewer"));
+        return `${command[3]} ${command[4]}`;
+      });
+    const secret = { ring: "secrets-bucket", name: "hmac", use: "decrypt" };
+    const member = `--member=serviceAccount:${runtime}`;
+    assert.deepEqual(buckets({ procedure: "command", keys: [secret] }), [
+      `gs://secrets ${member}`,
+    ]);
+    // A key outside the secrets ring, or one only encrypted with, reads no secret.
+    assert.deepEqual(
+      buckets({
+        procedure: "command",
+        keys: [
+          { ring: "jwt", name: "access", use: "sign" },
+          { ...secret, use: "encrypt" },
+        ],
+      }),
+      [],
+    );
+    const gateway = (commands) => ({ procedure: "command-gateway", commands });
+    assert.deepEqual(buckets(gateway([{ name: "a", privileges: ["x"] }])), [
+      `gs://roles ${member}`,
+    ]);
+    // No lookup without a required privilege, or on a route that isn't strict.
+    assert.deepEqual(
+      buckets(
+        gateway([
+          { name: "a", privileges: "none" },
+          { name: "b" },
+          { name: "c", privileges: ["x"], protection: "none" },
+        ]),
+      ),
+      [],
+    );
+    // The runtime identity's grants ride along with its other bindings.
+    assert.equal(
+      callerBindings({
+        procedure: "command",
+        keys: [secret],
+        buckets: {
+          secretBucket: "secrets",
+          secretBucketKeyRing: "secrets-bucket",
+        },
+        cloudRun: { serviceAccount: runtime },
+        serviceName: "own-service",
+        region: "us-east1",
+        project: "blossm-dev",
+      }).filter(({ entrypoint }) => entrypoint == "bash").length,
+      1,
+    );
   });
 
   it("leaves the event store to its own bindings", () => {

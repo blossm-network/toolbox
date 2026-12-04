@@ -2,7 +2,7 @@ import roboSay from "@blossm/robo-say";
 import rootDir from "@blossm/cli-root-dir";
 import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import hash from "@blossm/operation-hash";
-import directCallees from "./src/direct_callees.js";
+import directCallees, { readsRoles } from "./src/direct_callees.js";
 import environmentName from "@blossm/node-external-token/environment_name.js";
 import { promisify } from "util";
 import yaml from "yaml";
@@ -817,6 +817,7 @@ const configure = async (workingDir, configFn, env, strict) => {
     writeBuild({
       workingDir,
       callees,
+      readsRoles: readsRoles(config),
       keys: config.keys,
       env,
       publicKeyUrl,

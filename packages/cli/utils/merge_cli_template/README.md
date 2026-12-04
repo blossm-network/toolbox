@@ -161,6 +161,30 @@ minutes. To revoke what a version signed, disable it: verifiers stop accepting
 it within five minutes. Nothing is redeployed either way, except that a running
 event store keeps the version it started with until its next instance.
 
+A procedure is also given read (`roles/storage.objectViewer`) of the buckets
+it uses, worked out from what it already declares:
+
+- the secrets bucket, if it declares a key in the `secrets-bucket` ring with
+  `use: decrypt`. A secret is a file in that bucket encrypted with that key.
+- the roles bucket, if it is a gateway with a strict route that requires a
+  privilege. That route looks the caller's roles up in the bucket.
+
+The build identity takes the same read for itself, like the key grants below.
+To make these grants it needs leave to change the access of those two
+buckets, given once per environment:
+
+```bash
+for BUCKET in <secrets bucket> <roles bucket>; do
+  gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+    --member="serviceAccount:<build identity>" --role=roles/storage.admin
+done
+```
+
+Known risk: whoever can change a bucket's access can give themselves all of
+it, so the build identity can now read, replace and delete the objects of
+both buckets. It already administers the keys the secrets are encrypted
+with, so this adds the ability to replace or delete them, not to read them.
+
 The runtime-identity grants are only made when the procedure has a configured
 runtime identity. Without one the service runs as the project's default
 account, whose access the build does not manage.

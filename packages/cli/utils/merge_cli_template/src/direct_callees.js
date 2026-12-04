@@ -16,6 +16,14 @@ const strictRouteFacts = [
 const isStrict = ({ protection }) =>
   protection == undefined || protection == "strict";
 
+// A strict route that requires a privilege looks the caller's roles up, and
+// the lookup reads the roles bucket.
+export const readsRoles = ({ commands, facts, views }) =>
+  (commands || facts || views || []).some(
+    (route) =>
+      isStrict(route) && route.privileges && route.privileges != "none",
+  );
+
 // A route to another network leaves through that network's gateway, and a
 // local route is served by the gateway itself.
 const routed = (routes = []) => routes.filter((r) => !r.network && !r.local);
