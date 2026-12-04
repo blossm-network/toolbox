@@ -32,7 +32,7 @@ export default (err, req, res, next) => {
     info: error.info,
     ...(err instanceof Error && { errorType: err.constructor.name }),
     ...(stack && { stack }),
-    ...(error.statusCode >= 500 && causes.length && { causes }),
+    ...(error.statusCode >= 500 && causes.some(Boolean) && { causes }),
   });
 
   // If unauthorized, remove the access token, every part of it. A browser
