@@ -16,6 +16,15 @@ export default (err, req, res, next) => {
           .filter((line) => line.startsWith("    at "))
           .join("\n")
       : undefined;
+  // What failed underneath, as each error's name and own code down its chain
+  // of causes. Never the messages, for the reason above.
+  const causes = [];
+  for (let e = err; e instanceof Error && causes.length < 5; e = e.cause)
+    causes.push(
+      [e.name || e.constructor.name, e.code]
+        .filter((part) => part !== undefined && part !== "")
+        .join(" "),
+    );
   log("A request failed.", {
     statusCode: error.statusCode,
     code: error.code,
@@ -23,6 +32,7 @@ export default (err, req, res, next) => {
     info: error.info,
     ...(err instanceof Error && { errorType: err.constructor.name }),
     ...(stack && { stack }),
+    ...(error.statusCode >= 500 && causes.length && { causes }),
   });
 
   // If unauthorized, remove the access token, every part of it. A browser
