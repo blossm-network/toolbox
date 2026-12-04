@@ -59,8 +59,8 @@ describe("Error middleware", () => {
     expect(sendFake).to.have.been.calledWith(publicError(err));
     expect(nextFake).to.have.been.calledWith();
   });
-  it("should remove the token correctly if unauthorized", async () => {
-    const req = {};
+  it("should remove the token the route read if unauthorized", async () => {
+    const req = { tokenCookie: "some-token" };
     process.env.NETWORK = "some.network";
 
     const statusCode = 401;
@@ -80,13 +80,22 @@ describe("Error middleware", () => {
     await errorMiddleware(err, req, res, nextFake);
     expect(statusFake).to.have.been.calledWith(statusCode);
     expect(sendFake).to.have.been.calledWith(publicError(err));
-    expect(clearCookieFake).to.have.been.calledOnceWith("access", {
+    expect(clearCookieFake).to.have.been.calledOnceWith("some-token", {
       domain: "some.network",
       httpOnly: true,
       secure: true,
       sameSite: "lax",
     });
     expect(nextFake).to.have.been.calledWith();
+  });
+  it("should leave every token alone if the route read none", async () => {
+    const clearCookieFake = fake();
+    const res = {
+      status: fake.returns({ send: fake() }),
+      clearCookie: clearCookieFake,
+    };
+    await errorMiddleware({ statusCode: 401 }, {}, res, fake());
+    expect(clearCookieFake).to.not.have.been.called;
   });
   it("should log the name and code of a failure and its causes, not their messages", async () => {
     const errorFake = fake();

@@ -35,11 +35,12 @@ export default (err, req, res, next) => {
     ...(error.statusCode >= 500 && causes.some(Boolean) && { causes }),
   });
 
-  // If unauthorized, remove the access token, every part of it. A browser
+  // If unauthorized, remove the token the route read, every part of it, and
+  // no other: an expired challenge must not end the session. A browser
   // tells cookies apart by domain as well as name, so the token is only
   // removed when cleared with the domain it was set with: the network.
-  if (error.statusCode === 401)
-    deps.clearCookie(req, res, "access", {
+  if (error.statusCode === 401 && req.tokenCookie)
+    deps.clearCookie(req, res, req.tokenCookie, {
       domain: process.env.NETWORK,
       httpOnly: true,
       secure: true,

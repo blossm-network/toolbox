@@ -58,6 +58,7 @@ describe("Authentication middleware", () => {
     })(req, null, nextFake);
 
     expect(tokensFromReqFake).to.have.been.calledWith(req, { cookieKey });
+    expect(req.tokenCookie).to.equal(cookieKey);
     expect(authenticateFake).to.have.been.calledWith({
       jwt,
       verifyFn,

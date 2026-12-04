@@ -16,6 +16,9 @@ export default ({
     const jwt = tokens.bearer || tokens.cookie;
 
     if (jwt) req.token = jwt;
+    // The cookie this route reads its token from, for the error middleware
+    // to remove if the request turns out to be unauthorized.
+    if (cookieKey) req.tokenCookie = cookieKey;
 
     const shouldThrow = protection == "strict" || typeof protection == "object";
     try {
@@ -37,7 +40,7 @@ export default ({
               (value) =>
                 value.root == claims.context[key].root &&
                 value.service == claims.context[key].service &&
-                value.network == claims.context[key].network
+                value.network == claims.context[key].network,
             )
           )
             throw deps.unauthorizedError.message("This route is protected.");
