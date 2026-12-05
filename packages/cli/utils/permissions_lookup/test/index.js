@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { replace, restore } from "sinon";
+import { writeFileSync } from "fs";
 import redis from "@blossm/redis";
 import permissionsLookup from "../index.js";
 import factDeps from "../../../../rpc/fact/deps.js";
@@ -12,9 +13,11 @@ const permission = { service: "core", domain: "document", privilege: "read" };
 describe("Contextual permission cache", () => {
   let network;
   let lookup;
+  let held;
   beforeEach(() => {
     network = process.env.NETWORK;
     process.env.NETWORK = "example.test";
+    held = [{ id: "reader", subject: contextA }];
     const cache = new Map();
     replace(redis, "readObject", async (key) => cache.get(key));
     replace(redis, "writeObject", async (key, value) => cache.set(key, value));
@@ -23,10 +26,7 @@ describe("Contextual permission cache", () => {
       get: () => ({
         in: () => ({
           with: async () => ({
-            body:
-              name === "roles"
-                ? [{ id: "reader", subject: contextA }]
-                : [permission],
+            body: name === "roles" ? held : [permission],
           }),
         }),
       }),
@@ -53,6 +53,27 @@ describe("Contextual permission cache", () => {
   it("distinguishes unscoped and scoped permissions", async () => {
     expect(await lookup({ principal })).to.deep.equal([permission]);
     expect(await lookup({ principal, context: contextB })).to.deep.equal([]);
+  });
+  it("adds up what each file lets a role do", async () => {
+    held = [{ id: "admin", subject: contextA }];
+    const combined = permissionsLookup({
+      downloadFileFn: async ({ fileName, extension }) => {
+        writeFileSync(
+          fileName + extension,
+          "admin:\n  title: Admin\n  permissions:\n    - core:group:update\n",
+        );
+        writeFileSync(
+          `${fileName}_1${extension}`,
+          "admin:\n  permissions:\n    - system:node:delete\n",
+        );
+      },
+    });
+    expect(
+      await combined({ principal, context: contextA }),
+    ).to.have.deep.members([
+      { service: "core", domain: "group", privilege: "update" },
+      { service: "system", domain: "node", privilege: "delete" },
+    ]);
   });
   it("distinguishes the network whose roles are being resolved", async () => {
     expect(await lookup({ principal, context: contextA })).to.deep.equal([

@@ -34,31 +34,22 @@ const upload = async (input) => {
   const roles = yaml.parse(fs.readFileSync(rolesPath, "utf8"));
 
   if (!roles) {
-    //eslint-disable-next-line no-console
     console.error(
       roboSay(
         "This roles.yaml file isn't parseable.",
-        red.bold("internal error")
-      )
+        red.bold("internal error"),
+      ),
     );
     process.exit(1);
   } else {
     for (const id in roles) {
       const role = roles[id];
-      if (!role.title) {
-        //eslint-disable-next-line no-console
-        console.error(
-          roboSay("All roles must have a title", red.bold("internal error"))
-        );
-        process.exit(1);
-      }
       if (!role.permissions || role.permissions.length == 0) {
-        //eslint-disable-next-line no-console
         console.error(
           roboSay(
             "All roles must have associated permissions",
-            red.bold("internal error")
-          )
+            red.bold("internal error"),
+          ),
         );
         process.exit(1);
       }
@@ -75,7 +66,6 @@ const upload = async (input) => {
     }/roles.yaml`,
   });
 
-  //eslint-disable-next-line no-console
   console.log(roboSay("All done. Your roles.yaml file is uploaded."));
 };
 
