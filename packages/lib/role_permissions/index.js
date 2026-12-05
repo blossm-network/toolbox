@@ -7,8 +7,14 @@ export default async ({
   const permissions = [];
   const nonDefaultRoles = [];
 
+  // A role counts on the network its subject is on. A route scoped to a
+  // context also counts a role on exactly that context when it is on another
+  // network: the context comes from a signed token, and the network that
+  // holds the roles decides whether to tell this one about them.
   for (const role of roles.filter(
-    (role) => role.subject.network == process.env.NETWORK
+    (role) =>
+      role.subject.network == process.env.NETWORK ||
+      (context && role.subject.network == context.network),
   )) {
     if (
       context &&
@@ -33,7 +39,7 @@ export default async ({
           service,
           domain,
         };
-      })
+      }),
     );
   }
 
@@ -46,10 +52,10 @@ export default async ({
         nonDefaultRoles.map((nonDefaultRole) =>
           customRolePermissionsFn({
             roleId: nonDefaultRole.id,
-          })
-        )
+          }),
+        ),
       )
-    ).reduce((a, b) => a.concat(b))
+    ).reduce((a, b) => a.concat(b)),
   );
 
   return permissions;

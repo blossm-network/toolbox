@@ -105,6 +105,31 @@ describe("Role permissions", () => {
       },
     ]);
   });
+  it("should count a role on exactly the context when it is on another network, and no other", async () => {
+    const there = {
+      root: "some-context-root",
+      service: "some-context-service",
+      network: "some-other-network",
+    };
+    const held = (subject) => ({
+      id: "some-role-id",
+      subject: { ...subject, domain: "some-role-subject-domain" },
+    });
+    const ask = (subject, context) =>
+      rolePermissions({
+        roles: [held(subject)],
+        defaultRoles: { ...defaultRole },
+        ...(context && { context }),
+      });
+
+    expect(await ask(there, there)).to.have.length(1);
+    // Another root on that network.
+    expect(
+      await ask({ ...there, root: "some-other-root" }, there),
+    ).to.deep.equal([]);
+    // No context: only this network's roles.
+    expect(await ask(there)).to.deep.equal([]);
+  });
   it("should return the correct roles with custom roles", async () => {
     const customRolePermissions = ["some-other-permission"];
     const customRolesPermissionsFnFake = fake.resolves(customRolePermissions);
