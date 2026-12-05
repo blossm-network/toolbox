@@ -941,5 +941,10 @@ export default async ({
   );
   if (fs.existsSync(overlay)) await fs.copy(overlay, workingDir);
   await copySource(sourcePath, workingDir);
+  // A domain's role file sits beside its gateways' folders. A gateway's
+  // build uploads it, see write_build/steps/upload_roles.js.
+  const roles = path.resolve(process.cwd(), sourcePath, "..", "roles.yaml");
+  if (fs.existsSync(roles))
+    await fs.copy(roles, path.resolve(workingDir, "roles.yaml"));
   await configure(workingDir, configFn, env, !dry);
 };
