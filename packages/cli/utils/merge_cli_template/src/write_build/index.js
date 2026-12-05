@@ -18,7 +18,9 @@ import callerBindings, {
 } from "./caller_bindings.js";
 
 const checkInPath = "_check-in";
-const checkInSchedule = "0 * * * *";
+// Cloud Run stops an idle instance after about 15 minutes, so a check-in
+// inside that window keeps one instance of each service started.
+const checkInSchedule = "*/5 * * * *";
 
 const steps = ({
   cloudRun,
