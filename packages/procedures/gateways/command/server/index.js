@@ -43,6 +43,13 @@ export default async ({
     uploadLimits,
     local = false,
   } of commands) {
+    // The key behind a vouch is checked for revocation with a strict route's
+    // other checks, so a vouched route has to be one.
+    if (vouched && protection != "strict")
+      throw new Error(
+        `The vouched route "${name}" must be strictly protected.`,
+      );
+
     server = server.post(
       local && services && services[name]
         ? services[name]({ internalTokenFn })
