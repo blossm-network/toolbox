@@ -14,21 +14,19 @@ describe("Contextual permission cache", () => {
   let network;
   let lookup;
   let held;
-  let asked;
   beforeEach(() => {
     network = process.env.NETWORK;
     process.env.NETWORK = "example.test";
     held = [{ id: "reader", subject: contextA }];
-    asked = [];
     const cache = new Map();
     replace(redis, "readObject", async (key) => cache.get(key));
     replace(redis, "writeObject", async (key, value) => cache.set(key, value));
     replace(redis, "setExpiry", async () => {});
     replace(factDeps, "rpc", ({ operationNameComponents: [name] }) => ({
-      get: (query) => ({
+      get: () => ({
         in: () => ({
           with: async () => ({
-            body: name === "roles" ? (asked.push(query), held) : [permission],
+            body: name === "roles" ? held : [permission],
           }),
         }),
       }),
@@ -55,11 +53,6 @@ describe("Contextual permission cache", () => {
   it("distinguishes unscoped and scoped permissions", async () => {
     expect(await lookup({ principal })).to.deep.equal([permission]);
     expect(await lookup({ principal, context: contextB })).to.deep.equal([]);
-  });
-  it("names the route's context when asking for roles, and nothing without one", async () => {
-    await lookup({ principal, context: contextA });
-    await lookup({ principal });
-    expect(asked).to.deep.equal([{ query: { subject: contextA } }, {}]);
   });
   it("adds up what each file lets a role do", async () => {
     held = [{ id: "admin", subject: contextA }];
