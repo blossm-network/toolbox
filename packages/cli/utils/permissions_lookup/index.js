@@ -72,9 +72,7 @@ export default ({ downloadFileFn }) =>
           network: process.env.NETWORK,
         },
       })
-      // Names the route's context, so that a network holding the roles can
-      // also answer for a group of its own that lets this network in.
-      .read(context ? { query: { subject: context } } : undefined);
+      .read();
 
     const permissions = await rolePermissions({
       roles,
