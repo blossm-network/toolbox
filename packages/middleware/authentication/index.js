@@ -2,6 +2,24 @@ import asyncHandler from "express-async-handler";
 
 import deps from "./deps.js";
 
+// A network sees only the parts of a token's context that are its own or the
+// base network's. A scene's subject is written into the token under its
+// domain's name, and anyone may register a scene for a subject on their own
+// network: an entry from elsewhere means nothing here, and is dropped so
+// nothing downstream can read it as if it did.
+const atHome = (context) =>
+  context && typeof context == "object"
+    ? Object.fromEntries(
+        Object.entries(context).filter(
+          ([, entry]) =>
+            !entry ||
+            typeof entry.network != "string" ||
+            entry.network == process.env.NETWORK ||
+            entry.network == process.env.CORE_NETWORK,
+        ),
+      )
+    : context;
+
 export default ({
   verifyFn,
   keyClaimsFn,
@@ -47,7 +65,7 @@ export default ({
         }
       }
 
-      req.context = claims.context;
+      req.context = atHome(claims.context);
       req.claims = {
         iss: claims.iss,
         aud: claims.aud,
