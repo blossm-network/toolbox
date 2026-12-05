@@ -12,6 +12,7 @@ import eventStore from "./event_store.js";
 import job from "./job.js";
 import fact from "./fact.js";
 import viewComposite from "./view_composite.js";
+import { rolesUpload } from "./steps/upload_roles.js";
 import callerBindings, {
   bucketBindings,
   keyBindings,
@@ -681,6 +682,18 @@ export default ({
         runBaseIntegrationTests,
         strict,
       }).flat(),
+      // The domain's role file, if the deployment found one.
+      ...(strict
+        ? rolesUpload({
+            procedure,
+            strict,
+            hasFile: fs.existsSync(path.resolve(workingDir, "roles.yaml")),
+            bucket: rolesBucket,
+            service,
+            domain,
+            project,
+          })
+        : []),
       // Cloud Run access is granted once the service and its queues exist.
       ...(strict
         ? callerBindings({
