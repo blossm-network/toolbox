@@ -37,6 +37,7 @@ export default async ({
     protection = "strict",
     basic = false,
     context,
+    subject,
     node = false,
     vouched = false,
     multipart = false,
@@ -85,6 +86,8 @@ export default async ({
                   revokedKeyCheckFn,
                   internalTokenFn,
                   context,
+                  // What the scene has to be of, in this gateway's service.
+                  ...(subject && { subject: { domain: subject, service } }),
                   node,
                   permissions:
                     privileges instanceof Array

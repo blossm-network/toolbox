@@ -385,4 +385,57 @@ describe("Authorization middleware", () => {
     expect(revokedKeyCheckFake).to.not.have.been.called;
     expect(nextFake).to.have.been.calledWith();
   });
+  describe("a route weighed in a group", () => {
+    const group = { root: "some-group", service: "core", network: envNetwork };
+    const subject = { domain: "node", service: "system" };
+    const node = { root: "some-node", service: "system", network: envNetwork };
+    const run = async (context) => {
+      const authorizeFake = fake();
+      replace(deps, "authorize", authorizeFake);
+      const next = fake();
+      await authorizationMiddleware({
+        permissionsLookupFn,
+        internalTokenFn,
+        permissions,
+        context: "group",
+        subject,
+      })({ context: { principal, group, ...context } }, null, next);
+      restore();
+      const [error] = next.lastCall.args;
+      return { statusCode: error && error.statusCode, authorizeFake };
+    };
+    it("must name the subject its scene is of", () => {
+      const make = (options) => () =>
+        authorizationMiddleware({ permissionsLookupFn, ...options });
+      expect(make({ context: "group", permissions })).to.throw(
+        "A route weighed in a group must name the subject its scene is of.",
+      );
+      // Nothing is weighed, or it is weighed in something else.
+      expect(make({ context: "group", permissions: "none" })).to.not.throw();
+      expect(make({ context: "some-context", permissions })).to.not.throw();
+    });
+    it("weighs the role when the token's scene is of the route's subject", async () => {
+      const { statusCode, authorizeFake } = await run({ domain: "node", node });
+      expect(statusCode).to.be.undefined;
+      expect(authorizeFake).to.have.been.calledOnce;
+    });
+    it("refuses a scene of anything else, before any lookup", async () => {
+      for (const context of [
+        // In no scene, or in a scene of another kind of thing.
+        {},
+        { domain: "chat", chat: node },
+        // The token carries an entry of that name, but its scene is of
+        // something else.
+        { domain: "chat", chat: node, node },
+        // Of the same name in another service, or on another network.
+        { domain: "node", node: { ...node, service: "some-other" } },
+        { domain: "node", node: { ...node, network: "some.other" } },
+        { domain: "node" },
+      ]) {
+        const { statusCode, authorizeFake } = await run(context);
+        expect(statusCode).to.equal(403);
+        expect(authorizeFake).to.not.have.been.called;
+      }
+    });
+  });
 });

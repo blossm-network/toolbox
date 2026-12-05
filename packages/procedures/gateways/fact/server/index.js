@@ -34,6 +34,7 @@ export default async ({
     privileges,
     protection = "strict",
     context,
+    subject,
     raw = false,
     root = false,
     local = false,
@@ -72,6 +73,8 @@ export default async ({
                   revokedKeyCheckFn,
                   internalTokenFn,
                   context,
+                  // What the scene has to be of, in this gateway's service.
+                  ...(subject && { subject: { domain: subject, service } }),
                   permissions:
                     privileges instanceof Array
                       ? privileges.map((privilege) => {

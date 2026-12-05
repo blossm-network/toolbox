@@ -10,9 +10,18 @@ export default ({
   internalTokenFn,
   permissions,
   context,
+  subject,
   node,
-}) =>
-  asyncHandler(async (req, _, next) => {
+}) => {
+  // A group stands behind a scene, and a scene can be of anything: a node, a
+  // chat, a store. A role in some group says nothing about this route unless
+  // the scene is of the thing the route is for, so the route has to name it.
+  if (context == "group" && permissions && permissions != "none" && !subject)
+    throw new Error(
+      "A route weighed in a group must name the subject its scene is of.",
+    );
+
+  return asyncHandler(async (req, _, next) => {
     const externalTokenFn = () => {
       return { token: req.token, type: "Bearer" };
     };
@@ -24,6 +33,20 @@ export default ({
     // principal holds anywhere.
     if (context && permissions && permissions != "none" && !relevantContext)
       throw deps.forbiddenError.message("There are missing permissions.");
+
+    // The token's scene must be of the route's subject, on this network.
+    if (subject) {
+      const of =
+        req.context &&
+        req.context.domain == subject.domain &&
+        req.context[subject.domain];
+      if (
+        !of ||
+        of.service != subject.service ||
+        of.network != process.env.NETWORK
+      )
+        throw deps.forbiddenError.message("There are missing permissions.");
+    }
 
     await Promise.all([
       // If there are permissions with a lookup fn, check if the permissions are met.
@@ -89,3 +112,4 @@ export default ({
 
     next();
   });
+};
