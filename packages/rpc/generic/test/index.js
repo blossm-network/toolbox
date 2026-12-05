@@ -319,6 +319,52 @@ describe("Operation", () => {
     });
     expect(result).to.deep.equal({ statusCode });
   });
+  it("should send this network's token beside a user's to another network, and never inside the network", async () => {
+    const post = fake.returns(response);
+    replace(deps, "post", post);
+    replace(deps, "networkToken", fake.returns({ token, type }));
+    replace(deps, "networkUrl", fake.returns(url));
+    replace(deps, "operationToken", fake.returns({ token, type }));
+    replace(deps, "operationUrl", fake.returns(url));
+
+    const vouchTokenFn = fake.resolves({ token: "some-node-token" });
+    const call = (where, fn = vouchTokenFn) =>
+      operation({ region, operationNameComponents })
+        .post(data)
+        .in({ context, ...where })
+        .with({
+          internalTokenFn: tokenFn,
+          externalTokenFn: tokenFn,
+          vouchTokenFn: fn,
+        });
+
+    await call({ network: "some-other-network", host: "some-other-host" });
+    expect(vouchTokenFn).to.have.been.calledOnceWith({
+      network: "some-other-network",
+    });
+    expect(post.lastCall.args[1].headers).to.deep.equal({
+      authorization: `${type} ${token}`,
+      [deps.networkTokenHeader]: "some-node-token",
+    });
+
+    // No key for that network, or the node's token is already the bearer.
+    for (const fn of [fake.resolves(null), fake.resolves({ token })]) {
+      await call(
+        { network: "some-other-network", host: "some-other-host" },
+        fn,
+      );
+      expect(post.lastCall.args[1].headers).to.deep.equal({
+        authorization: `${type} ${token}`,
+      });
+    }
+
+    process.env.HOST = "some-env-host";
+    await call({});
+    expect(vouchTokenFn).to.have.been.calledOnce;
+    expect(post.lastCall.args[1].headers).to.not.have.property(
+      deps.networkTokenHeader,
+    );
+  });
   it("should call post with the correct params with no token", async () => {
     const post = fake.returns(response);
     replace(deps, "post", post);

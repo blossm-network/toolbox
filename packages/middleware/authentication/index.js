@@ -28,6 +28,7 @@ export default ({
   algorithm,
   cookieKey,
   allowBasic = false,
+  vouched = false,
 }) =>
   asyncHandler(async (req, _, next) => {
     const tokens = deps.tokensFromReq(req, { cookieKey });
@@ -65,6 +66,27 @@ export default ({
         }
       }
 
+      // A vouched route is only for a request that a network makes for its
+      // user: beside the user's token it needs a token this network issued
+      // to that network's node, and the two must name the same network.
+      if (vouched) {
+        const refused = deps.forbiddenError.message(
+          "This route needs the caller's network to vouch for the request.",
+        );
+        const networkToken = req.headers && req.headers[deps.networkHeader];
+        if (!networkToken) throw refused;
+        const { context: by } = await deps.authenticate({
+          jwt: networkToken,
+          verifyFn,
+          audience,
+          algorithm,
+        });
+        if (!by.connection || !by.key || by.network != claims.context.network)
+          throw refused;
+        // For the authorization middleware to check the key is still good.
+        req.vouchedBy = by;
+      }
+
       req.context = atHome(claims.context);
       req.claims = {
         iss: claims.iss,
@@ -75,7 +97,8 @@ export default ({
         jti: claims.jti,
       };
     } catch (err) {
-      if (shouldThrow) throw err;
+      // A vouched route never runs without its checks.
+      if (shouldThrow || vouched) throw err;
     }
 
     next();

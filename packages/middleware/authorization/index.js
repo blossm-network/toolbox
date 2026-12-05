@@ -67,6 +67,15 @@ export default ({
             }),
           ]
         : []),
+      // If a network vouched for the request, check its key is still good.
+      ...(req.vouchedBy
+        ? [
+            revokedKeyCheckFn({
+              key: req.vouchedBy.key,
+              token: { internalFn: internalTokenFn },
+            }),
+          ]
+        : []),
       // If there is a key, check if it's revoked.
       ...(req.context && req.context.key
         ? [

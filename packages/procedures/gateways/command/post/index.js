@@ -50,6 +50,10 @@ export default ({
               req.token
                 ? { token: req.token, type: "Bearer" }
                 : nodeExternalTokenFn({ network }),
+            // A route here that passes a user's command on to another
+            // network sends this network's own token beside the user's.
+            vouchFn: ({ network } = {}) =>
+              req.token ? nodeExternalTokenFn({ network }) : null,
           },
           ...(req.token && { currentToken: req.token }),
           ...(req.context && { context: req.context }),

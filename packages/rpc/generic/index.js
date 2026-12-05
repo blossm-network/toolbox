@@ -28,6 +28,7 @@ const common = ({
           path,
           internalTokenFn,
           externalTokenFn,
+          vouchTokenFn,
           currentToken,
           claims,
           enqueueFn,
@@ -37,7 +38,7 @@ const common = ({
         } = {}) => {
           const internal = host == process.env.HOST;
 
-          let token, type, url;
+          let token, type, url, vouch;
 
           if (internal) {
             const hash = deps.hash(...operationNameComponents);
@@ -68,6 +69,13 @@ const common = ({
 
             token = _token;
             type = _type;
+
+            // This network's own token for the other one, sent beside a
+            // user's so the other network can tell this one stands behind
+            // the request.
+            vouch =
+              vouchTokenFn && ((await vouchTokenFn({ network })) || {}).token;
+            if (vouch == token) vouch = undefined;
 
             url = deps.networkUrl({
               host,
@@ -112,6 +120,7 @@ const common = ({
                 ...((token || tokenInHeader) && {
                   headers: {
                     ...(token && { authorization: `${type} ${token}` }),
+                    ...(vouch && { [deps.networkTokenHeader]: vouch }),
                     ...(tokenInHeader && {
                       [deps.forwardedTokenHeader]: currentToken,
                     }),

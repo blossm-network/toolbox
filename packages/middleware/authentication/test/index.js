@@ -529,6 +529,62 @@ describe("Optional context authentication", () => {
       else process.env.CORE_NETWORK = core;
     }
   });
+  describe("a vouched route", () => {
+    const user = { network: "there.test", session: { root: "s" } };
+    const node = {
+      network: "there.test",
+      key: { root: "k" },
+      connection: { root: "c" },
+    };
+    const run = async ({ by = node, header = "some-network-token" } = {}) => {
+      replace(deps, "tokensFromReq", fake.returns({ bearer: jwt }));
+      const authenticateFake = fake(async ({ jwt: token }) => ({
+        context: token == jwt ? user : by,
+      }));
+      replace(deps, "authenticate", authenticateFake);
+      const req = { headers: header ? { [deps.networkHeader]: header } : {} };
+      const next = fake();
+      try {
+        await authenticationMiddleware({
+          verifyFn,
+          audience,
+          algorithm,
+          vouched: true,
+          // Even on a route that otherwise lets anyone through.
+          protection: "none",
+        })(req, null, next);
+        // The handler passes what was thrown to next.
+        const [error] = next.lastCall.args;
+        return { req, authenticateFake, statusCode: error && error.statusCode };
+      } finally {
+        restore();
+      }
+    };
+    it("lets a request through when the user's own network stands behind it", async () => {
+      const { req, authenticateFake } = await run();
+      expect(req.vouchedBy).to.deep.equal(node);
+      // The network's token is verified like any other.
+      expect(authenticateFake.lastCall.args[0]).to.deep.equal({
+        jwt: "some-network-token",
+        verifyFn,
+        audience,
+        algorithm,
+      });
+    });
+    it("refuses without the network's token", async () => {
+      expect((await run({ header: null })).statusCode).to.equal(403);
+    });
+    it("refuses a token of another network", async () => {
+      expect(
+        (await run({ by: { ...node, network: "elsewhere.test" } })).statusCode,
+      ).to.equal(403);
+    });
+    it("refuses a token that isn't a node's connection", async () => {
+      // A second user's token, or a key's own sign-in.
+      for (const by of [user, { ...node, connection: undefined }])
+        expect((await run({ by })).statusCode).to.equal(403);
+    });
+  });
   it("continues anonymously when optional context credentials are absent", async () => {
     const next = fake();
     const req = { headers: {} };
