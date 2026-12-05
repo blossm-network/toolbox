@@ -387,7 +387,7 @@ describe("Authorization middleware", () => {
   });
   describe("a route weighed in a group", () => {
     const group = { root: "some-group", service: "core", network: envNetwork };
-    const subject = { domain: "node", service: "system" };
+    const subject = { domain: "node", service: "system", network: envNetwork };
     const node = { root: "some-node", service: "system", network: envNetwork };
     const run = async (context) => {
       const authorizeFake = fake();
