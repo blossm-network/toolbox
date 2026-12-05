@@ -31,13 +31,12 @@ export default async ({
           return true;
       }
       return false;
-    }
+    },
   );
 
   if (satisfiedPermissions.length == 0) {
-    throw deps.invalidCredentialsError.message(
-      "There are missing permissions."
-    );
+    // The caller is known and lacks a permission. Their token is still good.
+    throw deps.forbiddenError.message("There are missing permissions.");
   }
 
   return {

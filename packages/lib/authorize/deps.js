@@ -1,5 +1,5 @@
-import { invalidCredentials } from "@blossm/errors";
+import { forbidden } from "@blossm/errors";
 
 export default {
-  invalidCredentialsError: invalidCredentials,
+  forbiddenError: forbidden,
 };

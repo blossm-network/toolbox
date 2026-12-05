@@ -23,9 +23,7 @@ export default ({
     // token without it would otherwise be checked against every role the
     // principal holds anywhere.
     if (context && permissions && permissions != "none" && !relevantContext)
-      throw deps.invalidCredentialsError.message(
-        "There are missing permissions.",
-      );
+      throw deps.forbiddenError.message("There are missing permissions.");
 
     await Promise.all([
       // If there are permissions with a lookup fn, check if the permissions are met.
@@ -55,11 +53,13 @@ export default ({
             }),
           ]
         : []),
-      // If there is a scene, check if it's deleted.
+      // If there is a scene, check that it's not deleted and still open to
+      // the principal.
       ...(req.context && req.context.scene
         ? [
             deletedSceneCheckFn({
               scene: req.context.scene,
+              principal: req.context.principal,
               token: {
                 internalFn: internalTokenFn,
                 externalFn: externalTokenFn,

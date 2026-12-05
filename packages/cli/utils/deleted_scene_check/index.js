@@ -1,7 +1,12 @@
 import fact from "@blossm/fact-rpc";
 import { invalidCredentials } from "@blossm/errors";
 
-export default async ({ scene, token: { internalFn, externalFn } }) => {
+// The fact also refuses a principal that is no longer in the scene's group.
+export default async ({
+  scene,
+  principal,
+  token: { internalFn, externalFn },
+}) => {
   const { body: deleted } = await fact({
     name: "deleted",
     domain: "scene",
@@ -13,7 +18,7 @@ export default async ({ scene, token: { internalFn, externalFn } }) => {
         internalFn,
         externalFn,
       },
-      context: { scene },
+      context: { scene, ...(principal && { principal }) },
     })
     .read();
 

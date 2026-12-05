@@ -61,7 +61,7 @@ describe("Authorize", () => {
 
     const error = new Error("missing permission");
     const message = fake.returns(error);
-    replace(deps, "invalidCredentialsError", { message });
+    replace(deps, "forbiddenError", { message });
     try {
       await authorize({
         permissionsLookupFn,
@@ -92,7 +92,8 @@ describe("Authorize", () => {
         permissions: [],
         principal,
       }),
-      { message: "There are missing permissions." },
+      // Forbidden, not unauthorized: the caller's token stays good.
+      { message: "There are missing permissions.", statusCode: 403 },
     );
   });
 

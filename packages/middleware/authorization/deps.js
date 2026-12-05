@@ -1,7 +1,7 @@
 import authorize from "@blossm/authorize";
-import { invalidCredentials } from "@blossm/errors";
+import { forbidden } from "@blossm/errors";
 
 export default {
   authorize,
-  invalidCredentialsError: invalidCredentials,
+  forbiddenError: forbidden,
 };
