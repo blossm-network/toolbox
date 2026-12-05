@@ -34,17 +34,14 @@ export default ({
     if (context && permissions && permissions != "none" && !relevantContext)
       throw deps.forbiddenError.message("There are missing permissions.");
 
-    // The token's scene must be of the route's subject, on this network.
+    // The token's scene must be of the route's subject. The token's maker
+    // vouches that the entry under the subject's name is the scene's own.
     if (subject) {
       const of =
         req.context &&
         req.context.domain == subject.domain &&
         req.context[subject.domain];
-      if (
-        !of ||
-        of.service != subject.service ||
-        of.network != process.env.NETWORK
-      )
+      if (!of || of.service != subject.service || of.network != subject.network)
         throw deps.forbiddenError.message("There are missing permissions.");
     }
 

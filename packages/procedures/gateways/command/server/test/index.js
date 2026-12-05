@@ -666,4 +666,38 @@ describe("Command gateway", () => {
       );
     }
   });
+  it("should tell authorization what a route's scene has to be of, where its command is", async () => {
+    const server = { post: () => server, listen: fake() };
+    replace(deps, "server", fake.returns(server));
+    replace(deps, "corsMiddleware", fake());
+    replace(deps, "authentication", fake());
+    replace(deps, "post", fake());
+    const authorizationFake = fake();
+    replace(deps, "authorization", authorizationFake);
+    process.env.NETWORK = "some.home-network";
+    const route = { name: "some-name", context: "group", subject: "node" };
+    await gateway({
+      commands: [
+        route,
+        {
+          ...route,
+          service: "some-other-service",
+          network: "some.core-network",
+        },
+      ],
+      allow,
+      service: "some-service",
+      verifyFn: fake(),
+    });
+    expect(
+      authorizationFake.getCalls().map((call) => call.args[0].subject),
+    ).to.deep.equal([
+      { domain: "node", service: "some-service", network: "some.home-network" },
+      {
+        domain: "node",
+        service: "some-other-service",
+        network: "some.core-network",
+      },
+    ]);
+  });
 });

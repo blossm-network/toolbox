@@ -73,8 +73,14 @@ export default async ({
                   revokedKeyCheckFn,
                   internalTokenFn,
                   context,
-                  // What the scene has to be of, in this gateway's service.
-                  ...(subject && { subject: { domain: subject, service } }),
+                  // What the scene has to be of, where the route's fact is.
+                  ...(subject && {
+                    subject: {
+                      domain: subject,
+                      service: factService || service,
+                      network: network || process.env.NETWORK,
+                    },
+                  }),
                   permissions:
                     privileges instanceof Array
                       ? privileges.map((privilege) => {
