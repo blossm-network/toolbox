@@ -53,7 +53,7 @@ describe("View gateway integration tests", () => {
           query: { name: view.name, context: tokenContext },
         });
         expect(response.statusCode).to.equal(
-          strict && emptyPermissions ? 401 : missingContext ? 403 : 200,
+          (strict && emptyPermissions) || missingContext ? 403 : 200,
         );
       });
       parallelFns.push(async () => {
@@ -68,7 +68,7 @@ describe("View gateway integration tests", () => {
           }),
         });
         expect(response0.statusCode).to.equal(
-          strict && emptyPermissions ? 401 : missingContext ? 403 : 200,
+          (strict && emptyPermissions) || missingContext ? 403 : 200,
         );
       });
 
