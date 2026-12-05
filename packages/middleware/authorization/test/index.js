@@ -77,6 +77,7 @@ describe("Authorization middleware", () => {
     });
     expect(deletedSceneCheckFake).to.have.been.calledWith({
       scene,
+      principal,
       token: {
         internalFn: internalTokenFn,
         externalFn: match((fn) => {
@@ -138,6 +139,7 @@ describe("Authorization middleware", () => {
     });
     expect(deletedSceneCheckFake).to.have.been.calledWith({
       scene,
+      principal,
       token: {
         internalFn: internalTokenFn,
         externalFn: match((fn) => {
@@ -208,6 +210,7 @@ describe("Authorization middleware", () => {
     });
     expect(deletedSceneCheckFake).to.have.been.calledWith({
       scene,
+      principal,
       token: {
         internalFn: internalTokenFn,
         externalFn: match((fn) => {
@@ -317,7 +320,7 @@ describe("Authorization middleware", () => {
       })({ context: { session, principal }, token }, null, nextFake);
 
       expect(nextFake).to.have.been.calledOnce;
-      expect(nextFake.firstCall.args[0].statusCode).to.equal(401);
+      expect(nextFake.firstCall.args[0].statusCode).to.equal(403);
       expect(authorizationFake).to.not.have.been.called;
       expect(terminatedSessionCheckFake).to.not.have.been.called;
       restore();
