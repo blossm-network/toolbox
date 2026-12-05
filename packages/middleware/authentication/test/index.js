@@ -19,6 +19,12 @@ const cookieKey = "some-cookie-key";
 const jwt = "some-bearer";
 
 describe("Authentication middleware", () => {
+  before(() => {
+    process.env.NETWORK = "some-network";
+  });
+  after(() => {
+    delete process.env.NETWORK;
+  });
   afterEach(() => {
     restore();
   });
@@ -486,6 +492,43 @@ describe("Required context authentication", () => {
 });
 
 describe("Optional context authentication", () => {
+  it("keeps only the context entries of this network and the base network", async () => {
+    const network = process.env.NETWORK;
+    const core = process.env.CORE_NETWORK;
+    process.env.NETWORK = "here.test";
+    process.env.CORE_NETWORK = "core.test";
+    const kept = {
+      network: "elsewhere.test",
+      session: { root: "s", service: "core", network: "core.test" },
+      chat: { root: "c", service: "chat", network: "here.test" },
+      device: { os: "some-os" },
+    };
+    const req = {};
+    replace(deps, "tokensFromReq", fake.returns({ bearer: jwt }));
+    replace(
+      deps,
+      "authenticate",
+      fake.returns({
+        context: {
+          ...kept,
+          // A scene's subject from another network, under names that mean
+          // something here.
+          key: { root: "k", service: "system", network: "elsewhere.test" },
+          node: { root: "n", service: "system", network: "elsewhere.test" },
+        },
+      }),
+    );
+    try {
+      await authenticationMiddleware({ verifyFn })(req, null, fake());
+      expect(req.context).to.deep.equal(kept);
+    } finally {
+      restore();
+      if (network === undefined) delete process.env.NETWORK;
+      else process.env.NETWORK = network;
+      if (core === undefined) delete process.env.CORE_NETWORK;
+      else process.env.CORE_NETWORK = core;
+    }
+  });
   it("continues anonymously when optional context credentials are absent", async () => {
     const next = fake();
     const req = { headers: {} };
