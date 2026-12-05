@@ -650,4 +650,20 @@ describe("Command gateway", () => {
       expect(e.message).to.equal(errorMessage);
     }
   });
+  it("should refuse to start with a vouched route that isn't strictly protected", async () => {
+    replace(deps, "server", fake.returns({ post: fake(), listen: fake() }));
+    replace(deps, "corsMiddleware", fake());
+    try {
+      await gateway({
+        commands: [{ name: "some-name", vouched: true, protection: "none" }],
+        allow,
+      });
+      //shouldn't get called
+      expect(2).to.equal(1);
+    } catch (e) {
+      expect(e.message).to.equal(
+        'The vouched route "some-name" must be strictly protected.',
+      );
+    }
+  });
 });
