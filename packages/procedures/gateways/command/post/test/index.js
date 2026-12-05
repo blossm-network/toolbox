@@ -123,6 +123,7 @@ describe("Command gateway post", () => {
     expect(setFake).to.have.been.calledWith({
       token: {
         internalFn: internalTokenFn,
+        vouchFn: match.func,
         externalFn: match((fn) => {
           const result = fn({
             network: externalTokenNetwork,
@@ -225,6 +226,7 @@ describe("Command gateway post", () => {
     });
     expect(setFake).to.have.been.calledWith({
       token: {
+        vouchFn: match.func,
         externalFn: match((fn) => {
           const result = fn();
           return result.token == reqToken && result.type == "Bearer";
@@ -318,6 +320,7 @@ describe("Command gateway post", () => {
     });
     expect(setFake).to.have.been.calledWith({
       token: {
+        vouchFn: match.func,
         externalFn: match((fn) => {
           const result = fn();
           return result.token == reqToken && result.type == "Bearer";
@@ -393,6 +396,7 @@ describe("Command gateway post", () => {
     expect(setFake).to.have.been.calledWith({
       token: {
         internalFn: internalTokenFn,
+        vouchFn: match.func,
         externalFn: match((fn) => {
           const result = fn({
             network: externalTokenNetwork,
@@ -534,6 +538,7 @@ describe("Command gateway post", () => {
     expect(setFake).to.have.been.calledWith({
       token: {
         internalFn: internalTokenFn,
+        vouchFn: match.func,
         externalFn: match((fn) => {
           const result = fn();
           return result.token == reqToken && result.type == "Bearer";

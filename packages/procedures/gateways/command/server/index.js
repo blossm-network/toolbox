@@ -38,6 +38,7 @@ export default async ({
     basic = false,
     context,
     node = false,
+    vouched = false,
     multipart = false,
     uploadLimits,
     local = false,
@@ -66,6 +67,7 @@ export default async ({
             algorithm,
             protection,
             allowBasic: basic,
+            ...(vouched && { vouched }),
           }),
           ...(protection == "strict"
             ? [
