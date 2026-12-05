@@ -1,7 +1,7 @@
 {
   "name": "@blossm/view-composite-get",
   "description": "A view composite server GET handler.",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/forwarded-token": "^0.0.2"
+    "@blossm/forwarded-token": "^0.0.3"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

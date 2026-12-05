@@ -1,6 +1,6 @@
 {
   "name": "@blossm/forwarded-token",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "The header that carries a caller's token between services, and how to read it from a request.",
   "main": "index.js",
   "type": "module",

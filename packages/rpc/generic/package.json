@@ -1,7 +1,7 @@
 {
   "name": "@blossm/rpc",
   "description": "Calls a remote procedure within the network.",
-  "version": "0.0.271",
+  "version": "0.0.272",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/enqueue-operation": "^0.0.12",
     "@blossm/errors": "^0.0.41",
-    "@blossm/forwarded-token": "^0.0.2",
+    "@blossm/forwarded-token": "^0.0.3",
     "@blossm/logger": "^0.0.14",
     "@blossm/network-token": "^0.0.11",
     "@blossm/network-url": "^0.0.8",

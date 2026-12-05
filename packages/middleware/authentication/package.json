@@ -1,6 +1,6 @@
 {
   "name": "@blossm/authentication-middleware",
-  "version": "0.0.154",
+  "version": "0.0.155",
   "description": "Authentication middleware for the network.",
   "main": "index.js",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/authenticate": "^0.0.100",
     "@blossm/errors": "^0.0.41",
-    "@blossm/forwarded-token": "^0.0.2",
+    "@blossm/forwarded-token": "^0.0.3",
     "@blossm/gcp-kms": "^0.0.45",
     "@blossm/tokens-from-req": "^0.0.35",
     "express-async-handler": "^1.2.0"

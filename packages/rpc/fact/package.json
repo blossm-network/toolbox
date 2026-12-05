@@ -1,7 +1,7 @@
 {
   "name": "@blossm/fact-rpc",
   "description": "Gets a fact.",
-  "version": "0.0.212",
+  "version": "0.0.213",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/rpc": "^0.0.271"
+    "@blossm/rpc": "^0.0.272"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

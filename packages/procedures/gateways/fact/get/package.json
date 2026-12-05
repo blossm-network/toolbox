@@ -1,7 +1,7 @@
 {
   "name": "@blossm/fact-gateway-get",
   "description": "A fact gateway server GET handler.",
-  "version": "0.0.231",
+  "version": "0.0.232",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@blossm/errors": "^0.0.41",
-    "@blossm/fact-rpc": "^0.0.212",
+    "@blossm/fact-rpc": "^0.0.213",
     "@blossm/server": "^0.0.50"
   },
   "devDependencies": {
