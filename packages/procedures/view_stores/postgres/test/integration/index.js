@@ -721,6 +721,27 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       // One value is not a list of one.
       assert.deepEqual(await found({ "body.profile.age.0": 2 }), []);
       assert.deepEqual(await found({ "body.profile.0.age": 2 }), []);
+      // Nor is one reached through a list of lists, which a path stops at.
+      const nested = await createStore({
+        database,
+        namespace: `${run}_n`,
+        schema,
+      });
+      for (const [id, anything] of [
+        ["deep", [[{ n: "hit" }, { n: ["miss"] }]]],
+        ["flat", [{ n: "no" }, { n: ["hit"] }]],
+      ])
+        await sql({
+          database,
+          text: `INSERT INTO ${nested.table} (id, doc) VALUES ($1, $2)`,
+          values: [id, JSON.stringify({ headers: { id }, body: { anything } })],
+        });
+      assert.deepEqual(
+        (
+          await find({ store: nested, query: { "body.anything.n.0": "hit" } })
+        ).map((doc) => doc.headers.id),
+        ["flat"],
+      );
     });
 
     it("knows a date by the form a row keeps one in", async () => {

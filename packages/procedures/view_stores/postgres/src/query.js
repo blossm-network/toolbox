@@ -8,7 +8,8 @@ const refuse = (message, info) => {
 // on the way to a field, as a MongoDB path does. A segment made of digits is
 // a position in the list the field before it holds. Lax mode would take a
 // position in anything, treating one value as a list of one, so the field
-// is first required to be a list.
+// is first required to be a list, in a holder that is an object: the test
+// itself steps into a list of lists one level further than a path does.
 const jsonPath = (path) => {
   const position = (segment) => /^\d+$/.test(segment);
   return `lax $${path
@@ -17,7 +18,7 @@ const jsonPath = (path) => {
       const key = JSON.stringify(segment);
       if (!position(segment))
         return position(segments[i + 1] ?? "")
-          ? ` ? (@.${key}.type() == "array").${key}`
+          ? ` ? (@.type() == "object" && @.${key}.type() == "array").${key}`
           : `.${key}`;
       if (i == 0 || position(segments[i - 1]))
         refuse("A position in a list follows the name of the field.", {
