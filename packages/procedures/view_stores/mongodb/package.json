@@ -21,7 +21,8 @@
     "@blossm/mongodb-database": "^0.0.135",
     "@blossm/uuid": "^0.0.11",
     "@blossm/uuid-validator": "^0.0.4",
-    "@blossm/view-store": "^0.0.365"
+    "@blossm/view-store": "^0.0.365",
+    "@blossm/view-store-mutations": "^0.0.2"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

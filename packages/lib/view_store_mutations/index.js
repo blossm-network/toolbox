@@ -165,3 +165,39 @@ export const remove =
 
     return { deletedCount };
   };
+
+// What a store does with a write: the update as operators, and whether it
+// may make the row when none matches.
+export const plan = ({ query, data }) => {
+  // A field given without an operator is set.
+  const update = {};
+  for (const key of Object.keys(data)) {
+    if (key.charAt(0) == "$") {
+      update[key] = {
+        ...update[key],
+        ...data[key],
+      };
+    } else {
+      update.$set = {
+        ...update.$set,
+        [key]: data[key],
+      };
+    }
+  }
+
+  // A positional update needs an element that is already there.
+  const containsMatcher = Object.values(update).some((fields) =>
+    Object.keys(fields).some((key) => key.includes(".$")),
+  );
+
+  // A condition on the body, at the top of the query or inside and/or/nor.
+  // With one, a write changes a row that matches and never makes a row.
+  const conditions = (query) =>
+    Object.entries(query).some(([key, value]) =>
+      key.startsWith("$")
+        ? Array.isArray(value) && value.some(conditions)
+        : key.startsWith("body."),
+    );
+
+  return { update, upsert: !containsMatcher && !conditions(query) };
+};

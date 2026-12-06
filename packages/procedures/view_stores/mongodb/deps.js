@@ -9,6 +9,7 @@ import {
 import { string as dateString } from "@blossm/datetime";
 import viewStore from "@blossm/view-store";
 import formatSchema, { viewRow } from "@blossm/format-mongodb-schema";
+import { plan as writePlan } from "@blossm/view-store-mutations";
 import uuid from "@blossm/uuid";
 import uuidValidator from "@blossm/uuid-validator";
 
@@ -17,6 +18,7 @@ export default {
   viewStore,
   formatSchema,
   viewRow,
+  writePlan,
   uuid,
   uuidValidator,
   db: { store, find, count, write, remove, aggregate },
