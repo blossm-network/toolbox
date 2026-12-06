@@ -752,6 +752,28 @@ describe("PostgreSQL view store writes", () => {
     assert.equal({}.x, undefined);
   });
   it("refuses the positional operator after a condition that excludes", async () => {
+    // On a field of the members too.
+    const statements = holding(row());
+    await assert.rejects(
+      write({
+        store,
+        query: { "headers.id": "some-id", "body.items.n": { $ne: 3 } },
+        data: { "body.items.$.id": "x" },
+      }),
+      (error) => error.statusCode == 400,
+    );
+    assert.equal(statements.length, 3);
+    // A field of an object may be named like a position written oddly.
+    holding({
+      headers: { id: "some-id" },
+      body: { anything: { "01": "old" } },
+    });
+    const named = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { "body.anything.01": "new" },
+    });
+    assert.deepEqual(named.body.anything, { "01": "new" });
     for (const condition of [
       { $ne: "z" },
       { $nin: ["z"] },

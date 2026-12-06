@@ -64,7 +64,6 @@ const positional = (doc, modifier, filter) =>
           if (
             conditions.some(
               ([field, condition]) =>
-                field == null &&
                 isOperators(condition) &&
                 ["$ne", "$not", "$nin"].some((key) => key in condition),
             )
@@ -192,7 +191,15 @@ const change = (doc, modifier, arrayFilters = []) => {
       }
       for (const place of places(doc, path, arrayFilters)) {
         // One way to write a position: `01` would be a field of its own.
-        if (place.split(".").some((segment) => /^0\d/.test(segment)))
+        if (
+          place
+            .split(".")
+            .some(
+              (segment, i, segments) =>
+                /^0\d/.test(segment) &&
+                Array.isArray(at(doc, segments.slice(0, i).join("."))),
+            )
+        )
           refuse("A position in a list is written without leading zeros.", {
             path,
           });
