@@ -8,6 +8,7 @@ import {
 import formatSchema, { viewRow } from "@blossm/format-mongodb-schema";
 import { string as dateString } from "@blossm/datetime";
 import { badRequest, internalServer } from "@blossm/errors";
+import { sound } from "@blossm/view-query";
 import uuid from "@blossm/uuid";
 import { Mongoose } from "mongoose";
 
@@ -19,5 +20,6 @@ export default {
   uuid,
   badRequestError: badRequest,
   internalServerError: internalServer,
+  sound,
   Mongoose,
 };

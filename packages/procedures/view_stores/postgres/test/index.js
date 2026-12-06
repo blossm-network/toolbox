@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import deps from "../deps.js";
 import typed from "../src/schema.js";
 import translate from "../src/query.js";
-import { count, find, connect, statementTimeout } from "../index.js";
+import { count, find, stream, connect, statementTimeout } from "../index.js";
 
 const schema = typed({
   name: { type: String, lowercase: true },
@@ -59,12 +59,68 @@ describe("PostgreSQL view store schema", () => {
   it("refuses a value that cannot be the field's type, or is not finite", () => {
     for (const bad of [
       { "body.count": "many" },
+      // An operator the field's type does not take.
+      { "body.tags": { $mod: [2, 0] } },
+      { "body.name": { $mod: [2, 0] } },
       { "body.when": { $gt: "soon" } },
       { "body.count": "Infinity" },
       { "body.count": { $in: ["1e999"] } },
       { "body.items": { $elemMatch: { n: "-Infinity" } } },
     ])
       refused(() => schema.cast(bad));
+  });
+  it("casts as a query bound to the model, and blames the asker only for a value of the wrong type", () => {
+    const bound = typed({
+      name: {
+        type: String,
+        set(value) {
+          if (!this.model) throw new Error("no model");
+          return value;
+        },
+      },
+      touchy: {
+        type: String,
+        set() {
+          throw new Error("some-fault");
+        },
+      },
+    });
+    assert.deepEqual(bound.cast({ "body.name": "Ada" }), {
+      "body.name": "Ada",
+    });
+    assert.throws(
+      () => bound.cast({ "body.touchy": "x" }),
+      (error) => error.message == "some-fault" && error.statusCode == undefined,
+    );
+  });
+  it("refuses text PostgreSQL cannot hold and dates outside the plain years, wherever casting leaves them", () => {
+    for (const bad of [
+      { "headers.id": "\ud800" },
+      { "headers.context": { root: "a\0b" } },
+      { "body.anything": { "a\0b": "r" } },
+      { "body.when": new Date(Date.UTC(10000, 0, 1)) },
+      { "body.when": { $lt: new Date(-1e14) } },
+      { "body.anything": new Date(NaN) },
+    ])
+      refused(() => schema.cast(bad));
+    const made = typed({ name: { type: String, set: () => "a\0b" } });
+    refused(() => made.cast({ "body.name": "x" }));
+  });
+  it("refuses a schema with a type JSON cannot keep", () => {
+    for (const definition of [
+      { n: BigInt },
+      { n: Buffer },
+      { list: [BigInt] },
+      { items: [{ n: Buffer }] },
+      { nested: { n: BigInt } },
+      { m: Map },
+    ])
+      assert.throws(
+        () => typed(definition),
+        (error) =>
+          error instanceof TypeError && /Not: body\./.test(error.message),
+        JSON.stringify(Object.keys(definition)),
+      );
   });
   it("says which fields sort as one typed value", () => {
     for (const [path, kind] of [
@@ -108,6 +164,16 @@ describe("PostgreSQL view store query", () => {
     assert.ok(values.flat().some((value) => `${value}`.includes("DROP")));
     assert.match(text, /DESC NULLS LAST, id ASC$/);
   });
+  it("refuses a sort by a list, or by a position in one", () => {
+    for (const path of [
+      "body.tags",
+      "body.items.n",
+      "body.items",
+      "body.anything.0",
+      "headers.groups.root",
+    ])
+      refused(() => translate({ schema }).order({ [path]: 1 }));
+  });
   it("refuses a range against something with no order", () => {
     for (const bound of [null, { a: 1 }, [1]])
       refused(() =>
@@ -127,18 +193,38 @@ describe("PostgreSQL view store reads", () => {
     },
   });
 
-  it("answers a query PostgreSQL cannot take, or ran out of time on, as the asker's", async () => {
-    for (const code of ["2201B", "22003", "22P05", "57014"]) {
-      deps.db = failing(code);
-      await assert.rejects(
-        find({ store, query: {} }),
-        (error) => error.statusCode == 400,
-      );
-    }
-    deps.db = failing("53300");
+  it("blames the asker for a pattern PostgreSQL cannot compile, and for nothing else it raises", async () => {
+    deps.db = failing("2201B");
     await assert.rejects(
       find({ store, query: {} }),
-      (error) => error.code == "53300",
+      (error) => error.statusCode == 400,
+    );
+    for (const code of ["22003", "22P05", "57014", "53300"]) {
+      deps.db = failing(code);
+      for (const read of [find, count])
+        await assert.rejects(
+          read({ store, query: {} }),
+          (error) => error.code == code && error.statusCode == undefined,
+        );
+    }
+  });
+  it("hands back what a stream's own function throws, as thrown", async () => {
+    const fault = Object.assign(new Error("some-fault"), { code: "2201B" });
+    deps.db = {
+      ...original,
+      stream: async ({ fn }) => {
+        await fn({ doc: {} });
+      },
+    };
+    await assert.rejects(
+      stream({
+        store,
+        query: {},
+        fn: () => {
+          throw fault;
+        },
+      }),
+      (error) => error === fault,
     );
   });
   it("counts past 32 bits, and refuses a count it cannot hold", async () => {

@@ -42,7 +42,7 @@ const forbiddenSegments = ["__proto__", "constructor", "prototype"];
 
 // Text every store can hold and compare: no NUL, and no half of a surrogate
 // pair on its own.
-const sound = (value) => !value.includes("\0") && value.isWellFormed();
+export const sound = (value) => !value.includes("\0") && value.isWellFormed();
 
 export const path = (value) => {
   if (

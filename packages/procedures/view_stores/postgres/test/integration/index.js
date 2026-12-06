@@ -517,10 +517,11 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       await order(undefined),
       documents.map((doc) => doc.headers.id),
     );
-    // A list has no one value to sort by; the order is still total and stable.
-    const first = await order({ "body.tags": 1 });
-    assert.equal(new Set(first).size, documents.length);
-    assert.deepEqual(await order({ "body.tags": 1 }), first);
+    // A list has no one value to sort by.
+    await assert.rejects(
+      order({ "body.tags": 1 }),
+      (error) => error.statusCode == 400,
+    );
   });
 
   it("pages, counts and streams the same rows", async () => {
@@ -715,19 +716,23 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
     });
 
     it("knows a date by the form a row keeps one in", async () => {
+      // A row is only ever given the years 0000 to 9999.
       assert.deepEqual(await found({ "body.when": { $type: "date" } }), [
         "date",
-        "farDate",
       ]);
       assert.deepEqual(
         await found({ "body.when": { $type: ["date", "null"] } }),
-        ["date", "farDate"],
+        ["date"],
       );
       assert.deepEqual(await found({ "body.when": { $type: "string" } }), [
         "badDate",
         "date",
         "farDate",
       ]);
+      await assert.rejects(
+        found({ "body.when": { $gt: new Date(Date.UTC(10000, 0, 1)) } }),
+        (error) => error.statusCode == 400,
+      );
     });
 
     it("casts inside an object it is compared with", async () => {
@@ -750,7 +755,7 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       );
     });
 
-    it("stops a statement that runs too long, and says so to the asker", async () => {
+    it("stops a statement that runs too long, without blaming the asker", async () => {
       const {
         rows: [{ statement_timeout: timeout }],
       } = await sql({ database, text: "SHOW statement_timeout" });
@@ -761,19 +766,51 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
         statement_timeout: 1,
       });
       try {
-        // Enough work for a millisecond to pass: every row against every clause.
-        const query = {
-          $or: Array.from({ length: 200 }, (_, i) => ({
+        // Enough work for a millisecond to pass, in a query the grammar takes.
+        const query = grammar({
+          $or: Array.from({ length: 60 }, (_, i) => ({
             "body.items.labels": { $regex: `(a+)+${i}$` },
           })),
-        };
+        });
         await assert.rejects(
           count({ store: { ...views, database: hurried }, query }),
-          (error) => error.statusCode == 400 && /too long/.test(error.message),
+          (error) => error.code == "57014" && error.statusCode == undefined,
         );
       } finally {
         await hurried.end();
       }
+    });
+
+    it("removes each row once when many remove at the same time", async () => {
+      const racing = await createStore({
+        database,
+        namespace: `${run}_d`,
+        schema,
+      });
+      for (let i = 0; i < 5; i++)
+        await sql({
+          database,
+          text: `INSERT INTO ${racing.table} (id, doc) VALUES ($1, $2)`,
+          values: [
+            `r${i}`,
+            JSON.stringify({
+              headers: { id: `r${i}` },
+              body: { name: "same" },
+            }),
+          ],
+        });
+      const results = await Promise.all(
+        Array.from({ length: 12 }, () =>
+          remove({ store: racing, query: { "body.name": "same" } }),
+        ),
+      );
+      const removed = results.reduce(
+        (sum, { deletedCount }) => sum + deletedCount,
+        0,
+      );
+      assert.ok(results.every(({ deletedCount }) => deletedCount <= 1));
+      assert.equal(await count({ store: racing, query: {} }), 5 - removed);
+      assert.ok(removed >= 1);
     });
   });
 });
