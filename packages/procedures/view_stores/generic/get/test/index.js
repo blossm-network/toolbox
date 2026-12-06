@@ -109,6 +109,50 @@ describe("View store get", () => {
     expect(countFn).not.to.have.been.called;
   });
 
+  it("should refuse a query, sort or search outside the shared grammar before persistence", async () => {
+    const findFn = fake.resolves([]);
+    const countFn = fake.resolves(0);
+    for (const [given, options] of [
+      [{ query: { $where: "sleep(1000)" } }],
+      [{ query: { a: { $near: ["#0", "#0"] } } }],
+      [{ sort: { a: "up" } }],
+      [{ text: "a".repeat(300) }],
+      // What the view's own hook adds is held to the same grammar.
+      [{}, { queryFn: () => ({ a: { $bitsAllSet: 1 } }) }],
+    ]) {
+      let error;
+      try {
+        await get({ findFn, countFn, ...options })(
+          { query: { context, ...given }, params: {} },
+          { send: () => {} },
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error && error.statusCode).to.equal(400);
+    }
+    expect(findFn).not.to.have.been.called;
+    expect(countFn).not.to.have.been.called;
+  });
+
+  it("should keep and/or at the top of a query, with its fields under the body", async () => {
+    const findFn = fake.resolves([]);
+    await get({ findFn, countFn: fake.resolves(0) })(
+      {
+        query: {
+          context,
+          query: { $or: [{ a: "#1" }, { b: { $exists: "false" } }] },
+        },
+        params: {},
+      },
+      { send: () => {} },
+    );
+    expect(findFn.lastCall.args[0].query.$or).to.deep.equal([
+      { "body.a": 1 },
+      { "body.b": { $exists: false } },
+    ]);
+  });
+
   it("should forward accepted pagination bounds and defaults", async () => {
     const findFn = fake.resolves([]);
     const countFn = fake.resolves(0);
