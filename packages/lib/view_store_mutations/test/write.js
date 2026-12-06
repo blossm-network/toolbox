@@ -2,7 +2,7 @@ import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { restore, fake, useFakeTimers } from "sinon";
 
-import { write, formatView } from "../index.js";
+import { write, formatView, plan } from "../index.js";
 import deps from "../deps.js";
 
 chai.use(sinonChai);
@@ -453,5 +453,27 @@ describe("Shared view write", () => {
       created: writeResultCreated,
       modified: writeResultModified,
     });
+  });
+});
+
+describe("Shared view write plan", () => {
+  it("sets a bare field, keeps operators, and makes a row only for an unguarded, unpositioned write", () => {
+    expect(
+      plan({
+        query: { "headers.id": "some-id" },
+        data: { "body.a": 1, $inc: { "body.b": 2 }, "body.c": 3 },
+      }),
+    ).to.deep.equal({
+      update: { $set: { "body.a": 1, "body.c": 3 }, $inc: { "body.b": 2 } },
+      upsert: true,
+    });
+    for (const [query, data] of [
+      [{ "headers.id": "i" }, { "body.things.$.name": "v" }],
+      [{ "headers.id": "i" }, { $set: { "body.things.$[e].name": "v" } }],
+      [{ "headers.id": "i", "body.status": "active" }, { "body.a": 1 }],
+      [{ "headers.id": "i", $or: [{ "body.a": 1 }] }, { "body.a": 2 }],
+      [{ "headers.id": "i", $and: [{ $nor: [{ "body.a": 1 }] }] }, {}],
+    ])
+      expect(plan({ query, data }).upsert).to.equal(false);
   });
 });

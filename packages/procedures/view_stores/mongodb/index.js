@@ -273,35 +273,7 @@ export default async ({
   };
 
   const writeFn = async ({ query, data, arrayFilters }) => {
-    const update = {};
-    const setKey = "$set";
-    for (const key of Object.keys(data)) {
-      if (key.charAt(0) == "$") {
-        update[key] = {
-          ...update[key],
-          ...data[key],
-        };
-      } else {
-        update[setKey] = {
-          ...update[setKey],
-          [key]: data[key],
-        };
-      }
-    }
-
-    const containsMatcher = Object.values(update).some((fields) =>
-      Object.keys(fields).some((key) => key.includes(".$")),
-    );
-
-    // A condition on the body, at the top of the query or inside and/or/nor.
-    // With one, a write changes a row that matches and never makes a row.
-    const conditions = (query) =>
-      Object.entries(query).some(([key, value]) =>
-        key.startsWith("$")
-          ? Array.isArray(value) && value.some(conditions)
-          : key.startsWith("body."),
-      );
-    const hasCondition = conditions(query);
+    const { update, upsert } = deps.writePlan({ query, data });
 
     return await deps.db.write({
       store,
@@ -310,7 +282,7 @@ export default async ({
       options: {
         lean: true,
         omitUndefined: true,
-        upsert: !containsMatcher && !hasCondition,
+        upsert,
         returnDocument: "after",
         runValidators: true,
         setDefaultsOnInsert: true,
