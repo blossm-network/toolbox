@@ -22,11 +22,15 @@ const ingresses = ["all", "internal", "internal-and-cloud-load-balancing"];
 
 // The password is never read here. Cloud Run binds the named Secret Manager
 // version into the service at deployment.
-export const postgresConnection = ({ env, config }) => {
-  const path = `vendors.eventStore.postgres.connections.${env}`;
-  const connection = config.vendors?.eventStore?.postgres?.connections?.[env];
+// `store` is the vendor it is configured under: each kind of store names its
+// own database, login and password.
+const stores = { eventStore: "event store" };
+
+export const postgresConnection = ({ env, config, store = "eventStore" }) => {
+  const path = `vendors.${store}.postgres.connections.${env}`;
+  const connection = config.vendors?.[store]?.postgres?.connections?.[env];
   if (connection == null || typeof connection != "object")
-    fail(path, "configured to deploy a PostgreSQL event store");
+    fail(path, `configured to deploy a PostgreSQL ${stores[store]}`);
   const { database, user, max, cloudSqlInstance, passwordSecret } = connection;
   for (const [key, value] of Object.entries({ database, user }))
     if (typeof value != "string" || !identifier.test(value))
