@@ -103,6 +103,12 @@ const operators = [
   "$setOnInsert",
 ];
 
+// What may go beside `$each` when adding to a list.
+const modifiers = {
+  $push: ["$each", "$sort", "$slice", "$position"],
+  $addToSet: ["$each"],
+};
+
 // What the executor does differently from MongoDB without saying so, found
 // in the update itself.
 const supported = (update) => {
@@ -113,13 +119,30 @@ const supported = (update) => {
       // A MongoDB timestamp is not a date, and JSON has no such thing.
       if (operator == "$currentDate" && value?.$type == "timestamp")
         refuse("The current date is set as a date.", { path });
-      // The executor sorts by the first field alone.
-      if (
-        operator == "$push" &&
-        typeof value?.$sort == "object" &&
-        Object.keys(value.$sort ?? {}).length > 1
-      )
-        refuse("A pushed list is sorted by one field.", { path });
+      // What goes with `$each`, which the executor does not check. It
+      // sorts by the first field alone, so one field is what a sort takes.
+      if (operator in modifiers && isOperators(value)) {
+        const direction = (way) => way === 1 || way === -1;
+        const whole = Number.isInteger;
+        const takes = {
+          $each: Array.isArray,
+          $sort: (sort) =>
+            direction(sort) ||
+            (sort !== null &&
+              typeof sort == "object" &&
+              Object.keys(sort).length == 1 &&
+              Object.values(sort).every(direction)),
+          $slice: whole,
+          $position: whole,
+        };
+        for (const [modifier, given] of Object.entries(value))
+          if (
+            !modifiers[operator].includes(modifier) ||
+            !takes[modifier](given) ||
+            !("$each" in value)
+          )
+            refuse("This isn't a way to add to a list.", { path, modifier });
+      }
       if (operator == "$bit" && !Object.values(value ?? {}).every(int32))
         refuse("Bits are set in a whole number of 32 bits.", { path });
     }
@@ -128,7 +151,11 @@ const supported = (update) => {
   const overlap = (a, b) => a == b || a.startsWith(`${b}.`);
   const others = Object.entries(update)
     .filter(([operator]) => operator != "$setOnInsert")
-    .flatMap(([, fields]) => Object.keys(fields ?? {}));
+    .flatMap(([operator, fields]) => [
+      ...Object.keys(fields ?? {}),
+      // A rename writes where it goes to as well.
+      ...(operator == "$rename" ? Object.values(fields ?? {}) : []),
+    ]);
   for (const path of Object.keys(update.$setOnInsert ?? {}))
     if (others.some((other) => overlap(path, other) || overlap(other, path)))
       refuse("A field is set one way in an update.", { path });
@@ -166,6 +193,33 @@ const numeric = (before, after, was) => {
   );
 };
 
+// Every place a path names in the row: `$[]` is each member of a list and
+// `$[name]` each member the array filters of that name pick.
+const places = (doc, path, arrayFilters) => {
+  const walk = (value, [segment, ...rest], prefix) => {
+    if (segment === undefined) return [prefix.join(".")];
+    const placeholder = /^\$\[(.*)\]$/.exec(segment);
+    if (!placeholder) return walk(value?.[segment], rest, [...prefix, segment]);
+    if (!Array.isArray(value))
+      refuse("This update can't be applied.", { path });
+    const name = placeholder[1];
+    const picks = arrayFilters.filter((filter) =>
+      Object.keys(filter).some(
+        (key) => key == name || key.startsWith(`${name}.`),
+      ),
+    );
+    return value.flatMap((member, i) =>
+      !name ||
+      picks.every((filter) =>
+        new deps.mingo.Query(filter).test({ [name]: member }),
+      )
+        ? walk(member, rest, [...prefix, String(i)])
+        : [],
+    );
+  };
+  return walk(doc, path.split("."), []);
+};
+
 // Applies the update to the row's document, in place.
 const change = (doc, modifier, arrayFilters = []) => {
   const apply = (target, operators) => {
@@ -187,13 +241,13 @@ const change = (doc, modifier, arrayFilters = []) => {
   for (const { operators, was, message } of phases) {
     const own = pick((operator) => operators.includes(operator));
     if (!Object.keys(own).length) continue;
-    // The executor leaves some values as they are, silently. Where the path
-    // names one place, that place is looked at first.
-    for (const path of Object.values(own).flatMap(Object.keys)) {
-      const value = at(doc, path);
-      if (!path.includes("$[") && value !== undefined && !was(value))
-        refuse(message, { path });
-    }
+    // The executor leaves some values as they are, silently, so every
+    // place the paths name is looked at first.
+    for (const path of Object.values(own).flatMap(Object.keys))
+      for (const place of places(doc, path, arrayFilters)) {
+        const value = at(doc, place);
+        if (value !== undefined && !was(value)) refuse(message, { path });
+      }
     const before = structuredClone(doc);
     apply(doc, own);
     if (!numeric(before, doc, was)) refuse(message);

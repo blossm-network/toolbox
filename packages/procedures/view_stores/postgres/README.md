@@ -53,11 +53,10 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 ### Where writes differ from MongoDB
 
 - The positional operator needs one member that meets all the query's conditions on the list, written at the top of the query. MongoDB takes the first member matched by one of them.
-- Adding to or multiplying something that is not a number is refused where the path names one place. Through `$[]` or an array filter, a member that is not a number is left as it is; MongoDB refuses the whole update.
 - Where a path cannot hold the change (pushing to something that is not a list, setting a field inside a number), the row is left as it is and the write succeeds. MongoDB refuses the update.
 - A write that would leave a number that is not finite is refused.
 - The member the positional operator stands for is found by a matcher in the process, not by PostgreSQL. A date is text to it, so `$type: "date"` finds no member, and a pattern is a JavaScript regular expression.
-- `$push` with `$sort` sorts by one field. More than one is refused.
+- `$push` with `$sort` sorts by one field, `1` or `-1`. More than one is refused, as is `$sort`, `$slice` or `$position` anywhere but beside `$each` in a `$push`.
 - `$bit` works on whole numbers of 32 bits. Anything else, in the row or the update, is refused.
 - `$currentDate` sets a date. The MongoDB timestamp form is refused.
 - An operator not in the list above is refused, as is a field given both in `$setOnInsert` and in another operator.

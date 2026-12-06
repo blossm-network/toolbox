@@ -413,6 +413,55 @@ describe("PostgreSQL view store writes", () => {
       }),
       (error) => error.statusCode == 400,
     );
+    // Through a list too: one member that is not the kind of number the
+    // operator takes refuses the whole update, as a single place does.
+    for (const [operator, bad, path, arrayFilters] of [
+      ["$bit", 1.5, "body.anything.$[].n"],
+      ["$bit", 1.5, "body.anything.$[e].n", [{ "e.id": "a" }]],
+      ["$inc", "text", "body.anything.$[].n"],
+      ["$mul", "text", "body.anything.$[e].n", [{ "e.id": "a" }]],
+    ]) {
+      const statements = holding({
+        headers: { id: "some-id" },
+        body: {
+          anything: [
+            { id: "a", n: bad },
+            { id: "b", n: 2 },
+          ],
+        },
+      });
+      await assert.rejects(
+        write({
+          store,
+          query: { "headers.id": "some-id" },
+          data: { [operator]: { [path]: operator == "$bit" ? { or: 1 } : 1 } },
+          arrayFilters,
+        }),
+        (error) => error.statusCode == 400,
+        `${operator} ${path}`,
+      );
+      assert.equal(statements.length, 3);
+    }
+    // A member the filter leaves out is not looked at.
+    holding({
+      headers: { id: "some-id" },
+      body: {
+        anything: [
+          { id: "a", n: "text" },
+          { id: "b", n: 2 },
+        ],
+      },
+    });
+    const picked = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { $inc: { "body.anything.$[e].n": 1 } },
+      arrayFilters: [{ "e.id": "b" }],
+    });
+    assert.deepEqual(picked.body.anything, [
+      { id: "a", n: "text" },
+      { id: "b", n: 3 },
+    ]);
     holding({ headers: { id: "some-id" }, body: { count: 4 } });
     const result = await write({
       store,
@@ -443,6 +492,22 @@ describe("PostgreSQL view store writes", () => {
         { "headers.id": "some-id" },
         { "body.name": "a", $setOnInsert: { "body.name": "b" } },
       ],
+      [
+        { "headers.id": "some-id" },
+        {
+          $rename: { "body.anything": "body.name" },
+          $setOnInsert: { "body.name": "b" },
+        },
+      ],
+      [
+        { "headers.id": "some-id" },
+        { $addToSet: { "body.tags": { $each: ["b"], $sort: 1 } } },
+      ],
+      [
+        { "headers.id": "some-id" },
+        { $push: { "body.items": { $each: [], $sort: { n: 2 } } } },
+      ],
+      [{ "headers.id": "some-id" }, { $push: { "body.tags": { $slice: 1 } } }],
       [
         { "headers.id": "some-id" },
         { "body.items.$[e].n": 2 },
