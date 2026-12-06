@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import deps from "../deps.js";
 import typed from "../src/schema.js";
 import translate from "../src/query.js";
-import { count, find, stream, connect, statementTimeout } from "../index.js";
+import {
+  count,
+  find,
+  write,
+  stream,
+  connect,
+  statementTimeout,
+} from "../index.js";
 
 const schema = typed({
   name: { type: String, lowercase: true },
@@ -265,5 +272,128 @@ describe("PostgreSQL view store reads", () => {
       host: "some-host",
     });
     assert.equal(statementTimeout, 10000);
+  });
+});
+
+describe("PostgreSQL view store writes", () => {
+  const original = deps.db;
+  afterEach(() => (deps.db = original));
+  const store = { database: {}, table: '"s".views', schema };
+  // A database holding one row, or none.
+  const holding = (row) => {
+    const statements = [];
+    deps.db = {
+      ...original,
+      createTransaction: ({ fn, isolation }) => {
+        statements.push(isolation);
+        return fn();
+      },
+      query: async ({ text, values }) => {
+        statements.push([
+          text.trim().split(/\s+/).slice(0, 2).join(" "),
+          values,
+        ]);
+        return {
+          rows: text.startsWith("SELECT doc") && row ? [{ doc: row }] : [],
+        };
+      },
+    };
+    return statements;
+  };
+  const row = () => ({
+    headers: { id: "some-id" },
+    body: {
+      name: "ada",
+      count: 1,
+      items: [
+        { id: "a", n: 1 },
+        { id: "b", n: 2 },
+      ],
+    },
+  });
+
+  it("locks the row's id, reads what is committed, and writes the row once", async () => {
+    const statements = holding(row());
+    const result = await write({
+      store,
+      query: { "headers.id": "some-id", "body.items.id": "b" },
+      data: {
+        "headers.id": "some-id",
+        $inc: { "body.count": "2" },
+        "body.items.$.n": "9",
+      },
+    });
+    assert.deepEqual(result.body, {
+      name: "ada",
+      count: 3,
+      items: [
+        { id: "a", n: 1 },
+        { id: "b", n: 9 },
+      ],
+    });
+    assert.equal(statements[0], "READ COMMITTED");
+    assert.deepEqual(statements[1], [
+      "SELECT pg_advisory_xact_lock(hashtextextended($1,",
+      ['"s".views:some-id'],
+    ]);
+    assert.equal(statements[2][0], "SELECT doc");
+    assert.deepEqual(statements[3], [
+      'UPDATE "s".views',
+      ["some-id", JSON.stringify(result)],
+    ]);
+    assert.equal(statements.length, 4);
+  });
+  it("makes a row only for a write that may, with the defaults a new row takes", async () => {
+    let statements = holding(null);
+    assert.equal(
+      await write({
+        store,
+        query: { "headers.id": "some-id", "body.count": 1 },
+        data: { "body.name": "x" },
+      }),
+      null,
+    );
+    assert.equal(statements.length, 3);
+    statements = holding(null);
+    const made = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: {
+        "headers.id": "some-id",
+        "body.name": "ADA",
+        $setOnInsert: { "headers.created": "2026-01-01T00:00:00.000Z" },
+      },
+    });
+    assert.deepEqual(made, {
+      headers: { id: "some-id", created: "2026-01-01T00:00:00.000Z" },
+      body: { name: "ada", count: 0, tags: [], items: [] },
+    });
+    assert.equal(statements[3][0], "INSERT INTO");
+  });
+  it("refuses before it locks or writes anything", async () => {
+    for (const [query, data] of [
+      [{}, { "body.name": "x" }],
+      [{ "headers.id": "some-id" }, { "body.count": "many" }],
+    ]) {
+      const statements = holding(row());
+      await assert.rejects(
+        write({ store, query, data }),
+        (error) => error.statusCode == 400,
+      );
+      assert.equal(statements.length, 0);
+    }
+    for (const data of [
+      { $inc: { "body.name": 1 } },
+      { "headers.id": "another" },
+      { $set: { "body.count": 1 }, $inc: { "body.count": 1 } },
+    ]) {
+      const statements = holding(row());
+      await assert.rejects(
+        write({ store, query: { "headers.id": "some-id" }, data }),
+        (error) => error.statusCode == 400,
+      );
+      // Locked and read, never written.
+      assert.equal(statements.length, 3);
+    }
   });
 });

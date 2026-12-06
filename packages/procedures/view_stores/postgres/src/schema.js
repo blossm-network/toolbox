@@ -48,6 +48,13 @@ function kept(key, value) {
     refuse("A date is between the years 0000 and 9999.");
   return value;
 }
+// Only what Mongoose says is a value that does not fit, or an operator the
+// field's type does not take (which it words this way for every type).
+// Anything else a schema's own code throws is not the asker's mistake.
+const askers = (cause) =>
+  ["CastError", "ValidationError", "StrictModeError"].includes(cause.name) ||
+  `${cause.message}`.startsWith("Can't use $");
+
 const asJson = (value) => JSON.parse(JSON.stringify(value, kept));
 
 // A view row as a disconnected Mongoose model, so a query is cast exactly as
@@ -102,18 +109,47 @@ export default (definition = {}) => {
       // schema's setters see what they see there. Nothing is sent.
       typed = model.find(structuredClone(query)).cast();
     } catch (cause) {
-      // Only what Mongoose says is a value of the wrong type, or an
-      // operator the field's type does not take (which it words this way
-      // for every type). Anything else a schema's own code throws is not
-      // the asker's mistake.
-      if (
-        !["CastError", "StrictModeError"].includes(cause.name) &&
-        !`${cause.message}`.startsWith("Can't use $")
-      )
-        throw cause;
+      if (!askers(cause)) throw cause;
       throw deps.badRequestError.message(
         "This query doesn't fit the field's type.",
         { cause, info: { field: cause.path } },
+      );
+    }
+    return asJson(typed);
+  };
+
+  // An update as the MongoDB view store would send it: Mongoose casts the
+  // filter, the update and the array filters, drops what the schema does not
+  // declare, validates what is set, and adds the defaults a new row takes.
+  // The model's one call to a database is replaced by a function that hands
+  // back what it was about to send.
+  model.collection.findOneAndUpdate = async (filter, update, options) => ({
+    filter,
+    update,
+    ...(options.arrayFilters && { arrayFilters: options.arrayFilters }),
+  });
+  const castUpdate = async ({ query, update, upsert, arrayFilters }) => {
+    let typed;
+    try {
+      typed = await model.findOneAndUpdate(
+        structuredClone(query),
+        structuredClone(update),
+        {
+          // Same options as the MongoDB view store's write.
+          lean: true,
+          omitUndefined: true,
+          upsert,
+          returnDocument: "after",
+          runValidators: true,
+          setDefaultsOnInsert: true,
+          ...(arrayFilters && { arrayFilters: structuredClone(arrayFilters) }),
+        },
+      );
+    } catch (cause) {
+      if (!askers(cause)) throw cause;
+      throw deps.badRequestError.message(
+        "This update doesn't fit the view's schema.",
+        { cause, info: { reason: cause.message } },
       );
     }
     return asJson(typed);
@@ -133,5 +169,5 @@ export default (definition = {}) => {
     return { kind: list ? undefined : kinds[type?.instance], list };
   };
 
-  return { cast, field };
+  return { cast, castUpdate, field };
 };

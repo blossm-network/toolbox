@@ -1,6 +1,6 @@
 # PostgreSQL view store
 
-Keeps a view store's rows in PostgreSQL. This package currently holds the storage and the reads: `store`, `find`, `count`, `stream` and `remove`. Writes, text search, declared indexes and the server that wires them to `@blossm/view-store` are added on top.
+Keeps a view store's rows in PostgreSQL. This package currently holds the storage, the reads and the writes: `store`, `find`, `count`, `stream`, `remove` and `write`. Text search, declared indexes and the server that wires them to `@blossm/view-store` are added on top.
 
 ## Storage
 
@@ -41,6 +41,22 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 - **Sorting** a field the schema declares as one number, text, date or boolean orders by that type, with absent and null first when ascending. Any other field is ordered as PostgreSQL orders JSON. A sort by a list the schema declares, through one, or by a position is refused: MongoDB picks the least or greatest member, and this does not. A sort does not step through a list: where a field with no declared type holds a list on the way to the sort's path, that row has nothing there and sorts as absent. Every sort ends with the id, and a read with no sort is ordered by id, so the order is total and the same every time while the rows do not change. Pages are cut by offset: a row added, removed or re-sorted between two requests can shift what the next page holds.
 - **Removal** deletes one row at most, the first by id.
 
+## Writes
+
+`write({ store, query, data, arrayFilters })` changes one row, named by `headers.id` in the query, and returns the row after the change. Where no row meets the query it makes one, unless the query has a condition on the body or the update uses a positional operator: then it returns null and writes nothing. That rule is `plan` in `@blossm/view-store-mutations`, shared with the MongoDB view store.
+
+- **Casting and validation** are Mongoose's, on a model with no connection, with the options the MongoDB view store writes with. A value is cast to its field's type, a field the schema does not declare is dropped, what is set is validated, and a new row takes the schema's defaults. An update that does not fit is refused.
+- **Every update operator** MongoDB applies to a document is applied to the row: `$set $unset $inc $mul $min $max $rename $currentDate $bit $push $addToSet $pull $pullAll $pop`, with `$each`, `$sort`, `$slice` and `$position`.
+- **Inside lists:** a position (`items.0.n`), every member (`items.$[].n`), the members an array filter picks (`items.$[e].n`), and the positional operator (`items.$.n`), which stands for the first member that meets every condition the query puts on that list.
+- **Concurrency:** the row's id is locked for the length of the write, whether or not the row exists yet, and the row is read after the lock is held. Two writes to one row happen one after the other, and neither is lost.
+
+### Where writes differ from MongoDB
+
+- The positional operator needs one member that meets all the query's conditions on the list, written at the top of the query. MongoDB takes the first member matched by one of them.
+- Adding to or multiplying something that is not a number is refused where the path names one place. Through `$[]` or an array filter, a member that is not a number is left as it is; MongoDB refuses the whole update.
+- Where a path cannot hold the change (pushing to something that is not a list, setting a field inside a number), the row is left as it is and the write succeeds. MongoDB refuses the update.
+- A write that would leave a number that is not finite is refused.
+
 ## Tests
 
-`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...` and drops them. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
+`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...` and `bvw_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.

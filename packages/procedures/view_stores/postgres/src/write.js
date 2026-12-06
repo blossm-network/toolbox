@@ -1,0 +1,196 @@
+import deps from "../deps.js";
+import translate from "./query.js";
+
+const refuse = (message, info) => {
+  throw deps.badRequestError.message(message, { info });
+};
+
+const isOperators = (value) =>
+  value !== null &&
+  typeof value == "object" &&
+  !Array.isArray(value) &&
+  Object.keys(value).some((key) => key.startsWith("$"));
+
+// JSON would silently write a number that isn't finite as null.
+const finite = (_, value) => {
+  if (typeof value == "number" && !Number.isFinite(value))
+    refuse("This update leaves a number that isn't valid.");
+  return value;
+};
+
+const at = (doc, path) =>
+  path
+    .split(".")
+    .reduce(
+      (value, segment) => (value == null ? undefined : value[segment]),
+      doc,
+    );
+
+// Whether a member of a list meets every condition the query puts on the
+// list: on the member itself (`field` is null) or on a field of it.
+const meets = (element, conditions) =>
+  conditions.every(([field, condition]) => {
+    const test = (criteria, value) =>
+      new deps.mingo.Query(criteria).test(value);
+    const isObject =
+      element !== null && typeof element == "object" && !Array.isArray(element);
+    if (field != null) return isObject && test({ [field]: condition }, element);
+    if (!isOperators(condition) || !("$elemMatch" in condition))
+      return test({ value: condition }, { value: element });
+    const { $elemMatch: inner, ...rest } = condition;
+    return (
+      (isOperators(inner)
+        ? test({ value: inner }, { value: element })
+        : isObject && test(inner, element)) &&
+      (!Object.keys(rest).length || test({ value: rest }, { value: element }))
+    );
+  });
+
+// The positional operator `$` stands for the first member of a list that
+// meets the query's conditions on that list. It is resolved here, to that
+// member's position, before the update is applied.
+const positional = (doc, modifier, filter) =>
+  Object.fromEntries(
+    Object.entries(modifier).map(([operator, fields]) => [
+      operator,
+      Object.fromEntries(
+        Object.entries(fields).map(([path, value]) => {
+          const segments = path.split(".");
+          const index = segments.indexOf("$");
+          if (index < 0) return [path, value];
+          if (segments.indexOf("$", index + 1) >= 0)
+            refuse("A path takes the positional operator once.", { path });
+          const list = segments.slice(0, index).join(".");
+          const conditions = Object.entries(filter)
+            .filter(([key]) => key == list || key.startsWith(`${list}.`))
+            .map(([key, condition]) => [
+              key == list ? null : key.slice(list.length + 1),
+              condition,
+            ]);
+          const elements = at(doc, list);
+          const found =
+            Array.isArray(elements) && conditions.length
+              ? elements.findIndex((element) => meets(element, conditions))
+              : -1;
+          if (found < 0)
+            refuse(
+              "The query finds no one member of the list for the positional operator.",
+              { path },
+            );
+          segments[index] = String(found);
+          return [segments.join("."), value];
+        }),
+      ),
+    ]),
+  );
+
+const arithmetic = ["$inc", "$mul"];
+
+// Whether everything arithmetic changed was a number, or absent, and is a
+// number now.
+const numeric = (before, after) => {
+  const nested = (value) => value !== null && typeof value == "object";
+  // A number can be made where nothing was, objects on the way included.
+  if (nested(after) && (nested(before) || before === undefined))
+    return Object.keys({ ...before, ...after }).every((key) =>
+      numeric(before?.[key], after[key]),
+    );
+  return (
+    Object.is(before, after) ||
+    (typeof after == "number" &&
+      (before === undefined || typeof before == "number"))
+  );
+};
+
+// Applies the update to the row's document, in place.
+const change = (doc, modifier, arrayFilters = []) => {
+  const apply = (target, operators) => {
+    try {
+      return deps.mingo.update(target, operators, arrayFilters);
+    } catch (cause) {
+      return refuse("This update can't be applied.", {
+        reason: cause.message,
+        cause,
+      });
+    }
+  };
+  // All of it at once, on a copy: two operators on one path are refused.
+  apply(structuredClone(doc), modifier);
+  const pick = (keep) =>
+    Object.fromEntries(
+      Object.entries(modifier).filter(([operator]) => keep(operator)),
+    );
+  const sums = pick((operator) => arithmetic.includes(operator));
+  // Arithmetic is on numbers. What it changed is checked, since the executor
+  // would join text where MongoDB refuses.
+  if (Object.keys(sums).length) {
+    // The executor leaves text as it is, silently. Where the path names one
+    // place, that place is looked at first.
+    for (const path of Object.values(sums).flatMap(Object.keys))
+      if (
+        !path.includes("$[") &&
+        !["number", "undefined"].includes(typeof at(doc, path))
+      )
+        refuse("Only a number can be added to or multiplied.", { path });
+    const before = structuredClone(doc);
+    apply(doc, sums);
+    if (!numeric(before, doc))
+      refuse("Only a number can be added to or multiplied.");
+  }
+  const rest = pick((operator) => !arithmetic.includes(operator));
+  if (Object.keys(rest).length) apply(doc, rest);
+};
+
+// One row, named by its id, read and written under a lock on that id. A row
+// lock cannot cover a row that is not there yet, and a snapshot taken before
+// waiting for the lock would miss what its holder wrote, so the transaction
+// reads what is committed at each statement.
+export default async ({ store, query, data, arrayFilters }) => {
+  const id = query["headers.id"];
+  if (typeof id != "string" || !id.length)
+    refuse("A write names the row by its id.");
+  const { update, upsert } = deps.writePlan({ query, data });
+  const typed = await store.schema.castUpdate({
+    query,
+    update,
+    upsert,
+    arrayFilters,
+  });
+
+  return deps.db.createTransaction({
+    database: store.database,
+    isolation: "READ COMMITTED",
+    fn: async () => {
+      const run = (text, values) =>
+        deps.db.query({ database: store.database, text, values });
+      await run("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `${store.table}:${id}`,
+      ]);
+      const { where, values } = translate(store);
+      const {
+        rows: [row],
+      } = await run(
+        `SELECT doc FROM ${store.table} WHERE ${where(query)}`,
+        values,
+      );
+      // No row meets the query: one is made only where the write allows it.
+      if (!row && !upsert) return null;
+      const doc = row ? row.doc : { headers: { id } };
+
+      // Defaults are for a row being made, never for one already there.
+      const { $setOnInsert: defaults, ...modifier } = typed.update;
+      if (!row && defaults) modifier.$set = { ...defaults, ...modifier.$set };
+      change(doc, positional(doc, modifier, typed.filter), typed.arrayFilters);
+
+      const next = JSON.parse(JSON.stringify(doc, finite));
+      if (next.headers?.id !== id) refuse("A write keeps the row's id.");
+      await run(
+        row
+          ? `UPDATE ${store.table} SET doc = $2 WHERE id = $1`
+          : `INSERT INTO ${store.table} (id, doc) VALUES ($1, $2)`,
+        [id, JSON.stringify(next)],
+      );
+      return next;
+    },
+  });
+};
