@@ -256,7 +256,9 @@ describe("View store base integration tests", () => {
 
     expect(response2.statusCode).to.equal(200);
 
-    const response3 = await request.get(url, {
+    // A view of one row is read by its id: the further examples above are
+    // rows too, and no order among them is asked for.
+    const response3 = await request.get(config.one ? `${url}/${id}` : url, {
       query: {
         context: {
           ...(process.env.CONTEXT && {
