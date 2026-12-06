@@ -16,6 +16,7 @@ export const limits = {
   regex: 256,
   sortKeys: 8,
   parallel: 100,
+  arrayFilters: 16,
   text: 256,
 };
 
@@ -57,11 +58,19 @@ export const path = (value) => {
   return value;
 };
 
+// An object as JSON has them: not a Date, a pattern, a Map or anything else
+// whose content would be read as empty.
 const plain = (value) =>
   value !== null &&
   typeof value == "object" &&
-  !Array.isArray(value) &&
-  !(value instanceof Date);
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
+// A list as JSON has them: every position filled. A list with holes can be
+// vast and cost nothing to make, so its length is checked before it is read.
+const dense = (value, most) =>
+  Array.isArray(value) &&
+  value.length <= most &&
+  Object.keys(value).length == value.length;
 
 // A query sent in an address arrives as text, so an operator's own argument
 // is read from its text form. A value compared with a field is left as it
@@ -87,11 +96,13 @@ export const query = (root) => {
       if (Number.isNaN(value.getTime())) refuse("This date isn't valid.");
       return;
     }
-    if (Array.isArray(value))
-      return value.forEach((v) => literal(v, depth + 1));
-    if (typeof value == "object") {
-      if (Object.getPrototypeOf(value) !== Object.prototype)
+    if (Array.isArray(value)) {
+      if (!dense(value, limits.nodes))
         refuse("This value can't be queried for.");
+      return value.forEach((v) => literal(v, depth + 1));
+    }
+    if (typeof value == "object") {
+      if (!plain(value)) refuse("This value can't be queried for.");
       for (const key of Object.keys(value)) {
         if (key.startsWith("$") || forbiddenSegments.includes(key))
           refuse("This value can't be queried for.", { key });
@@ -109,7 +120,7 @@ export const query = (root) => {
   };
 
   const list = (operator, value, depth) => {
-    if (!Array.isArray(value) || value.length > limits.members)
+    if (!dense(value, limits.members))
       refuse(`${operator} takes a list of at most ${limits.members} values.`);
     value.forEach((member) => literal(member, depth + 1));
   };
@@ -131,9 +142,9 @@ export const query = (root) => {
         if (!Number.isSafeInteger(value) || value < 0)
           refuse("$size takes a whole number.");
       } else if (operator == "$mod") {
-        value = Array.isArray(value) ? value.map(whole) : value;
+        value = dense(value, 2) ? value.map(whole) : value;
         if (
-          !Array.isArray(value) ||
+          !dense(value, 2) ||
           value.length != 2 ||
           !value.every(Number.isSafeInteger) ||
           value[0] == 0
@@ -141,7 +152,11 @@ export const query = (root) => {
           refuse("$mod takes a divisor and a remainder.");
       } else if (operator == "$type") {
         const names = Array.isArray(value) ? value : [value];
-        if (!names.length || names.some((name) => !types.includes(name)))
+        if (
+          !dense(names, types.length) ||
+          !names.length ||
+          names.some((name) => !types.includes(name))
+        )
           refuse(`$type takes any of ${types.join(", ")}.`);
       } else if (operator == "$regex") {
         if (typeof value != "string" || value.length > limits.regex)
@@ -185,7 +200,7 @@ export const query = (root) => {
     for (const key of Object.keys(object)) {
       const value = object[key];
       if (logical.includes(key)) {
-        if (!Array.isArray(value) || !value.length)
+        if (!dense(value, limits.nodes) || !value.length)
           refuse(`${key} takes a list of queries.`);
         result[key] = value.map((each) => fields(each, depth + 1));
       } else if (key.startsWith("$"))
@@ -210,6 +225,15 @@ export const query = (root) => {
   if (Buffer.byteLength(JSON.stringify(result), "utf8") > limits.bytes)
     refuse("This query is too large.");
   return result;
+};
+
+// The conditions that pick which elements of a list an update reaches. Each
+// is a query on the element, named by the update's own identifier.
+export const arrayFilters = (value) => {
+  if (value == undefined) return;
+  if (!dense(value, limits.arrayFilters))
+    refuse(`An update takes at most ${limits.arrayFilters} array filters.`);
+  return value.map(query);
 };
 
 // The same query or sort with every field placed under `prefix`. A view's

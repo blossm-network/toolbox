@@ -114,6 +114,10 @@ describe("View store get", () => {
     const countFn = fake.resolves(0);
     for (const [given, options] of [
       [{ query: { $where: "sleep(1000)" } }],
+      [{ query: { a: "#1oops" } }],
+      [{ query: { a: "#1.5" } }],
+      [{ query: { a: "#9007199254740993" } }],
+      [{ query: { a: "@not-a-date" } }],
       [{ query: { a: { $near: ["#0", "#0"] } } }],
       [{ sort: { a: "up" } }],
       [{ text: "a".repeat(300) }],

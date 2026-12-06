@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 
-import { query, sort, text, under, parallel, limits } from "../index.js";
+import {
+  query,
+  sort,
+  text,
+  under,
+  parallel,
+  arrayFilters,
+  limits,
+} from "../index.js";
 
 const refused = (fn, pattern) =>
   assert.throws(fn, (error) => {
@@ -171,6 +179,42 @@ describe("View query", () => {
     assert.equal(parallel(undefined), undefined);
     for (const bad of [0, "0", limits.parallel + 1, "many", 1.5])
       refused(() => parallel(bad));
+  });
+  it("refuses anything that is not an object or a list as JSON has them", () => {
+    for (const bad of [
+      /x/,
+      new Map(),
+      Promise.resolve(),
+      new (class Query {})(),
+      { a: { $elemMatch: /x/ } },
+      { a: { $not: new Map() } },
+      { a: Array(1e9) },
+      { a: { $in: Array(5) } },
+      { a: { $mod: Array(2) } },
+      { a: { $type: Array(2) } },
+      { $or: Array(3) },
+      { a: Object.assign(Array(3), { 0: 1, 2: 3 }) },
+    ])
+      refused(() => query(bad));
+    refused(() => sort(new Map()));
+    assert.deepEqual(query(Object.assign(Object.create(null), { a: 1 })), {
+      a: 1,
+    });
+  });
+  it("holds an update's array filters to the same grammar", () => {
+    assert.deepEqual(arrayFilters([{ "e.id": "a" }, { f: { $gt: "1" } }]), [
+      { "e.id": "a" },
+      { f: { $gt: "1" } },
+    ]);
+    assert.equal(arrayFilters(undefined), undefined);
+    for (const bad of [
+      "e",
+      [{ $where: "true" }],
+      [{ e: { $bitsAllSet: 1 } }],
+      Array(limits.arrayFilters + 1).fill({ e: 1 }),
+      Array(2),
+    ])
+      refused(() => arrayFilters(bad));
   });
   it("accepts a search of a bounded length", () => {
     assert.equal(text("some search"), "some search");

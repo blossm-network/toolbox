@@ -155,7 +155,7 @@ export default async ({
             !indexes.some(
               ([keys]) =>
                 Object.keys(keys).length === 1 &&
-                keys[field.slice("body.".length)] === 1
+                keys[field.slice("body.".length)] === 1,
             )
           )
             customIndexes.push([{ [field]: 1 }]);
@@ -206,19 +206,19 @@ export default async ({
   const searchQuery = (query, text) => {
     const textIdUuid = deps.uuidValidator(text);
     const partialText = text && text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return {
-      ...query,
-      ...(text && {
-        $or: [
-          { $text: { $search: textIdUuid ? `"${text}"` : text } },
-          ...(!textIdUuid
-            ? partialWordTextIndexes.map((index) => ({
-                [index]: { $regex: partialText, $options: "i" },
-              }))
-            : []),
-        ],
-      }),
+    if (!text) return query;
+    const search = {
+      $or: [
+        { $text: { $search: textIdUuid ? `"${text}"` : text } },
+        ...(!textIdUuid
+          ? partialWordTextIndexes.map((index) => ({
+              [index]: { $regex: partialText, $options: "i" },
+            }))
+          : []),
+      ],
     };
+    // Beside the query's own $or, when it has one, not over it.
+    return "$or" in query ? { $and: [query, search] } : { ...query, ...search };
   };
 
   const streamFn = async ({ query, text, sort, select, parallel, fn }) => {
@@ -328,10 +328,18 @@ export default async ({
     }
 
     const containsMatcher = Object.values(update).some((fields) =>
-      Object.keys(fields).some((key) => key.includes(".$"))
+      Object.keys(fields).some((key) => key.includes(".$")),
     );
 
-    const hasCondition = Object.keys(query).some((key) => key.startsWith("body."));
+    // A condition on the body, at the top of the query or inside and/or/nor.
+    // With one, a write changes a row that matches and never makes a row.
+    const conditions = (query) =>
+      Object.entries(query).some(([key, value]) =>
+        key.startsWith("$")
+          ? Array.isArray(value) && value.some(conditions)
+          : key.startsWith("body."),
+      );
+    const hasCondition = conditions(query);
 
     return await deps.db.write({
       store,

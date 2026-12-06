@@ -122,7 +122,9 @@ export const write =
         ...formattedQuery,
       },
       data,
-      ...(body.arrayFilters && { arrayFilters: body.arrayFilters }),
+      ...(body.arrayFilters && {
+        arrayFilters: deps.viewQuery.arrayFilters(body.arrayFilters),
+      }),
     });
 
     if (!newView) return;
