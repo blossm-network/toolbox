@@ -129,6 +129,9 @@ export default (definition = {}) => {
     update,
     ...(options.arrayFilters && { arrayFilters: options.arrayFilters }),
   });
+  // With nothing left to set, once what the schema does not declare is
+  // dropped, Mongoose only looks the row up. That is an update of nothing.
+  model.collection.findOne = async (filter) => ({ filter, update: {} });
   const castUpdate = async ({ query, update, upsert, arrayFilters }) => {
     let typed;
     try {

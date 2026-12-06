@@ -50,18 +50,19 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 - **Inside lists:** a position (`items.0.n`), every member (`items.$[].n`), the members an array filter picks (`items.$[e].n`), and the positional operator (`items.$.n`), which stands for the first member that meets every condition the query puts on that list.
 - **Concurrency:** the row's id is locked for the length of the write, whether or not the row exists yet, and the row is read after the lock is held. Two writes to one row happen one after the other, and neither is lost.
 
+The operators are applied by this package, to plain paths: the positional operator, `$[]` and `$[name]` are each resolved to positions first, and each place is checked for what its operator needs. A change a place cannot hold is refused, as MongoDB refuses it.
+
 ### Where writes differ from MongoDB
 
 - The positional operator needs one member that meets all the query's conditions on the list, written at the top of the query. MongoDB takes the first member matched by one of them.
-- A place found through `$[]` or an array filter is resolved before the update is applied, by a matcher in the process, as the positional operator's is.
-- Objects are equal when they hold the same keys and values, as in a query: `$addToSet`, `$pull` and `$pullAll` do not tell `{ a: 1, b: 2 }` from `{ b: 2, a: 1 }`, where MongoDB does.
+- Members of a list are matched (for the positional operator, an array filter, and the conditions of `$pull`) by a matcher in the process, not by PostgreSQL. A date is text to it, so `$type: "date"` finds no member, a pattern is a JavaScript regular expression, and objects are equal whatever the order of their keys.
 - An array filter is conditions on one name, written as fields (`{ "e.n": { $gte: 1 }, "e.id": "a" }`). `$and`, `$or` and `$nor` at the top of an array filter are refused.
-- A write that would leave a number that is not finite is refused.
-- The member the positional operator stands for is found by a matcher in the process, not by PostgreSQL. A date is text to it, so `$type: "date"` finds no member, and a pattern is a JavaScript regular expression.
-- `$push` with `$sort` sorts by one field, `1` or `-1`. More than one is refused, as is `$sort`, `$slice` or `$position` anywhere but beside `$each` in a `$push`.
+- Two paths that turn out to name the same place in a row, or one inside the other, are refused, however they were written.
+- A date is text, so `$min`, `$max` and `$sort` order a date among text. Text is ordered by its UTF-16 code units.
 - `$bit` works on whole numbers of 32 bits. Anything else, in the row or the update, is refused.
 - `$currentDate` sets a date. The MongoDB timestamp form is refused.
-- An operator not in the list above is refused, as is a field given both in `$setOnInsert` and in another operator.
+- A write that would leave a number that is not finite is refused.
+- A field named as something every JavaScript object has (`constructor`, `toString`, `__proto__` and the like) cannot be written.
 
 ## Tests
 

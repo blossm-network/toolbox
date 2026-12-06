@@ -564,7 +564,154 @@ describe("PostgreSQL view store writes", () => {
       query: { "headers.id": "some-id" },
       data: { $pullAll: { "body.anything": [1, { b: 2, a: 1 }] } },
     });
-    assert.deepEqual(pulled.body.anything, [[1, 2], 3]);
+    // An object is another when its fields are in another order.
+    assert.deepEqual(pulled.body.anything, [[1, 2], 3, { a: 1, b: 2 }]);
+  });
+  it("applies each operator as MongoDB does", async () => {
+    const changed = async (body, data, arrayFilters) => {
+      holding({ headers: { id: "some-id" }, body });
+      const result = await write({
+        store,
+        query: { "headers.id": "some-id" },
+        data,
+        arrayFilters,
+      });
+      return result.body;
+    };
+    // A set keeps what it holds, duplicates included, and adds what is new.
+    assert.deepEqual(
+      (
+        await changed(
+          { tags: ["a", "a"] },
+          { $addToSet: { "body.tags": { $each: ["b", "a", "b"] } } },
+        )
+      ).tags,
+      ["a", "a", "b"],
+    );
+    // Whole members are ordered field by field, in the order they hold them.
+    assert.deepEqual(
+      (
+        await changed(
+          { anything: [{ b: 100, a: 0 }] },
+          {
+            $push: { "body.anything": { $each: [{ b: 0, a: 100 }], $sort: 1 } },
+          },
+        )
+      ).anything,
+      [
+        { b: 0, a: 100 },
+        { b: 100, a: 0 },
+      ],
+    );
+    // By several fields, at a position, cut from either end.
+    const items = [
+      { id: "b", n: 1 },
+      { id: "a", n: 1 },
+      { id: "c", n: 0 },
+    ];
+    assert.deepEqual(
+      (
+        await changed(
+          { items },
+          { $push: { "body.items": { $each: [], $sort: { n: 1, id: 1 } } } },
+        )
+      ).items.map(({ id }) => id),
+      ["c", "a", "b"],
+    );
+    assert.deepEqual(
+      (
+        await changed(
+          { tags: ["a", "d"] },
+          {
+            $push: {
+              "body.tags": { $each: ["b", "c"], $position: 1, $slice: -3 },
+            },
+          },
+        )
+      ).tags,
+      ["b", "c", "d"],
+    );
+    assert.deepEqual(
+      await changed(
+        { anything: { b: 100, a: 0 }, count: 5, tags: ["a", "b", "c"] },
+        {
+          $min: { "body.anything": { a: 100, b: 0 } },
+          $max: { "body.count": 3 },
+          $pop: { "body.tags": -1 },
+        },
+      ),
+      { anything: { a: 100, b: 0 }, count: 5, tags: ["b", "c"] },
+    );
+    assert.deepEqual(
+      await changed(
+        { count: 6, anything: [1, [1], { n: 1 }, { n: 2 }, 2] },
+        {
+          $bit: { "body.count": { and: 3, or: 8 } },
+          $pull: { "body.anything": { n: { $gte: 2 } } },
+        },
+      ),
+      { count: 10, anything: [1, [1], { n: 1 }, 2] },
+    );
+    assert.deepEqual(
+      (
+        await changed(
+          { anything: [1, [1], 1] },
+          { $pull: { "body.anything": 1 } },
+        )
+      ).anything,
+      [[1]],
+    );
+    // A field renamed keeps its value; one that is not there is left alone,
+    // wherever it was to go.
+    assert.deepEqual(
+      await changed(
+        { name: "ada", count: 5 },
+        { $rename: { "body.name": "body.anything.was" } },
+      ),
+      { count: 5, anything: { was: "ada" } },
+    );
+    assert.deepEqual(
+      await changed(
+        { name: "ada" },
+        { $rename: { "body.when": "body.name.x" } },
+      ),
+      { name: "ada" },
+    );
+    // Taking a field out of a list's member leaves the list its length.
+    assert.deepEqual(
+      (await changed({ tags: ["a", "b"] }, { $unset: { "body.tags.0": "" } }))
+        .tags,
+      [null, "b"],
+    );
+  });
+  it("changes nothing for an update of only what the schema does not declare", async () => {
+    const statements = holding(row());
+    const result = await write({
+      store,
+      query: { "headers.id": "some-id", "body.items.id": "a" },
+      data: { "body.items.$.undeclared": 1 },
+    });
+    assert.deepEqual(result, row());
+    assert.equal(statements.length, 4);
+  });
+  it("renames nothing inside a list, and writes no field every object has", async () => {
+    for (const data of [
+      { $rename: { "body.items.0.id": "body.items.0.n" } },
+      { $rename: { "body.name": "body.items.0.id" } },
+      { $set: { "body.anything.constructor.x": 1 } },
+      { $set: { "body.anything.__proto__": { x: 1 } } },
+    ]) {
+      const statements = holding(row());
+      await assert.rejects(
+        write({ store, query: { "headers.id": "some-id" }, data }),
+        (error) => error.statusCode == 400,
+        JSON.stringify(data),
+      );
+      assert.ok(
+        !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
+      );
+    }
+    assert.equal({}.x, undefined);
   });
   it("refuses before it locks or writes anything", async () => {
     for (const [query, data, arrayFilters] of [
@@ -576,10 +723,9 @@ describe("PostgreSQL view store writes", () => {
         { "headers.id": "some-id" },
         { $currentDate: { "body.when": { $type: "timestamp" } } },
       ],
-      [
-        { "headers.id": "some-id" },
-        { $push: { "body.items": { $each: [], $sort: { n: 1, id: 1 } } } },
-      ],
+      [{ "headers.id": "some-id" }, { $pullAll: { "body.tags": "a" } }],
+      [{ "headers.id": "some-id" }, { $pop: { "body.tags": 2 } }],
+      [{ "headers.id": "some-id" }, { $inc: { "body.anything": "1" } }],
       [
         { "headers.id": "some-id" },
         { $bit: { "body.count": { or: 2 ** 31 } } },
