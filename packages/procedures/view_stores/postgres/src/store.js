@@ -23,6 +23,17 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
       throw new TypeError(
         `A PostgreSQL view store's index can't be ${unknown.join(", ")}.`,
       );
+    const filter = given.partialFilterExpression;
+    if (
+      [given.unique, given.sparse].some(
+        (value) => value !== undefined && typeof value != "boolean",
+      ) ||
+      (filter !== undefined &&
+        (filter === null || typeof filter != "object" || Array.isArray(filter)))
+    )
+      throw new TypeError(
+        "An index's unique and sparse are true or false, and its partialFilterExpression a query.",
+      );
   }
   // The text of a list of JSON values, one piece to a line.
   const strings = `${deps.db.schema(namespace)}.view_strings`;
@@ -37,6 +48,9 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
 
   await deps.db.createTransaction({
     database,
+    // Each statement sees what was committed before it: what an initializer
+    // ahead of this one made is seen once the lock is had.
+    isolation: "READ COMMITTED",
     fn: async () => {
       const query = (text, values = []) =>
         deps.db.query({ database, text, values });
