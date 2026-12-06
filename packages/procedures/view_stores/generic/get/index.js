@@ -29,8 +29,16 @@ const getValue = (object, key) => {
 };
 
 const parseSpecialValues = (value) => {
-  if (typeof value == "string" && value.charAt(0) == "#")
-    return parseInt(value.substring(1));
+  // The whole of it has to be a number that can be held exactly: "#1oops"
+  // is not 1.
+  if (typeof value == "string" && value.charAt(0) == "#") {
+    const number = /^#-?\d+$/.test(value) ? Number(value.substring(1)) : NaN;
+    if (!Number.isSafeInteger(number))
+      throw deps.badRequestError.message("This number isn't valid.", {
+        info: { value: value.slice(0, 64) },
+      });
+    return number;
+  }
   if (typeof value == "string" && value.charAt(0) == "@")
     return new Date(value.substring(1));
   if (value === null || typeof value != "object") return value;

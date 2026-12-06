@@ -152,7 +152,7 @@ describe("Shared view write", () => {
     });
     const formatFake = fake.returns(formattedWriteResult);
 
-    const arrayFilters = "some-array-filters";
+    const arrayFilters = [{ "some-element.id": "some-id" }];
 
     const req = {
       body: {
@@ -337,6 +337,17 @@ describe("Shared view write", () => {
       await write({ writeFn, formatFn: fake() })({
         id,
         body: { update: {}, query: { $where: "true" } },
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error.statusCode).to.equal(400);
+
+    error = undefined;
+    try {
+      await write({ writeFn, formatFn: fake() })({
+        id,
+        body: { update: {}, arrayFilters: [{ e: { $where: "true" } }] },
       });
     } catch (caught) {
       error = caught;

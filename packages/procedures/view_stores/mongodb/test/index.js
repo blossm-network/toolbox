@@ -51,7 +51,9 @@ process.env.MONGODB_DATABASE = database;
 let mongodbViewStore;
 describe("View store", () => {
   it("should search literal punctuation consistently in find, count and stream", async () => {
-    const aggregate = fake.returns({ cursor: () => ({ eachAsync: async () => {} }) });
+    const aggregate = fake.returns({
+      cursor: () => ({ eachAsync: async () => {} }),
+    });
     const count = fake.resolves(0);
     replace(deps, "db", { store: fake.returns({}), aggregate, count });
     const server = fake();
@@ -73,7 +75,9 @@ describe("View store", () => {
       const pattern = new RegExp($or[1]["body.name"].$regex, "i");
       expect(pattern.test(text)).to.equal(true);
       expect(pattern.test("anything else")).to.equal(false);
-      expect($or[1]["body.name"].$regex).to.equal("a\\.\\*\\[b\\]\\(c\\)\\+\\?\\^\\$\\|\\\\");
+      expect($or[1]["body.name"].$regex).to.equal(
+        "a\\.\\*\\[b\\]\\(c\\)\\+\\?\\^\\$\\|\\\\",
+      );
     }
   });
 
@@ -104,7 +108,9 @@ describe("View store", () => {
       { "body.title": "text", "headers.id": "text" },
       { name: "custom-search", weights: { "body.title": 3 } },
     ]);
-    expect(built.filter(([keys]) => keys["body.title"] === 1)).to.have.length(1);
+    expect(built.filter(([keys]) => keys["body.title"] === 1)).to.have.length(
+      1,
+    );
     expect(built).to.deep.include([
       { "body.title": 1 },
       { unique: true, sparse: true },
@@ -117,7 +123,10 @@ describe("View store", () => {
     const server = fake();
     replace(deps, "viewStore", server);
     replace(deps, "formatSchema", fake.returns({}));
-    await mongodbViewStore({ schema: {}, secretFn: async () => "test-password" });
+    await mongodbViewStore({
+      schema: {},
+      secretFn: async () => "test-password",
+    });
     const { writeFn } = server.firstCall.args[0];
     for (const data of [
       { "body.things.$.name": "value" },
@@ -132,8 +141,43 @@ describe("View store", () => {
       data: { "body.status": "inactive" },
     });
     expect(write.lastCall.args[0].options.upsert).to.equal(false);
-    await writeFn({ query: { "headers.id": "new" }, data: { "body.status": "active" } });
+    // A guard inside a logical operator is a guard all the same.
+    for (const query of [
+      { "headers.id": "missing", $or: [{ "body.status": "active" }] },
+      { "headers.id": "missing", $and: [{ $nor: [{ "body.a": 1 }] }] },
+    ]) {
+      await writeFn({ query, data: { "body.status": "inactive" } });
+      expect(write.lastCall.args[0].options.upsert).to.equal(false);
+    }
+    await writeFn({
+      query: { "headers.id": "new" },
+      data: { "body.status": "active" },
+    });
     expect(write.lastCall.args[0].options.upsert).to.equal(true);
+  });
+
+  it("should keep a query's own $or beside the search, not under it", async () => {
+    const aggregate = fake.returns({
+      cursor: () => ({ eachAsync: async () => {} }),
+    });
+    replace(deps, "db", { store: fake.returns({}), aggregate });
+    const server = fake();
+    replace(deps, "viewStore", server);
+    replace(deps, "formatSchema", fake.returns({}));
+    await mongodbViewStore({
+      schema: {},
+      secretFn: async () => "test-password",
+    });
+    const own = { $or: [{ "body.a": 1 }, { "body.b": 2 }] };
+    await server.firstCall.args[0].findFn({
+      query: own,
+      text: "some-text",
+      limit: 1,
+      skip: 0,
+    });
+    const { $and } = aggregate.lastCall.args[0].query;
+    expect($and[0]).to.deep.equal(own);
+    expect($and[1].$or[0]).to.deep.equal({ $text: { $search: "some-text" } });
   });
 
   beforeEach(async () => {
@@ -385,7 +429,7 @@ describe("View store", () => {
 
     expect(viewStoreFake).to.have.been.calledWith({
       streamFn: match(
-        (fn) => expect(fn({ query, sort, parallel, fn: fnFake })).to.exist
+        (fn) => expect(fn({ query, sort, parallel, fn: fnFake })).to.exist,
       ),
       findFn: match((fn) => expect(fn({ query, sort })).to.exist),
       countFn: match((fn) => expect(fn({ query })).to.exist),
@@ -1413,7 +1457,8 @@ describe("View store", () => {
 
     expect(viewStoreFake).to.have.been.calledWith({
       streamFn: match(
-        (fn) => expect(fn({ query, text, sort, parallel, fn: fnFake })).to.exist
+        (fn) =>
+          expect(fn({ query, text, sort, parallel, fn: fnFake })).to.exist,
       ),
       findFn: match((fn) => expect(fn({ query, text, sort })).to.exist),
       countFn: match((fn) => expect(fn({ query, sort })).to.exist),
