@@ -18,6 +18,30 @@ const finite = (_, value) => {
   return value;
 };
 
+// Whether a value meets conditions, by the matcher in the process. A
+// pattern it cannot compile is the asker's mistake.
+const matches = (criteria, value) => {
+  try {
+    return new deps.mingo.Query(criteria).test(value);
+  } catch (cause) {
+    return refuse("These conditions can't be tested.", {
+      reason: cause.message,
+      cause,
+    });
+  }
+};
+
+// A value as text that is the same for objects with the same keys and
+// values, whatever order the keys are in.
+const canonical = (value) =>
+  JSON.stringify(value, (_, inner) =>
+    inner !== null && typeof inner == "object" && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : inner,
+  );
+
 // A step into an object or a list. Text has positions too, and they are
 // not places in a row.
 const step = (value, segment) =>
@@ -28,8 +52,7 @@ const at = (doc, path) => path.split(".").reduce(step, doc);
 // list: on the member itself (`field` is null) or on a field of it.
 const meets = (element, conditions) =>
   conditions.every(([field, condition]) => {
-    const test = (criteria, value) =>
-      new deps.mingo.Query(criteria).test(value);
+    const test = matches;
     const isObject =
       element !== null && typeof element == "object" && !Array.isArray(element);
     if (field != null) return isObject && test({ [field]: condition }, element);
@@ -146,17 +169,19 @@ const supported = (update) => {
         refuse("Bits are set in a whole number of 32 bits.", { path });
     }
   }
-  // What a new row takes can't also be what every write sets.
-  const overlap = (a, b) => a == b || a.startsWith(`${b}.`);
-  const others = Object.entries(update)
-    .filter(([operator]) => operator != "$setOnInsert")
-    .flatMap(([operator, fields]) => [
-      ...Object.keys(fields ?? {}),
-      // A rename writes where it goes to as well.
-      ...(operator == "$rename" ? Object.values(fields ?? {}) : []),
-    ]);
-  for (const path of Object.keys(update.$setOnInsert ?? {}))
-    if (others.some((other) => overlap(path, other) || overlap(other, path)))
+  // No two paths in an update are the same, or one inside the other, as
+  // they are written: whatever a list holds, and whether or not the row is
+  // new. A rename writes where it goes to as well.
+  const paths = Object.entries(update).flatMap(([operator, fields]) => [
+    ...Object.keys(fields ?? {}),
+    ...(operator == "$rename" ? Object.values(fields ?? {}) : []),
+  ]);
+  for (const [i, path] of paths.entries())
+    if (
+      paths.some(
+        (other, j) => i != j && (path == other || path.startsWith(`${other}.`)),
+      )
+    )
       refuse("A field is set one way in an update.", { path });
 };
 
@@ -238,7 +263,7 @@ const places = (doc, path, arrayFilters) => {
       Object.keys(filter).some((key) => key.split(".")[0] == name),
     );
     return value.flatMap((member, i) =>
-      !name || new deps.mingo.Query(filter).test({ [name]: member })
+      !name || matches(filter, { [name]: member })
         ? walk(member, rest, [...prefix, String(i)])
         : [],
     );
@@ -249,11 +274,11 @@ const places = (doc, path, arrayFilters) => {
 // What each operator needs of the place it writes, which the executor does
 // not check: it leaves the row as it is where MongoDB refuses.
 const lists = ["$push", "$addToSet", "$pop", "$pull", "$pullAll"];
-const makes = ["$set", "$inc", "$mul", "$min", "$max", "$bit", "$currentDate"];
 const fits = (doc, operator, place) => {
   const segments = place.split(".");
-  // A field is made in an object, or at a position in a list.
-  if ([...makes, "$push", "$addToSet"].includes(operator))
+  // A field is in an object, or at a position in a list. Only removing a
+  // field is fine with a path that leads nowhere.
+  if (operator != "$unset")
     segments.slice(0, -1).reduce((holder, segment, i) => {
       const next = step(holder, segment);
       const within = segments[i + 1];
@@ -291,12 +316,30 @@ const change = (doc, modifier, arrayFilters = []) => {
   for (const [operator, fields] of Object.entries(modifier)) {
     plain[operator] = {};
     for (const [path, value] of Object.entries(fields)) {
-      if (operator == "$rename" && `${path}.${value}`.includes("$["))
-        refuse("A rename is from one field to another.", { path });
+      if (operator == "$rename") {
+        if (`${path}.${value}`.includes("$["))
+          refuse("A rename is from one field to another.", { path });
+        // Where it goes to must be able to hold it, or the executor
+        // removes the field and writes it nowhere.
+        fits(doc, "$set", value);
+      }
       for (const place of places(doc, path, arrayFilters)) {
         if (place in plain[operator])
           refuse("This update can't be applied.", { path });
         fits(doc, operator, place);
+        // Done here: the executor also takes out a list that holds one of
+        // the values.
+        if (operator == "$pullAll") {
+          const out = value.map(canonical);
+          const list = at(doc, place);
+          if (list)
+            list.splice(
+              0,
+              list.length,
+              ...list.filter((member) => !out.includes(canonical(member))),
+            );
+          continue;
+        }
         plain[operator][place] = value;
         // The executor adds to a list that is not there yet without
         // sorting or cutting what it adds.

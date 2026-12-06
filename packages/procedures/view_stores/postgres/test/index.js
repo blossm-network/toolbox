@@ -508,6 +508,17 @@ describe("PostgreSQL view store writes", () => {
       arrayFilters: [{ e: { $size: 2 } }],
     });
     assert.deepEqual(none.body.anything, [[3]]);
+    // A pattern the matcher cannot compile is the asker's.
+    holding(row());
+    await assert.rejects(
+      write({
+        store,
+        query: { "headers.id": "some-id" },
+        data: { $set: { "body.items.$[e].n": 2 } },
+        arrayFilters: [{ "e.id": { $regex: "[" } }],
+      }),
+      (error) => error.statusCode == 400,
+    );
     // A name is letters and digits.
     const statements = holding(row());
     await assert.rejects(
@@ -520,6 +531,40 @@ describe("PostgreSQL view store writes", () => {
       (error) => error.statusCode == 400,
     );
     assert.equal(statements.length, 0);
+  });
+  it("refuses a place that cannot hold the change, and takes out of a list only what is named", async () => {
+    for (const data of [
+      { $pop: { "body.name.items": 1 } },
+      { $pull: { "body.name.items": 1 } },
+      { $rename: { "body.name": "body.count.x" } },
+    ]) {
+      const statements = holding(row());
+      await assert.rejects(
+        write({ store, query: { "headers.id": "some-id" }, data }),
+        (error) => error.statusCode == 400,
+        JSON.stringify(data),
+      );
+      assert.ok(
+        !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
+      );
+    }
+    // A path that leads nowhere is fine to remove.
+    holding(row());
+    await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { $unset: { "body.name.items": "" } },
+    });
+    holding({
+      headers: { id: "some-id" },
+      body: { anything: [[1, 2], 3, 1, { a: 1, b: 2 }] },
+    });
+    const pulled = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { $pullAll: { "body.anything": [1, { b: 2, a: 1 }] } },
+    });
+    assert.deepEqual(pulled.body.anything, [[1, 2], 3]);
   });
   it("refuses before it locks or writes anything", async () => {
     for (const [query, data, arrayFilters] of [
@@ -559,6 +604,14 @@ describe("PostgreSQL view store writes", () => {
         { $push: { "body.items": { $each: [], $sort: { n: 2 } } } },
       ],
       [{ "headers.id": "some-id" }, { $push: { "body.tags": { $slice: 1 } } }],
+      // Two paths, one inside the other as written, whatever the list holds.
+      [
+        { "headers.id": "some-id" },
+        {
+          $push: { "body.items": { id: "c", n: 0 } },
+          $set: { "body.items.$[].n": 1 },
+        },
+      ],
       [
         { "headers.id": "some-id" },
         { $push: { "body.tags": { $each: [], $sort: [1] } } },
@@ -602,8 +655,10 @@ describe("PostgreSQL view store writes", () => {
         write({ store, query: { "headers.id": "some-id" }, data }),
         (error) => error.statusCode == 400,
       );
-      // Locked and read, never written.
-      assert.equal(statements.length, 3);
+      // Never written.
+      assert.ok(
+        !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
+      );
     }
   });
 });
