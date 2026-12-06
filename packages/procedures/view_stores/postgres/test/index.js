@@ -510,6 +510,24 @@ describe("PostgreSQL view store writes", () => {
       [{ "headers.id": "some-id" }, { $push: { "body.tags": { $slice: 1 } } }],
       [
         { "headers.id": "some-id" },
+        { $push: { "body.tags": { $each: [], $sort: [1] } } },
+      ],
+      // Array filters: a clause with no name, two for one name, one unused,
+      // and a name with none.
+      ...[
+        [{ "e.n": { $gte: 0 }, $or: [{ "e.id": "b" }] }],
+        [{ $or: [{ "e.id": "b" }] }],
+        [{ "e.id": "a" }, { "e.n": 1 }],
+        [{ "e.id": "a" }, { "f.id": "a" }],
+        [{ "f.id": "a" }],
+        [],
+      ].map((arrayFilters) => [
+        { "headers.id": "some-id" },
+        { $inc: { "body.items.$[e].n": 1 } },
+        arrayFilters,
+      ]),
+      [
+        { "headers.id": "some-id" },
         { "body.items.$[e].n": 2 },
         [{ "e.missing": 1 }],
       ],
