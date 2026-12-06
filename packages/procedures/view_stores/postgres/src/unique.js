@@ -9,7 +9,15 @@ const inline = (value) =>
     ? `ARRAY[${value.map(inline).join(", ")}]::text[]`
     : literal(String(value));
 
-const quote = "$body$";
+// Whether a query has a condition on the row's id, at any depth.
+const onId = (query) =>
+  query !== null &&
+  typeof query == "object" &&
+  (Array.isArray(query)
+    ? query.some(onId)
+    : Object.entries(query).some(
+        ([key, value]) => key == "headers.id" || onId(value),
+      ));
 
 // The unique indexes a view declares, as MongoDB index specifications:
 // `[{ "body.email": 1 }, { unique: true }]`. `functions` are the conditions
@@ -51,16 +59,13 @@ export default ({ indexes = [], schema, within }) => {
       try {
         // A row's id is its own column, which a function of the document
         // does not see.
-        if (
-          JSON.stringify(given.partialFilterExpression).includes('"headers.id"')
-        )
+        if (onId(given.partialFilterExpression))
           throw new TypeError("A partialFilterExpression can't be on the id.");
         const { where: condition, values } = translate({ schema });
         body = condition(given.partialFilterExpression).replace(
           /\$(\d+)/g,
           (_, n) => inline(values[n - 1]),
         );
-        if (body.includes(quote)) throw new TypeError(`It holds ${quote}.`);
       } catch (cause) {
         throw new TypeError("This partialFilterExpression can't be made.", {
           cause,
@@ -68,10 +73,13 @@ export default ({ indexes = [], schema, within }) => {
       }
       // The condition reads the document with subqueries, which an index
       // takes only inside a function.
+      // Quoted by a mark the condition does not hold.
+      let quote = "$body$";
+      while (body.includes(quote)) quote = `$b${quote.slice(1)}`;
       const name = named("views_partial", body);
       functions.set(
         name,
-        `(doc jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS ${quote} SELECT coalesce(${body}, FALSE) ${quote}`,
+        `(doc jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp AS ${quote} SELECT coalesce(${body}, FALSE) ${quote}`,
       );
       where = ` WHERE ${within}.${name}(doc)`;
     }

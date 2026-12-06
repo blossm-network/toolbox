@@ -954,12 +954,15 @@ describe("PostgreSQL view store search", () => {
       }),
     );
     for (const indexes of [
-      [[{ "body.name": 1 }, { unique: true }]],
+      [[{ "body.name": 1 }, { background: true }]],
       [[{ "body.name": "text" }, { default_language: "french" }]],
+      [[{ "body.name": 1 }, { unique: 1 }]],
+      [[{ "body.name": 1 }, { unique: true, sparse: "false" }]],
+      [[{ "body.name": 1 }, { unique: true, partialFilterExpression: [] }]],
     ])
       await assert.rejects(
         createStore({ database: {}, namespace: "s", schema: {}, indexes }),
-        TypeError,
+        (error) => error instanceof TypeError && /index/.test(error.message),
       );
   });
 });
@@ -1037,7 +1040,10 @@ describe("PostgreSQL view store unique indexes", () => {
       [
         [
           { "body.name": 1 },
-          { unique: true, partialFilterExpression: { "body.name": "$body$" } },
+          {
+            unique: true,
+            partialFilterExpression: { $or: [{ "headers.id": "a" }] },
+          },
         ],
       ],
     ])

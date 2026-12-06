@@ -100,7 +100,13 @@ describe("PostgreSQL view store unique indexes, on PostgreSQL", () => {
     await put(views, "c", { "body.team": "u", "body.seat": 1 });
     await taken(put(views, "d", { "body.team": "t", "body.seat": 1 }));
     // A number is the number, however it is written.
-    await taken(put(views, "d", { "body.team": "t", "body.seat": 1.0 }));
+    await assert.rejects(
+      sql({
+        database,
+        text: `INSERT INTO ${views.table} (id, doc) VALUES ('z', '{"headers":{"id":"z"},"body":{"team":"t","seat":1.00}}')`,
+      }),
+      (error) => error.code == "23505",
+    );
     await put(views, "d", { "body.team": "t" });
     await taken(put(views, "e", { "body.team": "t" }));
   });
@@ -114,7 +120,7 @@ describe("PostgreSQL view store unique indexes, on PostgreSQL", () => {
           partialFilterExpression: {
             "body.status": "open",
             "body.seat": { $gte: 1 },
-            "body.code": { $in: ["it's", "$1"] },
+            "body.code": { $in: ["it's", "$1", "headers.id", "$body$"] },
           },
         },
       ],
@@ -132,6 +138,36 @@ describe("PostgreSQL view store unique indexes, on PostgreSQL", () => {
     // A row brought inside the condition meets it.
     await taken(put(views, "c", { "body.status": "open", ...open }));
     await put(views, "e", { "body.handle": "i", ...open });
+  });
+
+  it("drops what an initializer ahead of it made and it does not declare", async () => {
+    const namespace = `${run}_race`;
+    const views = await make([], namespace);
+    const ahead = await database.connect();
+    let behind;
+    try {
+      await ahead.query("BEGIN");
+      await ahead.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [`blossm-view-store:${namespace}`],
+      );
+      await ahead.query(
+        `CREATE UNIQUE INDEX views_unique_ahead ON ${views.table} ((doc #> '{body,email}'))`,
+      );
+      // Waits for the lock, having begun before the index is committed.
+      behind = make([], namespace);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await ahead.query("COMMIT");
+    } finally {
+      ahead.release();
+    }
+    await behind;
+    const { rows } = await sql({
+      database,
+      text: "SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname ~ '^views_unique_'",
+      values: [namespace],
+    });
+    assert.deepEqual(rows, []);
   });
 
   it("keeps its indexes and conditions to what is declared", async () => {
