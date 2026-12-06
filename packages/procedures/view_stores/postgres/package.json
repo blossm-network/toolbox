@@ -1,6 +1,6 @@
 {
   "name": "@blossm/postgres-view-store",
-  "description": "A PostgreSQL view store.",
+  "description": "A PostgreSQL view store server.",
   "version": "0.0.0",
   "main": "index.js",
   "type": "module",
@@ -22,6 +22,7 @@
     "@blossm/postgres-database": "^0.0.2",
     "@blossm/uuid": "^0.0.11",
     "@blossm/view-query": "^0.0.0",
+    "@blossm/view-store": "^0.0.365",
     "@blossm/view-store-mutations": "^0.0.2",
     "mingo": "7.2.8",
     "mongoose": "^9.12.1"
