@@ -20,50 +20,12 @@ const viewStore = async ({ schema, indexes, secretFn }) => {
 
   _viewStore = await deps.db.store({
     name: "views",
-    schema: {
+    schema: deps.viewRow({
       body: formattedSchema,
-      headers: {
-        id: {
-          [typeKey]: String,
-          required: true,
-          unique: true,
-          default: deps.uuid,
-        },
-        context: {
-          [typeKey]: {
-            root: String,
-            domain: String,
-            service: String,
-            network: String,
-            _id: false,
-          },
-          required: true,
-        },
-        groups: {
-          [typeKey]: [
-            {
-              root: String,
-              service: String,
-              network: String,
-              _id: false,
-            },
-          ],
-          default: undefined,
-        },
-        created: {
-          [typeKey]: Date,
-          required: true,
-          default: deps.dateString,
-        },
-        modified: {
-          [typeKey]: Date,
-          required: true,
-          default: deps.dateString,
-        },
-        _id: false,
-      },
-      trace: { [typeKey]: Object },
-    },
+      typeKey,
+      uuid: deps.uuid,
+      dateString: deps.dateString,
+    }),
     indexes,
     typeKey,
     connection: {

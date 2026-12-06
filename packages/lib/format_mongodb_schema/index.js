@@ -151,3 +151,50 @@ export default (schema, typeKey, { options } = {}) => {
 
   return removeIds({ schema: newSchema, typeKey });
 };
+
+// A view store's row around a view's own body: what every row carries,
+// whichever database keeps it. `body` is the body's schema, formatted.
+export const viewRow = ({ body, typeKey, uuid, dateString }) => ({
+  body,
+  headers: {
+    id: {
+      [typeKey]: String,
+      required: true,
+      unique: true,
+      default: uuid,
+    },
+    context: {
+      [typeKey]: {
+        root: String,
+        domain: String,
+        service: String,
+        network: String,
+        _id: false,
+      },
+      required: true,
+    },
+    groups: {
+      [typeKey]: [
+        {
+          root: String,
+          service: String,
+          network: String,
+          _id: false,
+        },
+      ],
+      default: undefined,
+    },
+    created: {
+      [typeKey]: Date,
+      required: true,
+      default: dateString,
+    },
+    modified: {
+      [typeKey]: Date,
+      required: true,
+      default: dateString,
+    },
+    _id: false,
+  },
+  trace: { [typeKey]: Object },
+});
