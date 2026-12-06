@@ -182,7 +182,7 @@ describe("PostgreSQL view store query", () => {
     where({ "body.anything.0.n": 1 });
     assert.ok(
       values.includes(
-        'lax $."body" ? (@."anything".type() == "array")."anything"[0]."n"',
+        'lax $."body" ? (@.type() == "object" && @."anything".type() == "array")."anything"[0]."n"',
       ),
     );
     for (const path of ["body.anything.0.1", "0.n"])
