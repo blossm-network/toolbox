@@ -1,0 +1,131 @@
+import { createHash } from "node:crypto";
+
+import deps from "../deps.js";
+
+const refuse = (message, info) => {
+  throw deps.badRequestError.message(message, { info });
+};
+
+// The language words are reduced to their stems in, as MongoDB's default.
+const language = "'english'::regconfig";
+
+// Text as an SQL literal. Only for what a view's own configuration names:
+// an index is made of constants, and cannot take a parameter.
+const literal = (text) => `'${text.replaceAll("'", "''")}'`;
+
+// The fields a view declares as text, from its indexes, as MongoDB index
+// specifications: `[{ "body.name": "text" }, { weights: { "body.name": 2 } }]`.
+// A field's text is every piece of text at its path, a list's members
+// included.
+export const declared = ({ indexes = [], strings }) => {
+  const fields = new Map();
+  for (const [keys, options = {}] of indexes) {
+    const text = Object.keys(keys).filter((path) => keys[path] == "text");
+    for (const path of text) {
+      const segments = path.split(".");
+      if (
+        !deps.sound(path) ||
+        segments.some((segment) => !segment.length || /^\d+$/.test(segment))
+      )
+        throw new TypeError(`A text index can't be on "${path}".`);
+      const weight = options.weights?.[path] ?? 1;
+      if (!Number.isFinite(weight) || weight <= 0)
+        throw new TypeError(`The weight of "${path}" is a number above 0.`);
+      const values = `jsonb_path_query_array(doc, ${literal(
+        `lax $${segments.map((segment) => `.${JSON.stringify(segment)}`).join("")}`,
+      )}::jsonpath)`;
+      fields.set(path, {
+        path,
+        weight,
+        // Words, reduced to their stems.
+        vector: `jsonb_to_tsvector(${language}, ${values}, '["string"]')`,
+        // The text as it is, and whether a part of a word in it is enough
+        // to find the row. An id is matched whole.
+        text: `${strings}(${values})`,
+        partial: !path.endsWith(".id"),
+      });
+    }
+  }
+  const all = [...fields.values()];
+  // One document of words, as MongoDB's text index is one for the row.
+  const vector = all.map(({ vector }) => vector).join(" || ");
+  return { fields: all, vector };
+};
+
+// A name for an index that changes when what it is on does.
+export const named = (prefix, expression) =>
+  `${prefix}_${createHash("sha256").update(expression).digest("hex").slice(0, 16)}`;
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A search as MongoDB reads one: words, any of which may be found;
+// "phrases in quotes", each of which must be; and -words that must not be.
+const parse = (text) => {
+  const parts = { terms: [], phrases: [], negated: [] };
+  if (uuid.test(text)) return { ...parts, phrases: [text] };
+  for (const [, minus, quoted, word] of text.matchAll(
+    /(-?)(?:"([^"]*)"|(\S+))/g,
+  )) {
+    const found = quoted ?? word;
+    if (!found.length) continue;
+    if (minus) parts.negated.push({ text: found, quoted: quoted != null });
+    else (quoted != null ? parts.phrases : parts.terms).push(found);
+  }
+  return parts;
+};
+
+// The condition a row meets to be found, and what it is ranked by.
+export default ({ store, text, parameter }) => {
+  const { fields, vector } = store.search;
+  if (!fields.length) refuse("This view has no text to search.");
+  const { terms, phrases, negated } = parse(text);
+  const words = (found) => `plainto_tsquery(${language}, ${parameter(found)})`;
+  const phrase = (found) =>
+    `phraseto_tsquery(${language}, ${parameter(found)})`;
+  // The text as it is, somewhere in the text of a field.
+  const within = (found, only = () => true) => {
+    const like = parameter(`%${found.replace(/[\\%_]/g, "\\$&")}%`);
+    return fields.filter(only).map(({ text }) => `${text} ILIKE ${like}`);
+  };
+  const conditions = [`id = ${parameter(text)}`];
+  if (terms.length || phrases.length)
+    conditions.push(
+      `(${[
+        // By the row's words, which an index answers: every phrase where
+        // there are phrases, or else any word.
+        `(${vector}) @@ (${
+          phrases.length
+            ? phrases.map(phrase).join(" && ")
+            : terms.map(words).join(" || ")
+        })`,
+        // A phrase is also there word for word: stems alone would let
+        // "for running" be found in "runs".
+        ...phrases.map((found) => `(${within(found).join(" OR ")})`),
+        ...negated.map(({ text, quoted }) =>
+          quoted
+            ? `NOT (${within(text).join(" OR ")})`
+            : `NOT ((${vector}) @@ ${words(text)})`,
+        ),
+      ].join(" AND ")})`,
+    );
+  // Part of a word, anywhere in a field's text. Not for an id.
+  if (!uuid.test(text))
+    conditions.push(...within(text, ({ partial }) => partial));
+  return {
+    match: `(${conditions.join(" OR ")})`,
+    // The row with the id searched for, then by how well the words match.
+    // Made when asked for: a count has no use for its parameters.
+    rank: () => {
+      const any = [...terms.map(words), ...phrases.map(phrase)];
+      const ranked = any.length
+        ? fields
+            .map(
+              ({ vector, weight }) =>
+                `${parameter(weight)}::float8 * ts_rank(${vector}, ${any.join(" || ")})`,
+            )
+            .join(" + ")
+        : "0::float8";
+      return `(id = ${parameter(text)}) DESC, (${ranked}) DESC`;
+    },
+  };
+};

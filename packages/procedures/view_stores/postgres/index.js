@@ -1,6 +1,7 @@
 import deps from "./deps.js";
 import translate from "./src/query.js";
 import store from "./src/store.js";
+import search from "./src/search.js";
 import change from "./src/write.js";
 
 export { store };
@@ -28,29 +29,42 @@ const run = async (fn) => {
   }
 };
 
-const select = ({ store, query, sort, limit, skip }) => {
+// The rows a query finds and, where text is searched for, the ones that
+// also hold it, best match first.
+const matching = ({ store, query, text }) => {
   const { where, order, parameter, values } = translate(store);
-  let text = `SELECT doc FROM ${store.table} WHERE ${where(query)} ORDER BY ${order(sort)}`;
-  if (limit != null) text += ` LIMIT ${parameter(limit)}`;
-  if (skip) text += ` OFFSET ${parameter(skip)}`;
-  return { text, values };
+  const found = text != null && search({ store, text, parameter });
+  return {
+    where: found ? `(${where(query)}) AND ${found.match}` : where(query),
+    order: (sort) => (found ? `${found.rank()}, ${order(sort)}` : order(sort)),
+    parameter,
+    values,
+  };
 };
 
-export const find = ({ store, query, sort, limit, skip }) =>
+const select = ({ store, query, text, sort, limit, skip }) => {
+  const { where, order, parameter, values } = matching({ store, query, text });
+  let statement = `SELECT doc FROM ${store.table} WHERE ${where} ORDER BY ${order(sort)}`;
+  if (limit != null) statement += ` LIMIT ${parameter(limit)}`;
+  if (skip) statement += ` OFFSET ${parameter(skip)}`;
+  return { text: statement, values };
+};
+
+export const find = ({ store, query, text, sort, limit, skip }) =>
   run(async () => {
     const { rows } = await deps.db.query({
       database: store.database,
-      ...select({ store, query, sort, limit, skip }),
+      ...select({ store, query, text, sort, limit, skip }),
     });
     return rows.map((row) => row.doc);
   });
 
-export const count = ({ store, query }) =>
+export const count = ({ store, query, text }) =>
   run(async () => {
-    const { where, values } = translate(store);
+    const { where, values } = matching({ store, query, text });
     const { rows } = await deps.db.query({
       database: store.database,
-      text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where(query)}`,
+      text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where}`,
       values,
     });
     // PostgreSQL counts in 64 bits, which arrive as text.
@@ -60,13 +74,13 @@ export const count = ({ store, query }) =>
     return count;
   });
 
-export const stream = async ({ store, query, sort, parallel, fn }) => {
+export const stream = async ({ store, query, text, sort, parallel, fn }) => {
   // What the caller's own function throws is the caller's, as thrown.
   let fault;
   try {
     return await deps.db.stream({
       database: store.database,
-      ...select({ store, query, sort }),
+      ...select({ store, query, text, sort }),
       parallel,
       fn: async (row) => {
         try {

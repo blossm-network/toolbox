@@ -4,6 +4,7 @@ import {
   stream,
   createTransaction,
   schema,
+  identifier,
 } from "@blossm/postgres-database";
 import formatSchema, { viewRow } from "@blossm/format-mongodb-schema";
 import { string as dateString } from "@blossm/datetime";
@@ -15,7 +16,7 @@ import { Mongoose } from "mongoose";
 import { Query } from "mingo";
 
 export default {
-  db: { connect, query, stream, createTransaction, schema },
+  db: { connect, query, stream, createTransaction, schema, identifier },
   formatSchema,
   viewRow,
   dateString,
