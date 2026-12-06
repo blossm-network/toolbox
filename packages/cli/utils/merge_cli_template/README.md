@@ -60,6 +60,13 @@ revision starts, the store's runtime identity is granted
 `roles/cloudsql.client` on the instance's project and
 `roles/secretmanager.secretAccessor` on that one secret.
 
+Beside its primary key and its context index, a PostgreSQL view store makes
+only text-search and unique indexes: its reads are not answered from any
+other. It refuses a sort or a unique index on a list, and any index option but
+`unique`, `sparse`, `partialFilterExpression`, `name` and `weights`. The
+`@blossm/postgres-view-store` README has the rest of what differs from
+MongoDB.
+
 Local builds give a PostgreSQL view store the same disposable fixture as a
 PostgreSQL event store, each under its own namespace, and every pairing of
 event and view backends is supported.

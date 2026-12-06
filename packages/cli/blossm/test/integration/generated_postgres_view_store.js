@@ -24,8 +24,6 @@ if (!process.env.TEST_POSTGRES_URL)
 
 const target = new URL(process.env.TEST_POSTGRES_URL);
 const user = decodeURIComponent(target.username) || os.userInfo().username;
-// Only this run's schema is ever dropped.
-const namespace = `blossm_cli_${crypto.randomUUID().replaceAll("-", "")}`;
 
 const example = (ip, agent) => {
   const device = { ip, type: "mobile", platform: "ios", agent };
@@ -68,160 +66,180 @@ const freePort = () =>
     });
   });
 
-describe("Generated PostgreSQL view-store service", function () {
-  this.timeout(120000);
-  let root;
-  let database;
-  let child;
-  let exited;
-  let output = "";
-  let capture;
-  let port;
+// The same view as it is, and as one row with more examples than two: the
+// suite then reads that row among others.
+const kinds = {
+  "a view of many rows": {},
+  "a view of one row, with further examples": {
+    one: true,
+    testing: {
+      examples: [
+        ...viewStore.procedure.testing.examples,
+        example("a-third-ip", "a-third-agent"),
+      ],
+    },
+  },
+};
 
-  before(async () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-pg-view-service-"));
-    database = connect({
-      connectionString: process.env.TEST_POSTGRES_URL,
-      max: 1,
-    });
+for (const [kind, overrides] of Object.entries(kinds))
+  describe(`Generated PostgreSQL view-store service, ${kind}`, function () {
+    this.timeout(120000);
+    // Only this run's schema is ever dropped.
+    const namespace = `blossm_cli_${crypto.randomUUID().replaceAll("-", "")}`;
+    let root;
+    let database;
+    let child;
+    let exited;
+    let output = "";
+    let capture;
+    let port;
 
-    const config = profile();
-    config.defaults.viewStore = "postgres";
-    config.vendors.viewStore = {
-      postgres: {
-        connections: {
-          development: {
-            database: "blossm_views",
-            user: "blossm_views",
-            max: 2,
-            cloudSqlInstance: "blossm-network-development:us-east1:blossm-pg",
-            passwordSecret: { name: "blossm-views-password", version: "1" },
+    before(async () => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-pg-view-service-"));
+      database = connect({
+        connectionString: process.env.TEST_POSTGRES_URL,
+        max: 1,
+      });
+
+      const config = profile();
+      config.defaults.viewStore = "postgres";
+      config.vendors.viewStore = {
+        postgres: {
+          connections: {
+            development: {
+              database: "blossm_views",
+              user: "blossm_views",
+              max: 2,
+              cloudSqlInstance: "blossm-network-development:us-east1:blossm-pg",
+              passwordSecret: { name: "blossm-views-password", version: "1" },
+            },
           },
         },
-      },
-    };
-    const made = deploy(root, config, [], {}, viewStore);
-    assert.equal(made.result.status, 0, made.result.stderr);
-    capture = made.capture;
+      };
+      const made = deploy(root, config, [], overrides, viewStore);
+      assert.equal(made.result.status, 0, made.result.stderr);
+      capture = made.capture;
 
-    // Link exactly what the service declares, so an undeclared import cannot
-    // resolve: what it runs with, and what its suite is run with.
-    const manifest = JSON.parse(made.read("package.json"));
-    for (const name of Object.keys({
-      ...manifest.dependencies,
-      ...manifest.devDependencies,
-    })) {
-      const link = path.join(capture, "node_modules", name);
-      fs.mkdirSync(path.dirname(link), { recursive: true });
-      fs.symlinkSync(
-        fs.realpathSync(path.join(cliDir, "../../node_modules", name)),
-        link,
-        "dir",
-      );
-    }
-
-    port = await freePort();
-    const generated = yaml.parse(made.read("docker-compose.yaml")).services.main
-      .environment;
-    assert.equal(generated.NODE_ENV, "local");
-    assert.equal(generated.PG_NAMESPACE, "sessions");
-    child = spawn(process.execPath, ["index.js"], {
-      cwd: capture,
-      env: {
-        ...Object.fromEntries(
-          Object.entries(generated)
-            .filter(([, value]) => value != null)
-            .map(([key, value]) => [key, `${value}`]),
-        ),
-        PORT: `${port}`,
-        PG_HOST: target.hostname,
-        PG_DATABASE: decodeURIComponent(target.pathname.slice(1)) || user,
-        PG_USER: user,
-        // The entrypoint requires a value; a trust-authenticated server
-        // ignores it.
-        PG_PASSWORD: decodeURIComponent(target.password) || "unused",
-        PG_NAMESPACE: namespace,
-        // The entrypoint passes no port; the driver reads its own variable.
-        PGPORT: `${target.port || 5432}`,
-        PATH: "",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    exited = new Promise((resolve) => child.once("exit", resolve));
-    for (const stream of [child.stdout, child.stderr])
-      stream.on("data", (chunk) => (output += chunk));
-
-    const deadline = Date.now() + 30000;
-    for (;;) {
-      if (child.exitCode != null || child.signalCode != null)
-        throw new Error(`The service exited during startup.\n${output}`);
-      if (Date.now() > deadline)
-        throw new Error(`The service did not start in time.\n${output}`);
-      const ready = await fetch(`http://127.0.0.1:${port}/_check-in`, {
-        signal: AbortSignal.timeout(1000),
-      }).then(
-        (response) => response.ok,
-        () => false,
-      );
-      if (ready) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  });
-
-  after(async () => {
-    try {
-      if (child && child.exitCode == null && child.signalCode == null) {
-        child.kill("SIGTERM");
-        const kill = setTimeout(() => child.kill("SIGKILL"), 5000);
-        await exited;
-        clearTimeout(kill);
+      // Link exactly what the service declares, so an undeclared import cannot
+      // resolve: what it runs with, and what its suite is run with.
+      const manifest = JSON.parse(made.read("package.json"));
+      for (const name of Object.keys({
+        ...manifest.dependencies,
+        ...manifest.devDependencies,
+      })) {
+        const link = path.join(capture, "node_modules", name);
+        fs.mkdirSync(path.dirname(link), { recursive: true });
+        fs.symlinkSync(
+          fs.realpathSync(path.join(cliDir, "../../node_modules", name)),
+          link,
+          "dir",
+        );
       }
-    } finally {
-      try {
-        if (database) {
-          await database.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
-          await database.end();
-        }
-      } finally {
-        if (root) fs.rmSync(root, { recursive: true, force: true });
-      }
-    }
-  });
 
-  it("starts from the generated environment and makes its own table", async () => {
-    const { rows } = await database.query(
-      "SELECT table_name FROM information_schema.tables WHERE table_schema = $1",
-      [namespace],
-    );
-    assert.deepEqual(rows, [{ table_name: "views" }]);
-  });
-
-  it("passes the base integration suite its build runs before deploying", async () => {
-    const suite = spawnSync(
-      process.execPath,
-      [
-        path.join(cliDir, "../../node_modules/mocha/bin/mocha.js"),
-        "--timeout",
-        "60000",
-        "base_test/integration/index.js",
-      ],
-      {
+      port = await freePort();
+      const generated = yaml.parse(made.read("docker-compose.yaml")).services
+        .main.environment;
+      assert.equal(generated.NODE_ENV, "local");
+      assert.equal(generated.PG_NAMESPACE, "sessions");
+      child = spawn(process.execPath, ["index.js"], {
         cwd: capture,
-        encoding: "utf8",
         env: {
-          MAIN_CONTAINER_NAME: `127.0.0.1:${port}`,
-          NODE_ENV: "local",
+          ...Object.fromEntries(
+            Object.entries(generated)
+              .filter(([, value]) => value != null)
+              .map(([key, value]) => [key, `${value}`]),
+          ),
+          PORT: `${port}`,
+          PG_HOST: target.hostname,
+          PG_DATABASE: decodeURIComponent(target.pathname.slice(1)) || user,
+          PG_USER: user,
+          // The entrypoint requires a value; a trust-authenticated server
+          // ignores it.
+          PG_PASSWORD: decodeURIComponent(target.password) || "unused",
+          PG_NAMESPACE: namespace,
+          // The entrypoint passes no port; the driver reads its own variable.
+          PGPORT: `${target.port || 5432}`,
           PATH: "",
         },
-      },
-    );
-    assert.equal(
-      suite.status,
-      0,
-      `${suite.stdout}\n${suite.stderr}\n--- service ---\n${output}`,
-    );
-    assert.match(suite.stdout, /\d+ passing/);
-    assert.doesNotMatch(suite.stdout, /failing|pending/);
-    assert.equal(child.exitCode, null, output);
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      exited = new Promise((resolve) => child.once("exit", resolve));
+      for (const stream of [child.stdout, child.stderr])
+        stream.on("data", (chunk) => (output += chunk));
+
+      const deadline = Date.now() + 30000;
+      for (;;) {
+        if (child.exitCode != null || child.signalCode != null)
+          throw new Error(`The service exited during startup.\n${output}`);
+        if (Date.now() > deadline)
+          throw new Error(`The service did not start in time.\n${output}`);
+        const ready = await fetch(`http://127.0.0.1:${port}/_check-in`, {
+          signal: AbortSignal.timeout(1000),
+        }).then(
+          (response) => response.ok,
+          () => false,
+        );
+        if (ready) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    });
+
+    after(async () => {
+      try {
+        if (child && child.exitCode == null && child.signalCode == null) {
+          child.kill("SIGTERM");
+          const kill = setTimeout(() => child.kill("SIGKILL"), 5000);
+          await exited;
+          clearTimeout(kill);
+        }
+      } finally {
+        try {
+          if (database) {
+            await database.query(
+              `DROP SCHEMA IF EXISTS "${namespace}" CASCADE`,
+            );
+            await database.end();
+          }
+        } finally {
+          if (root) fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it("starts from the generated environment and makes its own table", async () => {
+      const { rows } = await database.query(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = $1",
+        [namespace],
+      );
+      assert.deepEqual(rows, [{ table_name: "views" }]);
+    });
+
+    it("passes the base integration suite its build runs before deploying", async () => {
+      const suite = spawnSync(
+        process.execPath,
+        [
+          path.join(cliDir, "../../node_modules/mocha/bin/mocha.js"),
+          "--timeout",
+          "60000",
+          "base_test/integration/index.js",
+        ],
+        {
+          cwd: capture,
+          encoding: "utf8",
+          env: {
+            MAIN_CONTAINER_NAME: `127.0.0.1:${port}`,
+            NODE_ENV: "local",
+            PATH: "",
+          },
+        },
+      );
+      assert.equal(
+        suite.status,
+        0,
+        `${suite.stdout}\n${suite.stderr}\n--- service ---\n${output}`,
+      );
+      assert.match(suite.stdout, /\d+ passing/);
+      assert.doesNotMatch(suite.stdout, /failing|pending/);
+      assert.equal(child.exitCode, null, output);
+    });
   });
-});
