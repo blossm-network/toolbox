@@ -201,6 +201,19 @@ describe("View query", () => {
       a: 1,
     });
   });
+  it("refuses text no store can hold", () => {
+    for (const bad of ["a\0b", "\ud800"]) {
+      refused(() => query({ a: bad }));
+      refused(() => query({ a: { $in: [bad] } }));
+      refused(() => query({ a: { b: [bad] } }));
+      refused(() => query({ a: { [bad]: 1 } }));
+      refused(() => query({ [bad]: 1 }));
+      refused(() => query({ a: { $regex: bad } }));
+      refused(() => sort({ [bad]: 1 }));
+      refused(() => text(bad));
+    }
+    assert.deepEqual(query({ a: "\ud83d\ude00" }), { a: "\ud83d\ude00" });
+  });
   it("holds an update's array filters to the same grammar", () => {
     assert.deepEqual(arrayFilters([{ "e.id": "a" }, { f: { $gt: "1" } }]), [
       { "e.id": "a" },

@@ -16,9 +16,11 @@
     "access": "public"
   },
   "dependencies": {
+    "@blossm/datetime": "^0.0.19",
     "@blossm/errors": "^0.0.41",
     "@blossm/format-mongodb-schema": "^0.0.18",
     "@blossm/postgres-database": "^0.0.2",
+    "@blossm/uuid": "^0.0.11",
     "mongoose": "^9.12.1"
   },
   "devDependencies": {
