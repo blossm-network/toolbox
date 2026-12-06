@@ -39,8 +39,11 @@ export const declared = ({ indexes = [], strings }) => {
       )
         throw new TypeError(`A text index can't be on "${path}".`);
       const weight = weights[path] ?? 1;
-      if (!Number.isFinite(weight) || weight <= 0)
-        throw new TypeError(`The weight of "${path}" is a number above 0.`);
+      // MongoDB's own range.
+      if (!Number.isInteger(weight) || weight < 1 || weight > 99999)
+        throw new TypeError(
+          `The weight of "${path}" is a whole number from 1 to 99,999.`,
+        );
       // Each value at the path, and each member where one is a list.
       const values = `jsonb_path_query_array(doc, ${literal(
         `lax $${segments.map((segment) => `.${JSON.stringify(segment)}`).join("")}[*]`,
