@@ -1,9 +1,16 @@
 import deps from "../deps.js";
 import typed from "./schema.js";
 import { declared, named } from "./search.js";
+import unique from "./unique.js";
 
 // What an index may say. Anything else is refused, not passed over.
-const options = ["name", "weights"];
+const options = [
+  "name",
+  "weights",
+  "unique",
+  "sparse",
+  "partialFilterExpression",
+];
 
 // One PostgreSQL schema for the view store, holding one table of rows. A
 // row's document is `{ body, headers, trace }`, as the MongoDB view store
@@ -20,6 +27,12 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
   // The text of a list of JSON values, one piece to a line.
   const strings = `${deps.db.schema(namespace)}.view_strings`;
   const search = declared({ indexes, strings });
+  const rows = typed(schema);
+  const only = unique({
+    indexes,
+    schema: rows,
+    within: deps.db.schema(namespace),
+  });
   let trigram = false;
 
   await deps.db.createTransaction({
@@ -65,6 +78,13 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
       );
       trigram = Boolean(extension);
       const wanted = new Map();
+      // A value, or values together, that one row at most may have. Made
+      // over rows that already break it, this fails, and so does the store.
+      for (const [name, body] of only.functions)
+        await query(
+          `CREATE OR REPLACE FUNCTION ${deps.db.schema(namespace)}.${name}${body}`,
+        );
+      for (const [name, on] of only.indexes) wanted.set(name, on);
       if (search.fields.length)
         wanted.set(
           named("views_search", search.vector),
@@ -80,8 +100,8 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
       // The indexes of an earlier declaration go.
       const { rows: existing } = await query(
         `SELECT indexname FROM pg_indexes
-         WHERE schemaname = $1 AND tablename = 'views' AND indexname LIKE $2`,
-        [namespace, "views\\_search\\_%"],
+         WHERE schemaname = $1 AND tablename = 'views' AND indexname ~ $2`,
+        [namespace, "^views_(search|unique)_"],
       );
       for (const { indexname } of existing)
         if (!wanted.has(indexname))
@@ -89,9 +109,22 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
             `DROP INDEX ${deps.db.schema(namespace)}.${deps.db.identifier(indexname)}`,
           );
       for (const [name, on] of wanted)
-        await query(`CREATE INDEX IF NOT EXISTS ${name} ON ${table} ${on}`);
+        await query(
+          `CREATE ${only.indexes.has(name) ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${name} ON ${table} ${on}`,
+        );
+      // The conditions no index is left to use.
+      const { rows: conditions } = await query(
+        `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = $1 AND p.proname ~ $2`,
+        [namespace, "^views_partial_"],
+      );
+      for (const { proname } of conditions)
+        if (!only.functions.has(proname))
+          await query(
+            `DROP FUNCTION ${deps.db.schema(namespace)}.${deps.db.identifier(proname)}(jsonb)`,
+          );
     },
   });
 
-  return { database, table, schema: typed(schema), search, trigram };
+  return { database, table, schema: rows, search, trigram };
 };

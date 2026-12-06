@@ -11,7 +11,7 @@ const language = "'english'::regconfig";
 
 // Text as an SQL literal. Only for what a view's own configuration names:
 // an index is made of constants, and cannot take a parameter.
-const literal = (text) => `'${text.replaceAll("'", "''")}'`;
+export const literal = (text) => `'${text.replaceAll("'", "''")}'`;
 
 // The fields a view declares as text, from its indexes, as MongoDB index
 // specifications: `[{ "body.name": "text" }, { weights: { "body.name": 2 } }]`.

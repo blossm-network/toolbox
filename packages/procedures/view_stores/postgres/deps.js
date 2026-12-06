@@ -8,7 +8,7 @@ import {
 } from "@blossm/postgres-database";
 import formatSchema, { viewRow } from "@blossm/format-mongodb-schema";
 import { string as dateString } from "@blossm/datetime";
-import { badRequest, internalServer } from "@blossm/errors";
+import { badRequest, conflict, internalServer } from "@blossm/errors";
 import { sound } from "@blossm/view-query";
 import uuid from "@blossm/uuid";
 import { plan as writePlan } from "@blossm/view-store-mutations";
@@ -22,6 +22,7 @@ export default {
   dateString,
   uuid,
   badRequestError: badRequest,
+  conflictError: conflict,
   internalServerError: internalServer,
   sound,
   writePlan,

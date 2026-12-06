@@ -1,6 +1,6 @@
 # PostgreSQL view store
 
-Keeps a view store's rows in PostgreSQL. This package currently holds the storage, the reads, the writes and text search: `store`, `find`, `count`, `stream`, `remove` and `write`. Unique indexes and the server that wires them to `@blossm/view-store` are added on top.
+Keeps a view store's rows in PostgreSQL. This package currently holds the storage, the reads, the writes, text search and unique indexes: `store`, `find`, `count`, `stream`, `remove` and `write`. The server that wires them to `@blossm/view-store` is added on top.
 
 ## Storage
 
@@ -98,8 +98,40 @@ Rows come best match first: the row whose id was searched for, then by rank, the
 - Words are split and stemmed by PostgreSQL's `english` configuration. Its stop words and stems are close to MongoDB's, not the same.
 - A phrase is matched whatever the case, anywhere in a field's text, and across the lines of a list of text.
 - A text field holds text or a list of text, as in MongoDB. Where one holds an object or a list of lists, the text inside is found by word only, not by part of a word or by phrase.
-- Of an index's options, `weights` is taken, and `name` is accepted and not used: an index here is named for what it is on. Any other option is refused when the store is made, as is a weight for a field the index does not make text. An index that is not a text index makes nothing: reads here are not answered from one.
+- Of a text index's options, `weights` is taken, and `name` is accepted and not used: an index here is named for what it is on. A weight for a field the index does not make text is refused when the store is made.
+
+## Unique indexes
+
+An index declared `unique` lets one row at most have a value, or the values of several fields together:
+
+```js
+indexes: [
+  [{ "body.email": 1 }, { unique: true }],
+  [
+    { "body.team": 1, "body.seat": 1 },
+    { unique: true, sparse: true },
+  ],
+  [
+    { "body.handle": 1 },
+    { unique: true, partialFilterExpression: { "body.status": "open" } },
+  ],
+];
+```
+
+- Nothing at a path counts as a null there, as in MongoDB: two rows without the field are two rows with the same value.
+- `sparse` leaves out the rows with nothing at any of the index's paths.
+- `partialFilterExpression` is a query, read as any query to this store is, and the index holds only for the rows it finds. It can't be on `headers.id`, and can't be given with `sparse`.
+
+A write that would give a second row the value is refused with a 409, and nothing of it is kept. Where rows already break an index, the index can't be made and `store` fails with PostgreSQL's error.
+
+### Where indexes differ from MongoDB
+
+- A unique index is on one value a row. A field the schema declares as a list, or reached through one, is refused when the store is made: MongoDB would keep each member unique.
+- A value is found by the path's names alone, not by stepping through a list on the way. Where a field holds a list or an object anyway, the whole of it is the value, and an object's fields are compared in no order.
+- Numbers are compared as numbers, text exactly, with no collation.
+- `partialFilterExpression` takes every operator a query does, which is more than MongoDB allows there.
+- Any option but `unique`, `sparse`, `partialFilterExpression`, `name` and `weights` is refused when the store is made. An index that is neither text nor unique makes nothing: reads here are not answered from one.
 
 ## Tests
 
-`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...` and `bvs_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
+`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...` and `bvu_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
