@@ -8,6 +8,7 @@ import {
   count,
   stream,
 } from "../../index.js";
+import { named as named_ } from "../../src/search.js";
 
 if (!process.env.TEST_POSTGRES_URL)
   throw new Error(
@@ -80,8 +81,10 @@ describe("PostgreSQL view store search, on PostgreSQL", () => {
     // "run" is the stem of running and runs. The name weighs most.
     assert.deepEqual(await found("run"), ["shoes", "boots", "runner"]);
     assert.deepEqual(await found("RUNS"), ["shoes", "boots", "runner"]);
-    // A member of a list of text.
+    // A member of a list of text, by word, by part and by phrase.
     assert.deepEqual(await found("trail"), ["tagged"]);
+    assert.deepEqual(await found("rai"), ["tagged"]);
+    assert.deepEqual(await found('"trail"'), ["tagged"]);
   });
 
   it("finds any of several words, every phrase, and none of what is excluded", async () => {
@@ -142,6 +145,30 @@ describe("PostgreSQL view store search, on PostgreSQL", () => {
     ]);
   });
 
+  it("searches a view whose only text is an id", async () => {
+    const ids = await createStore({
+      database,
+      namespace: `${run}_c`,
+      schema,
+      indexes: [[{ "body.owner.id": "text" }]],
+    });
+    await sql({
+      database,
+      text: `INSERT INTO ${ids.table} (id, doc) VALUES ($1, $2)`,
+      values: [
+        "a",
+        JSON.stringify({ headers: { id: "a" }, body: { owner: { id: uuid } } }),
+      ],
+    });
+    const search = async (text) => [
+      (await find({ store: ids, query: {}, text })).length,
+      await count({ store: ids, query: {}, text }),
+    ];
+    assert.deepEqual(await search(uuid), [1, 1]);
+    assert.deepEqual(await search("alice"), [0, 0]);
+    assert.deepEqual(await search('"alice" -bob'), [0, 0]);
+  });
+
   it("refuses a search of a view with no text, and keeps its indexes to what is declared", async () => {
     const plain = await createStore({
       database,
@@ -174,7 +201,17 @@ describe("PostgreSQL view store search, on PostgreSQL", () => {
     });
     const after = await named(`${run}_a`);
     assert.equal(after.length, again.trigram ? 2 : 1);
-    assert.ok(after.every((name) => !before.includes(name) || after.length));
+    // Exactly the ones for what is declared now.
+    assert.deepEqual(
+      after,
+      [
+        named_("views_search", again.search.vector),
+        ...(again.trigram
+          ? again.search.fields.map(({ text }) => named_("views_search", text))
+          : []),
+      ].sort(),
+    );
+    assert.ok(!after.includes(named_("views_search", views.search.vector)));
     assert.deepEqual(
       (await find({ store: again, query: {}, text: "morning" })).length,
       0,

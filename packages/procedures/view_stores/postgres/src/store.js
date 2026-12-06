@@ -10,14 +10,12 @@ const options = ["name", "weights"];
 // keeps it, with dates as ISO text.
 export default async ({ database, namespace, schema, indexes = [] }) => {
   const table = `${deps.db.schema(namespace)}.views`;
-  for (const [keys, given = {}] of indexes) {
+  for (const [, given = {}] of indexes) {
     const unknown = Object.keys(given).filter((key) => !options.includes(key));
     if (unknown.length)
       throw new TypeError(
         `A PostgreSQL view store's index can't be ${unknown.join(", ")}.`,
       );
-    if (given.weights && !Object.values(keys).includes("text"))
-      throw new TypeError("Only a text index has weights.");
   }
   // The text of a list of JSON values, one piece to a line.
   const strings = `${deps.db.schema(namespace)}.view_strings`;

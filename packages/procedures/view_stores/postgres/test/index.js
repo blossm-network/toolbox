@@ -925,6 +925,9 @@ describe("PostgreSQL view store search", () => {
       [[{ "body..name": "text" }]],
       [[{ "body.name": "text" }, { weights: { "body.name": 0 } }]],
       [[{ "body.name": "text" }, { weights: { "body.name": "2" } }]],
+      [[{ "body.name": "text" }, { weights: { "body.nmae": 2 } }]],
+      [[{ "body.name": "text" }, { weights: [] }]],
+      [[{ "body.name": 1 }, { weights: { "body.name": 2 } }]],
     ])
       assert.throws(() => declared({ indexes: bad, strings }), TypeError);
   });
@@ -937,7 +940,7 @@ describe("PostgreSQL view store search", () => {
       indexes: [[{ "body.it's": "text" }]],
       strings,
     });
-    assert.ok(named.vector.includes(`'lax $."body"."it''s"'::jsonpath`));
+    assert.ok(named.vector.includes(`'lax $."body"."it''s"[*]'::jsonpath`));
   });
   it("refuses a search of a view with no text, and an index it cannot make", async () => {
     refused(() =>
@@ -949,7 +952,6 @@ describe("PostgreSQL view store search", () => {
     );
     for (const indexes of [
       [[{ "body.name": 1 }, { unique: true }]],
-      [[{ "body.name": 1 }, { weights: { "body.name": 2 } }]],
       [[{ "body.name": "text" }, { default_language: "french" }]],
     ])
       await assert.rejects(
