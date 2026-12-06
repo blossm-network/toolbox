@@ -97,6 +97,7 @@ Rows come best match first: the row whose id was searched for, then by rank, the
 - The rank is PostgreSQL's, not MongoDB's `textScore`. The order of rows that match about as well can differ.
 - Words are split and stemmed by PostgreSQL's `english` configuration. Its stop words and stems are close to MongoDB's, not the same.
 - A phrase is matched whatever the case, anywhere in a field's text, and across the lines of a list of text.
+- A text field holds text or a list of text, as in MongoDB. Where one holds an object or a list of lists, the text inside is found by word only, not by part of a word or by phrase.
 - Of an index's options, `weights` is taken, and `name` is accepted and not used: an index here is named for what it is on. Any other option is refused when the store is made, as is a weight for a field the index does not make text. An index that is not a text index makes nothing: reads here are not answered from one.
 
 ## Tests

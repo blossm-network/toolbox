@@ -924,6 +924,8 @@ describe("PostgreSQL view store search", () => {
       [[{ "body.items.0": "text" }]],
       [[{ "body..name": "text" }]],
       [[{ "body.name": "text" }, { weights: { "body.name": 0 } }]],
+      [[{ "body.name": "text" }, { weights: { "body.name": 0.5 } }]],
+      [[{ "body.name": "text" }, { weights: { "body.name": 100000 } }]],
       [[{ "body.name": "text" }, { weights: { "body.name": "2" } }]],
       [[{ "body.name": "text" }, { weights: { "body.nmae": 2 } }]],
       [[{ "body.name": "text" }, { weights: [] }]],
