@@ -7,6 +7,7 @@ import yaml from "yaml";
 import loadServices from "./load_services.js";
 import { load } from "../../../blossm/test/load.js";
 import eventStoreBuild from "../src/write_build/event_store.js";
+import { postgresBindings } from "../src/write_build/postgres_runtime.js";
 import writeBuild from "../src/write_build/index.js";
 import mainService from "../src/write_compose/main_service.js";
 import databaseService from "../src/write_compose/database_service.js";
@@ -95,6 +96,46 @@ const flag = (step, name) =>
   step.args.filter((arg) => arg == name || arg.startsWith(`${name}=`));
 
 describe("PostgreSQL event-store deployment profile", () => {
+  it("reads another kind of store's connection from its own vendor, and refuses one it does not know", () => {
+    const config = profile();
+    const connection = {
+      database: "blossm_views",
+      user: "blossm_view_runtime",
+      max: 2,
+      cloudSqlInstance: "blossm-network-development:us-east1:blossm-pg",
+      passwordSecret: { name: "blossm-views-password", version: 1 },
+    };
+    assert.throws(
+      () => postgresConnection({ env, config, store: "viewStore" }),
+      /vendors\.viewStore\.postgres\.connections\.development must be configured to deploy a PostgreSQL view store/,
+    );
+    config.vendors.viewStore = {
+      postgres: { connections: { [env]: connection } },
+    };
+    assert.deepEqual(postgresConnection({ env, config, store: "viewStore" }), {
+      ...connection,
+      passwordSecret: "blossm-views-password:1",
+    });
+    assert.throws(
+      () => postgresConnection({ env, config, store: "cache" }),
+      /No kind of store is configured under vendors\.cache/,
+    );
+  });
+  it("grants the database role on the project the instance is in", () => {
+    const [sql, secret] = postgresBindings({
+      postgres: {
+        cloudSqlInstance: "another-project:us-east1:some-instance",
+        passwordSecret: "some-secret:3",
+      },
+    });
+    assert.deepEqual(sql, {
+      group: ["projects"],
+      name: "another-project",
+      flags: ["--condition=None"],
+      role: "roles/cloudsql.client",
+    });
+    assert.equal(secret.name, "some-secret");
+  });
   it("reads the development profile", () => {
     const config = profile();
     assert.equal(eventStoreKind(config), "postgres");

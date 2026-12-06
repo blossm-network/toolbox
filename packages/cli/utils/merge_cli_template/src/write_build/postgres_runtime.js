@@ -6,12 +6,13 @@ import postgresEnv, { postgresPasswordEnv } from "../postgres_env.js";
 
 // It reaches its instance through the Cloud SQL socket and reads its
 // password from Secret Manager. Cloud SQL has no policy per instance, so
-// that role is bound on the project. Both policies can hold conditional
-// bindings, so the unconditional choice is stated.
-export const postgresBindings = ({ postgres, project }) => [
+// that role is bound on the project the instance is in, which need not be
+// the one deployed to. Both policies can hold conditional bindings, so the
+// unconditional choice is stated.
+export const postgresBindings = ({ postgres }) => [
   {
     group: ["projects"],
-    name: project,
+    name: postgres.cloudSqlInstance.split(":")[0],
     flags: ["--condition=None"],
     role: "roles/cloudsql.client",
   },

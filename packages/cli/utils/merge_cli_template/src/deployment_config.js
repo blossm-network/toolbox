@@ -24,9 +24,11 @@ const ingresses = ["all", "internal", "internal-and-cloud-load-balancing"];
 // version into the service at deployment.
 // `store` is the vendor it is configured under: each kind of store names its
 // own database, login and password.
-const stores = { eventStore: "event store" };
+const stores = { eventStore: "event store", viewStore: "view store" };
 
 export const postgresConnection = ({ env, config, store = "eventStore" }) => {
+  if (!Object.hasOwn(stores, store))
+    throw new Error(`No kind of store is configured under vendors.${store}.`);
   const path = `vendors.${store}.postgres.connections.${env}`;
   const connection = config.vendors?.[store]?.postgres?.connections?.[env];
   if (connection == null || typeof connection != "object")

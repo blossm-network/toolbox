@@ -130,8 +130,8 @@ export default ({
   // its number into the default compute account Cloud Run would use.
   // Task and Scheduler requests arrive with this same account's OIDC token.
   const runtime = runtimeIdentity(cloudRun);
-  const postgresDeployment =
-    postgres && postgresRun({ postgres, namespace: database });
+  // Read only when a deployment is described, not for a test-only build.
+  const onPostgres = () => postgresRun({ postgres, namespace: database });
   // Without a condition choice, gcloud will not add a binding non-interactively
   // to a policy that already holds a conditional one. KMS keys, service
   // accounts, Cloud Run services, projects and secrets accept an explicit unconditional choice,
@@ -170,7 +170,7 @@ export default ({
       flags: [`--location=${region}`],
       role: "roles/cloudtasks.enqueuer",
     },
-    ...(postgres ? postgresBindings({ postgres, project }) : []),
+    ...(postgres ? postgresBindings({ postgres }) : []),
   ].map((binding) =>
     addIamPolicyBinding({ ...binding, member: runtime, project }),
   );
@@ -244,7 +244,7 @@ export default ({
               DOMAIN: domain,
               SERVICE: service,
               ...(postgres
-                ? postgresDeployment.env
+                ? onPostgres().env
                 : {
                     MONGODB_DATABASE: database,
                     MONGODB_USER: mongodbUser,
@@ -254,8 +254,8 @@ export default ({
               ...dependencyKeyEnvironmentVariables,
             },
             ...(postgres && {
-              cloudSqlInstance: postgresDeployment.cloudSqlInstance,
-              secrets: postgresDeployment.secrets,
+              cloudSqlInstance: onPostgres().cloudSqlInstance,
+              secrets: onPostgres().secrets,
             }),
             labels: { domain, service },
           }),
