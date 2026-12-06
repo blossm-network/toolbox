@@ -83,12 +83,13 @@ export default ({
     )
       throw deps.forbiddenError.message("This request is missing a context.");
 
-    const queryBody = queryFn(
-      req.query.query ? parseSpecialValues(req.query.query) : {},
+    // Checked after the view's own hook, so an adapter is only ever handed
+    // the shared grammar, whoever wrote the query.
+    const queryBody = deps.viewQuery.query(
+      queryFn(req.query.query ? parseSpecialValues(req.query.query) : {}),
     );
-    const formattedQueryBody = {};
-    for (const key in queryBody)
-      formattedQueryBody[`body.${key}`] = queryBody[key];
+    const text = deps.viewQuery.text(req.query.text);
+    const formattedQueryBody = deps.viewQuery.under("body", queryBody);
 
     const principalGroups =
       group &&
@@ -120,14 +121,10 @@ export default ({
       }),
     };
 
-    const sortBody = sortFn(req.query.sort);
+    const sortBody = deps.viewQuery.sort(sortFn(req.query.sort));
     let formattedSort;
     if (!bootstrap) {
-      if (sortBody) {
-        formattedSort = {};
-        for (const key in sortBody)
-          formattedSort[`body.${key}`] = parseInt(sortBody[key]);
-      }
+      if (sortBody) formattedSort = deps.viewQuery.under("body", sortBody);
     }
 
     const limit =
@@ -150,14 +147,10 @@ export default ({
         query,
         limit,
         skip,
-        ...(req.query.text && { text: req.query.text }),
+        ...(text && { text }),
         ...(formattedSort && { sort: formattedSort }),
       }),
-      ...(one || bootstrap
-        ? []
-        : [
-            countFn({ query, ...(req.query.text && { text: req.query.text }) }),
-          ]),
+      ...(one || bootstrap ? [] : [countFn({ query, ...(text && { text }) })]),
     ]);
 
     if (req.query.download == "csv" && formatCsv) {

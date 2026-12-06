@@ -18,7 +18,13 @@ const formatBody = (value) => {
   const formattedBody = {};
 
   for (const key in value) {
-    if (key.startsWith("$") && typeof value[key] == "object") {
+    if (key == "$rename" && typeof value[key] == "object") {
+      // Both ends of a rename are fields of the body. Left as written, the
+      // new name would be a field of the row itself.
+      formattedBody[key] = {};
+      for (const from in value[key])
+        formattedBody[key][`body.${from}`] = `body.${value[key][from]}`;
+    } else if (key.startsWith("$") && typeof value[key] == "object") {
       formattedBody[key] = formatBody(value[key]);
     } else {
       formattedBody[`body.${key}`] = value[key];
@@ -104,10 +110,10 @@ export const write =
     let formattedQuery;
 
     if (body.query) {
-      if (!formattedQuery) formattedQuery = {};
-      for (const key in body.query) {
-        formattedQuery[`body.${key}`] = body.query[key];
-      }
+      formattedQuery = deps.viewQuery.under(
+        "body",
+        deps.viewQuery.query(body.query),
+      );
     }
 
     const newView = await writeFn({
@@ -137,9 +143,10 @@ export const remove =
     if (process.env.CONTEXT && !context)
       throw deps.forbiddenError.message("This context is forbidden.");
 
-    const formattedQueryBody = {};
-    for (const key in query || {})
-      formattedQueryBody[`body.${key}`] = query[key];
+    const formattedQueryBody = deps.viewQuery.under(
+      "body",
+      deps.viewQuery.query(query),
+    );
 
     const { deletedCount } = await removeFn({
       ...formattedQueryBody,

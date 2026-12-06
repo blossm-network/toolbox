@@ -313,6 +313,37 @@ describe("Shared view write", () => {
       keys: [10],
     });
   });
+  it("should keep both ends of a rename inside the body, and hold a write's query to the shared grammar", async () => {
+    const writeFn = fake.resolves(null);
+    await write({ writeFn, formatFn: fake() })({
+      id,
+      body: {
+        update: { $rename: { old: "new", "a.b": "a.c" } },
+        query: { $or: [{ n: 1 }, { n: 2 }] },
+      },
+    });
+    const { data, query } = writeFn.lastCall.args[0];
+    expect(data.$rename).to.deep.equal({
+      "body.old": "body.new",
+      "body.a.b": "body.a.c",
+    });
+    expect(query).to.deep.equal({
+      "headers.id": id,
+      $or: [{ "body.n": 1 }, { "body.n": 2 }],
+    });
+
+    let error;
+    try {
+      await write({ writeFn, formatFn: fake() })({
+        id,
+        body: { update: {}, query: { $where: "true" } },
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error.statusCode).to.equal(400);
+    expect(writeFn).to.have.been.calledOnce;
+  });
   it("should call with the correct params with no write result", async () => {
     const writeFake = fake();
     const formatFake = fake.returns(formattedWriteResult);

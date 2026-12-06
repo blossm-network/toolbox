@@ -1,12 +1,14 @@
+import deps from "./deps.js";
+
 const defaultFn = (query) => query;
 
 //NOT MEANT TO BE PUBLIC SINCE THERES NO REQUIRED CONTEXT CHECK.
 export default ({ streamFn, queryFn = defaultFn }) => {
   return async (req, res) => {
-    const queryBody = queryFn(req.query.query || {});
-    const formattedQueryBody = {};
-    for (const key in queryBody)
-      formattedQueryBody[`body.${key}`] = queryBody[key];
+    const queryBody = deps.viewQuery.query(queryFn(req.query.query || {}));
+    const sort = deps.viewQuery.sort(req.query.sort);
+    const parallel = deps.viewQuery.parallel(req.query.parallel);
+    const formattedQueryBody = deps.viewQuery.under("body", queryBody);
 
     await streamFn({
       query: {
@@ -20,13 +22,13 @@ export default ({ streamFn, queryFn = defaultFn }) => {
           },
         }),
       },
-      ...(req.query.sort && { sort: req.query.sort }),
-      ...(req.query.parallel && { parallel: req.query.parallel }),
+      ...(sort && { sort: deps.viewQuery.under("body", sort) }),
+      ...(parallel && { parallel }),
       fn: (view) =>
         res.write(
           JSON.stringify({
             id: view.headers.id,
-          })
+          }),
         ),
     });
 
