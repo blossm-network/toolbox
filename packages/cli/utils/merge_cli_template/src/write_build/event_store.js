@@ -1,5 +1,5 @@
 import databaseName from "../database_name.js";
-import postgresEnv, { postgresPasswordEnv } from "../postgres_env.js";
+import { postgresBindings, postgresRun } from "./postgres_runtime.js";
 import yarnInstall from "./steps/yarn_install.js";
 import unitTests from "./steps/unit_tests.js";
 import baseUnitTests from "./steps/base_unit_tests.js";
@@ -130,6 +130,8 @@ export default ({
   // its number into the default compute account Cloud Run would use.
   // Task and Scheduler requests arrive with this same account's OIDC token.
   const runtime = runtimeIdentity(cloudRun);
+  const postgresDeployment =
+    postgres && postgresRun({ postgres, namespace: database });
   // Without a condition choice, gcloud will not add a binding non-interactively
   // to a policy that already holds a conditional one. KMS keys, service
   // accounts, Cloud Run services, projects and secrets accept an explicit unconditional choice,
@@ -168,25 +170,7 @@ export default ({
       flags: [`--location=${region}`],
       role: "roles/cloudtasks.enqueuer",
     },
-    // A PostgreSQL store reaches its instance through the Cloud SQL socket
-    // and reads its password from Secret Manager. Cloud SQL has no policy
-    // per instance, so that role is bound on the project.
-    ...(postgres
-      ? [
-          {
-            group: ["projects"],
-            name: project,
-            flags: [unconditional],
-            role: "roles/cloudsql.client",
-          },
-          {
-            group: ["secrets"],
-            name: postgres.passwordSecret.split(":")[0],
-            flags: [unconditional],
-            role: "roles/secretmanager.secretAccessor",
-          },
-        ]
-      : []),
+    ...(postgres ? postgresBindings({ postgres, project }) : []),
   ].map((binding) =>
     addIamPolicyBinding({ ...binding, member: runtime, project }),
   );
@@ -260,14 +244,7 @@ export default ({
               DOMAIN: domain,
               SERVICE: service,
               ...(postgres
-                ? postgresEnv({
-                    // Cloud Run mounts the instance's Unix socket here.
-                    host: `/cloudsql/${postgres.cloudSqlInstance}`,
-                    database: postgres.database,
-                    user: postgres.user,
-                    max: postgres.max,
-                    namespace: database,
-                  })
+                ? postgresDeployment.env
                 : {
                     MONGODB_DATABASE: database,
                     MONGODB_USER: mongodbUser,
@@ -277,8 +254,8 @@ export default ({
               ...dependencyKeyEnvironmentVariables,
             },
             ...(postgres && {
-              cloudSqlInstance: postgres.cloudSqlInstance,
-              secrets: { [postgresPasswordEnv]: postgres.passwordSecret },
+              cloudSqlInstance: postgresDeployment.cloudSqlInstance,
+              secrets: postgresDeployment.secrets,
             }),
             labels: { domain, service },
           }),
