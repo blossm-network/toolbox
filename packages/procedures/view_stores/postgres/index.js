@@ -4,27 +4,23 @@ import store from "./src/store.js";
 
 export { store };
 
-// How long one statement may run. A pattern can be written to take
-// PostgreSQL any amount of time, and its length does not bound that.
+// How long one statement may run unless the connection says otherwise. A
+// pattern can be written to take PostgreSQL any amount of time, and its
+// length does not bound that.
 export const statementTimeout = 10_000;
 export const connect = (connection) =>
   deps.db.connect({ statement_timeout: statementTimeout, ...connection });
 
-// A read only ever runs the asker's query over rows that are valid JSON, so
-// a value PostgreSQL cannot take (class 22: an invalid pattern, a number out
-// of range, text it cannot hold) is the asker's mistake, as is a query that
-// ran out of time.
-const cancelled = "57014";
+// A pattern is compiled by PostgreSQL, so one that cannot be is learned of
+// there, and is the asker's mistake. Nothing else PostgreSQL raises is put
+// down to the asker: a statement out of time may have waited on a lock.
+const invalidPattern = "2201B";
 const run = async (fn) => {
   try {
     return await fn();
   } catch (error) {
-    if (error.code == cancelled)
-      throw deps.badRequestError.message("This query took too long.", {
-        cause: error,
-      });
-    if (typeof error.code == "string" && error.code.startsWith("22"))
-      throw deps.badRequestError.message("This query can't be answered.", {
+    if (error.code == invalidPattern)
+      throw deps.badRequestError.message("This pattern isn't valid.", {
         cause: error,
       });
     throw error;
@@ -63,15 +59,30 @@ export const count = ({ store, query }) =>
     return count;
   });
 
-export const stream = ({ store, query, sort, parallel, fn }) =>
-  run(() =>
-    deps.db.stream({
+export const stream = async ({ store, query, sort, parallel, fn }) => {
+  // What the caller's own function throws is the caller's, as thrown.
+  let fault;
+  try {
+    return await deps.db.stream({
       database: store.database,
       ...select({ store, query, sort }),
       parallel,
-      fn: (row) => fn(row.doc),
-    }),
-  );
+      fn: async (row) => {
+        try {
+          return await fn(row.doc);
+        } catch (error) {
+          fault ??= { error };
+          throw error;
+        }
+      },
+    });
+  } catch (error) {
+    if (fault) throw fault.error;
+    return run(() => {
+      throw error;
+    });
+  }
+};
 
 // At most one row, the first by id, as MongoDB's deleteOne removes one.
 export const remove = ({ store, query }) =>

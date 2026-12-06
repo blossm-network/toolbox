@@ -21,10 +21,10 @@
     "@blossm/format-mongodb-schema": "^0.0.18",
     "@blossm/postgres-database": "^0.0.2",
     "@blossm/uuid": "^0.0.11",
+    "@blossm/view-query": "^0.0.0",
     "mongoose": "^9.12.1"
   },
   "devDependencies": {
-    "@blossm/view-query": "^0.0.0",
     "chai": "^6.3.0",
     "mingo": "7.2.8",
     "mocha": "^12.0.3"

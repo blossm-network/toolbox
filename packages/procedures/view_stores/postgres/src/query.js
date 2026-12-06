@@ -27,9 +27,10 @@ const typeNames = {
   array: "array",
   null: "null",
 };
-// A date is kept as text, in the form `Date.prototype.toISOString` gives.
+// A date is kept as text, in the form `Date.prototype.toISOString` gives
+// for the years 0000 to 9999, the only dates a row is given.
 const isoDate =
-  "^([+-]\\d{6}|\\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z$";
+  "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z$";
 
 const isOperators = (value) =>
   value !== null &&
@@ -242,14 +243,19 @@ export default ({ schema }) => {
 
   // By the field's type where the schema says one value is there; otherwise
   // as PostgreSQL orders JSON. Absent sorts first ascending, and the id
-  // settles every tie.
+  // settles every tie. A sort has one value a row: a path through a list
+  // has many, and is refused, not quietly ignored.
   const order = (sort = {}) =>
     [
       ...Object.entries(sort).map(([path, direction]) => {
         const segments = () => `${parameter(path.split("."))}::text[]`;
         const at = () => `doc #> ${segments()}`;
         const text = () => `doc #>> ${segments()}`;
-        const { kind } = schema.field(path);
+        const { kind, list } = schema.field(path);
+        if (list || path.split(".").some((segment) => /^\d+$/.test(segment)))
+          refuse("A sort can't go by a list, or by a position in one.", {
+            field: path,
+          });
         const expression =
           kind == "number"
             ? `CASE WHEN jsonb_typeof(${at()}) = 'number' THEN (${text()})::numeric END`

@@ -7,13 +7,44 @@ const kinds = {
   Boolean: "boolean",
   Date: "date",
 };
+// What a row keeps as JSON without losing what it is. A type that needs
+// more than JSON (a big integer, bytes, an object id, a map) is refused when
+// the store is made, not when a row first holds one.
+const supported = [
+  ...Object.keys(kinds),
+  "Array",
+  "DocumentArray",
+  "Embedded",
+  "Mixed",
+];
 
-// JSON would silently write a number that isn't finite as null.
-const finite = (_, value) => {
-  if (typeof value == "number" && !Number.isFinite(value))
-    throw deps.badRequestError.message("This number isn't valid.");
-  return value;
+const refuse = (message, info) => {
+  throw deps.badRequestError.message(message, { info });
 };
+
+// The four-digit years `toISOString` writes plainly. Within them a date's
+// text sorts as the date does.
+const plainYears = (date) =>
+  date.getUTCFullYear() >= 0 && date.getUTCFullYear() <= 9999;
+
+// What casting made, checked as it is written as JSON: JSON would silently
+// write a number that isn't finite as null, PostgreSQL cannot hold some
+// text, and a date outside the plain years would sort out of order.
+function kept(key, value) {
+  if (typeof value == "number" && !Number.isFinite(value))
+    refuse("This number isn't valid.");
+  if (!deps.sound(key) || (typeof value == "string" && !deps.sound(value)))
+    refuse("This text can't be kept or queried for.");
+  // `value` is already text; what it was is still on its holder.
+  const original = this[key];
+  if (
+    original instanceof Date &&
+    (Number.isNaN(original.getTime()) || !plainYears(original))
+  )
+    refuse("A date is between the years 0000 and 9999.");
+  return value;
+}
+const asJson = (value) => JSON.parse(JSON.stringify(value, kept));
 
 // A view row as a disconnected Mongoose model, so a query is cast exactly as
 // the MongoDB view store casts it, by the same library, with no MongoDB.
@@ -38,6 +69,24 @@ export default (definition = {}) => {
       autoCreate: false,
     },
   );
+  const unsupported = [];
+  const check = (of, prefix = "") =>
+    of.eachPath((path, type) => {
+      // The id Mongoose gives every model. A row has `headers.id` instead.
+      if (of == schema && path == "_id") return;
+      if (!supported.includes(type.instance))
+        unsupported.push(`${prefix}${path} (${type.instance})`);
+      // A list's members, where they are not documents of their own.
+      const member = type.embeddedSchemaType;
+      if (member && !member.schema && !supported.includes(member.instance))
+        unsupported.push(`${prefix}${path} (${member.instance})`);
+      if (type.schema) check(type.schema, `${prefix}${path}.`);
+    });
+  check(schema);
+  if (unsupported.length)
+    throw new TypeError(
+      `A PostgreSQL view store keeps text, numbers, booleans, dates, objects and lists. Not: ${unsupported.join(", ")}.`,
+    );
   const model = mongoose.model("views", schema);
 
   // The query with every value as the field's type, and as JSON has it: a
@@ -45,30 +94,39 @@ export default (definition = {}) => {
   const cast = (query) => {
     let typed;
     try {
-      typed = new mongoose.Query().cast(model, structuredClone(query));
+      // Bound to the model, as the MongoDB view store's query is, so a
+      // schema's setters see what they see there. Nothing is sent.
+      typed = model.find(structuredClone(query)).cast();
     } catch (cause) {
+      // Only what Mongoose says is a value of the wrong type, or an
+      // operator the field's type does not take (which it words this way
+      // for every type). Anything else a schema's own code throws is not
+      // the asker's mistake.
+      if (
+        !["CastError", "StrictModeError"].includes(cause.name) &&
+        !`${cause.message}`.startsWith("Can't use $")
+      )
+        throw cause;
       throw deps.badRequestError.message(
         "This query doesn't fit the field's type.",
         { cause, info: { field: cause.path } },
       );
     }
-    return JSON.parse(JSON.stringify(typed, finite));
+    return asJson(typed);
   };
 
-  // For sorting: the type of a field's values, and whether exactly one
-  // value can be there (no list on the way to it, and not a list itself).
+  // For sorting: the type of a field's values where exactly one value can
+  // be there, and whether a list is on the way to it or is it.
   const field = (path) => {
     const segments = path.split(".");
-    // A position in a list is not part of a declared path.
-    const declared = segments.filter((segment) => !/^\d+$/.test(segment));
-    const type = schema.path(declared.join("."));
-    let single = declared.length == segments.length;
-    for (let i = 1; i <= declared.length && single; i++)
-      if (schema.path(declared.slice(0, i).join("."))?.instance == "Array")
-        single = false;
-    if (type?.$isUnderneathDocArray) single = false;
-    const kind = single ? kinds[type?.instance] : undefined;
-    return { kind };
+    const type = schema.path(path);
+    const list =
+      segments.some((_, i) =>
+        ["Array", "DocumentArray"].includes(
+          schema.path(segments.slice(0, i + 1).join("."))?.instance,
+        ),
+      ) || Boolean(type?.$isUnderneathDocArray);
+    return { kind: list ? undefined : kinds[type?.instance], list };
   };
 
   return { cast, field };
