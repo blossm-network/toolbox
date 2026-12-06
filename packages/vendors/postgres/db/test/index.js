@@ -117,6 +117,41 @@ describe("PostgreSQL database", () => {
     expect(database.query.calledOnce).to.equal(true);
   });
 
+  it("should begin in the isolation asked for, and refuse another inside it", async () => {
+    const transaction = client();
+    const database = pool(transaction);
+    const error = await rejection(() =>
+      createTransaction({
+        database,
+        isolation: "READ COMMITTED",
+        fn: async () => {
+          await createTransaction({
+            database,
+            isolation: "READ COMMITTED",
+            fn: async () => {},
+          });
+          return createTransaction({ database, fn: async () => {} });
+        },
+      }),
+    );
+    expect(error.message).to.equal(
+      "A REPEATABLE READ transaction cannot run inside a READ COMMITTED one.",
+    );
+    expect(transaction.query.args.map(([text]) => text)).to.deep.equal([
+      "BEGIN ISOLATION LEVEL READ COMMITTED",
+      "ROLLBACK",
+    ]);
+    const unsupported = await rejection(() =>
+      createTransaction({
+        database,
+        isolation: "SERIALIZABLE; DROP TABLE x",
+        fn: async () => {},
+      }),
+    );
+    expect(unsupported).to.be.instanceOf(TypeError);
+    expect(database.connect.calledOnce).to.equal(true);
+  });
+
   it("should isolate concurrent transaction contexts", async () => {
     const first = client();
     const second = client();

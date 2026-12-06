@@ -18,9 +18,29 @@ const query = ({ database, text, values = [], transaction }) =>
     values,
   );
 
-const runTransaction = async ({ database, fn, attempts }) => {
+// Repeatable read sees one snapshot throughout. Read committed sees, in each
+// statement, what was committed before it: what a transaction needs when it
+// waits for a lock and must then read what the holder wrote.
+const isolations = ["REPEATABLE READ", "READ COMMITTED"];
+const isolationOf = new WeakMap();
+
+const runTransaction = async ({
+  database,
+  fn,
+  attempts,
+  isolation = "REPEATABLE READ",
+}) => {
+  if (!isolations.includes(isolation))
+    throw new TypeError(`Unsupported transaction isolation: ${isolation}.`);
   const current = transactions.getStore()?.get(database);
-  if (current) return fn(current);
+  if (current) {
+    // A transaction's isolation is fixed when it begins.
+    if (isolationOf.get(current) != isolation)
+      throw new Error(
+        `A ${isolation} transaction cannot run inside a ${isolationOf.get(current)} one.`,
+      );
+    return fn(current);
+  }
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const transaction = await database.connect();
@@ -32,7 +52,8 @@ const runTransaction = async ({ database, fn, attempts }) => {
     let discard = false;
 
     try {
-      await transaction.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await transaction.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+      isolationOf.set(transaction, isolation);
       const context = new Map(transactions.getStore());
       context.set(database, transaction);
       const result = await transactions.run(context, () => fn(transaction));
@@ -63,8 +84,8 @@ const runTransaction = async ({ database, fn, attempts }) => {
   }
 };
 
-const createTransaction = ({ database, fn }) =>
-  runTransaction({ database, fn, attempts: 5 });
+const createTransaction = ({ database, fn, isolation }) =>
+  runTransaction({ database, fn, attempts: 5, isolation });
 
 const stream = async ({
   database,
