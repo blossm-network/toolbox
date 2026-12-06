@@ -26,7 +26,7 @@ A query is what `@blossm/view-query` accepts. Nothing else reaches this package.
 - equality with text, numbers, booleans, null, objects and lists, including a value found in a list, and a field reached through a list of objects,
 - `$ne $in $nin $all $gt $gte $lt $lte $exists $type $size $mod $regex $not $elemMatch $and $or $nor`.
 
-A query is first cast against the view's schema by Mongoose's own query casting, on a model with no connection. This is the casting the MongoDB view store applies, so `"5"` finds the number 5, a schema's setters run, and a list compared with a field that holds one value means any of them. What that casting refuses for a field's type is refused here, as is a number that is not finite. Only that, and a pattern PostgreSQL cannot compile, is put down to the asker with a 400.
+A query is first cast against the view's schema by Mongoose's own query casting, on a model with no connection. This is the casting the MongoDB view store applies, so `"5"` finds the number 5, a schema's setters run, and a list compared with a field that holds one value means any of them. What that casting refuses for a field's type is refused here, as is a number that is not finite. Of what goes wrong inside Mongoose or PostgreSQL, only that, and a pattern PostgreSQL cannot compile, is put down to the asker with a 400. What this package refuses itself, listed below, is a 400 too.
 
 ### Where it differs from MongoDB
 
@@ -37,8 +37,8 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 - **Patterns** are PostgreSQL regular expressions, not PCRE. The options `i`, `m` and `s` mean what they mean in MongoDB. A pattern that does not compile is refused.
 - **`$type: "date"`** matches text in the form above: four-digit year, with month, day and time in range. It does not check the calendar, and the same value also matches `"string"`.
 - **`$elemMatch` with fields** looks only at members that are objects. MongoDB also reads a member that is a list as an object keyed by position.
-- **A path segment made of digits** in a query is a position in a list, never a key of an object.
-- **Sorting** a field the schema declares as one number, text, date or boolean orders by that type, with absent and null first when ascending. Any other field is ordered as PostgreSQL orders JSON. A sort by a list, through a list, or by a position in one is refused: MongoDB picks the least or greatest member, and this does not. Every sort ends with the id, and a read with no sort is ordered by id, so the order is total and the same every time while the rows do not change. Pages are cut by offset: a row added, removed or re-sorted between two requests can shift what the next page holds.
+- **A path segment made of digits** in a query is a position in the list the field before it holds, never a key of an object. It follows a field's name: a position first in a path, or straight after another position, is refused.
+- **Sorting** a field the schema declares as one number, text, date or boolean orders by that type, with absent and null first when ascending. Any other field is ordered as PostgreSQL orders JSON. A sort by a list the schema declares, through one, or by a position is refused: MongoDB picks the least or greatest member, and this does not. A sort does not step through a list: where a field with no declared type holds a list on the way to the sort's path, that row has nothing there and sorts as absent. Every sort ends with the id, and a read with no sort is ordered by id, so the order is total and the same every time while the rows do not change. Pages are cut by offset: a row added, removed or re-sorted between two requests can shift what the next page holds.
 - **Removal** deletes one row at most, the first by id.
 
 ## Tests

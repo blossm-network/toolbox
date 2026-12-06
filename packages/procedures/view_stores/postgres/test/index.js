@@ -105,6 +105,9 @@ describe("PostgreSQL view store schema", () => {
       refused(() => schema.cast(bad));
     const made = typed({ name: { type: String, set: () => "a\0b" } });
     refused(() => made.cast({ "body.name": "x" }));
+    // Nothing at all would drop the condition, and find every row.
+    const none = typed({ name: { type: String, set: () => undefined } });
+    refused(() => none.cast({ "body.name": "x" }));
   });
   it("refuses a schema with a type JSON cannot keep", () => {
     for (const definition of [
@@ -173,6 +176,17 @@ describe("PostgreSQL view store query", () => {
       "headers.groups.root",
     ])
       refused(() => translate({ schema }).order({ [path]: 1 }));
+  });
+  it("takes a position only in a list, after a field's name", () => {
+    const { where, values } = translate({ schema });
+    where({ "body.anything.0.n": 1 });
+    assert.ok(
+      values.includes(
+        'lax $."body" ? (@."anything".type() == "array")."anything"[0]."n"',
+      ),
+    );
+    for (const path of ["body.anything.0.1", "0.n"])
+      refused(() => translate({ schema }).where({ [path]: 1 }));
   });
   it("refuses a range against something with no order", () => {
     for (const bound of [null, { a: 1 }, [1]])

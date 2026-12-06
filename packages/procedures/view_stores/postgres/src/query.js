@@ -6,14 +6,27 @@ const refuse = (message, info) => {
 
 // A field path as a JSONPath from a document. Lax mode steps through a list
 // on the way to a field, as a MongoDB path does. A segment made of digits is
-// a position in a list.
-const jsonPath = (path) =>
-  `lax $${path
+// a position in the list the field before it holds. Lax mode would take a
+// position in anything, treating one value as a list of one, so the field
+// is first required to be a list.
+const jsonPath = (path) => {
+  const position = (segment) => /^\d+$/.test(segment);
+  return `lax $${path
     .split(".")
-    .map((segment) =>
-      /^\d+$/.test(segment) ? `[${segment}]` : `.${JSON.stringify(segment)}`,
-    )
+    .map((segment, i, segments) => {
+      const key = JSON.stringify(segment);
+      if (!position(segment))
+        return position(segments[i + 1] ?? "")
+          ? ` ? (@.${key}.type() == "array").${key}`
+          : `.${key}`;
+      if (i == 0 || position(segments[i - 1]))
+        refuse("A position in a list follows the name of the field.", {
+          field: path,
+        });
+      return `[${segment}]`;
+    })
     .join("")}`;
+};
 
 const ranges = { $gt: ">", $gte: ">=", $lt: "<", $lte: "<=" };
 // MongoDB's regular expression options as PostgreSQL's: whether a dot

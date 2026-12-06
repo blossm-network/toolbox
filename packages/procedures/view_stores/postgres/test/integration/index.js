@@ -715,6 +715,14 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       ]);
     });
 
+    it("takes a position only in a list", async () => {
+      assert.deepEqual(await found({ "body.tags.0": "x" }), ["tags"]);
+      assert.deepEqual(await found({ "body.tags.1": "y" }), ["tags"]);
+      // One value is not a list of one.
+      assert.deepEqual(await found({ "body.profile.age.0": 2 }), []);
+      assert.deepEqual(await found({ "body.profile.0.age": 2 }), []);
+    });
+
     it("knows a date by the form a row keeps one in", async () => {
       // A row is only ever given the years 0000 to 9999.
       assert.deepEqual(await found({ "body.when": { $type: "date" } }), [

@@ -33,6 +33,10 @@ const plainYears = (date) =>
 function kept(key, value) {
   if (typeof value == "number" && !Number.isFinite(value))
     refuse("This number isn't valid.");
+  // JSON would drop it, and a condition with it: a query for nothing in
+  // particular finds every row.
+  if (!["string", "number", "boolean", "object"].includes(typeof value))
+    refuse("This value can't be kept or queried for.");
   if (!deps.sound(key) || (typeof value == "string" && !deps.sound(value)))
     refuse("This text can't be kept or queried for.");
   // `value` is already text; what it was is still on its holder.
