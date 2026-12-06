@@ -12,7 +12,7 @@ import { sound } from "@blossm/view-query";
 import uuid from "@blossm/uuid";
 import { plan as writePlan } from "@blossm/view-store-mutations";
 import { Mongoose } from "mongoose";
-import { update, Query } from "mingo";
+import { Query } from "mingo";
 
 export default {
   db: { connect, query, stream, createTransaction, schema },
@@ -25,5 +25,5 @@ export default {
   sound,
   writePlan,
   Mongoose,
-  mingo: { update, Query },
+  mingo: { Query },
 };
