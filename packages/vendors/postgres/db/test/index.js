@@ -2,7 +2,14 @@ import { expect } from "chai";
 import { EventEmitter } from "node:events";
 import { restore, replace, stub } from "sinon";
 import deps from "../deps.js";
-import { connect, query, createTransaction, stream } from "../index.js";
+import {
+  connect,
+  query,
+  createTransaction,
+  stream,
+  identifier,
+  schema,
+} from "../index.js";
 
 const client = () =>
   Object.assign(new EventEmitter(), {
@@ -22,6 +29,16 @@ const rejection = async (fn) => {
   }
   throw new Error("Expected rejection");
 };
+
+describe("PostgreSQL schema name", () => {
+  it("quotes a name, and refuses one PostgreSQL would alias with another", () => {
+    expect(identifier('a"b')).to.equal('"a""b"');
+    expect(schema("some-Name")).to.equal('"some-Name"');
+    expect(schema("x".repeat(63))).to.equal(`"${"x".repeat(63)}"`);
+    for (const bad of [undefined, 1, "", "a\0b", "\ud800", "x".repeat(64)])
+      expect(() => schema(bad)).to.throw(TypeError, "PostgreSQL namespace");
+  });
+});
 
 describe("PostgreSQL database", () => {
   let sleep;

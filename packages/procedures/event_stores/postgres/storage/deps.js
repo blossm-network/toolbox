@@ -1,5 +1,13 @@
-import { query, stream, createTransaction } from "@blossm/postgres-database";
+import {
+  query,
+  stream,
+  createTransaction,
+  identifier,
+  schema,
+} from "@blossm/postgres-database";
 
 export default {
   db: { query, stream, createTransaction },
+  identifier,
+  schema,
 };
