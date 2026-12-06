@@ -122,4 +122,23 @@ const stream = async ({
   return runTransaction({ database, fn: read, attempts: 1 });
 };
 
-export { connect, query, createTransaction, stream };
+const identifier = (name) => `"${name.replace(/"/g, '""')}"`;
+
+// A store's own schema, quoted. PostgreSQL truncates longer identifiers, and
+// UTF-8 encoding replaces every unpaired surrogate with U+FFFD. Either would
+// alias two namespaces.
+const schema = (namespace) => {
+  if (
+    typeof namespace !== "string" ||
+    !namespace.length ||
+    namespace.includes("\0") ||
+    !namespace.isWellFormed() ||
+    Buffer.byteLength(namespace, "utf8") > 63
+  )
+    throw new TypeError(
+      "PostgreSQL namespace must be well-formed Unicode of 1 to 63 UTF-8 bytes without NUL.",
+    );
+  return identifier(namespace);
+};
+
+export { connect, query, createTransaction, stream, identifier, schema };
