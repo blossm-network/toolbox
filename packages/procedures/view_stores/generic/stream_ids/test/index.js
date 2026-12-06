@@ -7,7 +7,7 @@ import streamIds from "../index.js";
 chai.use(sinonChai);
 const { expect } = chai;
 
-const sort = "some-sort";
+const sort = { "some-sort-key": "-1" };
 
 const envContext = "some-env-context";
 const envContextRoot = "some-env-context-root";
@@ -58,7 +58,7 @@ describe("View store stream", () => {
     };
     await streamIds({ streamFn: streamFake })(req, res);
     expect(streamFake).to.have.been.calledWith({
-      sort,
+      sort: { "body.some-sort-key": -1 },
       parallel: 2,
       query: {
         "body.some-query-key": 1,

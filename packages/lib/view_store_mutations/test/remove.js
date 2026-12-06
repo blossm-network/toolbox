@@ -217,6 +217,17 @@ describe("Shared view remove", () => {
     });
     expect(result).to.deep.equal({ deletedCount });
   });
+  it("refuses a query outside the shared grammar before persistence", async () => {
+    const removeFn = fake.resolves({ deletedCount });
+    let actual;
+    try {
+      await remove({ removeFn })({ query: { $where: "true" }, context });
+    } catch (error) {
+      actual = error;
+    }
+    expect(actual.statusCode).to.equal(400);
+    expect(removeFn).not.to.have.been.called;
+  });
   it("propagates persistence failure without replacing it", async () => {
     const failure = new Error("delete failed");
     let actual;
