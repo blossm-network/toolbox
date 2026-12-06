@@ -130,6 +130,7 @@ A write that would give a second row the value is refused with a 409, and nothin
 - A value is found by the path's names alone, not by stepping through a list on the way. Where a field holds a list or an object anyway, the whole of it is the value, and an object's fields are compared in no order.
 - Numbers are compared as numbers, text exactly, with no collation.
 - `partialFilterExpression` takes every operator a query does, which is more than MongoDB allows there.
+- A `partialFilterExpression` is taken to be a query `@blossm/view-query` accepts, and is not checked against that grammar here: a malformed one may hold for every row. One with the name `headers.id` as a key anywhere in it, inside a value included, is refused. A pattern in one is compiled by PostgreSQL when a row first meets it, so a pattern that isn't valid fails `store` over existing rows, or the first write it reads.
 - The statements this store makes take a backslash in text as itself, which is PostgreSQL's default (`standard_conforming_strings` on). The database keeps that setting.
 - Any option but `unique`, `sparse`, `partialFilterExpression`, `name` and `weights` is refused when the store is made. An index that is neither text nor unique makes nothing: reads here are not answered from one.
 
