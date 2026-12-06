@@ -442,6 +442,23 @@ describe("PostgreSQL view store writes", () => {
       );
       assert.equal(statements.length, 3);
     }
+    // Nor is a number made inside one that is there.
+    for (const anything of [5, "text", null, [{ n: 1 }]]) {
+      const statements = holding({
+        headers: { id: "some-id" },
+        body: { anything },
+      });
+      await assert.rejects(
+        write({
+          store,
+          query: { "headers.id": "some-id" },
+          data: { $inc: { "body.anything.n": 1 } },
+        }),
+        (error) => error.statusCode == 400,
+        JSON.stringify(anything),
+      );
+      assert.equal(statements.length, 3);
+    }
     // A member the filter leaves out is not looked at.
     holding({
       headers: { id: "some-id" },
@@ -469,6 +486,40 @@ describe("PostgreSQL view store writes", () => {
       data: { $bit: { "body.count": { or: 1 } } },
     });
     assert.equal(result.body.count, 5);
+  });
+  it("picks the members of a list itself, by the filter on each member", async () => {
+    holding({
+      headers: { id: "some-id" },
+      body: { anything: [[1, 2], [3]] },
+    });
+    const sized = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { $set: { "body.anything.$[e]": [9] } },
+      arrayFilters: [{ e: { $size: 2 } }],
+    });
+    assert.deepEqual(sized.body.anything, [[9], [3]]);
+    // No member picked: nothing changes, and the write still succeeds.
+    holding({ headers: { id: "some-id" }, body: { anything: [[3]] } });
+    const none = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { $set: { "body.anything.$[e]": [9] } },
+      arrayFilters: [{ e: { $size: 2 } }],
+    });
+    assert.deepEqual(none.body.anything, [[3]]);
+    // A name is letters and digits.
+    const statements = holding(row());
+    await assert.rejects(
+      write({
+        store,
+        query: { "headers.id": "some-id" },
+        data: { $inc: { "body.items.$[e_x].n": 1 } },
+        arrayFilters: [{ "e_x.id": "a" }],
+      }),
+      (error) => error.statusCode == 400,
+    );
+    assert.equal(statements.length, 0);
   });
   it("refuses before it locks or writes anything", async () => {
     for (const [query, data, arrayFilters] of [
@@ -520,6 +571,7 @@ describe("PostgreSQL view store writes", () => {
         [{ "e.id": "a" }, { "e.n": 1 }],
         [{ "e.id": "a" }, { "f.id": "a" }],
         [{ "f.id": "a" }],
+        [{ $or: [{ "e.id": "b" }], "e.n": { $gte: 0 } }],
         [],
       ].map((arrayFilters) => [
         { "headers.id": "some-id" },
