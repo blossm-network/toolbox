@@ -58,6 +58,9 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
       await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         `blossm-view-store:${namespace}`,
       ]);
+      // What an index is on is bound when it is made: by PostgreSQL's own
+      // functions and operators, whatever the connection searches.
+      await query("SET LOCAL search_path = pg_catalog, pg_temp");
       await query(`CREATE SCHEMA IF NOT EXISTS ${deps.db.schema(namespace)}`);
       // A check passes on null, so a missing or non-text id is ruled out
       // by name.
