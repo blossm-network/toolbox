@@ -309,7 +309,7 @@ describe("PostgreSQL view store writes, on PostgreSQL", () => {
     await refused(put(row, { "body.name": null }), /schema/);
     await refused(
       put(row, { $inc: { "body.count": 1 }, $set: { "body.count": 2 } }),
-      /applied/,
+      /one way/,
     );
     await refused(
       put(row, { $inc: { "body.count": 1e308 } }).then(() =>

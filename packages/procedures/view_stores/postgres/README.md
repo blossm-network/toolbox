@@ -54,6 +54,7 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 
 - The positional operator needs one member that meets all the query's conditions on the list, written at the top of the query. MongoDB takes the first member matched by one of them.
 - A place found through `$[]` or an array filter is resolved before the update is applied, by a matcher in the process, as the positional operator's is.
+- Objects are equal when they hold the same keys and values, as in a query: `$addToSet`, `$pull` and `$pullAll` do not tell `{ a: 1, b: 2 }` from `{ b: 2, a: 1 }`, where MongoDB does.
 - An array filter is conditions on one name, written as fields (`{ "e.n": { $gte: 1 }, "e.id": "a" }`). `$and`, `$or` and `$nor` at the top of an array filter are refused.
 - A write that would leave a number that is not finite is refused.
 - The member the positional operator stands for is found by a matcher in the process, not by PostgreSQL. A date is text to it, so `$type: "date"` finds no member, and a pattern is a JavaScript regular expression.
