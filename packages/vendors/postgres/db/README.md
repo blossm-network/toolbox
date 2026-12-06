@@ -36,10 +36,13 @@ await stream({
 await database.end();
 ```
 
-Transactions use repeatable-read isolation. Queries and streams inside a
+Transactions use repeatable-read isolation unless `isolation: "READ COMMITTED"`
+is passed, for a transaction that waits on a lock and must then read what the
+holder committed. Queries and streams inside a
 transaction callback automatically use its client for that database, even when
 the caller omits `transaction`. Nested transactions on the same database reuse
-the current transaction; they do not create savepoints.
+the current transaction; they do not create savepoints. One that asks for a
+different isolation than the transaction it is inside is an error.
 
 Atomicity is per database pool. A transaction nested on a different pool is
 independent: it commits on its own, stays committed if the outer transaction
