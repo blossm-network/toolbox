@@ -1,6 +1,6 @@
 # PostgreSQL view store
 
-Keeps a view store's rows in PostgreSQL. This package currently holds the storage, the reads and the writes: `store`, `find`, `count`, `stream`, `remove` and `write`. Text search, declared indexes and the server that wires them to `@blossm/view-store` are added on top.
+Keeps a view store's rows in PostgreSQL. This package currently holds the storage, the reads, the writes and text search: `store`, `find`, `count`, `stream`, `remove` and `write`. Unique indexes and the server that wires them to `@blossm/view-store` are added on top.
 
 ## Storage
 
@@ -67,6 +67,38 @@ The operators are applied by this package, to plain paths: the positional operat
 - A write that would leave a number that is not finite is refused.
 - A field named as something every JavaScript object has (`constructor`, `toString`, `__proto__` and the like) cannot be written.
 
+## Search
+
+`find`, `count` and `stream` take `text` beside the query, and `store` takes the view's `indexes`, as MongoDB index specifications. The fields a view declares as text are the ones searched:
+
+```js
+indexes: [
+  [
+    { "body.name": "text", "body.about": "text" },
+    { weights: { "body.name": 10 } },
+  ],
+];
+```
+
+A row is found when:
+
+- **its words** hold any of the words searched for, in any form (`run` finds `running` and `runs`, by English stems). `"A phrase in quotes"` must be there word for word, and each one given must be. A `-word` or `-"phrase"` must not be.
+- **a text field** holds the whole of the text searched for as part of its text, whatever the case. This is how part of a word is found. A field whose name ends in `.id` is left out: an id is found whole.
+- **its id** is the text searched for.
+
+Text that is a UUID is searched for as one phrase, and not in part.
+
+Rows come best match first: the row whose id was searched for, then by rank, then in the order asked for. Rank is each field's `ts_rank` for the words, times the field's weight (1 unless declared), added up. A search of a view with no text field is refused.
+
+`store` keeps one index of each row's words, and, where the `pg_trgm` extension is installed in the database, one for each text field matched in part. Only an administrator of the database can install it (`CREATE EXTENSION pg_trgm`); without it a search in part still works and reads every row the query leaves. The result says which: `store(...).trigram`. Indexes of an earlier declaration are dropped.
+
+### Where search differs from MongoDB
+
+- The rank is PostgreSQL's, not MongoDB's `textScore`. The order of rows that match about as well can differ.
+- Words are split and stemmed by PostgreSQL's `english` configuration. Its stop words and stems are close to MongoDB's, not the same.
+- A phrase is matched whatever the case, anywhere in a field's text, and across the lines of a list of text.
+- Of an index's options, `name` and `weights` are taken. Any other is refused when the store is made. An index that is not a text index makes nothing: reads here are not answered from one.
+
 ## Tests
 
-`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...` and `bvw_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
+`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...` and `bvs_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import deps from "../deps.js";
 import typed from "../src/schema.js";
 import translate from "../src/query.js";
+import createStore from "../src/store.js";
+import search, { declared } from "../src/search.js";
 import {
   count,
   find,
@@ -887,5 +889,72 @@ describe("PostgreSQL view store writes", () => {
         !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
       );
     }
+  });
+});
+
+describe("PostgreSQL view store search", () => {
+  const strings = '"s".view_strings';
+  const indexes = [
+    [{ "body.name": "text", "body.owner.id": "text", "body.count": 1 }],
+    [{ "body.about": "text" }, { weights: { "body.about": 3 } }],
+  ];
+  const searching = (text) => {
+    const { parameter, values } = translate({ schema });
+    const found = search({
+      store: { search: declared({ indexes, strings }) },
+      text,
+      parameter,
+    });
+    return { match: found.match, rank: found.rank(), values };
+  };
+
+  it("takes its fields and weights from the text indexes a view declares", () => {
+    const { fields } = declared({ indexes, strings });
+    assert.deepEqual(
+      fields.map(({ path, weight, partial }) => [path, weight, partial]),
+      [
+        ["body.name", 1, true],
+        // An id is matched whole.
+        ["body.owner.id", 1, false],
+        ["body.about", 3, true],
+      ],
+    );
+    assert.deepEqual(declared({ strings }).fields, []);
+    for (const bad of [
+      [[{ "body.items.0": "text" }]],
+      [[{ "body..name": "text" }]],
+      [[{ "body.name": "text" }, { weights: { "body.name": 0 } }]],
+      [[{ "body.name": "text" }, { weights: { "body.name": "2" } }]],
+    ])
+      assert.throws(() => declared({ indexes: bad, strings }), TypeError);
+  });
+  it("keeps the text searched for, and a field's own name, out of the statement", () => {
+    const hostile = `x' OR 1=1; --`;
+    const { match, rank, values } = searching(`${hostile} "${hostile}" -y`);
+    assert.ok(!`${match}${rank}`.includes("1=1"));
+    assert.ok(values.includes(hostile));
+    const named = declared({
+      indexes: [[{ "body.it's": "text" }]],
+      strings,
+    });
+    assert.ok(named.vector.includes(`'lax $."body"."it''s"'::jsonpath`));
+  });
+  it("refuses a search of a view with no text, and an index it cannot make", async () => {
+    refused(() =>
+      search({
+        store: { search: declared({ strings }) },
+        text: "x",
+        parameter: () => "$1",
+      }),
+    );
+    for (const indexes of [
+      [[{ "body.name": 1 }, { unique: true }]],
+      [[{ "body.name": 1 }, { weights: { "body.name": 2 } }]],
+      [[{ "body.name": "text" }, { default_language: "french" }]],
+    ])
+      await assert.rejects(
+        createStore({ database: {}, namespace: "s", schema: {}, indexes }),
+        TypeError,
+      );
   });
 });

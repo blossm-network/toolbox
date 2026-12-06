@@ -1,11 +1,28 @@
 import deps from "../deps.js";
 import typed from "./schema.js";
+import { declared, named } from "./search.js";
+
+// What an index may say. Anything else is refused, not passed over.
+const options = ["name", "weights"];
 
 // One PostgreSQL schema for the view store, holding one table of rows. A
 // row's document is `{ body, headers, trace }`, as the MongoDB view store
 // keeps it, with dates as ISO text.
-export default async ({ database, namespace, schema }) => {
+export default async ({ database, namespace, schema, indexes = [] }) => {
   const table = `${deps.db.schema(namespace)}.views`;
+  for (const [keys, given = {}] of indexes) {
+    const unknown = Object.keys(given).filter((key) => !options.includes(key));
+    if (unknown.length)
+      throw new TypeError(
+        `A PostgreSQL view store's index can't be ${unknown.join(", ")}.`,
+      );
+    if (given.weights && !Object.values(keys).includes("text"))
+      throw new TypeError("Only a text index has weights.");
+  }
+  // The text of a list of JSON values, one piece to a line.
+  const strings = `${deps.db.schema(namespace)}.view_strings`;
+  const search = declared({ indexes, strings });
+  let trigram = false;
 
   await deps.db.createTransaction({
     database,
@@ -31,8 +48,52 @@ export default async ({ database, namespace, schema }) => {
       await query(
         `CREATE INDEX IF NOT EXISTS views_context ON ${table} ((doc #> '{headers,context}'))`,
       );
+
+      await query(`CREATE OR REPLACE FUNCTION ${strings}(jsonb) RETURNS text
+        LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+          SELECT coalesce(string_agg(member #>> '{}', E'\n' ORDER BY position), '')
+          FROM jsonb_array_elements($1) WITH ORDINALITY AS members(member, position)
+          WHERE jsonb_typeof(member) = 'string'
+        $$`);
+      // An index for the words of the row, and one for each field whose
+      // text is matched in part. The second kind needs the pg_trgm
+      // extension, which only an administrator of the database can add;
+      // without it the same search reads every row.
+      const {
+        rows: [extension],
+      } = await query(
+        `SELECT quote_ident(n.nspname) AS schema FROM pg_extension e
+         JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_trgm'`,
+      );
+      trigram = Boolean(extension);
+      const wanted = new Map();
+      if (search.fields.length)
+        wanted.set(
+          named("views_search", search.vector),
+          `USING gin ((${search.vector}))`,
+        );
+      if (extension)
+        for (const { text, partial } of search.fields)
+          if (partial)
+            wanted.set(
+              named("views_search", text),
+              `USING gin ((${text}) ${extension.schema}.gin_trgm_ops)`,
+            );
+      // The indexes of an earlier declaration go.
+      const { rows: existing } = await query(
+        `SELECT indexname FROM pg_indexes
+         WHERE schemaname = $1 AND tablename = 'views' AND indexname LIKE $2`,
+        [namespace, "views\\_search\\_%"],
+      );
+      for (const { indexname } of existing)
+        if (!wanted.has(indexname))
+          await query(
+            `DROP INDEX ${deps.db.schema(namespace)}.${deps.db.identifier(indexname)}`,
+          );
+      for (const [name, on] of wanted)
+        await query(`CREATE INDEX IF NOT EXISTS ${name} ON ${table} ${on}`);
     },
   });
 
-  return { database, table, schema: typed(schema) };
+  return { database, table, schema: typed(schema), search, trigram };
 };
