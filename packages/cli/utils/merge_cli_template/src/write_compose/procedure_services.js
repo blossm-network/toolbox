@@ -48,6 +48,7 @@ export default ({
   mongodbUserPassword,
   dependencyKeyEnvironmentVariables,
   eventStore,
+  viewStore,
 }) => {
   const common = {
     ports: [`${port}`],
@@ -141,11 +142,16 @@ export default ({
                 containerRegistery: registry,
               }).image,
               container_name: `${operationHash}.${network}`,
-              depends_on: [databaseServiceKey],
+              depends_on:
+                viewStore == "postgres" ? postgresReady : [databaseServiceKey],
               environment: {
                 ...commonEnvironment,
-                ...commonStoreEnvironment,
-                MONGODB_DATABASE: databaseName(dependency),
+                ...(viewStore == "postgres"
+                  ? localPostgresEnv(databaseName(dependency))
+                  : {
+                      ...commonStoreEnvironment,
+                      MONGODB_DATABASE: databaseName(dependency),
+                    }),
                 PROCEDURE: dependency.procedure,
                 OPERATION_HASH: operationHash,
                 ...(dependency.context && { CONTEXT: dependency.context }),

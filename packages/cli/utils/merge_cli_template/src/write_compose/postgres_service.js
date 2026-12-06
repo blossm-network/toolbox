@@ -16,7 +16,13 @@ export const postgresReady = {
   [postgresServiceKey]: { condition: "service_healthy" },
 };
 
-// Every event store shares the fixture database under its own namespace,
+// Whether a procedure keeps its data in PostgreSQL: each kind of store is
+// selected on its own, and no other procedure keeps any.
+export const onPostgres = ({ procedure }, { eventStore, viewStore }) =>
+  ({ "event-store": eventStore, "view-store": viewStore })[procedure] ==
+  "postgres";
+
+// Every store shares the fixture database under its own namespace,
 // matching the deployed layout.
 export const localPostgresEnv = (namespace) => ({
   ...postgresEnv({ host, database, user, max: 2, namespace }),

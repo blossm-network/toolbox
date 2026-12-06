@@ -1,4 +1,7 @@
 import databaseName from "../database_name.js";
+import { postgresBindings, postgresRun } from "./postgres_runtime.js";
+import runtimeIdentity from "./steps/runtime_identity.js";
+import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import yarnInstall from "./steps/yarn_install.js";
 import unitTests from "./steps/unit_tests.js";
 import baseUnitTests from "./steps/base_unit_tests.js";
@@ -22,6 +25,7 @@ import updateQueue from "./steps/update_queue.js";
 
 export default ({
   cloudRun,
+  postgres,
   region,
   name,
   project,
@@ -63,6 +67,12 @@ export default ({
   checkInPath,
   checkInSchedule,
 }) => {
+  // The store's own database, or its own PostgreSQL schema within one.
+  const database = databaseName({ procedure: "view-store", context, name });
+  // On PostgreSQL the identity is named, so the grants below match the
+  // revision. Read only when a deployment is described.
+  const runtime = runtimeIdentity(cloudRun);
+  const onPostgres = () => postgresRun({ postgres, namespace: database });
   return [
     yarnInstall,
     buildImage({
@@ -102,8 +112,17 @@ export default ({
             containerRegistery,
             procedure,
           }),
+          // Its database and its password are granted before its first
+          // revision starts.
+          ...(postgres
+            ? postgresBindings({ postgres }).map((binding) =>
+                addIamPolicyBinding({ ...binding, member: runtime, project }),
+              )
+            : []),
           deployRun({
-            cloudRun,
+            cloudRun: postgres
+              ? { ...cloudRun, serviceAccount: runtime }
+              : cloudRun,
             serviceName,
             extension: imageExtension,
             region,
@@ -129,16 +148,20 @@ export default ({
               NAME: name,
               ...(context && { CONTEXT: context }),
               ...(bootstrapContext && { BOOTSTRAP_CONTEXT: bootstrapContext }),
-              MONGODB_DATABASE: databaseName({
-                procedure: "view-store",
-                context,
-                name,
-              }),
-              MONGODB_USER: mongodbUser,
-              MONGODB_HOST: mongodbHost,
-              MONGODB_PROTOCOL: mongodbProtocol,
+              ...(postgres
+                ? onPostgres().env
+                : {
+                    MONGODB_DATABASE: database,
+                    MONGODB_USER: mongodbUser,
+                    MONGODB_HOST: mongodbHost,
+                    MONGODB_PROTOCOL: mongodbProtocol,
+                  }),
               ...dependencyKeyEnvironmentVariables,
             },
+            ...(postgres && {
+              cloudSqlInstance: onPostgres().cloudSqlInstance,
+              secrets: onPostgres().secrets,
+            }),
             labels: {
               name,
               ...(context && { context }),

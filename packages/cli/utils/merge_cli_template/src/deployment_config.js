@@ -7,13 +7,37 @@ const fail = (path, expectation, file = "config.yaml") => {
   throw new Error(`${file} ${path} must be ${expectation}.`);
 };
 
-const eventStores = ["mongodb", "postgres"];
+const backends = ["mongodb", "postgres"];
+// The procedures that keep data, and where config.yaml names each one's
+// backend and its connections.
+const storeKeys = { "event-store": "eventStore", "view-store": "viewStore" };
 
-export const eventStoreKind = (config) => {
-  const kind = config.defaults?.eventStore ?? "mongodb";
-  if (!eventStores.includes(kind))
-    fail("defaults.eventStore", `one of ${eventStores.join(", ")}`);
+export const storeKey = (procedure) => storeKeys[procedure];
+
+// The backend a procedure keeps its data in, or nothing for a procedure
+// that keeps none.
+export const storeKind = (config, procedure) => {
+  const key = storeKey(procedure);
+  if (!key) return undefined;
+  const kind = config.defaults?.[key] ?? "mongodb";
+  if (!backends.includes(kind))
+    fail(`defaults.${key}`, `one of ${backends.join(", ")}`);
   return kind;
+};
+
+export const eventStoreKind = (config) => storeKind(config, "event-store");
+export const viewStoreKind = (config) => storeKind(config, "view-store");
+
+// A store on MongoDB reads its user, host and protocol from here. Said
+// plainly where it is missing, since MongoDB is what an unset default means.
+export const mongodbConfigured = ({ config, procedure }) => {
+  const key = storeKey(procedure);
+  const settings = config.vendors?.[key]?.mongodb;
+  if (settings == null || typeof settings != "object")
+    fail(
+      `vendors.${key}.mongodb`,
+      `configured to deploy a MongoDB ${stores[key]}, or defaults.${key} set to postgres`,
+    );
 };
 
 const identifier = /^[a-z_][a-z0-9_]{0,62}$/;

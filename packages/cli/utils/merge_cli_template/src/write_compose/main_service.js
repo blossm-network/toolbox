@@ -30,6 +30,7 @@ export default ({
   envVars,
   devEnvVars,
   eventStore,
+  viewStore,
 }) => {
   const common = {
     container_name: mainContainerName,
@@ -83,7 +84,9 @@ export default ({
           NAME: name,
           ...(context && { CONTEXT: context }),
           ...common.environment,
-          ...commonDatabaseEnv,
+          ...(viewStore == "postgres"
+            ? localPostgresEnv(databaseName({ procedure, context, name }))
+            : commonDatabaseEnv),
         },
       };
     case "view-composite":

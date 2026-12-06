@@ -80,6 +80,7 @@ const steps = ({
     case "view-store":
       return viewStore({
         cloudRun,
+        postgres,
         imageExtension,
         region,
         name,
