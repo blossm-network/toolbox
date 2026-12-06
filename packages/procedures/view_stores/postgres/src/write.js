@@ -59,6 +59,20 @@ const positional = (doc, modifier, filter) =>
               key == list ? null : key.slice(list.length + 1),
               condition,
             ]);
+          // A member a condition says the list does not hold is no one
+          // member, and MongoDB refuses the operator there too.
+          if (
+            conditions.some(
+              ([field, condition]) =>
+                field == null &&
+                isOperators(condition) &&
+                ["$ne", "$not", "$nin"].some((key) => key in condition),
+            )
+          )
+            refuse(
+              "The positional operator can't follow a condition that excludes.",
+              { path },
+            );
           const elements = at(doc, list);
           const found =
             Array.isArray(elements) && conditions.length
@@ -177,6 +191,11 @@ const change = (doc, modifier, arrayFilters = []) => {
         if (at(doc, path) !== undefined) fits(doc, "$set", value);
       }
       for (const place of places(doc, path, arrayFilters)) {
+        // One way to write a position: `01` would be a field of its own.
+        if (place.split(".").some((segment) => /^0\d/.test(segment)))
+          refuse("A position in a list is written without leading zeros.", {
+            path,
+          });
         fits(doc, operator, place);
         plain[operator][place] = value;
       }
