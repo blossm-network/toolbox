@@ -1,6 +1,7 @@
 import deps from "./deps.js";
 import translate from "./src/query.js";
 import store from "./src/store.js";
+import change from "./src/write.js";
 
 export { store };
 
@@ -98,3 +99,9 @@ export const remove = ({ store, query }) =>
     });
     return { deletedCount: rowCount };
   });
+
+// Returns the row after the write, or null where no row met the query and
+// the write may not make one. A write that waited too long is the server's
+// to retry, not the asker's mistake.
+export const write = ({ store, query, data, arrayFilters }) =>
+  run(() => change({ store, query, data, arrayFilters }));
