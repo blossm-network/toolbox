@@ -40,11 +40,16 @@ const refuse = (message, info) => {
 
 const forbiddenSegments = ["__proto__", "constructor", "prototype"];
 
+// Text every store can hold and compare: no NUL, and no half of a surrogate
+// pair on its own.
+const sound = (value) => !value.includes("\0") && value.isWellFormed();
+
 export const path = (value) => {
   if (
     typeof value != "string" ||
     !value.length ||
     value.length > limits.path ||
+    !sound(value) ||
     value
       .split(".")
       .some(
@@ -104,14 +109,21 @@ export const query = (root) => {
     if (typeof value == "object") {
       if (!plain(value)) refuse("This value can't be queried for.");
       for (const key of Object.keys(value)) {
-        if (key.startsWith("$") || forbiddenSegments.includes(key))
+        if (
+          key.startsWith("$") ||
+          forbiddenSegments.includes(key) ||
+          !sound(key)
+        )
           refuse("This value can't be queried for.", { key });
         literal(value[key], depth + 1);
       }
       return;
     }
+    if (typeof value == "string") {
+      if (!sound(value)) refuse("This text can't be queried for.");
+      return;
+    }
     if (
-      typeof value == "string" ||
       typeof value == "boolean" ||
       (typeof value == "number" && Number.isFinite(value))
     )
@@ -159,7 +171,11 @@ export const query = (root) => {
         )
           refuse(`$type takes any of ${types.join(", ")}.`);
       } else if (operator == "$regex") {
-        if (typeof value != "string" || value.length > limits.regex)
+        if (
+          typeof value != "string" ||
+          value.length > limits.regex ||
+          !sound(value)
+        )
           refuse(`$regex takes text of at most ${limits.regex} characters.`);
       } else if (operator == "$options") {
         if (
@@ -279,7 +295,12 @@ export const sort = (value) => {
 
 export const text = (value) => {
   if (value == undefined) return;
-  if (typeof value != "string" || !value.length || value.length > limits.text)
+  if (
+    typeof value != "string" ||
+    !value.length ||
+    value.length > limits.text ||
+    !sound(value)
+  )
     refuse(`A search takes text of at most ${limits.text} characters.`);
   return value;
 };

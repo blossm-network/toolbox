@@ -4,19 +4,16 @@ const refuse = (message, info) => {
   throw deps.badRequestError.message(message, { info });
 };
 
-// A field path as a JSONPath from the row's document. Lax mode steps through
-// a list on the way to a field, as a MongoDB path does. A segment made of
-// digits is a position in a list.
+// A field path as a JSONPath from a document. Lax mode steps through a list
+// on the way to a field, as a MongoDB path does. A segment made of digits is
+// a position in a list.
 const jsonPath = (path) =>
   `lax $${path
     .split(".")
-    .filter((segment) => segment.length)
     .map((segment) =>
       /^\d+$/.test(segment) ? `[${segment}]` : `.${JSON.stringify(segment)}`,
     )
     .join("")}`;
-const pathArray = (path) => `{${path.split(".").map(quoted).join(",")}}`;
-const quoted = (segment) => `"${segment.replace(/(["\\])/g, "\\$1")}"`;
 
 const ranges = { $gt: ">", $gte: ">=", $lt: "<", $lte: "<=" };
 // MongoDB's regular expression options as PostgreSQL's: whether a dot
@@ -30,11 +27,18 @@ const typeNames = {
   array: "array",
   null: "null",
 };
-// A date is kept as text, in the one form `Date.prototype.toISOString` gives.
-const isoDate = "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$";
+// A date is kept as text, in the form `Date.prototype.toISOString` gives.
+const isoDate =
+  "^([+-]\\d{6}|\\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{3}Z$";
+
+const isOperators = (value) =>
+  value !== null &&
+  typeof value == "object" &&
+  !Array.isArray(value) &&
+  Object.keys(value).some((key) => key.startsWith("$"));
 
 // Translates a query the shared grammar accepted (@blossm/view-query) into
-// one SQL condition on a row. `schema` types the body's fields.
+// one SQL condition on a row. `schema` casts it to the fields' types first.
 export default ({ schema }) => {
   const values = [];
   const parameter = (value) => {
@@ -42,67 +46,60 @@ export default ({ schema }) => {
     return `$${values.length}`;
   };
   let aliases = 0;
+  const json = (list) =>
+    `${parameter(list.map((value) => JSON.stringify(value)))}::jsonb[]`;
+  const members = (value) =>
+    `jsonb_array_elements(CASE WHEN jsonb_typeof(${value}) = 'array' THEN ${value} END)`;
 
-  // A field of the body is typed by the schema, wherever the query names it.
-  const caster = (path) => {
-    if (path != "body" && !path.startsWith("body.")) return (value) => value;
-    const field = schema.field(path.slice("body.".length));
-    const cast = (value) =>
-      Array.isArray(value)
-        ? value.map(cast)
-        : value !== null && typeof value == "object" && !(value instanceof Date)
-          ? value
-          : field.cast(value);
-    return cast;
-  };
+  // Where a condition looks. A test is SQL over one value, and may be null
+  // for a value it does not apply to.
 
-  // Every value a condition on `path` is tested against: what is at the
-  // path and, where that is a list, each of its members.
-  const candidates = (doc, path) => {
-    const at = `m${++aliases}`;
-    const each = `c${aliases}`;
-    return {
-      each: `${each}.value`,
-      from: `jsonb_path_query(${doc}, ${parameter(
+  // At a field: `whole` is what is at the path, and `any` is that and,
+  // where it is a list, each of its members.
+  const field = (doc, path) => {
+    const found = (alias) =>
+      `jsonb_path_query(${doc}, ${parameter(
         jsonPath(path),
-      )}::jsonpath, '{}', true) AS ${at}(value)
-        CROSS JOIN LATERAL (
-          SELECT ${at}.value
-          UNION ALL
-          SELECT e.value FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(${at}.value) = 'array' THEN ${at}.value END
-          ) AS e(value)
-        ) AS ${each}`,
+      )}::jsonpath, '{}', true) AS ${alias}(value)`;
+    return {
+      present: () =>
+        `jsonb_path_exists(${doc}, ${parameter(
+          jsonPath(path),
+        )}::jsonpath, '{}', true)`,
+      whole: (test) => {
+        const at = `w${++aliases}`;
+        return `EXISTS (SELECT 1 FROM ${found(at)} WHERE ${test(`${at}.value`)})`;
+      },
+      any: (test) => {
+        const at = `m${++aliases}`;
+        const each = `c${aliases}`;
+        return `EXISTS (SELECT 1 FROM ${found(at)}
+          CROSS JOIN LATERAL (
+            SELECT ${at}.value
+            UNION ALL
+            SELECT e.value FROM ${members(`${at}.value`)} AS e(value)
+          ) AS ${each} WHERE ${test(`${each}.value`)})`;
+      },
     };
   };
-  const any = (doc, path, test) => {
-    const { each, from } = candidates(doc, path);
-    return `EXISTS (SELECT 1 FROM ${from} WHERE ${test(each)})`;
+  // At one member of a list, itself: it is there, and nothing inside it is
+  // looked through.
+  const member = (element) => {
+    const test = (of) => `COALESCE(${of(element)}, FALSE)`;
+    return { present: () => "TRUE", whole: test, any: test };
   };
-  const present = (doc, path) =>
-    `jsonb_path_exists(${doc}, ${parameter(jsonPath(path))}::jsonpath, '{}', true)`;
-  const json = (value) => `${parameter(JSON.stringify(value))}::jsonb`;
 
   // Equal to any of `list`. A field that is absent equals null.
-  const among = (doc, path, list) => {
+  const among = (target, list) => {
     const given = list.filter((value) => value !== null);
     const tests = [
       ...(given.length
-        ? [
-            any(
-              doc,
-              path,
-              (each) =>
-                `${each} = ANY(${parameter(
-                  given.map((value) => JSON.stringify(value)),
-                )}::jsonb[])`,
-            ),
-          ]
+        ? [target.any((each) => `${each} = ANY(${json(given)})`)]
         : []),
       ...(given.length < list.length
         ? [
-            `NOT ${present(doc, path)}`,
-            any(doc, path, (each) => `${each} = 'null'::jsonb`),
+            `NOT ${target.present()}`,
+            target.any((each) => `${each} = 'null'::jsonb`),
           ]
         : []),
     ];
@@ -110,7 +107,7 @@ export default ({ schema }) => {
   };
 
   // Ordered against a value of the same type only, as MongoDB brackets types.
-  const range = (doc, path, operator, bound) => {
+  const range = (target, operator, bound) => {
     const [type, left, right] =
       typeof bound == "string"
         ? ["string", (each) => `(${each} #>> '{}') COLLATE "C"`, "text"]
@@ -119,9 +116,7 @@ export default ({ schema }) => {
           : typeof bound == "boolean"
             ? ["boolean", (each) => `(${each} #>> '{}')::boolean`, "boolean"]
             : refuse(`${operator} compares text, numbers, dates and booleans.`);
-    return any(
-      doc,
-      path,
+    return target.any(
       (each) =>
         `CASE WHEN jsonb_typeof(${each}) = '${type}' THEN ${left(each)} ${
           ranges[operator]
@@ -129,61 +124,48 @@ export default ({ schema }) => {
     );
   };
 
-  // `typed` is the field's place in the row, which types what it is
-  // compared with; `path` is where it is from `doc`.
-  const operators = (doc, path, condition, typed = path) => {
-    const cast = caster(typed);
-    // JSON has no date: one compares as its text.
-    const plain = (value) => JSON.parse(JSON.stringify(cast(value)));
-    return Object.entries(condition)
+  const operators = (target, condition) =>
+    Object.entries(condition)
       .filter(([operator]) => operator != "$options")
       .map(([operator, value]) => {
-        if (operator == "$eq") return among(doc, path, [plain(value)]);
-        if (operator == "$ne") return `NOT ${among(doc, path, [plain(value)])}`;
-        if (operator == "$in") return among(doc, path, plain(value));
-        if (operator == "$nin") return `NOT ${among(doc, path, plain(value))}`;
+        if (operator == "$eq") return among(target, [value]);
+        if (operator == "$ne") return `NOT ${among(target, [value])}`;
+        if (operator == "$in") return among(target, value);
+        if (operator == "$nin") return `NOT ${among(target, value)}`;
         if (operator == "$all")
           return value.length
-            ? `(${plain(value)
-                .map((each) => among(doc, path, [each]))
-                .join(" AND ")})`
+            ? value.map((each) => among(target, [each])).join(" AND ")
             : "FALSE";
-        if (operator in ranges) return range(doc, path, operator, plain(value));
+        if (operator in ranges) return range(target, operator, value);
         if (operator == "$exists")
-          return `${value ? "" : "NOT "}${present(doc, path)}`;
+          return `${value ? "" : "NOT "}${target.present()}`;
         if (operator == "$type") {
           const names = [].concat(value);
-          const tests = (each) => [
-            ...(names.some((name) => name != "date")
-              ? [
-                  `jsonb_typeof(${each}) = ANY(${parameter(
-                    names
-                      .filter((name) => name != "date")
-                      .map((name) => typeNames[name]),
-                  )}::text[])`,
-                ]
-              : []),
-            ...(names.includes("date")
-              ? [
-                  `CASE WHEN jsonb_typeof(${each}) = 'string' THEN (${each} #>> '{}') ~ '${isoDate}' END`,
-                ]
-              : []),
-          ];
-          return any(doc, path, (each) => `(${tests(each).join(" OR ")})`);
+          const plain = names
+            .filter((name) => name != "date")
+            .map((name) => typeNames[name]);
+          return target.any((each) =>
+            [
+              ...(plain.length
+                ? [`jsonb_typeof(${each}) = ANY(${parameter(plain)}::text[])`]
+                : []),
+              ...(names.includes("date")
+                ? [
+                    `COALESCE(CASE WHEN jsonb_typeof(${each}) = 'string' THEN (${each} #>> '{}') ~ '${isoDate}' END, FALSE)`,
+                  ]
+                : []),
+            ].join(" OR "),
+          );
         }
-        if (operator == "$size") {
-          const at = `s${++aliases}`;
-          return `EXISTS (SELECT 1 FROM jsonb_path_query(${doc}, ${parameter(
-            jsonPath(path),
-          )}::jsonpath, '{}', true) AS ${at}(value)
-            WHERE CASE WHEN jsonb_typeof(${at}.value) = 'array' THEN jsonb_array_length(${at}.value) = ${parameter(
-              value,
-            )}::int END)`;
-        }
+        if (operator == "$size")
+          return target.whole(
+            (at) =>
+              `CASE WHEN jsonb_typeof(${at}) = 'array' THEN jsonb_array_length(${at})::bigint = ${parameter(
+                String(value),
+              )}::bigint END`,
+          );
         if (operator == "$mod")
-          return any(
-            doc,
-            path,
+          return target.any(
             (each) =>
               `CASE WHEN jsonb_typeof(${each}) = 'number' THEN mod(trunc((${each} #>> '{}')::numeric), ${parameter(
                 String(value[0]),
@@ -194,91 +176,48 @@ export default ({ schema }) => {
           const flags =
             lineModes[
               [...options]
-                .filter((o) => o != "i")
+                .filter((option) => option != "i")
                 .sort()
                 .join("")
             ] + (options.includes("i") ? "i" : "");
-          return any(
-            doc,
-            path,
+          return target.any(
             (each) =>
               `CASE WHEN jsonb_typeof(${each}) = 'string' THEN regexp_like(${each} #>> '{}', ${parameter(
                 value,
               )}, ${parameter(flags)}) END`,
           );
         }
-        if (operator == "$not")
-          return `NOT (${operators(doc, path, value, typed)})`;
+        if (operator == "$not") return `NOT (${operators(target, value)})`;
         if (operator == "$elemMatch") {
-          const at = `l${++aliases}`;
-          const element = `e${aliases}`;
-          const ofOperators = Object.keys(value).some((key) =>
-            key.startsWith("$"),
+          const element = `e${++aliases}`;
+          // Operators test the member itself. Fields are looked up in a
+          // member that is an object.
+          const test = isOperators(value)
+            ? operators(member(`${element}.value`), value)
+            : `jsonb_typeof(${element}.value) = 'object' AND ${fields(
+                `${element}.value`,
+                value,
+              )}`;
+          return target.whole(
+            (at) =>
+              `EXISTS (SELECT 1 FROM ${members(at)} AS ${element}(value) WHERE ${test})`,
           );
-          return `EXISTS (SELECT 1 FROM jsonb_path_query(${doc}, ${parameter(
-            jsonPath(path),
-          )}::jsonpath, '{}', true) AS ${at}(value)
-            CROSS JOIN LATERAL jsonb_array_elements(
-              CASE WHEN jsonb_typeof(${at}.value) = 'array' THEN ${at}.value END
-            ) AS ${element}(value)
-            WHERE ${
-              ofOperators
-                ? own(`${element}.value`, typed, value)
-                : fields(`${element}.value`, value, `${typed}.`)
-            })`;
         }
         // The shared grammar refuses the rest before this is reached.
         return refuse("This query operator isn't supported.", { operator });
       })
+      // Conditions on one field hold together: (a) AND (b).
       .map((test) => `(${test})`)
       .join(" AND ");
-  };
 
-  // Operators on an element itself, not on a field of it. A list is not
-  // stepped into a second time: the element is the candidate.
-  const own = (element, typed, condition) => {
-    const cast = caster(typed);
-    const plain = (value) => JSON.parse(JSON.stringify(cast(value)));
-    const direct = Object.fromEntries(
-      Object.entries(condition).filter(([operator]) =>
-        ["$eq", "$ne", "$in", "$nin"].includes(operator),
-      ),
-    );
-    const rest = Object.fromEntries(
-      Object.entries(condition).filter(([operator]) => !(operator in direct)),
-    );
-    const list = (value) =>
-      `${element} = ANY(${parameter(
-        value.map((each) => JSON.stringify(each)),
-      )}::jsonb[])`;
-    return [
-      ...Object.entries(direct).map(([operator, value]) =>
-        operator == "$eq"
-          ? `${element} = ${json(plain(value))}`
-          : operator == "$ne"
-            ? `${element} <> ${json(plain(value))}`
-            : operator == "$in"
-              ? list(plain(value))
-              : `NOT ${list(plain(value))}`,
-      ),
-      ...(Object.keys(rest).length
-        ? [operators(element, "", rest, typed)]
-        : []),
-    ].join(" AND ");
-  };
-
-  // `prefix` is where `doc` sits in the row, for typing the fields under it.
-  // Conditions on one field hold together: (a AND b).
-  const fields = (doc, query, prefix = "") => {
+  const fields = (doc, query) => {
     const conditions = Object.entries(query).map(([key, value]) => {
       if (key == "$and" || key == "$or")
         return `(${value
-          .map((each) => fields(doc, each, prefix))
+          .map((each) => fields(doc, each))
           .join(key == "$and" ? " AND " : " OR ")})`;
       if (key == "$nor")
-        return `NOT (${value
-          .map((each) => fields(doc, each, prefix))
-          .join(" OR ")})`;
+        return `NOT (${value.map((each) => fields(doc, each)).join(" OR ")})`;
       // The row's own column and index, for what every read is scoped by.
       if (doc == "doc" && key == "headers.id" && typeof value == "string")
         return `id = ${parameter(value)}`;
@@ -287,42 +226,38 @@ export default ({ schema }) => {
         key == "headers.context" &&
         value !== null &&
         typeof value == "object" &&
-        !Object.keys(value).some((key) => key.startsWith("$"))
-      )
-        return `doc #> '{headers,context}' = ${json(value)}`;
-      const isOperators =
-        value !== null &&
-        typeof value == "object" &&
         !Array.isArray(value) &&
-        !(value instanceof Date) &&
-        Object.keys(value).some((key) => key.startsWith("$"));
+        !isOperators(value)
+      )
+        return `doc #> '{headers,context}' = ${parameter(
+          JSON.stringify(value),
+        )}::jsonb`;
       return operators(
-        doc,
-        key,
-        isOperators ? value : { $eq: value },
-        `${prefix}${key}`,
+        field(doc, key),
+        isOperators(value) ? value : { $eq: value },
       );
     });
     return conditions.length ? `(${conditions.join(" AND ")})` : "TRUE";
   };
 
-  // Typed by the schema where one value can be there; otherwise by JSON's
-  // own order. Absent sorts first ascending, and the id settles every tie.
+  // By the field's type where the schema says one value is there; otherwise
+  // as PostgreSQL orders JSON. Absent sorts first ascending, and the id
+  // settles every tie.
   const order = (sort = {}) =>
     [
       ...Object.entries(sort).map(([path, direction]) => {
-        const at = `doc #> '${pathArray(path).replace(/'/g, "''")}'`;
-        const text = `doc #>> '${pathArray(path).replace(/'/g, "''")}'`;
-        const { kind, single } = path.startsWith("body.")
-          ? schema.field(path.slice("body.".length))
-          : {};
-        const expression = !single
-          ? at
-          : kind == "number"
-            ? `CASE WHEN jsonb_typeof(${at}) = 'number' THEN (${text})::numeric END`
+        const segments = () => `${parameter(path.split("."))}::text[]`;
+        const at = () => `doc #> ${segments()}`;
+        const text = () => `doc #>> ${segments()}`;
+        const { kind } = schema.field(path);
+        const expression =
+          kind == "number"
+            ? `CASE WHEN jsonb_typeof(${at()}) = 'number' THEN (${text()})::numeric END`
             : kind == "boolean"
-              ? `CASE WHEN jsonb_typeof(${at}) = 'boolean' THEN (${text})::boolean END`
-              : `${text} COLLATE "C"`;
+              ? `CASE WHEN jsonb_typeof(${at()}) = 'boolean' THEN (${text()})::boolean END`
+              : kind
+                ? `${text()} COLLATE "C"`
+                : at();
         return `${expression} ${
           direction == 1 ? "ASC NULLS FIRST" : "DESC NULLS LAST"
         }`;
@@ -331,7 +266,7 @@ export default ({ schema }) => {
     ].join(", ");
 
   return {
-    where: (query = {}) => fields("doc", query),
+    where: (query = {}) => fields("doc", schema.cast(query)),
     order,
     parameter,
     values,

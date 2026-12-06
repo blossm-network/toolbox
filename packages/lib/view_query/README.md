@@ -30,6 +30,9 @@ Not supported, and refused: `$where`, `$expr`, `$jsonSchema`, `$text` (a
 search is passed as `text`), geospatial and bitwise operators, and a regular
 expression object in place of `$regex`.
 
+Text with a NUL in it, or with half of a surrogate pair on its own, is refused
+wherever it appears: no store can hold and compare it.
+
 A field name cannot be empty, start with `$`, or be `__proto__`,
 `constructor` or `prototype`.
 

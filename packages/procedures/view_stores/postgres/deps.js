@@ -1,16 +1,23 @@
 import {
+  connect,
   query,
   stream,
   createTransaction,
   schema,
 } from "@blossm/postgres-database";
-import formatSchema from "@blossm/format-mongodb-schema";
-import { badRequest } from "@blossm/errors";
+import formatSchema, { viewRow } from "@blossm/format-mongodb-schema";
+import { string as dateString } from "@blossm/datetime";
+import { badRequest, internalServer } from "@blossm/errors";
+import uuid from "@blossm/uuid";
 import { Mongoose } from "mongoose";
 
 export default {
-  db: { query, stream, createTransaction, schema },
+  db: { connect, query, stream, createTransaction, schema },
   formatSchema,
+  viewRow,
+  dateString,
+  uuid,
   badRequestError: badRequest,
+  internalServerError: internalServer,
   Mongoose,
 };

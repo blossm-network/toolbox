@@ -17,10 +17,15 @@ export default async ({ database, namespace, schema }) => {
         `blossm-view-store:${namespace}`,
       ]);
       await query(`CREATE SCHEMA IF NOT EXISTS ${deps.db.schema(namespace)}`);
+      // A check passes on null, so a missing or non-text id is ruled out
+      // by name.
       await query(`CREATE TABLE IF NOT EXISTS ${table} (
         id text PRIMARY KEY,
         doc jsonb NOT NULL,
-        CHECK (doc #>> '{headers,id}' = id)
+        CHECK (
+          jsonb_typeof(doc #> '{headers,id}') IS NOT DISTINCT FROM 'string'
+          AND doc #>> '{headers,id}' = id
+        )
       )`);
       // Every read made for a context is scoped by it.
       await query(

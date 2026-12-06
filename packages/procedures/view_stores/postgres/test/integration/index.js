@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Query } from "mingo";
-import { connect, query as sql } from "@blossm/postgres-database";
+import { query as sql } from "@blossm/postgres-database";
 import { query as grammar } from "@blossm/view-query";
 
 import {
+  connect,
   store as createStore,
   find,
   count,
@@ -266,9 +267,11 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
 
   const ids = async (query) =>
     (await find({ store: views, query })).map((doc) => doc.headers.id);
+  // The matcher is asked the query as the schema casts it, which is the
+  // query the MongoDB view store would send its database.
   const expected = (query) =>
     documents
-      .filter((doc) => new Query(query).test(doc))
+      .filter((doc) => new Query(views.schema.cast(query)).test(doc))
       .map((doc) => doc.headers.id);
 
   it("answers 1,500 generated queries as an independent matcher does", async () => {
@@ -369,7 +372,11 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
           .map((doc) => doc.headers.id),
       );
     }
-    assert.ok((await ids({ "body.scores": { $mod: [3, 1] } })).length);
+    // The schema's library has no remainder of a list, so neither store does.
+    await assert.rejects(
+      ids({ "body.scores": { $mod: [3, 1] } }),
+      (error) => error.statusCode == 400,
+    );
   });
 
   // Likewise a list among the values of $in: equal to it, as $eq is.
@@ -383,11 +390,10 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
         )
         .map((doc) => doc.headers.id),
     );
+    // Written as a bare list, the schema's library reads "any of these".
     assert.deepEqual(
-      got,
-      expected({
-        $or: [{ "body.anything": true }, { "body.anything": [1, 2] }],
-      }),
+      await ids({ "body.anything": [1, "one"] }),
+      await ids({ "body.anything": { $in: [1, "one"] } }),
     );
     // And a value in a list that is itself inside a list of objects.
     const nested = await ids({ "body.items.labels": { $in: ["ada", "é"] } });
@@ -605,14 +611,169 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
     assert.equal(await count({ store: views, query: {} }), 200);
   });
 
-  it("refuses a row whose id is not its document's", async () => {
-    await assert.rejects(
-      sql({
+  it("refuses a row whose document does not carry its id as text", async () => {
+    for (const [id, doc] of [
+      ["one", { headers: { id: "another" } }],
+      ["one", { headers: {} }],
+      ["one", {}],
+      ["one", { headers: { id: null } }],
+      ["1", { headers: { id: 1 } }],
+    ])
+      await assert.rejects(
+        sql({
+          database,
+          text: `INSERT INTO ${views.table} (id, doc) VALUES ($1, $2)`,
+          values: [id, JSON.stringify(doc)],
+        }),
+        (error) => error.code == "23514",
+        JSON.stringify(doc),
+      );
+  });
+
+  describe("at the edges", () => {
+    let edges;
+    const rows = {
+      nestedList: { a: [[10]] },
+      list: { a: [10, "ten"] },
+      scalars: { a: [1] },
+      objects: { a: [{}, { x: 1 }] },
+      badDate: { when: "2026-99-99T99:99:99.999Z" },
+      farDate: { when: new Date(Date.UTC(10000, 0, 1)).toISOString() },
+      date: { when: "2026-01-01T00:00:00.000Z" },
+      profile: { profile: { age: 2 } },
+      tags: { tags: ["x", "y"] },
+    };
+    const found = async (query) =>
+      (await find({ store: edges, query })).map((doc) => doc.headers.id);
+
+    before(async () => {
+      edges = await createStore({
         database,
-        text: `INSERT INTO ${views.table} (id, doc) VALUES ($1, $2)`,
-        values: ["one", JSON.stringify({ headers: { id: "another" } })],
-      }),
-      (error) => error.code == "23514",
-    );
+        namespace: `${run}_c`,
+        schema: { when: Date, profile: { age: Number }, tags: [String] },
+      });
+      for (const [id, body] of Object.entries(rows))
+        await sql({
+          database,
+          text: `INSERT INTO ${edges.table} (id, doc) VALUES ($1, $2)`,
+          values: [id, JSON.stringify({ headers: { id }, body })],
+        });
+    });
+
+    it("tests a member of a list by itself under $elemMatch, not what is inside it", async () => {
+      assert.deepEqual(await found({ "body.a": { $elemMatch: { $gt: 5 } } }), [
+        "list",
+      ]);
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $type: "number" } } }),
+        ["list", "scalars"],
+      );
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $mod: [5, 0] } } }),
+        ["list"],
+      );
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $regex: "^t" } } }),
+        ["list"],
+      );
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $type: "array" } } }),
+        ["nestedList"],
+      );
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $size: 1 } } }),
+        ["nestedList"],
+      );
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $eq: [10] } } }),
+        ["nestedList"],
+      );
+      // Not greater than 5 is true of a list, an object and text alike.
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $not: { $gt: 5 } } } }),
+        ["list", "nestedList", "objects", "scalars"],
+      );
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { $elemMatch: { $gt: 5 } } } }),
+        ["nestedList"],
+      );
+      // Outside $elemMatch a path does look inside a list.
+      assert.deepEqual(await found({ "body.a": { $gt: 5 } }), ["list"]);
+    });
+
+    it("looks up the fields of $elemMatch only in members that are objects", async () => {
+      assert.deepEqual(
+        await found({ "body.a": { $elemMatch: { x: { $exists: false } } } }),
+        ["objects"],
+      );
+      assert.deepEqual(await found({ "body.a": { $elemMatch: { x: null } } }), [
+        "objects",
+      ]);
+      assert.deepEqual(await found({ "body.a": { $elemMatch: { x: 1 } } }), [
+        "objects",
+      ]);
+    });
+
+    it("knows a date by the form a row keeps one in", async () => {
+      assert.deepEqual(await found({ "body.when": { $type: "date" } }), [
+        "date",
+        "farDate",
+      ]);
+      assert.deepEqual(
+        await found({ "body.when": { $type: ["date", "null"] } }),
+        ["date", "farDate"],
+      );
+      assert.deepEqual(await found({ "body.when": { $type: "string" } }), [
+        "badDate",
+        "date",
+        "farDate",
+      ]);
+    });
+
+    it("casts inside an object it is compared with", async () => {
+      assert.deepEqual(await found({ "body.profile": { age: "2" } }), [
+        "profile",
+      ]);
+      assert.deepEqual(
+        await found({ "body.profile.age": { $in: ["2", "3"] } }),
+        ["profile"],
+      );
+    });
+
+    it("takes any size the grammar accepts", async () => {
+      assert.deepEqual(await found({ "body.tags": { $size: 2 } }), ["tags"]);
+      for (const size of [2147483647, 2147483648, Number.MAX_SAFE_INTEGER])
+        assert.deepEqual(await found({ "body.tags": { $size: size } }), []);
+      assert.deepEqual(
+        await found({ "body.a": { $mod: [Number.MAX_SAFE_INTEGER, 0] } }),
+        [],
+      );
+    });
+
+    it("stops a statement that runs too long, and says so to the asker", async () => {
+      const {
+        rows: [{ statement_timeout: timeout }],
+      } = await sql({ database, text: "SHOW statement_timeout" });
+      assert.equal(timeout, "10s");
+      const hurried = connect({
+        connectionString: process.env.TEST_POSTGRES_URL,
+        max: 1,
+        statement_timeout: 1,
+      });
+      try {
+        // Enough work for a millisecond to pass: every row against every clause.
+        const query = {
+          $or: Array.from({ length: 200 }, (_, i) => ({
+            "body.items.labels": { $regex: `(a+)+${i}$` },
+          })),
+        };
+        await assert.rejects(
+          count({ store: { ...views, database: hurried }, query }),
+          (error) => error.statusCode == 400 && /too long/.test(error.message),
+        );
+      } finally {
+        await hurried.end();
+      }
+    });
   });
 });
