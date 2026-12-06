@@ -122,6 +122,7 @@ describe("Shared view write", () => {
         },
         [`trace.${traceService}.${traceDomain}`]: traceTxIds,
         "headers.modified": deps.dateString(),
+        $setOnInsert: { "headers.created": deps.dateString() },
       },
     });
     expect(formatFake).to.have.been.calledWith({
@@ -199,6 +200,7 @@ describe("Shared view write", () => {
         },
         "headers.id": id,
         "headers.modified": deps.dateString(),
+        $setOnInsert: { "headers.created": deps.dateString() },
         [`trace.${traceService}.${traceDomain}`]: traceTxIds,
       },
       arrayFilters,
@@ -277,6 +279,7 @@ describe("Shared view write", () => {
         "body.a": 1,
         "headers.id": id,
         "headers.modified": deps.dateString(),
+        $setOnInsert: { "headers.created": deps.dateString() },
         "headers.groups": [
           {
             root: group1Root,
@@ -386,6 +389,7 @@ describe("Shared view write", () => {
         },
         [`trace.${traceService}.${traceDomain}`]: traceTxIds,
         "headers.modified": deps.dateString(),
+        $setOnInsert: { "headers.created": deps.dateString() },
       },
     });
     expect(formatFake).to.not.have.been.called;

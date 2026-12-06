@@ -105,6 +105,13 @@ export const write =
       }),
       ...(context && { "headers.context": context }),
       ...(groups && { "headers.groups": groups }),
+      // Kept from the write that makes the row. The schema's own default
+      // is not taken: the row is named by `headers.id`, and Mongoose sets no
+      // default beside a field the query names.
+      $setOnInsert: {
+        ...formattedBody.$setOnInsert,
+        "headers.created": deps.dateString(),
+      },
     };
 
     let formattedQuery;
