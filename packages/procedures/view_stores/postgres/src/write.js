@@ -130,6 +130,7 @@ const supported = (update) => {
             direction(sort) ||
             (sort !== null &&
               typeof sort == "object" &&
+              !Array.isArray(sort) &&
               Object.keys(sort).length == 1 &&
               Object.values(sort).every(direction)),
           $slice: whole,
@@ -191,6 +192,31 @@ const numeric = (before, after, was) => {
     Object.is(before, after) ||
     (typeof after == "number" && (before === undefined || was(before)))
   );
+};
+
+// Each name an update uses as `$[name]` has one array filter, a document
+// of conditions on that name alone, and each filter is used. The executor
+// would join two filters for a name, and skip a clause with no name in it.
+const named = (update, arrayFilters = []) => {
+  const used = new Set(
+    Object.values(update)
+      .flatMap((fields) => Object.keys(fields ?? {}))
+      .flatMap((path) => [...path.matchAll(/\$\[([^\]]+)\]/g)])
+      .map(([, name]) => name),
+  );
+  const filtered = arrayFilters.map((filter) => {
+    const names = new Set(Object.keys(filter).map((key) => key.split(".")[0]));
+    const [name] = names;
+    if (names.size != 1 || name.startsWith("$"))
+      refuse("An array filter is conditions on one name.");
+    return name;
+  });
+  if (
+    new Set(filtered).size != filtered.length ||
+    filtered.length != used.size ||
+    !filtered.every((name) => used.has(name))
+  )
+    refuse("Each name in an update has one array filter, and each is used.");
 };
 
 // Every place a path names in the row: `$[]` is each member of a list and
@@ -276,6 +302,7 @@ export default async ({ store, query, data, arrayFilters }) => {
     arrayFilters,
   });
   supported(typed.update);
+  named(typed.update, typed.arrayFilters);
 
   return deps.db.createTransaction({
     database: store.database,
