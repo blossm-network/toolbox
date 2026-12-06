@@ -17,6 +17,8 @@ export const connect = (connection) =>
 // there, and is the asker's mistake. Nothing else PostgreSQL raises is put
 // down to the asker: a statement out of time may have waited on a lock.
 const invalidPattern = "2201B";
+// A write that would give two rows what a unique index lets one have.
+const notUnique = "23505";
 const run = async (fn) => {
   try {
     return await fn();
@@ -25,6 +27,14 @@ const run = async (fn) => {
       throw deps.badRequestError.message("This pattern isn't valid.", {
         cause: error,
       });
+    if (
+      error.code == notUnique &&
+      error.constraint?.startsWith("views_unique_")
+    )
+      throw deps.conflictError.message(
+        "Another row already has what this one must have alone.",
+        { cause: error },
+      );
     throw error;
   }
 };

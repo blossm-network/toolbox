@@ -4,6 +4,7 @@ import typed from "../src/schema.js";
 import translate from "../src/query.js";
 import createStore from "../src/store.js";
 import search, { declared } from "../src/search.js";
+import unique from "../src/unique.js";
 import {
   count,
   find,
@@ -960,5 +961,86 @@ describe("PostgreSQL view store search", () => {
         createStore({ database: {}, namespace: "s", schema: {}, indexes }),
         TypeError,
       );
+  });
+});
+
+describe("PostgreSQL view store unique indexes", () => {
+  const made = (indexes) => unique({ indexes, schema, within: '"s"' });
+
+  it("makes one for each index declared unique, and nothing for any other", () => {
+    const { indexes, functions } = made([
+      [{ "body.name": 1 }],
+      [{ "body.name": 1 }, { unique: false }],
+      [{ "body.name": 1, "body.nested.a": -1 }, { unique: true }],
+      [{ "body.count": 1 }, { unique: true, sparse: true }],
+    ]);
+    assert.equal(functions.size, 0);
+    assert.deepEqual(
+      [...indexes.values()],
+      [
+        `((coalesce(doc #> ARRAY['body', 'name'], 'null'::jsonb)), (coalesce(doc #> ARRAY['body', 'nested', 'a'], 'null'::jsonb)))`,
+        `((coalesce(doc #> ARRAY['body', 'count'], 'null'::jsonb))) WHERE doc #> ARRAY['body', 'count'] IS NOT NULL`,
+      ],
+    );
+    assert.ok([...indexes.keys()].every((name) => /^views_unique_/.test(name)));
+  });
+  it("writes a condition's values into it, and a field's own name, as text", () => {
+    const hostile = `x' OR 1=1; --`;
+    const { indexes, functions } = made([
+      [
+        { "body.it's": 1 },
+        {
+          unique: true,
+          partialFilterExpression: {
+            "body.anything": { $in: [hostile, "$2"] },
+          },
+        },
+      ],
+    ]);
+    const [[name, body]] = [...functions];
+    assert.ok(body.includes(`x'' OR 1=1; --`));
+    assert.ok(!/\$\d+::/.test(body.replaceAll(`"$2"`, "")));
+    const [on] = [...indexes.values()];
+    assert.ok(on.includes(`ARRAY['body', 'it''s']`));
+    assert.ok(on.endsWith(` WHERE "s".${name}(doc)`));
+  });
+  it("refuses a unique index it cannot keep", () => {
+    for (const indexes of [
+      [[{}, { unique: true }]],
+      [[{ "body.name": "text" }, { unique: true }]],
+      // Each member of a list would have to be told apart.
+      [[{ "body.tags": 1 }, { unique: true }]],
+      [[{ "body.items.id": 1 }, { unique: true }]],
+      [[{ "body.items.0": 1 }, { unique: true }]],
+      [[{ "body..name": 1 }, { unique: true }]],
+      [
+        [
+          { "body.name": 1 },
+          { unique: true, sparse: true, partialFilterExpression: {} },
+        ],
+      ],
+      [
+        [
+          { "body.name": 1 },
+          { unique: true, partialFilterExpression: { "headers.id": "a" } },
+        ],
+      ],
+      [
+        [
+          { "body.name": 1 },
+          {
+            unique: true,
+            partialFilterExpression: { "body.count": { $near: 1 } },
+          },
+        ],
+      ],
+      [
+        [
+          { "body.name": 1 },
+          { unique: true, partialFilterExpression: { "body.name": "$body$" } },
+        ],
+      ],
+    ])
+      assert.throws(() => made(indexes), TypeError);
   });
 });
