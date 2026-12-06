@@ -189,7 +189,8 @@ describe("View store base integration tests", () => {
 
       expect(moreResponse0.statusCode).to.equal(200);
 
-      const moreResponse1 = await request.get(url, {
+      // By its id, for the same reason.
+      const moreResponse1 = await request.get(`${url}/${moreId}`, {
         query: {
           ...(example.query && { query: example.query }),
           context: {
@@ -256,9 +257,9 @@ describe("View store base integration tests", () => {
 
     expect(response2.statusCode).to.equal(200);
 
-    // A view of one row is read by its id: the further examples above are
-    // rows too, and no order among them is asked for.
-    const response3 = await request.get(config.one ? `${url}/${id}` : url, {
+    // Read by its id: the further examples above are rows too, and no
+    // order among them is asked for.
+    const response3 = await request.get(`${url}/${id}`, {
       query: {
         context: {
           ...(process.env.CONTEXT && {

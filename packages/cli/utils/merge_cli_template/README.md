@@ -67,6 +67,11 @@ other. It refuses a sort or a unique index on a list, and any index option but
 `@blossm/postgres-view-store` README has the rest of what differs from
 MongoDB.
 
+The view store base suite's checks of `testing.sorts` are older than this and
+hold on neither store for every view: they expect a view with a `context`,
+exactly two examples, one `testing.sorts` entry and many rows. A view outside
+that leaves `testing.sorts` out.
+
 Local builds give a PostgreSQL view store the same disposable fixture as a
 PostgreSQL event store, each under its own namespace, and every pairing of
 event and view backends is supported.
