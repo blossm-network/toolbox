@@ -56,6 +56,7 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 - **A path segment made of digits** in a query is a position in the list the field before it holds, never a key of an object. It follows a field's name: a position first in a path, or straight after another position, is refused.
 - **Sorting** a field the schema declares as one number, text, date or boolean orders by that type, with absent and null first when ascending. Any other field is ordered as PostgreSQL orders JSON. A sort by a list the schema declares, through one, or by a position is refused: MongoDB picks the least or greatest member, and this does not. A sort does not step through a list: where a field with no declared type holds a list on the way to the sort's path, that row has nothing there and sorts as absent. Every sort ends with the id, and a read with no sort is ordered by id, so the order is total and the same every time while the rows do not change. Pages are cut by offset: a row added, removed or re-sorted between two requests can shift what the next page holds.
 - **Removal** deletes one row at most, the first by id.
+- A limit of zero finds no rows, where MongoDB takes zero for no limit. The view store's routes refuse zero, so this is only for a direct call to `find`.
 
 ## Writes
 
