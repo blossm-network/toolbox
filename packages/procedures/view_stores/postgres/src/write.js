@@ -18,13 +18,11 @@ const finite = (_, value) => {
   return value;
 };
 
-const at = (doc, path) =>
-  path
-    .split(".")
-    .reduce(
-      (value, segment) => (value == null ? undefined : value[segment]),
-      doc,
-    );
+// A step into an object or a list. Text has positions too, and they are
+// not places in a row.
+const step = (value, segment) =>
+  value !== null && typeof value == "object" ? value[segment] : undefined;
+const at = (doc, path) => path.split(".").reduce(step, doc);
 
 // Whether a member of a list meets every condition the query puts on the
 // list: on the member itself (`field` is null) or on a field of it.
@@ -195,22 +193,27 @@ const numeric = (before, after, was) => {
 };
 
 // Each name an update uses as `$[name]` has one array filter, a document
-// of conditions on that name alone, and each filter is used. The executor
-// would join two filters for a name, and skip a clause with no name in it.
+// of conditions on that name alone, and each filter is used. Checked before
+// anything else reads the filters.
 const named = (update, arrayFilters = []) => {
   const used = new Set(
-    Object.values(update)
-      .flatMap((fields) => Object.keys(fields ?? {}))
+    Object.entries(update)
+      .flatMap(([key, fields]) =>
+        key.startsWith("$") ? Object.keys(fields ?? {}) : [key],
+      )
       .flatMap((path) => [...path.matchAll(/\$\[([^\]]+)\]/g)])
       .map(([, name]) => name),
   );
   const filtered = arrayFilters.map((filter) => {
     const names = new Set(Object.keys(filter).map((key) => key.split(".")[0]));
     const [name] = names;
-    if (names.size != 1 || name.startsWith("$"))
-      refuse("An array filter is conditions on one name.");
+    if (names.size != 1) refuse("An array filter is conditions on one name.");
     return name;
   });
+  if (![...used, ...filtered].every((name) => /^[a-z][a-zA-Z0-9]*$/.test(name)))
+    refuse(
+      "A name for members of a list is letters and digits, lowercase first.",
+    );
   if (
     new Set(filtered).size != filtered.length ||
     filtered.length != used.size ||
@@ -220,25 +223,22 @@ const named = (update, arrayFilters = []) => {
 };
 
 // Every place a path names in the row: `$[]` is each member of a list and
-// `$[name]` each member the array filters of that name pick.
+// `$[name]` each member the array filter of that name picks. They are
+// resolved here, so the executor is only ever given plain paths.
 const places = (doc, path, arrayFilters) => {
   const walk = (value, [segment, ...rest], prefix) => {
     if (segment === undefined) return [prefix.join(".")];
     const placeholder = /^\$\[(.*)\]$/.exec(segment);
-    if (!placeholder) return walk(value?.[segment], rest, [...prefix, segment]);
+    if (!placeholder)
+      return walk(step(value, segment), rest, [...prefix, segment]);
     if (!Array.isArray(value))
       refuse("This update can't be applied.", { path });
     const name = placeholder[1];
-    const picks = arrayFilters.filter((filter) =>
-      Object.keys(filter).some(
-        (key) => key == name || key.startsWith(`${name}.`),
-      ),
+    const filter = arrayFilters.find((filter) =>
+      Object.keys(filter).some((key) => key.split(".")[0] == name),
     );
     return value.flatMap((member, i) =>
-      !name ||
-      picks.every((filter) =>
-        new deps.mingo.Query(filter).test({ [name]: member }),
-      )
+      !name || new deps.mingo.Query(filter).test({ [name]: member })
         ? walk(member, rest, [...prefix, String(i)])
         : [],
     );
@@ -246,11 +246,39 @@ const places = (doc, path, arrayFilters) => {
   return walk(doc, path.split("."), []);
 };
 
+// What each operator needs of the place it writes, which the executor does
+// not check: it leaves the row as it is where MongoDB refuses.
+const lists = ["$push", "$addToSet", "$pop", "$pull", "$pullAll"];
+const makes = ["$set", "$inc", "$mul", "$min", "$max", "$bit", "$currentDate"];
+const fits = (doc, operator, place) => {
+  const segments = place.split(".");
+  // A field is made in an object, or at a position in a list.
+  if ([...makes, "$push", "$addToSet"].includes(operator))
+    segments.slice(0, -1).reduce((holder, segment, i) => {
+      const next = step(holder, segment);
+      const within = segments[i + 1];
+      if (
+        next !== undefined &&
+        (next === null ||
+          typeof next != "object" ||
+          (Array.isArray(next) && !/^\d+$/.test(within)))
+      )
+        refuse("This update can't be applied.", { path: place });
+      return next;
+    }, doc);
+  const value = at(doc, place);
+  if (lists.includes(operator) && value !== undefined && !Array.isArray(value))
+    refuse("This is done to a list.", { path: place });
+  const phase = phases.find(({ operators }) => operators.includes(operator));
+  if (phase && value !== undefined && !phase.was(value))
+    refuse(phase.message, { path: place });
+};
+
 // Applies the update to the row's document, in place.
 const change = (doc, modifier, arrayFilters = []) => {
   const apply = (target, operators) => {
     try {
-      return deps.mingo.update(target, operators, arrayFilters);
+      return deps.mingo.update(target, operators);
     } catch (cause) {
       return refuse("This update can't be applied.", {
         reason: cause.message,
@@ -258,22 +286,40 @@ const change = (doc, modifier, arrayFilters = []) => {
       });
     }
   };
+  // The update with every path a plain one, each place checked.
+  const plain = {};
+  for (const [operator, fields] of Object.entries(modifier)) {
+    plain[operator] = {};
+    for (const [path, value] of Object.entries(fields)) {
+      if (operator == "$rename" && `${path}.${value}`.includes("$["))
+        refuse("A rename is from one field to another.", { path });
+      for (const place of places(doc, path, arrayFilters)) {
+        if (place in plain[operator])
+          refuse("This update can't be applied.", { path });
+        fits(doc, operator, place);
+        plain[operator][place] = value;
+        // The executor adds to a list that is not there yet without
+        // sorting or cutting what it adds.
+        if (
+          operator == "$push" &&
+          isOperators(value) &&
+          at(doc, place) === undefined
+        )
+          apply(doc, { $set: { [place]: [] } });
+      }
+    }
+  }
   // All of it at once, on a copy: two operators on one path are refused.
-  apply(structuredClone(doc), modifier);
+  apply(structuredClone(doc), plain);
   const pick = (keep) =>
     Object.fromEntries(
-      Object.entries(modifier).filter(([operator]) => keep(operator)),
+      Object.entries(plain).filter(
+        ([operator, fields]) => keep(operator) && Object.keys(fields).length,
+      ),
     );
   for (const { operators, was, message } of phases) {
     const own = pick((operator) => operators.includes(operator));
     if (!Object.keys(own).length) continue;
-    // The executor leaves some values as they are, silently, so every
-    // place the paths name is looked at first.
-    for (const path of Object.values(own).flatMap(Object.keys))
-      for (const place of places(doc, path, arrayFilters)) {
-        const value = at(doc, place);
-        if (value !== undefined && !was(value)) refuse(message, { path });
-      }
     const before = structuredClone(doc);
     apply(doc, own);
     if (!numeric(before, doc, was)) refuse(message);
@@ -295,6 +341,7 @@ export default async ({ store, query, data, arrayFilters }) => {
     if (key.startsWith("$") && !operators.includes(key))
       refuse("This update operator isn't supported.", { operator: key });
   const { update, upsert } = deps.writePlan({ query, data });
+  named(update, arrayFilters);
   const typed = await store.schema.castUpdate({
     query,
     update,
@@ -302,7 +349,6 @@ export default async ({ store, query, data, arrayFilters }) => {
     arrayFilters,
   });
   supported(typed.update);
-  named(typed.update, typed.arrayFilters);
 
   return deps.db.createTransaction({
     database: store.database,

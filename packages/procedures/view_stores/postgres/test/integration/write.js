@@ -179,11 +179,17 @@ describe("PostgreSQL view store writes, on PostgreSQL", () => {
     assert.deepEqual(last.body.scores, [2, 7, 8, 1]);
     assert.equal(last.body.count, 100 & 4);
     assert.equal(last.body.nested.b, 3);
-    // A path that cannot hold the change leaves the row as it is.
-    assert.deepEqual(
-      (await put(row, { $push: { "body.count": 1 } })).body,
-      last.body,
-    );
+    // A place that cannot hold the change refuses it.
+    await refused(put(row, { $push: { "body.count": 1 } }), /list/);
+    await refused(put(row, { $set: { "body.count.n": 1 } }), /applied/);
+    assert.deepEqual((await read(row)).body, last.body);
+    // A list that is not there yet is sorted and cut as one that is.
+    const fresh = id();
+    const pushed = await put(fresh, {
+      "body.name": "ada",
+      $push: { "body.scores": { $each: [3, 1, 2], $sort: 1, $slice: 2 } },
+    });
+    assert.deepEqual(pushed.body.scores, [1, 2]);
   });
 
   it("reaches inside lists: by position, by the query's match, by filter, and all at once", async () => {
