@@ -8,6 +8,7 @@ import databaseService from "./database_service.js";
 import postgresService, {
   postgresServiceKey,
   postgresReady,
+  onPostgres,
 } from "./postgres_service.js";
 import databaseName from "../database_name.js";
 
@@ -43,6 +44,7 @@ export default ({
   devEnvVars,
   dependencyKeyEnvironmentVariables,
   eventStore,
+  viewStore,
 }) => {
   const mongodbUser = "tester";
   const mongodbUserPassword = "password";
@@ -55,13 +57,12 @@ export default ({
     { procedure, service, domain, context, name },
     ...config.testing.dependencies,
   ];
-  const usesPostgres =
-    eventStore == "postgres" &&
-    stores.some((store) => store.procedure == "event-store");
+  const selected = { eventStore, viewStore };
+  const usesPostgres = stores.some((store) => onPostgres(store, selected));
   const databases = [
     ...new Set(
       stores
-        .filter((store) => !usesPostgres || store.procedure != "event-store")
+        .filter((store) => !onPostgres(store, selected))
         .map(databaseName)
         .filter(Boolean),
     ),
@@ -93,6 +94,7 @@ export default ({
     mongodbProtocol,
     dependencyKeyEnvironmentVariables,
     eventStore,
+    viewStore,
   });
 
   const main = mainService({
@@ -124,6 +126,7 @@ export default ({
     devEnvVars,
     dependencyKeyEnvironmentVariables,
     eventStore,
+    viewStore,
   });
 
   const dependsOn = [
@@ -136,20 +139,16 @@ export default ({
     services: {
       main: {
         ...main,
-        // Only a main PostgreSQL event store connects at startup, so it alone
+        // Only a main PostgreSQL store connects at startup, so it alone
         // waits for the fixture to accept connections.
-        depends_on:
-          usesPostgres && procedure == "event-store"
-            ? {
-                ...Object.fromEntries(
-                  dependsOn.map((key) => [
-                    key,
-                    { condition: "service_started" },
-                  ]),
-                ),
-                ...postgresReady,
-              }
-            : dependsOn,
+        depends_on: onPostgres({ procedure }, selected)
+          ? {
+              ...Object.fromEntries(
+                dependsOn.map((key) => [key, { condition: "service_started" }]),
+              ),
+              ...postgresReady,
+            }
+          : dependsOn,
       },
       ..._procedureServices,
       ...(databases.length > 0 && {

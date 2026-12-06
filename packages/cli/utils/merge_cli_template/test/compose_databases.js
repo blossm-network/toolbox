@@ -10,6 +10,7 @@ import loadServices from "./load_services.js";
 import { load } from "../../../blossm/test/load.js";
 import mainService from "../src/write_compose/main_service.js";
 import databaseService from "../src/write_compose/database_service.js";
+import { onPostgres } from "../src/write_compose/postgres_service.js";
 import databaseName from "../src/database_name.js";
 
 describe("Compose store database isolation", () => {
@@ -27,6 +28,7 @@ describe("Compose store database isolation", () => {
         path,
         mainService,
         databaseService,
+        onPostgres,
         databaseName,
         procedureServices: await loadServices(directory, {
           network: "test.network",

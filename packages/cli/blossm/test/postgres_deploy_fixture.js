@@ -85,16 +85,32 @@ export const procedure = {
 };
 
 export const node = (script, args, options) =>
-  spawnSync(
-    process.execPath,
-    ["--input-type=module", "-e", script, ...args],
-    { encoding: "utf8", ...options },
-  );
+  spawnSync(process.execPath, ["--input-type=module", "-e", script, ...args], {
+    encoding: "utf8",
+    ...options,
+  });
 
-// `overrides` are merged into the store's blossm.yaml.
-export const deploy = (root, config, args = [], overrides = {}) => {
+// What is deployed unless a test names another kind of procedure.
+const eventStore = {
+  domain: "event-store",
+  scriptDir,
+  source: "core/session/event_store",
+  procedure,
+  files: { "handlers.js": handlersSource },
+};
+
+// `overrides` are merged into the procedure's blossm.yaml. `kind` is the
+// procedure deployed: its CLI domain and script, its folder, blossm.yaml and
+// source files.
+export const deploy = (
+  root,
+  config,
+  args = [],
+  overrides = {},
+  { domain, scriptDir, source: folder, procedure, files } = eventStore,
+) => {
   const workspace = fs.mkdtempSync(path.join(root, "workspace-"));
-  const source = path.join(workspace, "core/session/event_store");
+  const source = path.join(workspace, folder);
   const bin = path.join(workspace, "bin");
   const capture = path.join(workspace, "capture");
   const calls = path.join(workspace, "gcloud-calls");
@@ -105,19 +121,20 @@ export const deploy = (root, config, args = [], overrides = {}) => {
     path.join(source, "blossm.yaml"),
     yaml.stringify({ ...procedure, ...overrides }),
   );
-  fs.writeFileSync(path.join(source, "handlers.js"), handlersSource);
+  for (const [name, contents] of Object.entries(files))
+    fs.writeFileSync(path.join(source, name), contents);
   fs.writeFileSync(
     path.join(bin, "gcloud"),
     `#!/bin/sh\necho "$@" >> "${calls}"\n/bin/cp -R . "${capture}"\n`,
     { mode: 0o755 },
   );
   const result = node(
-    `const [deploy, dir, ...args] = process.argv.slice(1);
-     await (await import(deploy)).default({ domain: "event-store", dir })(
+    `const [deploy, domain, dir, ...args] = process.argv.slice(1);
+     await (await import(deploy)).default({ domain, dir })(
        args,
        () => ({ operationName: "store", operationHash: "hash" }),
      );`,
-    [deployUrl, scriptDir, "--env", "development", ...args],
+    [deployUrl, domain, scriptDir, "--env", "development", ...args],
     { cwd: source, env: { PATH: bin, TMPDIR: workspace } },
   );
   const read = (file) => fs.readFileSync(path.join(capture, file), "utf8");

@@ -14,6 +14,7 @@ import databaseService from "../src/write_compose/database_service.js";
 import postgresService, {
   postgresServiceKey,
   postgresReady,
+  onPostgres,
 } from "../src/write_compose/postgres_service.js";
 import databaseName from "../src/database_name.js";
 import {
@@ -672,6 +673,7 @@ describe("PostgreSQL event-store local fixture", () => {
         postgresService,
         postgresServiceKey,
         postgresReady,
+        onPostgres,
         databaseName,
         procedureServices: await loadServices(directory, {
           network: "test.network",

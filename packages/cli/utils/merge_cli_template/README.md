@@ -27,7 +27,7 @@ grant. They do not establish live Mongo, Docker or Cloud Build behavior.
 still supplies only `blossm.yaml` and `handlers.js`. The generator copies the
 CLI's `event_store/postgres/deploy/src` files over the default entrypoint, so the service package
 depends on the PostgreSQL adapter instead of the Mongo one. Mongo remains the
-default, and view stores always use Mongo.
+default. View stores are selected on their own, below.
 
 `src/postgres_env.js` owns the runtime variables: `PG_HOST`, `PG_DATABASE`,
 `PG_USER`, `PG_MAX`, `PG_NAMESPACE` and `PG_PASSWORD`. The namespace is the
@@ -40,6 +40,29 @@ the pinned Secret Manager version. The password never enters the build
 description. `src/deployment_config.js` owns that validation and the optional
 `vendors.cloud.gcp` registry, identity, connector, ingress and instance
 settings.
+
+## PostgreSQL view stores
+
+`defaults.viewStore: postgres` selects `@blossm/postgres-view-store` for every
+view-store procedure, whatever the event store is on. The generator copies the
+CLI's `view_store/postgres/deploy/src` files over the default entrypoint. An
+overlay is chosen by the procedure being deployed: `defaults.eventStore` for
+an event store, `defaults.viewStore` for a view store, none for anything else.
+
+A view store reads the same `PG_*` variables. Its namespace is the
+`[context_]name` its MongoDB database would have. A deployment reads
+`vendors.viewStore.postgres.connections.<env>`, never the event store's, so
+views have their own database, login and password secret. Before the first
+revision starts, the store's runtime identity is granted
+`roles/cloudsql.client` on the instance's project and
+`roles/secretmanager.secretAccessor` on that one secret.
+
+Local builds give a PostgreSQL view store the same disposable fixture as a
+PostgreSQL event store, each under its own namespace, and every pairing of
+event and view backends is supported.
+
+A store left on MongoDB with no `vendors.<store>.mongodb` settings fails
+before any build with a message naming what to configure.
 
 An omitted `vpcConnectors.<env>` entry keeps the `<region>-network` connector.
 A name attaches that connector with all egress. An explicit `null` deploys with

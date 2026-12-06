@@ -26,6 +26,10 @@ import resolveTransientInfo, {
 } from "./src/resolve_transient_info.js";
 import {
   eventStoreKind,
+  viewStoreKind,
+  storeKind,
+  storeKey,
+  mongodbConfigured,
   postgresConnection,
   registry,
   buildServiceAccount,
@@ -740,6 +744,11 @@ const configure = async (workingDir, configFn, env, strict) => {
     const project = envProject({ env, config: blossmConfig });
     const envUriSpecifier = environmentPrefix(env, blossmConfig);
     const eventStore = eventStoreKind(blossmConfig);
+    const viewStore = viewStoreKind(blossmConfig);
+    // Where this procedure keeps its data, if it keeps any.
+    const store = storeKind(blossmConfig, config.procedure);
+    if (store == "mongodb")
+      mongodbConfigured({ config: blossmConfig, procedure: config.procedure });
 
     const blockSchedule = config.blockSchedule || blossmConfig.blockSchedule;
     const region =
@@ -836,8 +845,8 @@ const configure = async (workingDir, configFn, env, strict) => {
       redisPort,
       timeout: configTimeout({ config, blossmConfig }),
       memory: configMemory({ config, blossmConfig }),
-      // A PostgreSQL event store needs no Mongo connection settings.
-      ...(!(procedure == "event-store" && eventStore == "postgres") && {
+      // A PostgreSQL store needs no Mongo connection settings.
+      ...(store != "postgres" && {
         mongodbUser: envMongodbUser({ env, config: blossmConfig, procedure }),
         mongodbHost: envMongodbHost({ env, config: blossmConfig, procedure }),
         mongodbProtocol: mongodbProtocol({
@@ -857,8 +866,12 @@ const configure = async (workingDir, configFn, env, strict) => {
       eventStore,
       // Cloud connection settings are consumed only by a real deployment.
       postgres:
-        strict && procedure == "event-store" && eventStore == "postgres"
-          ? postgresConnection({ env, config: blossmConfig })
+        strict && store == "postgres"
+          ? postgresConnection({
+              env,
+              config: blossmConfig,
+              store: storeKey(procedure),
+            })
           : undefined,
       // A procedure may name its own runtime identity in blossm.yaml.
       cloudRun: cloudRun({ env, config: blossmConfig, procedure: config }),
@@ -905,6 +918,7 @@ const configure = async (workingDir, configFn, env, strict) => {
       devEnvVars,
       dependencyKeyEnvironmentVariables,
       eventStore,
+      viewStore,
       ...custom,
     });
   } catch (e) {
@@ -932,14 +946,14 @@ export default async ({
   await copyTemplate(__dirname, workingDir);
   await copyScript(scriptDir, workingDir);
   // A selected store may replace parts of the default entrypoint. Its files
-  // live beside the default at `<procedure>/<store>/deploy/src`.
-  const overlay = path.resolve(
-    scriptDir,
-    "..",
-    eventStoreKind(rootDir.config()),
-    "deploy/src",
+  // live beside the default at `<procedure>/<store>/deploy/src`. Each kind
+  // of store is selected on its own, and no other procedure has one.
+  const kind = storeKind(
+    rootDir.config(),
+    path.basename(path.resolve(scriptDir, "..")).replaceAll("_", "-"),
   );
-  if (fs.existsSync(overlay)) await fs.copy(overlay, workingDir);
+  const overlay = kind && path.resolve(scriptDir, "..", kind, "deploy/src");
+  if (overlay && fs.existsSync(overlay)) await fs.copy(overlay, workingDir);
   await copySource(sourcePath, workingDir);
   // A domain's role file sits beside its gateways' folders. A gateway's
   // build uploads it, see write_build/steps/upload_roles.js.
