@@ -129,3 +129,35 @@ export const remove = ({ store, query }) =>
 // to retry, not the asker's mistake.
 export const write = ({ store, query, data, arrayFilters }) =>
   run(() => change({ store, query, data, arrayFilters }));
+
+// A view store server on PostgreSQL: the store made for what the view
+// declares, behind the routes every view store has (@blossm/view-store).
+// It takes what the MongoDB view store does, and `connection` and
+// `namespace` in place of that store's own settings.
+export default async ({
+  schema,
+  indexes,
+  sorts,
+  connection,
+  namespace,
+  ...server
+} = {}) => {
+  const views = await store({
+    database: connect(connection),
+    namespace,
+    schema,
+    indexes: deps.viewIndexes({ indexes, sorts, context: process.env.CONTEXT })
+      .indexes,
+  });
+  return deps.viewStore({
+    ...server,
+    findFn: ({ query, text, sort, limit, skip }) =>
+      find({ store: views, query, text, sort, limit, skip }),
+    countFn: ({ query, text }) => count({ store: views, query, text }),
+    streamFn: ({ query, text, sort, parallel, fn }) =>
+      stream({ store: views, query, text, sort, parallel, fn }),
+    writeFn: ({ query, data, arrayFilters }) =>
+      write({ store: views, query, data, arrayFilters }),
+    removeFn: (query) => remove({ store: views, query }),
+  });
+};

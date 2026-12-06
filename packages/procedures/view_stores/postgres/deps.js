@@ -6,7 +6,11 @@ import {
   schema,
   identifier,
 } from "@blossm/postgres-database";
-import formatSchema, { viewRow } from "@blossm/format-mongodb-schema";
+import formatSchema, {
+  viewRow,
+  viewIndexes,
+} from "@blossm/format-mongodb-schema";
+import viewStore from "@blossm/view-store";
 import { string as dateString } from "@blossm/datetime";
 import { badRequest, conflict, internalServer } from "@blossm/errors";
 import { sound } from "@blossm/view-query";
@@ -19,6 +23,8 @@ export default {
   db: { connect, query, stream, createTransaction, schema, identifier },
   formatSchema,
   viewRow,
+  viewIndexes,
+  viewStore,
   dateString,
   uuid,
   badRequestError: badRequest,

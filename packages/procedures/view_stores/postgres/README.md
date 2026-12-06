@@ -1,6 +1,22 @@
 # PostgreSQL view store
 
-Keeps a view store's rows in PostgreSQL. This package currently holds the storage, the reads, the writes, text search and unique indexes: `store`, `find`, `count`, `stream`, `remove` and `write`. The server that wires them to `@blossm/view-store` is added on top.
+Keeps a view store's rows in PostgreSQL. Its default export is a view store server, taking what `@blossm/mongodb-view-store` takes, with `connection` and `namespace` in place of that store's own settings:
+
+```js
+import viewStore from "@blossm/postgres-view-store";
+
+await viewStore({
+  schema,
+  indexes,
+  sorts,
+  connection: { host, database, user, password, max },
+  namespace,
+  groupsLookupFn,
+  // ...and the view's own functions: queryFn, sortFn, updateFn, formatFn, ...
+});
+```
+
+It works out the store's indexes from the view's `indexes` and `sorts` as the MongoDB view store does (`viewIndexes` in `@blossm/format-mongodb-schema`), makes the store, and serves it through `@blossm/view-store`. The pieces are exported too: `connect`, `store`, `find`, `count`, `stream`, `remove` and `write`.
 
 ## Storage
 
@@ -136,4 +152,4 @@ A write that would give a second row the value is refused with a 409, and nothin
 
 ## Tests
 
-`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...` and `bvu_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
+`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...`, `bvu_...` and `bvv_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
