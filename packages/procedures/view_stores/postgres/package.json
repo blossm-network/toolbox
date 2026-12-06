@@ -1,0 +1,30 @@
+{
+  "name": "@blossm/postgres-view-store",
+  "description": "A PostgreSQL view store.",
+  "version": "0.0.0",
+  "main": "index.js",
+  "type": "module",
+  "author": "blossm.network",
+  "engines": {
+    "node": ">= 24.22.1"
+  },
+  "scripts": {
+    "test": "mocha --recursive --ignore \"test/integration/**\"",
+    "test:integration": "mocha --timeout 20000 \"test/integration/*.js\""
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@blossm/errors": "^0.0.41",
+    "@blossm/format-mongodb-schema": "^0.0.18",
+    "@blossm/postgres-database": "^0.0.2",
+    "mongoose": "^9.12.1"
+  },
+  "devDependencies": {
+    "@blossm/view-query": "^0.0.0",
+    "chai": "^6.3.0",
+    "mingo": "7.2.8",
+    "mocha": "^12.0.3"
+  }
+}
