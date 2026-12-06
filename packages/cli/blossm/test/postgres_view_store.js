@@ -78,6 +78,8 @@ describe("PostgreSQL view-store deployment", function () {
       JSON.parse(read("config.json")).schema,
       viewStore.procedure.schema,
     );
+    // With the status this store gives a value a field does not take.
+    assert.match(read("base_test/expectations.js"), /invalidValueStatus: 400/);
     // The shared base suite still ships with the service.
     assert.equal(
       read("base_test/integration/index.js"),
@@ -139,6 +141,7 @@ describe("PostgreSQL view-store deployment", function () {
     const { result, read } = run(selecting(undefined, mongodb));
     assert.equal(result.status, 0, result.stderr);
     assert.match(read("index.js"), /from "@blossm\/mongodb-view-store"/);
+    assert.match(read("base_test/expectations.js"), /invalidValueStatus: 500/);
     assert.equal(
       JSON.parse(read("package.json")).dependencies[
         "@blossm/mongodb-view-store"

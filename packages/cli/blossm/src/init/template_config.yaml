@@ -138,8 +138,9 @@ vendors:
         development: # view-store.qwerty.gcp.mongodb.net
       protocol: mongodb+srv
     # Used when `defaults.viewStore` is `postgres`. Every view store shares
-    # the database under its own `[context_]name` namespace. Views are given
-    # their own database, login and password, apart from the event store's.
+    # the database under its own `[context_]name` namespace. This is read
+    # apart from the event store's: name a database, login and password of
+    # the views' own to keep them apart.
     # Searching part of a word is only indexed where an administrator has
     # run `CREATE EXTENSION pg_trgm` in this database.
     #

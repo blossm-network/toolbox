@@ -49,10 +49,13 @@ CLI's `view_store/postgres/deploy/src` files over the default entrypoint. An
 overlay is chosen by the procedure being deployed: `defaults.eventStore` for
 an event store, `defaults.viewStore` for a view store, none for anything else.
 
-A view store reads the same `PG_*` variables. Its namespace is the
+A view store reads the same `PG_*` variables. Its base integration suite
+expects a 400 for a value a field does not take, where the MongoDB store gives
+a 500 (`base_test/expectations.js`). Its namespace is the
 `[context_]name` its MongoDB database would have. A deployment reads
-`vendors.viewStore.postgres.connections.<env>`, never the event store's, so
-views have their own database, login and password secret. Before the first
+`vendors.viewStore.postgres.connections.<env>`, never the event store's.
+Give views a database, login and password secret of their own where they are
+to be kept apart: nothing stops both entries naming the same ones. Before the first
 revision starts, the store's runtime identity is granted
 `roles/cloudsql.client` on the instance's project and
 `roles/secretmanager.secretAccessor` on that one secret.
@@ -77,7 +80,9 @@ creates no KMS key, queue, topic, Scheduler job or IAM binding.
 The CLI package's `test:integration` script starts the entrypoint the deploy
 command renders, with the generated local environment, against the disposable
 database named by `TEST_POSTGRES_URL`, and appends, reads and creates blocks
-over loopback HTTP. It links the service's declared dependencies to this
+over loopback HTTP. For a PostgreSQL view store it starts the rendered
+entrypoint the same way and runs the service's own base integration suite, the
+one a build runs before it deploys. It links the service's declared dependencies to this
 workspace's packages and runs no install, Docker, Cloud Build or `gcloud`. It
 is excluded from the ordinary `test` script and does not establish registry
 publication, the container image, Cloud SQL connectivity or IAM.
@@ -148,12 +153,12 @@ needs an operator to run an IAM command after it deploys. The grants are
 additive and repeat without effect on a redeploy. Event stores are covered in
 the next section.
 
-| Grant | To | On |
-| --- | --- | --- |
-| `roles/run.invoker` | the procedure's runtime identity | the procedure's own service, unless it is a public gateway |
-| `roles/run.invoker` | the procedure's runtime identity | each service it calls |
-| `roles/cloudtasks.enqueuer` | the runtime identity of a command or projection | the queue of each store, command or view store it calls, and a projection's own play queue |
-| the role for each declared key use | the procedure's runtime identity | that Cloud KMS key |
+| Grant                              | To                                              | On                                                                                         |
+| ---------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `roles/run.invoker`                | the procedure's runtime identity                | the procedure's own service, unless it is a public gateway                                 |
+| `roles/run.invoker`                | the procedure's runtime identity                | each service it calls                                                                      |
+| `roles/cloudtasks.enqueuer`        | the runtime identity of a command or projection | the queue of each store, command or view store it calls, and a projection's own play queue |
+| the role for each declared key use | the procedure's runtime identity                | that Cloud KMS key                                                                         |
 
 The services a procedure calls are read from its `blossm.yaml`: a gateway's
 routes in its own network, a command's own event store unless
@@ -258,19 +263,21 @@ submitted to the deployment project, so this is the account Cloud Run would
 default to. Naming it stops Cloud Run from keeping a different account that an
 earlier revision of the service was given.
 
-| Member | Role | Resource | Stores |
-| --- | --- | --- | --- |
-| runtime | `roles/cloudkms.cryptoKeyEncrypter` | key `private` in ring `<serviceName>-blockchain` | private only |
-| runtime | `roles/cloudkms.signer` | key `producer` in the same ring | all |
-| runtime | `roles/cloudkms.publicKeyViewer` | key `producer` in the same ring | all |
-| runtime | `roles/cloudkms.viewer` | key `producer` in the same ring | all |
-| runtime | `roles/pubsub.publisher` | each topic `<action>.<domain>.<service>` | all |
-| runtime | `roles/cloudtasks.enqueuer` | queue `event-store-<service>-<domain>-create-block` | all |
-| runtime | `roles/cloudsql.client` | the project | PostgreSQL only |
-| runtime | `roles/secretmanager.secretAccessor` | the pinned `passwordSecret` | PostgreSQL only |
-| runtime | `roles/run.invoker` | the store's Cloud Run service | all |
+| Member  | Role                                 | Resource                                            | Stores          |
+| ------- | ------------------------------------ | --------------------------------------------------- | --------------- |
+| runtime | `roles/cloudkms.cryptoKeyEncrypter`  | key `private` in ring `<serviceName>-blockchain`    | private only    |
+| runtime | `roles/cloudkms.signer`              | key `producer` in the same ring                     | all             |
+| runtime | `roles/cloudkms.publicKeyViewer`     | key `producer` in the same ring                     | all             |
+| runtime | `roles/cloudkms.viewer`              | key `producer` in the same ring                     | all             |
+| runtime | `roles/pubsub.publisher`             | each topic `<action>.<domain>.<service>`            | all             |
+| runtime | `roles/cloudtasks.enqueuer`          | queue `event-store-<service>-<domain>-create-block` | all             |
+| runtime | `roles/cloudsql.client`              | the project                                         | PostgreSQL only |
+| runtime | `roles/secretmanager.secretAccessor` | the pinned `passwordSecret`                         | PostgreSQL only |
+| runtime | `roles/run.invoker`                  | the store's Cloud Run service                       | all             |
 
-Only event stores receive these grants and these keys. The builds of other
+Only event stores receive these keys and the KMS, Pub/Sub and queue grants. A
+PostgreSQL view store's identity receives the two PostgreSQL grants as well,
+for its own instance and secret. The builds of other
 procedure kinds are not affected by `isPublic`.
 
 Queues, topics and the runtime grants are applied before `gcloud run deploy`,
@@ -336,14 +343,14 @@ gives the build identity (`buildServiceAccounts.<env>`, or the project's
 default Cloud Build account) these permissions in the deployment project,
 through predefined or custom roles of the operator's choice:
 
-| For | Permissions |
-| --- | --- |
-| KMS key grants | `cloudkms.cryptoKeys.getIamPolicy`, `cloudkms.cryptoKeys.setIamPolicy` |
-| Topic grants | `pubsub.topics.getIamPolicy`, `pubsub.topics.setIamPolicy` |
-| Queue grant | `cloudtasks.queues.getIamPolicy`, `cloudtasks.queues.setIamPolicy` |
-| Runtime self grant | `iam.serviceAccounts.getIamPolicy`, `iam.serviceAccounts.setIamPolicy` on the runtime identity |
-| Service invoker grant | `run.services.getIamPolicy`, `run.services.setIamPolicy` |
-| Deploying as the runtime, and Scheduler jobs that call as it | `iam.serviceAccounts.actAs` on the runtime identity |
+| For                                                          | Permissions                                                                                    |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| KMS key grants                                               | `cloudkms.cryptoKeys.getIamPolicy`, `cloudkms.cryptoKeys.setIamPolicy`                         |
+| Topic grants                                                 | `pubsub.topics.getIamPolicy`, `pubsub.topics.setIamPolicy`                                     |
+| Queue grant                                                  | `cloudtasks.queues.getIamPolicy`, `cloudtasks.queues.setIamPolicy`                             |
+| Runtime self grant                                           | `iam.serviceAccounts.getIamPolicy`, `iam.serviceAccounts.setIamPolicy` on the runtime identity |
+| Service invoker grant                                        | `run.services.getIamPolicy`, `run.services.setIamPolicy`                                       |
+| Deploying as the runtime, and Scheduler jobs that call as it | `iam.serviceAccounts.actAs` on the runtime identity                                            |
 
 Predefined roles that hold the policy permissions are `roles/cloudkms.admin`,
 `roles/pubsub.admin`, `roles/cloudtasks.admin` and `roles/run.admin`.
@@ -458,16 +465,16 @@ written. An environment without an entry keeps the direct mapping.
 
 Each is named after the gateway's Cloud Run service and is safe to repeat.
 
-| Order | Resource | Purpose |
-| --- | --- | --- |
-| 1 | the service, with ingress `internal-and-cloud-load-balancing` | refuses requests from the internet that did not come through the load balancer |
-| 2 | a serverless network endpoint group | points the load balancer at the service |
-| 3 | a global backend service | the unit the policy attaches to |
-| 4 | the security policy on that backend, set on every build | the rate limit |
-| 5 | the endpoint group as the backend's only backend | |
-| 6 | a Google-managed certificate for the hostname, and its entry in the certificate map | TLS |
-| 7 | a host rule and path matcher in the url map | routes the hostname to the backend |
-| 8 | an `A` record for the hostname | points it at the load balancer |
+| Order | Resource                                                                            | Purpose                                                                        |
+| ----- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 1     | the service, with ingress `internal-and-cloud-load-balancing`                       | refuses requests from the internet that did not come through the load balancer |
+| 2     | a serverless network endpoint group                                                 | points the load balancer at the service                                        |
+| 3     | a global backend service                                                            | the unit the policy attaches to                                                |
+| 4     | the security policy on that backend, set on every build                             | the rate limit                                                                 |
+| 5     | the endpoint group as the backend's only backend                                    |                                                                                |
+| 6     | a Google-managed certificate for the hostname, and its entry in the certificate map | TLS                                                                            |
+| 7     | a host rule and path matcher in the url map                                         | routes the hostname to the backend                                             |
+| 8     | an `A` record for the hostname                                                      | points it at the load balancer                                                 |
 
 The policy is attached before the hostname is routed, so a gateway is never
 reachable without it. The ingress setting is what makes the policy binding:
