@@ -66,18 +66,19 @@ const freePort = () =>
     });
   });
 
-// The same view as it is, and as one row with more examples than two: the
-// suite then reads that row among others.
+const examples = [
+  ...viewStore.procedure.testing.examples,
+  example("a-third-ip", "a-third-agent"),
+  example("a-fourth-ip", "a-fourth-agent"),
+];
+// The same view as it is, and with more examples than two, as many rows and
+// as one: the suite then reads a row among others.
 const kinds = {
   "a view of many rows": {},
+  "a view of many rows, with further examples": { testing: { examples } },
   "a view of one row, with further examples": {
     one: true,
-    testing: {
-      examples: [
-        ...viewStore.procedure.testing.examples,
-        example("a-third-ip", "a-third-agent"),
-      ],
-    },
+    testing: { examples },
   },
 };
 
