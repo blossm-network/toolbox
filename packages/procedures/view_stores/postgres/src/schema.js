@@ -48,12 +48,13 @@ function kept(key, value) {
     refuse("A date is between the years 0000 and 9999.");
   return value;
 }
-// Only what Mongoose says is a value that does not fit, or an operator the
-// field's type does not take (which it words this way for every type).
+// Only what Mongoose says is a value that does not fit, an operator the
+// field's type does not take (which it words this way for every type), or
+// a path the schema does not have.
 // Anything else a schema's own code throws is not the asker's mistake.
 const askers = (cause) =>
   ["CastError", "ValidationError", "StrictModeError"].includes(cause.name) ||
-  `${cause.message}`.startsWith("Can't use $");
+  /^(Can't use \$|Could not find path )/.test(`${cause.message}`);
 
 const asJson = (value) => JSON.parse(JSON.stringify(value, kept));
 

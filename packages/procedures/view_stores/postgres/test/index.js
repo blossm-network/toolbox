@@ -280,8 +280,8 @@ describe("PostgreSQL view store writes", () => {
   afterEach(() => (deps.db = original));
   const store = { database: {}, table: '"s".views', schema };
   // A database holding one row, or none.
-  const holding = (row) => {
-    const statements = [];
+  const holding = (row, { written = 1 } = {}) => {
+    const statements = Object.assign([], { texts: [] });
     deps.db = {
       ...original,
       createTransaction: ({ fn, isolation }) => {
@@ -293,8 +293,10 @@ describe("PostgreSQL view store writes", () => {
           text.trim().split(/\s+/).slice(0, 2).join(" "),
           values,
         ]);
+        statements.texts.push(text);
         return {
           rows: text.startsWith("SELECT doc") && row ? [{ doc: row }] : [],
+          rowCount: written,
         };
       },
     };
@@ -370,15 +372,88 @@ describe("PostgreSQL view store writes", () => {
     });
     assert.equal(statements[3][0], "INSERT INTO");
   });
+  it("finds the row by the query as the update cast it, holds it, and fails if it is not written", async () => {
+    let casts = 0;
+    const counting = typed({
+      name: {
+        type: String,
+        set: (value) => {
+          casts++;
+          return value;
+        },
+      },
+    });
+    const statements = holding(row());
+    await write({
+      store: { ...store, schema: counting },
+      query: { "headers.id": "some-id", "body.name": "ada" },
+      data: { "body.name": "bea" },
+    });
+    // Once for the query and once for the value set.
+    assert.equal(casts, 2);
+    assert.match(statements.texts[1], /FOR UPDATE$/);
+
+    holding(row(), { written: 0 });
+    await assert.rejects(
+      write({
+        store,
+        query: { "headers.id": "some-id" },
+        data: { "body.name": "bea" },
+      }),
+      (error) => error.statusCode == 500,
+    );
+  });
+  it("sets bits only in a whole number of 32 bits", async () => {
+    holding({ headers: { id: "some-id" }, body: { count: 2 ** 31 } });
+    await assert.rejects(
+      write({
+        store,
+        query: { "headers.id": "some-id" },
+        data: { $bit: { "body.count": { or: 1 } } },
+      }),
+      (error) => error.statusCode == 400,
+    );
+    holding({ headers: { id: "some-id" }, body: { count: 4 } });
+    const result = await write({
+      store,
+      query: { "headers.id": "some-id" },
+      data: { $bit: { "body.count": { or: 1 } } },
+    });
+    assert.equal(result.body.count, 5);
+  });
   it("refuses before it locks or writes anything", async () => {
-    for (const [query, data] of [
+    for (const [query, data, arrayFilters] of [
       [{}, { "body.name": "x" }],
       [{ "headers.id": "some-id" }, { "body.count": "many" }],
-    ]) {
+      // An operator that isn't one, and forms the executor would get wrong.
+      [{ "headers.id": "some-id" }, { $foo: { "body.name": "x" } }],
+      [
+        { "headers.id": "some-id" },
+        { $currentDate: { "body.when": { $type: "timestamp" } } },
+      ],
+      [
+        { "headers.id": "some-id" },
+        { $push: { "body.items": { $each: [], $sort: { n: 1, id: 1 } } } },
+      ],
+      [
+        { "headers.id": "some-id" },
+        { $bit: { "body.count": { or: 2 ** 31 } } },
+      ],
+      [
+        { "headers.id": "some-id" },
+        { "body.name": "a", $setOnInsert: { "body.name": "b" } },
+      ],
+      [
+        { "headers.id": "some-id" },
+        { "body.items.$[e].n": 2 },
+        [{ "e.missing": 1 }],
+      ],
+    ].map(([query, data, arrayFilters]) => [query, data, arrayFilters])) {
       const statements = holding(row());
       await assert.rejects(
-        write({ store, query, data }),
+        write({ store, query, data, arrayFilters }),
         (error) => error.statusCode == 400,
+        JSON.stringify(data),
       );
       assert.equal(statements.length, 0);
     }

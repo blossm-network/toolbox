@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { query as sql } from "@blossm/postgres-database";
+import { query as sql, createTransaction } from "@blossm/postgres-database";
 
-import { connect, store as createStore, find, write } from "../../index.js";
+import {
+  connect,
+  store as createStore,
+  find,
+  write,
+  remove,
+} from "../../index.js";
 
 if (!process.env.TEST_POSTGRES_URL)
   throw new Error(
@@ -349,6 +355,32 @@ describe("PostgreSQL view store writes, on PostgreSQL", () => {
       /id/,
     );
     assert.deepEqual(await read(row), before);
+  });
+
+  it("makes the row again when it is removed while a write waits for it", async () => {
+    const row = id();
+    await put(row, { "body.name": "ada", "body.count": 50 });
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    let removed;
+    const removing = createTransaction({
+      database,
+      fn: async () => {
+        await remove({ store: views, query: { "headers.id": row } });
+        removed();
+        await held;
+      },
+    });
+    await new Promise((resolve) => (removed = resolve));
+    // Waits for the removal, then finds no row and makes one.
+    const writing = put(row, { "body.name": "bea", $inc: { "body.count": 1 } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await removing;
+    const written = await writing;
+    // A new row, counting from nothing: not 51, from the row removed.
+    assert.equal(written.body.count, 1);
+    assert.deepEqual(await read(row), written);
   });
 
   it("loses no update when many writers change one row at once, from its first write on", async () => {
