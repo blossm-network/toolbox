@@ -286,7 +286,10 @@ export default ({ schema }) => {
     ].join(", ");
 
   return {
-    where: (query = {}) => fields("doc", schema.cast(query)),
+    // `typed` is a query already cast, which is not cast again: a schema's
+    // setters run once.
+    where: (query = {}, { typed = false } = {}) =>
+      fields("doc", typed ? query : schema.cast(query)),
     order,
     parameter,
     values,

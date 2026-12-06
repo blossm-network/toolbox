@@ -84,21 +84,85 @@ const positional = (doc, modifier, filter) =>
     ]),
   );
 
-const arithmetic = ["$inc", "$mul"];
+// The operators applied to a row. Anything else is refused by name.
+const operators = [
+  "$set",
+  "$unset",
+  "$inc",
+  "$mul",
+  "$min",
+  "$max",
+  "$rename",
+  "$currentDate",
+  "$bit",
+  "$push",
+  "$addToSet",
+  "$pull",
+  "$pullAll",
+  "$pop",
+  "$setOnInsert",
+];
 
-// Whether everything arithmetic changed was a number, or absent, and is a
-// number now.
-const numeric = (before, after) => {
+// What the executor does differently from MongoDB without saying so, found
+// in the update itself.
+const supported = (update) => {
+  for (const [operator, fields] of Object.entries(update)) {
+    if (!operators.includes(operator))
+      refuse("This update operator isn't supported.", { operator });
+    for (const [path, value] of Object.entries(fields ?? {})) {
+      // A MongoDB timestamp is not a date, and JSON has no such thing.
+      if (operator == "$currentDate" && value?.$type == "timestamp")
+        refuse("The current date is set as a date.", { path });
+      // The executor sorts by the first field alone.
+      if (
+        operator == "$push" &&
+        typeof value?.$sort == "object" &&
+        Object.keys(value.$sort ?? {}).length > 1
+      )
+        refuse("A pushed list is sorted by one field.", { path });
+      if (operator == "$bit" && !Object.values(value ?? {}).every(int32))
+        refuse("Bits are set in a whole number of 32 bits.", { path });
+    }
+  }
+  // What a new row takes can't also be what every write sets.
+  const overlap = (a, b) => a == b || a.startsWith(`${b}.`);
+  const others = Object.entries(update)
+    .filter(([operator]) => operator != "$setOnInsert")
+    .flatMap(([, fields]) => Object.keys(fields ?? {}));
+  for (const path of Object.keys(update.$setOnInsert ?? {}))
+    if (others.some((other) => overlap(path, other) || overlap(other, path)))
+      refuse("A field is set one way in an update.", { path });
+};
+
+const int32 = (value) => Number.isInteger(value) && (value | 0) === value;
+
+// Operators the executor applies to anything, where MongoDB takes only a
+// kind of number: what they changed is checked.
+const phases = [
+  {
+    operators: ["$inc", "$mul"],
+    was: (value) => typeof value == "number",
+    message: "Only a number can be added to or multiplied.",
+  },
+  {
+    operators: ["$bit"],
+    was: int32,
+    message: "Bits are set in a whole number of 32 bits.",
+  },
+];
+
+// Whether everything a phase changed was the kind of number it takes, or
+// absent, and is a number now.
+const numeric = (before, after, was) => {
   const nested = (value) => value !== null && typeof value == "object";
   // A number can be made where nothing was, objects on the way included.
   if (nested(after) && (nested(before) || before === undefined))
     return Object.keys({ ...before, ...after }).every((key) =>
-      numeric(before?.[key], after[key]),
+      numeric(before?.[key], after[key], was),
     );
   return (
     Object.is(before, after) ||
-    (typeof after == "number" &&
-      (before === undefined || typeof before == "number"))
+    (typeof after == "number" && (before === undefined || was(before)))
   );
 };
 
@@ -120,24 +184,22 @@ const change = (doc, modifier, arrayFilters = []) => {
     Object.fromEntries(
       Object.entries(modifier).filter(([operator]) => keep(operator)),
     );
-  const sums = pick((operator) => arithmetic.includes(operator));
-  // Arithmetic is on numbers. What it changed is checked, since the executor
-  // would join text where MongoDB refuses.
-  if (Object.keys(sums).length) {
-    // The executor leaves text as it is, silently. Where the path names one
-    // place, that place is looked at first.
-    for (const path of Object.values(sums).flatMap(Object.keys))
-      if (
-        !path.includes("$[") &&
-        !["number", "undefined"].includes(typeof at(doc, path))
-      )
-        refuse("Only a number can be added to or multiplied.", { path });
+  for (const { operators, was, message } of phases) {
+    const own = pick((operator) => operators.includes(operator));
+    if (!Object.keys(own).length) continue;
+    // The executor leaves some values as they are, silently. Where the path
+    // names one place, that place is looked at first.
+    for (const path of Object.values(own).flatMap(Object.keys)) {
+      const value = at(doc, path);
+      if (!path.includes("$[") && value !== undefined && !was(value))
+        refuse(message, { path });
+    }
     const before = structuredClone(doc);
-    apply(doc, sums);
-    if (!numeric(before, doc))
-      refuse("Only a number can be added to or multiplied.");
+    apply(doc, own);
+    if (!numeric(before, doc, was)) refuse(message);
   }
-  const rest = pick((operator) => !arithmetic.includes(operator));
+  const phased = phases.flatMap(({ operators }) => operators);
+  const rest = pick((operator) => !phased.includes(operator));
   if (Object.keys(rest).length) apply(doc, rest);
 };
 
@@ -149,6 +211,9 @@ export default async ({ store, query, data, arrayFilters }) => {
   const id = query["headers.id"];
   if (typeof id != "string" || !id.length)
     refuse("A write names the row by its id.");
+  for (const key of Object.keys(data))
+    if (key.startsWith("$") && !operators.includes(key))
+      refuse("This update operator isn't supported.", { operator: key });
   const { update, upsert } = deps.writePlan({ query, data });
   const typed = await store.schema.castUpdate({
     query,
@@ -156,6 +221,7 @@ export default async ({ store, query, data, arrayFilters }) => {
     upsert,
     arrayFilters,
   });
+  supported(typed.update);
 
   return deps.db.createTransaction({
     database: store.database,
@@ -166,11 +232,13 @@ export default async ({ store, query, data, arrayFilters }) => {
       await run("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         `${store.table}:${id}`,
       ]);
+      // By the query as the update cast it, and held: a removal does not
+      // take the lock on the id, and waits for the row instead.
       const { where, values } = translate(store);
       const {
         rows: [row],
       } = await run(
-        `SELECT doc FROM ${store.table} WHERE ${where(query)}`,
+        `SELECT doc FROM ${store.table} WHERE ${where(typed.filter, { typed: true })} FOR UPDATE`,
         values,
       );
       // No row meets the query: one is made only where the write allows it.
@@ -184,12 +252,16 @@ export default async ({ store, query, data, arrayFilters }) => {
 
       const next = JSON.parse(JSON.stringify(doc, finite));
       if (next.headers?.id !== id) refuse("A write keeps the row's id.");
-      await run(
+      const { rowCount } = await run(
         row
           ? `UPDATE ${store.table} SET doc = $2 WHERE id = $1`
           : `INSERT INTO ${store.table} (id, doc) VALUES ($1, $2)`,
         [id, JSON.stringify(next)],
       );
+      if (rowCount != 1)
+        throw deps.internalServerError.message("The row was not written.", {
+          info: { id },
+        });
       return next;
     },
   });

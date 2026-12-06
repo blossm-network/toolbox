@@ -96,9 +96,12 @@ export const write =
 
     const formattedBody = formatBody(customUpdate);
 
+    // One reading of the clock: a row is known as new by its created and
+    // modified dates being the same.
+    const now = deps.dateString();
     const data = {
       "headers.id": id,
-      "headers.modified": deps.dateString(),
+      "headers.modified": now,
       ...formattedBody,
       ...(body.trace && {
         [`trace.${body.trace.service}.${body.trace.domain}`]: body.trace.txIds,
@@ -110,7 +113,7 @@ export const write =
       // default beside a field the query names.
       $setOnInsert: {
         ...formattedBody.$setOnInsert,
-        "headers.created": deps.dateString(),
+        "headers.created": now,
       },
     };
 
