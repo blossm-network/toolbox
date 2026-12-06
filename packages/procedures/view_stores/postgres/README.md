@@ -82,8 +82,8 @@ indexes: [
 
 A row is found when:
 
-- **its words** hold any of the words searched for, in any form (`run` finds `running` and `runs`, by English stems). `"A phrase in quotes"` must be there word for word, and each one given must be. A `-word` or `-"phrase"` must not be.
-- **a text field** holds the whole of the text searched for as part of its text, whatever the case. This is how part of a word is found. A field whose name ends in `.id` is left out: an id is found whole.
+- **its words** hold any of the words searched for, in any form (`run` finds `running` and `runs`, by English stems). `"A phrase in quotes"` must be there word for word, and each one given must be; where there is a phrase, the other words only add to the rank, as in MongoDB. A `-word` or `-"phrase"` must not be there.
+- **a text field** holds the whole of the text searched for as part of its text, whatever the case. This is how part of a word is found. A field whose name ends in `.id` is left out of this: an id is found by its whole words, not by part of one.
 - **its id** is the text searched for.
 
 Text that is a UUID is searched for as one phrase, and not in part.
@@ -97,7 +97,7 @@ Rows come best match first: the row whose id was searched for, then by rank, the
 - The rank is PostgreSQL's, not MongoDB's `textScore`. The order of rows that match about as well can differ.
 - Words are split and stemmed by PostgreSQL's `english` configuration. Its stop words and stems are close to MongoDB's, not the same.
 - A phrase is matched whatever the case, anywhere in a field's text, and across the lines of a list of text.
-- Of an index's options, `name` and `weights` are taken. Any other is refused when the store is made. An index that is not a text index makes nothing: reads here are not answered from one.
+- Of an index's options, `weights` is taken, and `name` is accepted and not used: an index here is named for what it is on. Any other option is refused when the store is made, as is a weight for a field the index does not make text. An index that is not a text index makes nothing: reads here are not answered from one.
 
 ## Tests
 

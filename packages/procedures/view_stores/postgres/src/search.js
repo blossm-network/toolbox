@@ -21,6 +21,16 @@ export const declared = ({ indexes = [], strings }) => {
   const fields = new Map();
   for (const [keys, options = {}] of indexes) {
     const text = Object.keys(keys).filter((path) => keys[path] == "text");
+    const { weights = {} } = options;
+    // A weight is for a field this index makes text. One for any other
+    // field is a mistake in its name.
+    if (
+      weights === null ||
+      typeof weights != "object" ||
+      Array.isArray(weights) ||
+      Object.keys(weights).some((path) => !text.includes(path))
+    )
+      throw new TypeError("An index's weights are for its own text fields.");
     for (const path of text) {
       const segments = path.split(".");
       if (
@@ -28,11 +38,12 @@ export const declared = ({ indexes = [], strings }) => {
         segments.some((segment) => !segment.length || /^\d+$/.test(segment))
       )
         throw new TypeError(`A text index can't be on "${path}".`);
-      const weight = options.weights?.[path] ?? 1;
+      const weight = weights[path] ?? 1;
       if (!Number.isFinite(weight) || weight <= 0)
         throw new TypeError(`The weight of "${path}" is a number above 0.`);
+      // Each value at the path, and each member where one is a list.
       const values = `jsonb_path_query_array(doc, ${literal(
-        `lax $${segments.map((segment) => `.${JSON.stringify(segment)}`).join("")}`,
+        `lax $${segments.map((segment) => `.${JSON.stringify(segment)}`).join("")}[*]`,
       )}::jsonpath)`;
       fields.set(path, {
         path,
@@ -84,8 +95,12 @@ export default ({ store, text, parameter }) => {
     `phraseto_tsquery(${language}, ${parameter(found)})`;
   // The text as it is, somewhere in the text of a field.
   const within = (found, only = () => true) => {
+    const searched = fields.filter(only);
+    // A parameter is made only where it is used: PostgreSQL has to be able
+    // to tell the type of each one.
+    if (!searched.length) return [];
     const like = parameter(`%${found.replace(/[\\%_]/g, "\\$&")}%`);
-    return fields.filter(only).map(({ text }) => `${text} ILIKE ${like}`);
+    return searched.map(({ text }) => `${text} ILIKE ${like}`);
   };
   const conditions = [`id = ${parameter(text)}`];
   if (terms.length || phrases.length)
