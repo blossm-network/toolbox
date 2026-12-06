@@ -7,6 +7,7 @@ import uuid from "@blossm/uuid";
 // import createEvent from "@blossm/create-event";
 
 import config from "../../config.json" with { type: "json" };
+import expectations from "../expectations.js";
 
 const { expect } = chai;
 
@@ -103,7 +104,7 @@ describe("View store base integration tests", () => {
         }),
       },
     });
-    
+
     expect(response0.statusCode).to.equal(200);
     if (config.key) {
       expect(JSON.parse(response0.body).keys).to.exist;
@@ -141,9 +142,11 @@ describe("View store base integration tests", () => {
     });
 
     expect(response1.statusCode).to.equal(200);
-    const { updates: updates0, count: count0, content: content0 } = JSON.parse(
-      response1.body
-    );
+    const {
+      updates: updates0,
+      count: count0,
+      content: content0,
+    } = JSON.parse(response1.body);
 
     const parsedBody0 = config.one ? content0 : content0[0];
 
@@ -217,7 +220,9 @@ describe("View store base integration tests", () => {
       const moreParsedBody = config.one ? moreContent : moreContent[0];
 
       expect(moreUpdate).to.exist;
-      !config.one ? expect(moreCount).to.equal(1) : expect(moreCount).to.be.undefined;
+      !config.one
+        ? expect(moreCount).to.equal(1)
+        : expect(moreCount).to.be.undefined;
 
       expect(moreResponse1.statusCode).to.equal(200);
       for (const key in example.get) {
@@ -273,9 +278,11 @@ describe("View store base integration tests", () => {
     });
 
     expect(response3.statusCode).to.equal(200);
-    const { updates: updates1, count: count1, content: content1 } = JSON.parse(
-      response3.body
-    );
+    const {
+      updates: updates1,
+      count: count1,
+      content: content1,
+    } = JSON.parse(response3.body);
 
     const parsedBody1 = config.one ? content1 : content1[0];
 
@@ -350,7 +357,9 @@ describe("View store base integration tests", () => {
         const firstSortLast = config.one ? null : content2[content2.length - 1];
 
         expect(updates2).to.exist;
-        !config.one ? expect(count2).to.equal(2) : expect(count2).to.be.undefined;
+        !config.one
+          ? expect(count2).to.equal(2)
+          : expect(count2).to.be.undefined;
 
         const response6 = await request.get(url, {
           query: {
@@ -381,9 +390,13 @@ describe("View store base integration tests", () => {
         } = JSON.parse(response6.body);
 
         const secondSortFirst = config.one ? content3 : content3[0];
-        const secondSortLast = config.one ? null : content3[content3.length - 1];
+        const secondSortLast = config.one
+          ? null
+          : content3[content3.length - 1];
         expect(updates3).to.exist;
-        !config.one ? expect(count3).to.equal(2) : expect(count3).to.be.undefined;
+        !config.one
+          ? expect(count3).to.equal(2)
+          : expect(count3).to.be.undefined;
 
         if (config.one) {
           expect(firstSortFirst).to.deep.equal(secondSortFirst);
@@ -445,7 +458,9 @@ describe("View store base integration tests", () => {
 
           for (let i = 0; i < sortedContent.length; i++) {
             for (const key in examples[sort.order[i]].get) {
-              expect(sortedContent[i][key]).to.deep.equal(examples[sort.order[i]].get[key]);
+              expect(sortedContent[i][key]).to.deep.equal(
+                examples[sort.order[i]].get[key],
+              );
             }
           }
         }
@@ -515,7 +530,7 @@ describe("View store base integration tests", () => {
         const formattedExample2Get = examples[sort.order[0]];
         for (const key in formattedExample2Get.get) {
           expect((!config.one ? content4[0] : content4)[key]).to.deep.equal(
-            formattedExample2Get.get[key]
+            formattedExample2Get.get[key],
           );
         }
       }
@@ -672,7 +687,7 @@ describe("View store base integration tests", () => {
           }),
         },
       });
-      expect(response.statusCode).to.equal(500);
+      expect(response.statusCode).to.equal(expectations.invalidValueStatus);
       return;
     }
   });
