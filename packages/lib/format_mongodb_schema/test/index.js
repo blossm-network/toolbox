@@ -208,3 +208,43 @@ describe("Array descriptor options", () => {
     expect(schema.items[0]).to.equal(item);
   });
 });
+
+describe("View indexes", () => {
+  it("derives a view store's indexes from what a view declares", async () => {
+    const { viewIndexes } = await import("../index.js");
+    const assert = (await import("node:assert/strict")).default;
+    assert.deepEqual(
+      viewIndexes({
+        indexes: [
+          [{ name: "text", "owner.id": "text" }, { weights: { name: 5 } }],
+          [{ email: 1 }, { unique: true }],
+        ],
+        sorts: [{ count: -1 }],
+        context: "team",
+      }),
+      {
+        indexes: [
+          [{ "headers.context": 1 }],
+          [{ "headers.context": 1, "body.count": -1 }],
+          [{ "headers.groups": 1 }],
+          [{ "body.name": 1 }],
+          [
+            {
+              "body.name": "text",
+              "body.owner.id": "text",
+              "headers.id": "text",
+            },
+            { weights: { "body.name": 5 }, name: "text-search" },
+          ],
+          [{ "body.email": 1 }, { unique: true }],
+          [{ "body.email": 1, "body.count": -1 }],
+        ],
+        partial: ["body.name"],
+      },
+    );
+    assert.deepEqual(viewIndexes(), {
+      indexes: [[{ "headers.groups": 1 }]],
+      partial: [],
+    });
+  });
+});

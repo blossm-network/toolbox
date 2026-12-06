@@ -198,3 +198,110 @@ export const viewRow = ({ body, typeKey, uuid, dateString }) => ({
   },
   trace: { [typeKey]: Object },
 });
+
+// The indexes a view store keeps, as MongoDB index specifications, from the
+// indexes and sorts a view declares: the context every read is scoped by,
+// the context with each sort, groups, and each declared index under `body`.
+// `partial` names the text fields a search matches in part.
+export const viewIndexes = ({ indexes, sorts, context } = {}) => {
+  const allIndexes = [
+    ...(context
+      ? [
+          [
+            {
+              "headers.context": 1,
+            },
+          ],
+          ...(sorts
+            ? sorts.map((sort) => [
+                {
+                  "headers.context": 1,
+                  ...Object.keys(sort).reduce((result, key) => {
+                    result[`body.${key}`] = sort[key];
+                    return result;
+                  }, {}),
+                },
+              ])
+            : []),
+        ]
+      : []),
+    [
+      {
+        "headers.groups": 1,
+      },
+    ],
+  ];
+
+  const partialWordTextIndexes = [];
+
+  if (indexes) {
+    const customIndexes = [];
+    for (const index of indexes) {
+      let customElement = {};
+      let hasTextIndex = false;
+      const newPartialWordIndexes = [];
+      for (const key in index[0]) {
+        customElement[`body.${key}`] = index[0][key];
+        //Make text indexes partially searchable, with the exception of ids.
+        if (index[0][key] == "text") {
+          hasTextIndex = true;
+          if (
+            !key.endsWith(".id") &&
+            !partialWordTextIndexes.includes(`body.${key}`)
+          ) {
+            partialWordTextIndexes.push(`body.${key}`);
+            newPartialWordIndexes.push(`body.${key}`);
+          }
+        }
+      }
+
+      if (newPartialWordIndexes.length > 0)
+        for (const field of newPartialWordIndexes)
+          if (
+            !indexes.some(
+              ([keys]) =>
+                Object.keys(keys).length === 1 &&
+                keys[field.slice("body.".length)] === 1,
+            )
+          )
+            customIndexes.push([{ [field]: 1 }]);
+
+      const customOptions = { ...index[1] };
+
+      //Make the id searchable.
+      if (hasTextIndex) {
+        customElement["headers.id"] = "text";
+        customOptions.name = customOptions.name || "text-search";
+      }
+
+      if (index[1] && index[1].weights) {
+        customOptions.weights = {};
+        for (const key in index[1].weights)
+          customOptions.weights[`body.${key}`] = index[1].weights[key];
+      }
+
+      customIndexes.push([
+        customElement,
+        ...(Object.keys(customOptions).length > 0 ? [customOptions] : []),
+      ]);
+
+      if (sorts && !hasTextIndex) {
+        for (const sort of sorts) {
+          const sortIndex = {
+            ...customElement,
+            ...Object.keys(sort).reduce((result, key) => {
+              result[`body.${key}`] = sort[key];
+              return result;
+            }, {}),
+          };
+          if (Object.keys(sortIndex).length > Object.keys(customElement).length)
+            customIndexes.push([sortIndex]);
+        }
+      }
+    }
+
+    allIndexes.push(...customIndexes);
+  }
+
+  return { indexes: allIndexes, partial: partialWordTextIndexes };
+};
