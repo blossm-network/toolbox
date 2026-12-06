@@ -34,9 +34,10 @@ export const step = (value, segment) =>
     : undefined;
 export const at = (doc, path) => path.split(".").reduce(step, doc);
 
-// The order MongoDB puts values in: by kind, then within the kind. An
-// object is compared field by field in the order it holds them, and a list
-// member by member. A date is text here.
+// The order MongoDB puts values in: by kind, then within the kind. A list
+// is compared member by member, and an object field by field with its
+// fields in the order of their names: a row is kept as `jsonb`, which keeps
+// no order of its own for them. A date is text here.
 const kind = (value) =>
   value === null || value === undefined
     ? 0
@@ -60,7 +61,9 @@ export const compare = (a, b) => {
     return a.length - b.length;
   }
   if (typeof a == "object") {
-    const [left, right] = [Object.entries(a), Object.entries(b)];
+    const [left, right] = [a, b].map((value) =>
+      Object.entries(value).sort(([one], [other]) => (one < other ? -1 : 1)),
+    );
     for (let i = 0; i < Math.min(left.length, right.length); i++) {
       const order =
         kind(left[i][1]) - kind(right[i][1]) ||
@@ -107,6 +110,8 @@ const adding = (operator) => (value) =>
         modifiers[operator].includes(modifier) && takes[modifier](given),
     ));
 
+const logical = ["$and", "$or", "$nor"];
+
 // Each operator: what it takes, which place it needs, and what it does
 // there. `current` is what the place holds, or undefined.
 const operators = {
@@ -145,7 +150,9 @@ const operators = {
     takes: (value) =>
       plain(value) &&
       Object.keys(value).length > 0 &&
-      Object.entries(value).every(([bit, by]) => bit in bits && int32(by)),
+      Object.entries(value).every(
+        ([bit, by]) => Object.hasOwn(bits, bit) && int32(by),
+      ),
     holds: int32,
     message: "Bits are set in a whole number of 32 bits.",
     run: (current = 0, value) =>
@@ -207,17 +214,18 @@ const operators = {
   },
   $pull: {
     list: true,
-    // Conditions on a member, fields of a member that is an object, or a
-    // value a member is equal to.
+    // A value a member is equal to, conditions on a member's own value
+    // (`{ $gte: 2 }`), or a query each member that is an object is put to
+    // as a document (`{ n: 1 }`, `{ $or: [...] }`).
     run: (current, value) =>
       current &&
       current.filter(
         (member) =>
-          !(isOperators(value)
-            ? matches({ member: value }, { member })
-            : plain(value)
-              ? plain(member) && matches(value, member)
-              : same(member, value)),
+          !(!plain(value)
+            ? same(member, value)
+            : isOperators(value) && !logical.some((key) => key in value)
+              ? matches({ member: value }, { member })
+              : plain(member) && matches(value, member)),
       ),
   },
   $pullAll: {
@@ -233,7 +241,7 @@ export const names = Object.keys(operators);
 // An update whose operators exist and are given what they take.
 export const supported = (update) => {
   for (const [operator, fields] of Object.entries(update)) {
-    if (!(operator in operators))
+    if (!Object.hasOwn(operators, operator))
       refuse("This update operator isn't supported.", { operator });
     for (const [path, value] of Object.entries(fields ?? {}))
       if (operators[operator].takes && !operators[operator].takes(value))
@@ -270,6 +278,8 @@ export const fits = (doc, operator, place) => {
     refuse(message, { path: place });
 };
 
+const padding = 1024;
+
 // Puts a value at a place, making the objects on the way that are not
 // there, and filling a list up to a position past its end with nulls.
 const put = (doc, place, value) => {
@@ -279,8 +289,15 @@ const put = (doc, place, value) => {
     // Never a field every object has: setting one would reach other rows.
     if (!Array.isArray(holder) && segment in Object.prototype)
       refuse("This field's name can't be used.", { path: place });
-    if (Array.isArray(holder))
+    if (Array.isArray(holder)) {
+      // A position past the end fills the list up to it. Only so far: the
+      // row is one document, not room for any number of nulls.
+      if (Number(segment) > holder.length + padding)
+        refuse("This position is too far past the end of the list.", {
+          path: place,
+        });
       while (holder.length < Number(segment)) holder.push(null);
+    }
     holder[segment] = made;
     return made;
   };

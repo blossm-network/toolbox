@@ -564,8 +564,9 @@ describe("PostgreSQL view store writes", () => {
       query: { "headers.id": "some-id" },
       data: { $pullAll: { "body.anything": [1, { b: 2, a: 1 }] } },
     });
-    // An object is another when its fields are in another order.
-    assert.deepEqual(pulled.body.anything, [[1, 2], 3, { a: 1, b: 2 }]);
+    // An object is the same whatever order its fields are in: a row keeps
+    // no order for them.
+    assert.deepEqual(pulled.body.anything, [[1, 2], 3]);
   });
   it("applies each operator as MongoDB does", async () => {
     const changed = async (body, data, arrayFilters) => {
@@ -588,20 +589,50 @@ describe("PostgreSQL view store writes", () => {
       ).tags,
       ["a", "a", "b"],
     );
-    // Whole members are ordered field by field, in the order they hold them.
+    // Whole members are ordered field by field, by the fields' names,
+    // however each was written.
     assert.deepEqual(
       (
         await changed(
-          { anything: [{ b: 100, a: 0 }] },
           {
-            $push: { "body.anything": { $each: [{ b: 0, a: 100 }], $sort: 1 } },
+            anything: [
+              { a: 1, b: 0 },
+              { b: 5, a: 0 },
+            ],
+          },
+          {
+            $push: { "body.anything": { $each: [{ b: 1, a: 0 }], $sort: 1 } },
           },
         )
       ).anything,
       [
-        { b: 0, a: 100 },
-        { b: 100, a: 0 },
+        { b: 1, a: 0 },
+        { b: 5, a: 0 },
+        { a: 1, b: 0 },
       ],
+    );
+    // Conditions on a member as a document, as well as on its fields.
+    const numbered = () => ({ items: [{ n: 1 }, { n: 2 }, { n: 3 }] });
+    assert.deepEqual(
+      (
+        await changed(numbered(), {
+          $pull: { "body.items": { $or: [{ n: 1 }, { n: 2 }] } },
+        })
+      ).items,
+      [{ n: 3 }],
+    );
+    assert.deepEqual(
+      (
+        await changed(numbered(), {
+          $pull: { "body.items": { $nor: [{ n: 1 }, { n: 2 }] } },
+        })
+      ).items,
+      [{ n: 1 }, { n: 2 }],
+    );
+    // A position past the end fills the list up to it.
+    assert.deepEqual(
+      (await changed({ tags: ["a"] }, { $set: { "body.tags.3": "d" } })).tags,
+      ["a", null, null, "d"],
     );
     // By several fields, at a position, cut from either end.
     const items = [
@@ -633,14 +664,14 @@ describe("PostgreSQL view store writes", () => {
     );
     assert.deepEqual(
       await changed(
-        { anything: { b: 100, a: 0 }, count: 5, tags: ["a", "b", "c"] },
+        { anything: { b: 0, a: 100 }, count: 5, tags: ["a", "b", "c"] },
         {
-          $min: { "body.anything": { a: 100, b: 0 } },
+          $min: { "body.anything": { b: 100, a: 0 } },
           $max: { "body.count": 3 },
           $pop: { "body.tags": -1 },
         },
       ),
-      { anything: { a: 100, b: 0 }, count: 5, tags: ["b", "c"] },
+      { anything: { b: 100, a: 0 }, count: 5, tags: ["b", "c"] },
     );
     assert.deepEqual(
       await changed(
@@ -700,8 +731,15 @@ describe("PostgreSQL view store writes", () => {
       { $rename: { "body.name": "body.items.0.id" } },
       { $set: { "body.anything.constructor.x": 1 } },
       { $set: { "body.anything.__proto__": { x: 1 } } },
+      { $bit: { "body.count": { toString: 1 } } },
+      // A position written two ways, and one far past the end.
+      { $set: { "body.tags.01": "x" } },
+      { $set: { "body.tags.4294967294": "x" } },
     ]) {
-      const statements = holding(row());
+      const statements = holding({
+        ...row(),
+        body: { ...row().body, tags: ["a"] },
+      });
       await assert.rejects(
         write({ store, query: { "headers.id": "some-id" }, data }),
         (error) => error.statusCode == 400,
@@ -712,6 +750,27 @@ describe("PostgreSQL view store writes", () => {
       );
     }
     assert.equal({}.x, undefined);
+  });
+  it("refuses the positional operator after a condition that excludes", async () => {
+    for (const condition of [
+      { $ne: "z" },
+      { $nin: ["z"] },
+      { $not: { $eq: "z" } },
+    ]) {
+      const statements = holding({
+        headers: { id: "some-id" },
+        body: { tags: ["a", "b"] },
+      });
+      await assert.rejects(
+        write({
+          store,
+          query: { "headers.id": "some-id", "body.tags": condition },
+          data: { "body.tags.$": "x" },
+        }),
+        (error) => error.statusCode == 400,
+      );
+      assert.equal(statements.length, 3);
+    }
   });
   it("refuses before it locks or writes anything", async () => {
     for (const [query, data, arrayFilters] of [

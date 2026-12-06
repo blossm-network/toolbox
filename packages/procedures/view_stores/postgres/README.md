@@ -59,6 +59,9 @@ The operators are applied by this package, to plain paths: the positional operat
 - An array filter is conditions on one name, written as fields (`{ "e.n": { $gte: 1 }, "e.id": "a" }`). `$and`, `$or` and `$nor` at the top of an array filter are refused.
 - Two paths that turn out to name the same place in a row, or one inside the other, are refused, however they were written.
 - A date is text, so `$min`, `$max` and `$sort` order a date among text. Text is ordered by its UTF-16 code units.
+- A row is kept as `jsonb`, which keeps no order for an object's fields. Objects are compared (by `$min`, `$max`, `$sort` on whole members, `$addToSet` and `$pullAll`) with their fields in the order of their names, so `{ a: 1, b: 2 }` and `{ b: 2, a: 1 }` are one value. MongoDB compares fields in the order they were written.
+- A position in a list is written without leading zeros, and at most 1,024 past the end of the list. The positions between are filled with nulls, as in MongoDB.
+- The positional operator is refused after `$ne`, `$not` or `$nin` on the list, as in MongoDB.
 - `$bit` works on whole numbers of 32 bits. Anything else, in the row or the update, is refused.
 - `$currentDate` sets a date. The MongoDB timestamp form is refused.
 - A write that would leave a number that is not finite is refused.
