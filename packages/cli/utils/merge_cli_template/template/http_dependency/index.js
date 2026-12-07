@@ -11,16 +11,16 @@ for (const mock of mocks) {
   counts[key] = 0;
   server[mock.method.toLowerCase()](`${mock.path || ""}/:id?`, (_, res) => {
     const count = counts[key]++;
-    const code = (mock.calls && mock.calls[count].code) || mock.code;
-    const response =
-      (mock.calls && mock.calls[count].response) || mock.response;
-    res.status(code).send(response || {});
+    // A call's own answer first. A stated response is sent as it is, a false
+    // or empty one too.
+    const call = mock.calls?.[count];
+    const code = call?.code ?? mock.code;
+    res.status(code).send(call?.response ?? mock.response ?? {});
   });
 }
 
 server.listen(process.env.PORT);
 
-//eslint-disable-next-line no-console
 console.log(`Dependency server started on port: ${process.env.PORT}`);
 
 export default server;

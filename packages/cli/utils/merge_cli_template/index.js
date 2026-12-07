@@ -598,9 +598,9 @@ const writeConfig = ({
             return {
               method: "post",
               path: `/${mock.command}`,
-              ...(mock.code && { code: mock.code }),
-              ...(mock.response && { response: mock.response }),
-              ...(mock.calls && { calls: mock.calls }),
+              code: mock.code,
+              response: mock.response,
+              calls: mock.calls,
             };
           }),
         });
@@ -613,9 +613,9 @@ const writeConfig = ({
             return {
               method: "get",
               path: `/${mock.view}`,
-              ...(mock.code && { code: mock.code }),
-              ...(mock.response && { response: mock.response }),
-              ...(mock.calls && { calls: mock.calls }),
+              code: mock.code,
+              response: mock.response,
+              calls: mock.calls,
             };
           }),
         });
@@ -635,9 +635,9 @@ const writeConfig = ({
             return {
               method: "get",
               path: `/${mock.fact}`,
-              ...(mock.code && { code: mock.code }),
-              ...(mock.response && { response: mock.response }),
-              ...(mock.calls && { calls: mock.calls }),
+              code: mock.code,
+              response: mock.response,
+              calls: mock.calls,
             };
           }),
         });

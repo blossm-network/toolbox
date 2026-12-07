@@ -604,6 +604,38 @@ or view composite step is held to its `code`, or to 200 when it states none,
 whether or not it states a `response`. A projection's `value` is checked
 whenever it is written, a false one too.
 
+A list of cases must hold at least one, and written empty or blank it is
+refused, since it would run nothing: `steps`, `normalize`, `validate.ok` and
+`validate.bad`, `handlers` and a handler's `examples`, a projection example's
+`actions` and `readFact.calls`, `sorts`, a dependency's `mocks` and a mock's
+`calls`. An event store's and a view store's `examples` hold two or more. A
+list may be empty where that says something: `dependencies` (none), `pre`
+(nothing written first), a projection result's `values` (the view must then be
+empty) and a step's `tokens` or `revoke`.
+
+A dependency is held to what the build reads for its `procedure`:
+
+| `procedure`             | Members                                           | A mock           |
+| ----------------------- | ------------------------------------------------- | ---------------- |
+| `http`                  | `host`, `port`, `mocks`                           | `method`, `path` |
+| `command-gateway`       | `domain`, `service`, `mocks`                      | `command`        |
+| `view-gateway`          | `context`, `mocks`                                | `view`           |
+| `fact-gateway`          | `domain`, `service`, `network`, `mocks`           | `fact`           |
+| any other, with `mocks` | `name`, `domain`, `service`, `context`, `mocks`   | `method`, `path` |
+| any other, without      | `name`, `domain`, `service`, `context`, `network` |                  |
+
+Every mock also takes `code`, `response` and `calls`, each call a `code` and
+a `response`. A stand-in sends a stated response as it is, a false or empty
+one too.
+
+Some members are read only when another says so, and are refused otherwise. A
+projection step's `payload`, `groupsAdded` and `context` go into the event the
+step writes, which it writes only when its `event` names an `action`; its
+`context` and `result.context` are given only to a view that has a `context`.
+A gateway's `testing.context` goes into the token a route is called with, so
+it is refused when every route has `protection: none`. A command's `store` is
+`true` or `false`.
+
 A command step states a `code`, and any of `response`, `tokens` and `revoke`.
 Each is checked whether or not the others are there: `response` against the
 body, `tokens` against its `_tokens` and `revoke` against its `_revoke`, all
