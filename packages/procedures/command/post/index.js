@@ -9,6 +9,9 @@ const processEvents = async ({
   path,
   tx,
   txId,
+  // The index of an event whose stored form is needed: its store is written
+  // directly and asked for the events as stored.
+  stored,
 }) => {
   const eventDataPerStore = {};
   const outcomes = events.map((event) => ({ event, status: deps.UNKNOWN }));
@@ -63,9 +66,14 @@ const processEvents = async ({
   const queued = [];
   for (const service in eventDataPerStore) {
     for (const domain in eventDataPerStore[service]) {
-      const async = !eventDataPerStore[service][domain].some(
-        (normalizedEvent) => normalizedEvent.number != undefined,
+      const returnEvents = eventDataPerStore[service][domain].some(
+        (normalizedEvent) => indexes.get(normalizedEvent) === stored,
       );
+      const async =
+        !returnEvents &&
+        !eventDataPerStore[service][domain].some(
+          (normalizedEvent) => normalizedEvent.number != undefined,
+        );
       (async ? queued : guarded).push(() =>
         Promise.resolve(
           addFn({
@@ -75,6 +83,7 @@ const processEvents = async ({
             ...(claims && { claims }),
             eventData: eventDataPerStore[service][domain],
             returnOutcomes: true,
+            ...(returnEvents && { returnEvents: true }),
             async,
             tx: {
               ...(tx && tx.ip && { ip: tx.ip }),
@@ -89,6 +98,8 @@ const processEvents = async ({
               delivery == deps.DELIVERY_QUEUED
                 ? deps.QUEUED
                 : body?.outcomes?.[index] || deps.UNKNOWN;
+            if (returnEvents && body?.events?.[index])
+              outcomes[indexes.get(entry)].stored = body.events[index];
           });
         }),
       );
@@ -114,6 +125,8 @@ export default ({
     addFn,
     contexts,
     requiresRoot,
+    eventFn,
+    runEventFn,
   }) =>
   async (req, res) => {
     if (
@@ -161,8 +174,12 @@ export default ({
       thenFn,
       tokens,
       revoke,
+      afterCommit,
     } = (await mainFn({
       payload: req.body.payload,
+      ...(req.body.headers.idempotency && {
+        idempotency: req.body.headers.idempotency,
+      }),
       ...(req.body.root && { root: req.body.root }),
       ...(req.body.options && { options: req.body.options }),
       ...(req.body.claims && { claims: req.body.claims }),
@@ -233,10 +250,37 @@ export default ({
       path,
       ...(req.body.tx && { tx: req.body.tx }),
       txId,
+      ...(Number.isInteger(afterCommit?.event) && {
+        stored: afterCommit.event,
+      }),
     });
 
+    // Work that must follow a stored event is run here, by the same runner
+    // that its saved notice reaches. Whichever gets there second finds it done.
+    let completion;
+    if (afterCommit) {
+      if (!runEventFn)
+        throw deps.internalServerError.message(
+          "This command declares no work for events.",
+        );
+      const source = Number.isInteger(afterCommit.event)
+        ? outcomes[afterCommit.event]?.stored
+        : afterCommit.event &&
+          (await eventFn({
+            domain: process.env.DOMAIN,
+            service: process.env.SERVICE,
+            ...afterCommit.event,
+          }));
+      if (!source?.hash)
+        throw deps.internalServerError.message(
+          "The event to continue from is not stored.",
+        );
+      completion = await runEventFn({ rule: afterCommit.rule, event: source });
+    }
+
     if (thenFn) {
-      const result = (await thenFn({ outcomes })) || {};
+      const result =
+        (await thenFn({ outcomes, ...(completion && { completion }) })) || {};
 
       if (result.response != undefined)
         response = { ...response, ...result.response };

@@ -35,6 +35,25 @@ failures still propagate. Raw adapter dispatchers continue rejecting failures
 so callers inspecting delivery directly can observe them. Published notices
 include the stable event `hash` for subscriber deduplication across redelivery.
 
+## Exact events and steps
+
+An adapter that passes `steps: true` also serves:
+
+- `GET /events/:hash` and `GET /events?root=&number=`: one event exactly as
+  stored (`@blossm/event-store-get-event`).
+- `POST /steps` and `GET /steps`: the events of a named step, written once
+  (`@blossm/event-store-commit-step`).
+- `returnEvents` on the event POST: `{ outcomes, events }`, each event as
+  stored, the one already stored for a duplicate.
+
+These let a command run because an event was saved, once however often it is
+asked (`@blossm/command-event`). They rest on the adapter keeping an event's
+idempotency key unique, writing a step's events and counts in one transaction,
+and letting a writer that lost a race read the winner's events. Pass
+`steps: true` only for an adapter with tests of exactly that against its
+database. Without it the three routes answer 400. PostgreSQL passes it; MongoDB
+does not.
+
 ## Transaction normalization contract
 
 Adapters provide `normalizeTransactionFn(tx)`, returning the representation their

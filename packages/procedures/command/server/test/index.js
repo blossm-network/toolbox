@@ -120,6 +120,84 @@ describe("Command handler", () => {
       countFn,
     });
   });
+  it("serves a route per declared event rule and runs both ways through one runner", async () => {
+    const routes = [];
+    const server = {
+      post: (handler, options) => (routes.push([handler, options]), server),
+      listen: () => "listening",
+    };
+    replace(deps, "server", () => server);
+    replace(deps, "post", fake.returns("post-handler"));
+    replace(deps, "run", fake.returns("runner"));
+    replace(deps, "event", fake.returns("event-handler"));
+    const rules = [{ id: "some-rule" }];
+    const eventFn = "some-event-fn";
+    const readStepFn = "some-read-step-fn";
+    const commitStepFn = "some-commit-step-fn";
+
+    const result = await command({
+      mainFn,
+      aggregateFn,
+      commandFn,
+      queryAggregatesFn,
+      readFactFn,
+      streamFactFn,
+      addFn,
+      countFn,
+      rules,
+      eventFn,
+      readStepFn,
+      commitStepFn,
+    });
+
+    expect(result).to.equal("listening");
+    expect(routes).to.deep.equal([
+      ["event-handler", { path: "/_events/:rule" }],
+      ["post-handler", undefined],
+    ]);
+    expect(deps.run).to.have.been.calledOnceWith({
+      mainFn,
+      rules,
+      readStepFn,
+      commitStepFn,
+      aggregateFn,
+      queryAggregatesFn,
+      readFactFn,
+      streamFactFn,
+      countFn,
+      commandFn,
+    });
+    expect(deps.event).to.have.been.calledOnceWith({
+      rules,
+      eventFn,
+      runFn: "runner",
+    });
+    expect(deps.post.firstCall.args[0]).to.include({
+      eventFn,
+      runEventFn: "runner",
+    });
+  });
+  it("serves no event route and builds no runner without rules", async () => {
+    const routes = [];
+    const server = {
+      post: (handler, options) => (routes.push([handler, options]), server),
+      listen: () => {},
+    };
+    replace(deps, "server", () => server);
+    replace(deps, "post", fake.returns("post-handler"));
+    replace(deps, "run", fake());
+    for (const rules of [undefined, []])
+      await command({ mainFn, eventFn: "some-event-fn", rules });
+    expect(routes).to.deep.equal([
+      ["post-handler", undefined],
+      ["post-handler", undefined],
+    ]);
+    expect(deps.run).not.to.have.been.called;
+    expect(deps.post.firstCall.args[0]).not.to.have.any.keys(
+      "eventFn",
+      "runEventFn",
+    );
+  });
   it("should throw correctly", async () => {
     const error = new Error("some-message");
     const listenFake = fake.rejects(error);

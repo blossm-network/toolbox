@@ -62,7 +62,7 @@ const fixture = (initialCount = 0) => {
         sendStatus: (code) => {
           result = code;
         },
-      }
+      },
     );
     return result;
   };
@@ -122,7 +122,7 @@ describe("Committed event outcomes", () => {
     const f = fixture(1);
     await assert.rejects(
       f.run([{ event: event("new"), number: 0 }]),
-      (e) => e.statusCode === 412
+      (e) => e.statusCode === 412,
     );
     assert.equal(f.saved.length, 0);
     assert.equal(f.counts.get(root), 1);

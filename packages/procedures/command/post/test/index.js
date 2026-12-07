@@ -85,7 +85,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
 
     const events = [
@@ -166,6 +166,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload);
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       ip,
       aggregateFn,
@@ -249,7 +250,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
 
     const events = [
@@ -325,6 +326,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload);
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       ip,
       aggregateFn,
@@ -403,7 +405,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
 
     const statusCode = "some-status-code";
@@ -493,6 +495,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload);
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       ip,
       aggregateFn,
@@ -576,7 +579,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
 
     const events = [
@@ -677,7 +680,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const events = [
       {
@@ -770,7 +773,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const events = [
       {
@@ -875,7 +878,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const events = [
       {
@@ -956,6 +959,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload);
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       ip,
       aggregateFn,
@@ -1030,7 +1034,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const events = [];
     const mainFnFake = fake.returns({
@@ -1105,6 +1109,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload);
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       ip,
       aggregateFn,
@@ -1131,7 +1136,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const events = [];
     const mainFnFake = fake.returns({
@@ -1202,6 +1207,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload);
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       aggregateFn,
       commandFn,
@@ -1226,7 +1232,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const version = "some-version";
     const eventContext = { some: "event-context" };
@@ -1344,6 +1350,7 @@ describe("Command handler post", () => {
       context,
     });
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       root: currentRoot,
       context,
@@ -1428,7 +1435,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const events = [
       {
@@ -1503,6 +1510,7 @@ describe("Command handler post", () => {
       ],
     });
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload,
       aggregateFn,
       commandFn,
@@ -1579,7 +1587,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
 
     const eventDomain = "some-other-event-domain";
@@ -1673,6 +1681,7 @@ describe("Command handler post", () => {
       context,
     });
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       context,
       claims,
@@ -1755,7 +1764,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const otherEventPayload = "some-other-event-payload";
     const otherEventAction = "some-other-event-action";
@@ -1847,6 +1856,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload, { context });
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       context,
       claims,
@@ -1955,7 +1965,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
     const otherEventPayload = "some-other-event-payload";
     const otherEventAction = "some-other-event-action";
@@ -2051,6 +2061,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload, { context });
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       context,
       claims,
@@ -2183,7 +2194,7 @@ describe("Command handler post", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId)
+      stub().onFirstCall().returns(commandId).onSecondCall().returns(txId),
     );
 
     const events = [
@@ -2267,6 +2278,7 @@ describe("Command handler post", () => {
     expect(normalizeFnFake).to.have.been.calledWith(payload);
     expect(validateFnFake).to.have.been.calledWith(payload, {});
     expect(mainFnFake).to.have.been.calledWith({
+      idempotency,
       payload: cleanedPayload,
       claims,
       aggregateFn,

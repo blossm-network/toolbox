@@ -54,6 +54,45 @@ An explicit status without a response now reaches `sendStatus(statusCode)` rathe
 than being replaced by 204. Express supplies its usual reason text for those
 statuses; 204 still has no body.
 
+## Work after a committed event
+
+A command that also runs for an event (see `@blossm/command-event`) can run that
+work inside the request that saves the event, and answer with its result:
+
+```js
+return {
+  events: [{ action: "answer", root, payload: plan, correctNumber }],
+  afterCommit: { rule: "complete-answer", event: 0 },
+  thenFn: async ({ completion }) => ({
+    response: { context: completion.payload.context },
+    tokens: [await sign(completion)],
+  }),
+};
+```
+
+`afterCommit.event` says which stored event to continue from:
+
+- A number is the index of one of the returned `events`. Its store is written
+  directly even when the event has no `correctNumber`, and the store answers the
+  event as stored. A duplicate answers the event already stored.
+- `{ hash }` or `{ root, number }` names an event already in the command's own
+  store, for a request that finds the event was saved earlier and returns no new
+  one. Add `domain` or `service` for another store.
+
+The runtime then runs the declared rule for that event with the same runner its
+saved notice reaches, and waits for the completion. `thenFn` receives it as
+`completion`: the stored final event, the same one whoever finished the work.
+Sign tokens and build the response there. Nothing `thenFn` returns is stored, so
+a repeated request signs again from the same completion.
+
+If the work fails, the request fails and the event stays saved; its notice
+brings the work back until it finishes, and a repeated request picks up the
+result. A command without declared rules that returns `afterCommit` fails.
+
+`mainFn` also receives `idempotency`, the request's idempotency value when it
+has one, so that a command can derive a root from it and find its own earlier
+work on a retry.
+
 ## Release and adoption
 
 Release `@blossm/command-post`, update `@blossm/command` to depend on that release,

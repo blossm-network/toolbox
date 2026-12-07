@@ -15,6 +15,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@blossm/errors": "^0.0.41",
     "@blossm/event-outcome-consts": "^0.0.2",
     "@blossm/event-store-post-transaction": "^0.0.49"
   },

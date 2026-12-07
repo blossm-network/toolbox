@@ -59,7 +59,7 @@ describe("Event store post", () => {
 
     expect(idempotencyConflictCheckFnFake).to.not.have.been.called;
     expect(createTransactionFnFake).to.have.been.calledWith(
-      postTransactionResult
+      postTransactionResult,
     );
     expect(postTransactionFake).to.have.been.calledWith({
       normalizeTransactionFn,
@@ -109,14 +109,14 @@ describe("Event store post", () => {
     })(req, res);
 
     expect(idempotencyConflictCheckFnFake.getCall(0)).to.have.been.calledWith(
-      idempotency
+      idempotency,
     );
     expect(idempotencyConflictCheckFnFake.getCall(1)).to.have.been.calledWith(
-      idempotency
+      idempotency,
     );
     expect(idempotencyConflictCheckFnFake).to.have.been.calledTwice;
     expect(createTransactionFnFake).to.have.been.calledWith(
-      postTransactionResult
+      postTransactionResult,
     );
     expect(postTransactionFake).to.have.been.calledWith({
       normalizeTransactionFn,
@@ -165,7 +165,7 @@ describe("Event store post", () => {
 
     expect(idempotencyConflictCheckFnFake).to.not.have.been.called;
     expect(createTransactionFnFake).to.have.been.calledWith(
-      postTransactionResult
+      postTransactionResult,
     );
     expect(postTransactionFake).to.have.been.calledWith({
       normalizeTransactionFn,
@@ -216,14 +216,14 @@ describe("Event store post", () => {
     })(req, res);
 
     expect(idempotencyConflictCheckFnFake.getCall(0)).to.have.been.calledWith(
-      idempotency1
+      idempotency1,
     );
     expect(idempotencyConflictCheckFnFake.getCall(1)).to.have.been.calledWith(
-      idempotency2
+      idempotency2,
     );
     expect(idempotencyConflictCheckFnFake).to.have.been.calledTwice;
     expect(createTransactionFnFake).to.have.been.calledWith(
-      postTransactionResult
+      postTransactionResult,
     );
     expect(postTransactionFake).to.have.been.calledWith({
       normalizeTransactionFn,
@@ -281,14 +281,14 @@ describe("Event store post", () => {
     })(req, res);
 
     expect(idempotencyConflictCheckFnFake.getCall(0)).to.have.been.calledWith(
-      idempotency1
+      idempotency1,
     );
     expect(idempotencyConflictCheckFnFake.getCall(1)).to.have.been.calledWith(
-      idempotency2
+      idempotency2,
     );
     expect(idempotencyConflictCheckFnFake).to.have.been.calledTwice;
     expect(createTransactionFnFake).to.have.been.calledWith(
-      postTransactionResult
+      postTransactionResult,
     );
     expect(postTransactionFake).to.have.been.calledWith({
       normalizeTransactionFn,
