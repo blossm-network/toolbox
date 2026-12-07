@@ -1,7 +1,7 @@
 {
   "name": "@blossm/postgres-event-store-find-snapshots",
   "description": "A postgres event store find snapshots function.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/postgres-event-store-storage": "^0.0.2"
+    "@blossm/postgres-event-store-storage": "^0.0.3"
   },
   "devDependencies": {
     "chai": "^6.3.0",

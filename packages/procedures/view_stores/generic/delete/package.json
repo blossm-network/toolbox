@@ -1,7 +1,7 @@
 {
   "name": "@blossm/view-store-delete",
   "description": "A view store DELETE handler.",
-  "version": "0.0.79",
+  "version": "0.0.80",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/view-store-mutations": "^0.0.2"
+    "@blossm/view-store-mutations": "^0.0.3"
   },
   "devDependencies": {
     "mocha": "^12.0.3",
