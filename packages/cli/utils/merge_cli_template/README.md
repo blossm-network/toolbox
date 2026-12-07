@@ -218,10 +218,18 @@ no dead letters. `test/event_subscriptions.js` holds every argument of them.
 A command's subscriptions push to `/_events/<rule id>` on the command's
 service, with the id encoded as one path segment. They wait 600 seconds for an
 answer, try again after 10 to 600 seconds, move a notice to the project's one
-`event-dead-letters` topic after 20 attempts, and never expire. A subscription
-of the same name that pushes somewhere else stops the build instead of being
-reused. The same build creates the dead-letter topic and its one pull
-subscription if the project has neither. A command without `events` gets none
+`event-dead-letters` topic after about 20 attempts, which Pub/Sub counts as
+best it can, and never expire. The same build creates the dead-letter topic
+and its one pull subscription if the project has neither. That subscription
+keeps a dead letter for 31 days, the longest Pub/Sub allows.
+
+A subscription of the same name that is already there, a projection's, a
+command's or the dead letters', is reused only if it is on the same topic and,
+for a push, pushes to the same place. Otherwise the build stops instead of
+replacing it. A subscription that matches is reused as it is: a later change
+to its acknowledgement deadline, retry, dead-letter policy, expiry, push
+identity or labels is not applied on redeploy. Delete the subscription and
+redeploy, or update it by hand. A command without `events` gets none
 of this.
 
 A command's `events` are checked before its build writes anything. The build
@@ -761,6 +769,10 @@ value, so none is sent.
 
 ### Known limits
 
+- An existing event subscription whose topic and push endpoint match is
+  reused as it is. Later changes to its acknowledgement deadline, retry,
+  dead-letter policy, expiry, push identity or labels are not applied on
+  redeploy: delete the subscription and redeploy, or update it by hand.
 - `calls` does not check how many calls were made. A call past the end of the
   list gets the mock's own `code` and `response`.
 - A `response` of `null` is read as none stated, and `{}` is sent, not JSON

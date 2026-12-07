@@ -624,14 +624,14 @@ A projection's subscription waits 60 seconds for a push and has no dead-letter t
 | Route | `/_events/<action>.<domain>.<service>` on the command's own service |
 | Acknowledgement deadline | 600 seconds, the longest Pub/Sub allows. The command's `timeout` may not be longer, and its build is refused if it is. |
 | Retry | After 10 seconds at first, 600 at most. |
-| Dead letters | After 20 failed attempts the notice is moved to the topic `event-dead-letters`. |
+| Dead letters | After about 20 failed attempts the notice is moved to the topic `event-dead-letters`. Pub/Sub counts attempts as best it can, so it may be a few fewer or more. |
 | Expiry | Never. |
 
 A command's events must come from PostgreSQL event stores in the same workspace.
 
 ##### Dead letters
 
-Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a command that runs on events. A notice lands there when a command could not finish its work in 20 attempts. Nothing is lost: the event is still in its store, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
+Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a command that runs on events. A notice lands there when a command could not finish its work in about 20 attempts. The dead letter is kept for 31 days, the longest Pub/Sub keeps a message, and then dropped, so look and send again within that time. Nothing alerts you that one has arrived yet; that comes with a later change. The event itself stays in its store whatever happens, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
 
 To look at what is there, without removing anything:
 
@@ -647,7 +647,7 @@ jq -r '.[0].message.data' dead-letters.json | base64 --decode > notice.json
 cat notice.json
 ```
 
-Find the cause in that command's logs, where each failure is logged with the event's hash, and fix it. Then send the notice again and, only once that has succeeded, remove the dead letter. The first command publishes the same bytes to the topic they first went to, and the second runs only if the first printed a message id:
+Find the cause in that command's logs, where each failure is logged with the event's hash, and fix it. Then send the notice again and, only once that has succeeded, remove the dead letter. The first command publishes the same bytes to the topic they first went to, and `&&` runs the second only if the first succeeded:
 
 ```
 gcloud pubsub topics publish \
@@ -657,7 +657,7 @@ gcloud pubsub topics publish \
   --project=<PROJECT_ID> --ack-ids="$(jq -r '.[0].ackId' dead-letters.json)"
 ```
 
-Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after another 20 attempts.
+Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after about another 20 attempts.
 
 Email addresses, codes, tokens and other personal or secret values never go into a log line, a label, a notice or the event that records a command's completion. A command that needs such a value reads it from the stored event, encrypted there if it is secret, and refers to the event by its hash everywhere else.
 
