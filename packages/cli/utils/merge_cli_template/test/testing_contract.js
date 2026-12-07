@@ -116,7 +116,10 @@ describe("What a testing block may hold", () => {
       "testing.examples must hold at least 2 entries.",
     );
     refuses(
-      { procedure: "event-store", testing: { handlers: [] } },
+      {
+        procedure: "event-store",
+        testing: { handlers: [{ action: "a", examples: [{}] }] },
+      },
       "testing.examples is missing.",
     );
     refuses(
@@ -152,6 +155,385 @@ describe("What a testing block may hold", () => {
         },
       },
       "testing.handlers[0].examples[0] must hold no more than one of action and actions.",
+    );
+  });
+
+  it("refuses a list of cases that holds none, written empty or blank", () => {
+    const step = { code: 202 };
+    const event = { domain: "d", service: "s" };
+    const handler = (examples) => ({
+      procedure: "projection",
+      testing: { handlers: [{ event, examples }] },
+    });
+    for (const none of [[], null])
+      for (const [testing, at, procedure = "command"] of [
+        [{ steps: none }, "steps"],
+        [{ normalize: none }, "normalize"],
+        [{ validate: { ok: none } }, "validate.ok"],
+        [{ validate: { bad: none } }, "validate.bad"],
+        [
+          {
+            steps: [step],
+            dependencies: [{ procedure: "http", host: "h", mocks: none }],
+          },
+          "dependencies[0].mocks",
+        ],
+        [
+          {
+            steps: [step],
+            dependencies: [
+              {
+                procedure: "http",
+                host: "h",
+                mocks: [{ method: "get", calls: none }],
+              },
+            ],
+          },
+          "dependencies[0].mocks[0].calls",
+        ],
+        [{ steps: none }, "steps", "fact"],
+        [{ steps: none }, "steps", "view-composite"],
+        [{ steps: none }, "steps", "projection"],
+        [{ handlers: none }, "handlers", "projection"],
+        [handler(none).testing, "handlers[0].examples", "projection"],
+        [
+          handler([{ actions: none }]).testing,
+          "handlers[0].examples[0].actions",
+          "projection",
+        ],
+        [
+          handler([{ readFact: { calls: none } }]).testing,
+          "handlers[0].examples[0].readFact.calls",
+          "projection",
+        ],
+        [
+          { examples: [example, example], handlers: none },
+          "handlers",
+          "event-store",
+        ],
+        [
+          {
+            examples: [example, example],
+            handlers: [{ action: "a", examples: none }],
+          },
+          "handlers[0].examples",
+          "event-store",
+        ],
+        [{ examples: [{}, {}], sorts: none }, "sorts", "view-store"],
+        [{ examples: none }, "examples", "view-store"],
+      ])
+        refuses(
+          { procedure, testing },
+          new RegExp(
+            `^testing\\.${at.replace(/[.[\]]/g, "\\$&")} (must hold at least|is missing)`,
+          ),
+        );
+    // Empty says something of these: no dependency, nothing written first,
+    // and a view that must then be empty.
+    checkTesting({
+      procedure: "command",
+      testing: { dependencies: [], steps: [{ ...step, pre: [], tokens: [] }] },
+    });
+    checkTesting({
+      procedure: "projection",
+      testing: { steps: [{ event, pre: null, result: { values: [] } }] },
+    });
+    refuses(
+      {
+        procedure: "command",
+        testing: { steps: [step], validate: { context: {} } },
+      },
+      "testing.validate must hold at least one of ok and bad.",
+    );
+    refuses(
+      { procedure: "command", testing: { steps: [step], validate: null } },
+      "testing.validate must hold at least one of ok and bad.",
+    );
+  });
+
+  it("holds each kind of dependency to what the build reads of it", () => {
+    const command = (...dependencies) => ({
+      procedure: "command",
+      testing: { steps: [{ code: 202 }], dependencies },
+    });
+    const mock = {
+      code: 200,
+      response: {},
+      calls: [{ code: 200, response: {} }],
+    };
+    // What each is read for.
+    checkTesting(
+      command(
+        {
+          procedure: "http",
+          host: "h",
+          port: 80,
+          mocks: [{ method: "get", path: "/", ...mock }],
+        },
+        {
+          procedure: "command-gateway",
+          domain: "d",
+          service: "s",
+          mocks: [{ command: "c", ...mock }],
+        },
+        {
+          procedure: "view-gateway",
+          context: "c",
+          mocks: [{ view: "v", ...mock }],
+        },
+        {
+          procedure: "fact-gateway",
+          domain: "d",
+          service: "s",
+          network: "n",
+          mocks: [{ fact: "f", ...mock }],
+        },
+        {
+          procedure: "command",
+          name: "n",
+          domain: "d",
+          service: "s",
+          mocks: [{ method: "post", path: "", ...mock }],
+        },
+        { procedure: "view-store", name: "n", context: "c", network: "n" },
+      ),
+    );
+    // What each would drop.
+    for (const [dependency, at, of] of [
+      [
+        {
+          procedure: "command-gateway",
+          domain: "d",
+          service: "s",
+          mocks: [{ command: "c", path: "/x" }],
+        },
+        "mocks[0].path",
+        "command-gateway",
+      ],
+      [
+        {
+          procedure: "command-gateway",
+          domain: "d",
+          service: "s",
+          mocks: [{ command: "c", method: "get" }],
+        },
+        "mocks[0].method",
+        "command-gateway",
+      ],
+      [
+        {
+          procedure: "command-gateway",
+          domain: "d",
+          service: "s",
+          network: "n",
+          mocks: [{ command: "c" }],
+        },
+        "network",
+        "command-gateway",
+      ],
+      [
+        {
+          procedure: "command-gateway",
+          domain: "d",
+          service: "s",
+          host: "h",
+          mocks: [{ command: "c" }],
+        },
+        "host",
+        "command-gateway",
+      ],
+      [
+        {
+          procedure: "view-gateway",
+          context: "c",
+          mocks: [{ view: "v", fact: "f" }],
+        },
+        "mocks[0].fact",
+        "view-gateway",
+      ],
+      [
+        {
+          procedure: "view-gateway",
+          context: "c",
+          domain: "d",
+          mocks: [{ view: "v" }],
+        },
+        "domain",
+        "view-gateway",
+      ],
+      [
+        { procedure: "fact-gateway", mocks: [{ fact: "f", command: "c" }] },
+        "mocks[0].command",
+        "fact-gateway",
+      ],
+      [
+        { procedure: "fact-gateway", context: "c", mocks: [{ fact: "f" }] },
+        "context",
+        "fact-gateway",
+      ],
+      [
+        {
+          procedure: "http",
+          host: "h",
+          domain: "d",
+          mocks: [{ method: "get" }],
+        },
+        "domain",
+        "http",
+      ],
+      [
+        {
+          procedure: "http",
+          host: "h",
+          mocks: [{ method: "get", command: "c" }],
+        },
+        "mocks[0].command",
+        "http",
+      ],
+      [
+        {
+          procedure: "command",
+          name: "n",
+          network: "n",
+          mocks: [{ method: "get" }],
+        },
+        "network",
+        "command dependency with mocks",
+      ],
+      [
+        {
+          procedure: "command",
+          name: "n",
+          host: "h",
+          mocks: [{ method: "get" }],
+        },
+        "host",
+        "command dependency with mocks",
+      ],
+      [
+        {
+          procedure: "command",
+          name: "n",
+          mocks: [{ method: "get", view: "v" }],
+        },
+        "mocks[0].view",
+        "command dependency with mocks",
+      ],
+      [
+        { procedure: "event-store", domain: "d", service: "s", host: "h" },
+        "host",
+        "event-store",
+      ],
+      [
+        { procedure: "event-store", domain: "d", port: 1 },
+        "port",
+        "event-store",
+      ],
+    ])
+      refuses(
+        command(dependency),
+        new RegExp(
+          `^testing\\.dependencies\\[0\\]\\.${at.replace(/[.[\]]/g, "\\$&")} is not a known member of a ${of}`,
+        ),
+      );
+    // What each can't be found or answered without.
+    for (const [dependency, missing] of [
+      [{ domain: "d" }, "procedure"],
+      [{ procedure: "http", mocks: [{ method: "get" }] }, "host"],
+      [{ procedure: "http", host: "h" }, "mocks"],
+      [
+        { procedure: "http", host: "h", mocks: [{ path: "/" }] },
+        "mocks[0].method",
+      ],
+      [
+        {
+          procedure: "command-gateway",
+          domain: "d",
+          service: "s",
+          mocks: [{ code: 200 }],
+        },
+        "mocks[0].command",
+      ],
+      [
+        {
+          procedure: "command-gateway",
+          service: "s",
+          mocks: [{ command: "c" }],
+        },
+        "domain",
+      ],
+      [{ procedure: "view-gateway", mocks: [{ view: "v" }] }, "context"],
+      [
+        { procedure: "view-gateway", context: "c", mocks: [{}] },
+        "mocks[0].view",
+      ],
+      [{ procedure: "fact-gateway", mocks: [{}] }, "mocks[0].fact"],
+    ])
+      refuses(
+        command(dependency),
+        `testing.dependencies[0].${missing} is missing.`,
+      );
+  });
+
+  it("refuses a member that another member's value leaves unread", () => {
+    const event = { domain: "d", service: "s" };
+    const projection = (step, context) => ({
+      procedure: "projection",
+      ...(context && { context }),
+      testing: { steps: [{ result: { value: {} }, ...step }] },
+    });
+    for (const member of ["payload", "groupsAdded", "context"])
+      refuses(
+        projection({ event, [member]: {} }, "c"),
+        `testing.steps[0].${member} is not read: the step's event names no action, so no event is written.`,
+      );
+    const acting = { ...event, action: "a" };
+    checkTesting(
+      projection(
+        { event: acting, payload: {}, groupsAdded: [], context: {} },
+        "c",
+      ),
+    );
+    refuses(
+      projection({ event: acting, context: {} }),
+      "testing.steps[0].context is not read: this projection's view has no context.",
+    );
+    refuses(
+      projection({ event: acting, result: { value: {}, context: {} } }),
+      "testing.steps[0].result.context is not read: this projection's view has no context.",
+    );
+    // A gateway's context goes into a token, which an open route never takes.
+    for (const [routes, key] of [
+      ["commands", "command-gateway"],
+      ["facts", "fact-gateway"],
+      ["views", "view-gateway"],
+    ]) {
+      refuses(
+        {
+          procedure: key,
+          [routes]: [{ name: "r", protection: "none" }],
+          testing: { context: {} },
+        },
+        "testing.context is not read: no route of this gateway is called with a token.",
+      );
+      for (const route of [
+        { name: "r" },
+        { name: "r", protection: { c: ["x"] } },
+      ])
+        checkTesting({
+          procedure: key,
+          [routes]: [{ name: "open", protection: "none" }, route],
+          testing: { context: {} },
+        });
+    }
+    // Only false leaves a command's store out; anything else would be taken
+    // for a store that is there.
+    refuses(
+      {
+        procedure: "command",
+        testing: { steps: [{ code: 202 }], store: "no" },
+      },
+      "testing.store must be true or false.",
     );
   });
 
@@ -269,7 +651,11 @@ describe("What a testing block may hold", () => {
           sorts: [{ index: 0, order: [0] }],
         },
       },
-      { procedure: "view-gateway", testing: { context: {} } },
+      {
+        procedure: "view-gateway",
+        views: [{ name: "v" }],
+        testing: { context: {} },
+      },
       { procedure: "fact-gateway" },
       { procedure: "job", testing: { dependencies } },
       // A kind this does not know is left to the rest of the build.
@@ -298,6 +684,7 @@ describe("What a testing block may hold", () => {
         out.add(name);
         names(member.item ?? member, out);
       }
+      for (const variant of shape.shapes ?? []) names(variant, out);
       return out;
     };
     for (const [kind, { consumers, shape }] of Object.entries(kinds)) {

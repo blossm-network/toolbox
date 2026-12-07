@@ -32,9 +32,11 @@ describe("Projection handlers tests", () => {
             handler.event.domain
           ]({
             state: example.state,
-            ...(example.id && { id: example.id }),
-            ...(action && { action }),
-            ...(example.replayFlag && { replayFlag: example.replayFlag }),
+            ...(example.id != undefined && { id: example.id }),
+            ...(action != undefined && { action }),
+            ...(example.replayFlag != undefined && {
+              replayFlag: example.replayFlag,
+            }),
             ...(readFactFnFake && { readFactFn: readFactFnFake }),
           });
           expect(result).to.deep.equal(example.result);
@@ -50,7 +52,7 @@ describe("Projection handlers tests", () => {
           for (let i = 0; i < actions.length; i++) {
             for (const call of example.readFact.calls) {
               expect(
-                readFactFnFake.getCall(callCount++)
+                readFactFnFake.getCall(callCount++),
               ).to.have.been.calledWith(call.params);
             }
           }

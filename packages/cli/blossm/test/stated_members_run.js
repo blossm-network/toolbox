@@ -44,7 +44,91 @@ const project = (result, content) =>
     }),
   });
 
+// The stand-in a build starts for a mocked dependency, called once per entry
+// of `calls` and answering what it sends.
+const standIn = async (mock, calls = 1) => {
+  let handler;
+  await load("utils/merge_cli_template/template/http_dependency/index.js", {
+    express: () => ({
+      [mock.method]: (_path, fn) => (handler = fn),
+      listen: () => {},
+    }),
+    process: { env: { MOCKS: JSON.stringify([mock]) } },
+    console: { log: () => {} },
+  });
+  const answers = [];
+  for (let i = 0; i < calls; i++)
+    handler(null, {
+      status: (code) => ({ send: (body) => answers.push([code, body]) }),
+    });
+  return answers;
+};
+
+// A projection handler that returns what it was given.
+const handled = async (example) => {
+  let test;
+  await load("blossm/src/projection/deploy/src/base_test/unit/handlers.js", {
+    chai,
+    sinonChai: () => {},
+    restore: () => {},
+    afterEach: () => {},
+    config: {
+      testing: {
+        handlers: [
+          { event: { service: "s", domain: "d" }, examples: [example] },
+        ],
+      },
+    },
+    handlers: { s: { d: (given) => given } },
+    describe: (_name, fn) => fn(),
+    it: (_name, fn) => (test = fn),
+  });
+  await test();
+};
+
 describe("Stated testing members are run where they are written", () => {
+  it("stand-in: sends a stated answer, a false or empty one too", async () => {
+    const get = { method: "get", path: "/" };
+    assert.deepEqual(await standIn({ ...get, code: 200, response: false }), [
+      [200, false],
+    ]);
+    assert.deepEqual(await standIn({ ...get, code: 200, response: "" }), [
+      [200, ""],
+    ]);
+    assert.deepEqual(await standIn({ ...get, code: 204 }), [[204, {}]]);
+    // Call by call, each falling back to the mock's own code and response.
+    assert.deepEqual(
+      await standIn(
+        {
+          ...get,
+          code: 200,
+          response: { a: 1 },
+          calls: [{ code: 500 }, { response: 0 }],
+        },
+        2,
+      ),
+      [
+        [500, { a: 1 }],
+        [200, 0],
+      ],
+    );
+  });
+
+  it("projection handler: gives an id, action or replay flag that is falsy", async () => {
+    const state = { a: 1 };
+    await handled({ state, id: 0, result: { state, id: 0 } });
+    await handled({ state, action: "", result: { state, action: "" } });
+    await handled({
+      state,
+      replayFlag: false,
+      result: { state, replayFlag: false },
+    });
+    await assert.rejects(
+      handled({ state, id: 0, result: { state } }),
+      chai.AssertionError,
+    );
+  });
+
   for (const kind of ["fact", "view_composite"]) {
     const body = JSON.stringify({ found: true });
     it(`${kind}: holds a step to its code beside a response`, async () => {

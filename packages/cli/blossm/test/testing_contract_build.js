@@ -56,16 +56,28 @@ describe("A testing block the build would not run", function () {
             host: "stated.example.test",
             mocks: [{ method: "get", path: "/", code: 200 }],
           },
+          // All the build reads of a gateway stand-in, a false answer too.
+          {
+            procedure: "command-gateway",
+            domain: "d",
+            service: "s",
+            mocks: [
+              { command: "c", code: 202, response: false },
+              { command: "e", calls: [{ code: 500 }, { response: 0 }] },
+            ],
+          },
         ],
       },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(read("docker-compose.yaml"), /stated\.example\.test/);
-    assert.deepEqual(
-      JSON.parse(read("config.json")).testing.dependencies.map(
-        ({ host }) => host,
-      ),
-      ["stated.example.test"],
-    );
+    const [http, gateway] = JSON.parse(read("config.json")).testing
+      .dependencies;
+    assert.equal(http.host, "stated.example.test");
+    assert.match(gateway.host, /^c\.d\.s\./);
+    assert.deepEqual(gateway.mocks, [
+      { method: "post", path: "/c", code: 202, response: false },
+      { method: "post", path: "/e", calls: [{ code: 500 }, { response: 0 }] },
+    ]);
   });
 });
