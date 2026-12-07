@@ -200,6 +200,9 @@ const executeStep = async (step) => {
         accepted: dateString(),
         //In non-test environments, a gateway adds an id.
         id: uuid(),
+        ...(step.idempotency !== undefined && {
+          idempotency: step.idempotency,
+        }),
       },
       options: step.options,
       context: {

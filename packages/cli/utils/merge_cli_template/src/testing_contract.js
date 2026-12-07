@@ -262,6 +262,8 @@ export const kinds = {
               { required: ["action", "domain", "service"] },
             ),
             options: any,
+            // Sent as the request's `headers.idempotency`.
+            idempotency: any,
             context: any,
             ip: any,
             payload: any,
@@ -292,7 +294,14 @@ export const kinds = {
           );
         // A push is answered with a code and nothing else, and carries none
         // of what a request does.
-        for (const member of ["options", "ip", "response", "tokens", "revoke"])
+        for (const member of [
+          "options",
+          "idempotency",
+          "ip",
+          "response",
+          "tokens",
+          "revoke",
+        ])
           if (member in step)
             throw new Error(
               `${at}.${member} is not read: the step states an event, and a command run for an event answers only a code.`,
