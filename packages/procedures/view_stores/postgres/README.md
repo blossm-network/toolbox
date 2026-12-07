@@ -149,6 +149,8 @@ A write that would give a second row the value is refused with a 409, and nothin
 - A condition that null meets, a negation (`$ne`, `$nin`, `$not`, `$nor`), and a range, `$exists`, `$type`, `$size`, `$mod`, `$regex` or any other `$elemMatch` reads without the index.
 - A sort keeps one index in its order. A read in exactly that order, or exactly the other way round, takes its rows from it; any other sort, and a sort PostgreSQL judges cheaper to do itself, is sorted when read. A sort by a list is refused when the store is made.
 - An index a view no longer declares is dropped when the store next starts.
+- A filter's or a sort's key is a path with no position in it, and 1 or -1. MongoDB's other kinds of key (`hashed`, `2d`, `2dsphere`) are refused when the store is made, and `$**` is read as a field of that name, not as every field. A sort of no fields is refused where the view has no context, and with one adds an index of the context alone.
+- Indexes are made and dropped as the store starts, in its one transaction. Making one reads every row and holds off writes until the store has started; dropping one holds off reads too. Each statement has the connection's `statement_timeout`, so a large view's first index may need a longer one for that start.
 
 ### Where indexes differ from MongoDB
 
