@@ -10,7 +10,10 @@ parseable string exp, accepts an optional parseable string nbf, and rejects at
 the exact expiration instant. Missing or malformed expiry is rejected. Numeric
 JWT dates are not accepted as legacy dates. Audience arrays are currently encoded
 as a comma-separated string. This is a Blossm format rather than complete JOSE
-interoperability. Any change to standard JWT representation must update
+interoperability. `create` takes either `expiresIn` or `expiresAt`, never
+both. `expiresAt` is an ISO date string written to exp unchanged, with no clock
+read, so a token made from another, with `expiresAt: claims.exp`, cannot
+outlive it however long signing takes. Any change to standard JWT representation must update
 issuance, authentication, cache readers and cookie expiry together.
 
 Tokens are signed with ML-DSA-65, the NIST post-quantum signature (FIPS 204);

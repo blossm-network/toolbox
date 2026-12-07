@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import chaiDatetime from "chai-datetime";
@@ -195,5 +196,30 @@ describe("Create", () => {
     expect(signFnFake).to.have.been.calledWith(token);
 
     expect(result).to.equal(`${token}.${base64url.fromBase64(signature)}`);
+  });
+  it("writes expiresAt as exp unchanged, however slow the signer", async () => {
+    const expiresAt = "2030-01-01T00:00:00.000Z";
+    const token = await create({
+      options: { issuer: "i", subject: "s", audience: "a", expiresAt },
+      signFn: async () => {
+        clock.tick(60000);
+        return "";
+      },
+    });
+    const { exp } = JSON.parse(
+      Buffer.from(token.split(".")[1], "base64url").toString(),
+    );
+    expect(exp).to.equal(expiresAt);
+  });
+  it("refuses expiresAt beside expiresIn, and one that is not a date", async () => {
+    const make = (options) => create({ options, signFn: fake.returns("") });
+    await assert.rejects(
+      make({ expiresAt: "2030-01-01T00:00:00.000Z", expiresIn }),
+      { message: "State expiresAt or expiresIn, not both." },
+    );
+    for (const expiresAt of ["invalid", 1900000000, null, new Date()])
+      await assert.rejects(make({ expiresAt }), {
+        message: "expiresAt must be a date string.",
+      });
   });
 });
