@@ -1,6 +1,6 @@
 {
   "name": "@blossm/authorization-middleware",
-  "version": "0.0.152",
+  "version": "0.0.153",
   "description": "Authorization middleware for the network.",
   "main": "index.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/authorize": "^0.0.132",
+    "@blossm/authorize": "^0.0.133",
     "@blossm/errors": "^0.0.41",
     "express-async-handler": "^1.2.0"
   },
