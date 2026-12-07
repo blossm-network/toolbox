@@ -8,6 +8,9 @@ const declared = (rules, id) => (rules || []).find((rule) => rule.id == id);
 const from = (rule, { action, domain, service }) =>
   rule.action == action && rule.domain == domain && rule.service == service;
 
+const runsFor = (rules, headers) =>
+  (rules || []).some((rule) => from(rule, headers));
+
 // Runs the command for one stored event, and answers the event that records
 // its completion. Safe to run again, and by two callers at once: every write
 // is a named step the event store keeps once, and a finished operation
@@ -132,6 +135,13 @@ export const run =
       )
         throw deps.internalServerError.message(
           "A step writes at least one event, all to one store.",
+          { info: { step } },
+        );
+      // Such an event's own notice would start this work again, for it, and
+      // that run would write another: without end.
+      if (eventData.some(({ event: { headers } }) => runsFor(rules, headers)))
+        throw deps.internalServerError.message(
+          "A command doesn't write an event that it runs for.",
           { info: { step } },
         );
 
