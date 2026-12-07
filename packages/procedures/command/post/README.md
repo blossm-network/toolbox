@@ -62,13 +62,17 @@ work inside the request that saves the event, and answer with its result:
 ```js
 return {
   events: [{ action: "answer", root, payload: plan, correctNumber }],
-  afterCommit: { rule: "complete-answer", event: 0 },
+  afterCommit: { rule: "answer.challenge.core", event: 0 },
   thenFn: async ({ completion }) => ({
     response: { context: completion.payload.context },
     tokens: [await sign(completion)],
   }),
 };
 ```
+
+`afterCommit.rule` is the id of one of the command's rules. Nobody writes an
+id: the build makes one for each action of the `events` in the command's
+`blossm.yaml`, as `<action>.<domain>.<service>`.
 
 `afterCommit.event` says which stored event to continue from:
 
