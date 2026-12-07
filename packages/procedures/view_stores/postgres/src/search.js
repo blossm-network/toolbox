@@ -13,6 +13,12 @@ const language = "'english'::regconfig";
 // an index is made of constants, and cannot take a parameter.
 export const literal = (text) => `'${text.replaceAll("'", "''")}'`;
 
+// Whether a path is one an index can be on: sound, with each part a name,
+// and none a position in a list.
+export const plain = (path) =>
+  deps.sound(path) &&
+  path.split(".").every((segment) => segment.length && !/^\d+$/.test(segment));
+
 // The fields a view declares as text, from its indexes, as MongoDB index
 // specifications: `[{ "body.name": "text" }, { weights: { "body.name": 2 } }]`.
 // A field's text is every piece of text at its path, a list's members
@@ -33,10 +39,7 @@ export const declared = ({ indexes = [], strings }) => {
       throw new TypeError("An index's weights are for its own text fields.");
     for (const path of text) {
       const segments = path.split(".");
-      if (
-        !deps.sound(path) ||
-        segments.some((segment) => !segment.length || /^\d+$/.test(segment))
-      )
+      if (!plain(path))
         throw new TypeError(`A text index can't be on "${path}".`);
       const weight = weights[path] ?? 1;
       // MongoDB's own range.
