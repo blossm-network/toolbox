@@ -21,6 +21,7 @@ const access = promisify(fs.access);
 
 import writeCompose from "./src/write_compose/index.js";
 import writeBuild from "./src/write_build/index.js";
+import realOverStandIn from "./src/real_over_stand_in.js";
 import resolveTransientInfo, {
   examplePayloads,
 } from "./src/resolve_transient_info.js";
@@ -580,9 +581,10 @@ const writeConfig = ({
   if (!config.testing) config.testing = {};
   if (!config.testing.dependencies) config.testing.dependencies = [];
 
-  const { dependencies, events } = resolveTransientInfo(
+  const { dependencies: resolved, events } = resolveTransientInfo(
     addDefaultDependencies({ config, localNetwork, localCoreNetwork }),
   );
+  const dependencies = realOverStandIn(resolved);
 
   const adjustedDependencies = [];
   for (const dependency of dependencies) {
