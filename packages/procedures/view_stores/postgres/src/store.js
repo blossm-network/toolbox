@@ -1,6 +1,7 @@
 import deps from "../deps.js";
 import typed from "./schema.js";
-import { declared, named } from "./search.js";
+import { declared, named, plain } from "./search.js";
+import { held, sorted } from "./query.js";
 import unique from "./unique.js";
 
 // What an index may say. Anything else is refused, not passed over.
@@ -15,7 +16,16 @@ const options = [
 // One PostgreSQL schema for the view store, holding one table of rows. A
 // row's document is `{ body, headers, trace }`, as the MongoDB view store
 // keeps it, with dates as ISO text.
-export default async ({ database, namespace, schema, indexes = [] }) => {
+// `filters` are the fields reads are answered by, and `sorts` the orders
+// they are given in: each a list of `{ path: 1 or -1 }`.
+export default async ({
+  database,
+  namespace,
+  schema,
+  indexes = [],
+  filters = [],
+  sorts = [],
+}) => {
   const table = `${deps.db.schema(namespace)}.views`;
   for (const [, given = {}] of indexes) {
     const unknown = Object.keys(given).filter((key) => !options.includes(key));
@@ -44,6 +54,31 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
     schema: rows,
     within: deps.db.schema(namespace),
   });
+  // An index of what each row holds at the fields of a filter, and one in
+  // the order of each sort. Both by name of what they are on.
+  const ordinary = new Map();
+  const keyed = (keys, refused = () => false) => {
+    const paths = Object.keys(keys ?? {});
+    const bad = paths.find(
+      (path) => !plain(path) || ![1, -1].includes(keys[path]) || refused(path),
+    );
+    if (bad != null || !paths.length)
+      throw new TypeError(`An index can't be on "${bad ?? ""}".`);
+    return paths;
+  };
+  for (const keys of filters) {
+    const on = `USING gin (${keyed(keys)
+      .map((path) => `${held(path)} jsonb_path_ops`)
+      .join(", ")})`;
+    ordinary.set(named("views_index", on), on);
+  }
+  for (const keys of sorts) {
+    // One value a row, which a list is not.
+    const on = `(${keyed(keys, (path) => rows.field(path).list)
+      .map((path) => sorted({ schema: rows, path, direction: keys[path] }))
+      .join(", ")})`;
+    ordinary.set(named("views_index", on), on);
+  }
   let trigram = false;
 
   await deps.db.createTransaction({
@@ -102,6 +137,7 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
           `CREATE OR REPLACE FUNCTION ${deps.db.schema(namespace)}.${name}${body}`,
         );
       for (const [name, on] of only.indexes) wanted.set(name, on);
+      for (const [name, on] of ordinary) wanted.set(name, on);
       if (search.fields.length)
         wanted.set(
           named("views_search", search.vector),
@@ -118,7 +154,7 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
       const { rows: existing } = await query(
         `SELECT indexname FROM pg_indexes
          WHERE schemaname = $1 AND tablename = 'views' AND indexname ~ $2`,
-        [namespace, "^views_(search|unique)_"],
+        [namespace, "^views_(search|unique|index)_"],
       );
       for (const { indexname } of existing)
         if (!wanted.has(indexname))
@@ -143,5 +179,13 @@ export default async ({ database, namespace, schema, indexes = [] }) => {
     },
   });
 
-  return { database, table, schema: rows, search, trigram };
+  return {
+    database,
+    table,
+    schema: rows,
+    search,
+    trigram,
+    filters: new Set(filters.flatMap(Object.keys)),
+    sorts: new Set(sorts.flatMap(Object.keys)),
+  };
 };

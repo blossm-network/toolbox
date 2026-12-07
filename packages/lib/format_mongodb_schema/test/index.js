@@ -240,11 +240,19 @@ describe("View indexes", () => {
           [{ "body.email": 1, "body.count": -1 }],
         ],
         partial: ["body.name"],
+        filters: [{ "headers.groups": 1 }, { "body.email": 1 }],
+        sorts: [{ "headers.context": 1, "body.count": -1 }],
       },
     );
     assert.deepEqual(viewIndexes(), {
       indexes: [[{ "headers.groups": 1 }]],
       partial: [],
+      filters: [{ "headers.groups": 1 }],
+      sorts: [],
     });
+    // A sort is the store's to keep an index for with no context too.
+    assert.deepEqual(viewIndexes({ sorts: [{ count: 1 }] }).sorts, [
+      { "body.count": 1 },
+    ]);
   });
 });

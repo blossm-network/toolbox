@@ -203,7 +203,16 @@ export const viewRow = ({ body, typeKey, uuid, dateString }) => ({
 // indexes and sorts a view declares: the context every read is scoped by,
 // the context with each sort, groups, and each declared index under `body`.
 // `partial` names the text fields a search matches in part.
+//
+// Beside that list, for a store that keeps an index for each purpose: the
+// `filters` reads are answered by (groups, and the fields of each declared
+// index that are not text), and the `sorts` they are ordered by, within the
+// context where there is one.
 export const viewIndexes = ({ indexes, sorts, context } = {}) => {
+  const under = (keys) =>
+    Object.fromEntries(
+      Object.entries(keys).map(([key, value]) => [`body.${key}`, value]),
+    );
   const allIndexes = [
     ...(context
       ? [
@@ -303,5 +312,24 @@ export const viewIndexes = ({ indexes, sorts, context } = {}) => {
     allIndexes.push(...customIndexes);
   }
 
-  return { indexes: allIndexes, partial: partialWordTextIndexes };
+  return {
+    indexes: allIndexes,
+    partial: partialWordTextIndexes,
+    filters: [
+      { "headers.groups": 1 },
+      ...(indexes ?? [])
+        .map(([keys]) =>
+          under(
+            Object.fromEntries(
+              Object.entries(keys).filter(([, value]) => value != "text"),
+            ),
+          ),
+        )
+        .filter((keys) => Object.keys(keys).length),
+    ],
+    sorts: (sorts ?? []).map((sort) => ({
+      ...(context && { "headers.context": 1 }),
+      ...under(sort),
+    })),
+  };
 };

@@ -141,6 +141,15 @@ indexes: [
 
 A write that would give a second row the value is refused with a 409, and nothing of it is kept. Where rows already break an index, the index can't be made and `store` fails with PostgreSQL's error.
 
+## Filters and sorts
+
+`store` takes `filters` and `sorts` beside `indexes`, each a list of `{ path: 1 or -1 }`. The view store server gives it groups and the fields of each declared index that are not text as filters, and each declared sort, within the context where the view has one (`viewIndexes`).
+
+- A filter keeps one index of what each row holds at its fields: every value there and, where one is a list, each member. A read that asks for a value at one of those fields (a bare value, `$eq`, `$in`, `$all`, or `$elemMatch` with `$eq` or `$in`, as the groups a reader is in are asked for) looks only at the rows that hold it. The index chooses the rows to look at, and the query itself still decides each one.
+- A condition that null meets, a negation (`$ne`, `$nin`, `$not`, `$nor`), and a range, `$exists`, `$type`, `$size`, `$mod`, `$regex` or any other `$elemMatch` reads without the index.
+- A sort keeps one index in its order. A read in exactly that order, or exactly the other way round, takes its rows from it; any other sort, and a sort PostgreSQL judges cheaper to do itself, is sorted when read. A sort by a list is refused when the store is made.
+- An index a view no longer declares is dropped when the store next starts.
+
 ### Where indexes differ from MongoDB
 
 - A unique index is on one value a row. A field the schema declares as a list, or reached through one, is refused when the store is made: MongoDB would keep each member unique.
@@ -149,7 +158,7 @@ A write that would give a second row the value is refused with a 409, and nothin
 - `partialFilterExpression` takes every operator a query does, which is more than MongoDB allows there.
 - A `partialFilterExpression` is taken to be a query `@blossm/view-query` accepts, and is not checked against that grammar here: a malformed one may hold for every row. One with the name `headers.id` as a key anywhere in it, inside a value included, is refused. A pattern in one is compiled by PostgreSQL when a row first meets it, so a pattern that isn't valid fails `store` over existing rows, or the first write it reads.
 - The statements this store makes take a backslash in text as itself, which is PostgreSQL's default (`standard_conforming_strings` on). The database keeps that setting.
-- Any option but `unique`, `sparse`, `partialFilterExpression`, `name` and `weights` is refused when the store is made. An index that is neither text nor unique makes nothing: reads here are not answered from one.
+- Any option but `unique`, `sparse`, `partialFilterExpression`, `name` and `weights` is refused when the store is made. Every declared index that is not text is also a filter, below.
 
 ## Tests
 

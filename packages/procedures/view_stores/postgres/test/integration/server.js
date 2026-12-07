@@ -46,6 +46,17 @@ describe("PostgreSQL view store server, on PostgreSQL", () => {
     assert.equal(given.groupsLookupFn, groupsLookupFn);
     assert.equal(given.one, true);
     assert.ok(!("schema" in given) && !("connection" in given));
+    // A filter for groups and one for the declared index, and the sort.
+    const { rows: kept } = await sql({
+      database,
+      text: `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname ~ '^views_index_'`,
+      values: [namespace],
+    });
+    assert.equal(
+      kept.filter((row) => /USING gin/.test(row.indexdef)).length,
+      2,
+    );
+    assert.equal(kept.length, 3);
 
     const put = (id, body) =>
       given.writeFn({
