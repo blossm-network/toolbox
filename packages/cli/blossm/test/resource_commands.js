@@ -49,6 +49,9 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
             runtimeIdentity: await load(
               `${buildDir}/steps/runtime_identity.js`,
             ),
+            subscriptionName: await load(
+              `${buildDir}/steps/subscription_name.js`,
+            ),
             ensureResource,
           });
           const step = generate({

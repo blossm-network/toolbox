@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import projection from "../src/write_build/projection.js";
+import command from "../src/write_build/command.js";
+import eventSubscriptions from "../src/write_build/event_subscriptions.js";
 
 // A step that reads before it creates is a script and then its arguments. The
 // script is `steps/ensure_resource.js`'s own, so only the arguments are held.
@@ -96,6 +98,200 @@ describe("Event subscriptions", () => {
     assert.deepEqual(
       pubsub(projection({ ...built, events, strict: false })),
       [],
+    );
+  });
+
+  // A command's delivery differs from a projection's in every way below, and
+  // a projection's must not move with it.
+  const complete = {
+    procedure: "command",
+    name: "complete",
+    domain: "challenge",
+    service: "core",
+    operationHash: "hash",
+    serviceName: "us-east1-complete-hash",
+    region: "us-east1",
+    computeUrlId: "abc123",
+    project: "blossm-dev",
+    strict: true,
+  };
+  const agent =
+    "serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com";
+  const pushed = (action) => {
+    const name = `complete-command-hash-${action}.challenge.core`;
+    const endpoint = "https://us-east1-complete-hash-abc123.us-east1.run.app";
+    return [
+      {
+        name: "gcr.io/cloud-builders/gcloud",
+        entrypoint: "bash",
+        args: [
+          "--",
+          "pubsub",
+          "subscriptions",
+          "describe",
+          name,
+          "--project=blossm-dev",
+          "--format=value(pushConfig.pushEndpoint)",
+          "pubsub",
+          "subscriptions",
+          "create",
+          name,
+          `--topic=${action}.challenge.core`,
+          `--push-endpoint=${endpoint}/_events/${action}.challenge.core`,
+          `--push-auth-token-audience=${endpoint}`,
+          "--push-auth-service-account=cloud-run-pubsub-invoker@blossm-dev.iam.gserviceaccount.com",
+          "--topic-project=blossm-dev",
+          "--expiration-period=never",
+          "--ack-deadline=600",
+          "--min-retry-delay=10s",
+          "--max-retry-delay=600s",
+          "--dead-letter-topic=event-dead-letters",
+          "--dead-letter-topic-project=blossm-dev",
+          "--max-delivery-attempts=20",
+          "--project=blossm-dev",
+          "--labels=procedure=command,hash=hash,domain=challenge,service=core,name=complete,store-domain=challenge,store-service=core",
+          "--quiet",
+          // What an existing subscription of this name must push to.
+          `${endpoint}/_events/${action}.challenge.core`,
+        ],
+      },
+      {
+        name: "gcr.io/cloud-builders/gcloud",
+        args: [
+          "pubsub",
+          "subscriptions",
+          "add-iam-policy-binding",
+          name,
+          `--member=${agent}`,
+          "--role=roles/pubsub.subscriber",
+          "--project=blossm-dev",
+          "--quiet",
+        ],
+      },
+    ];
+  };
+
+  it("gives a command one subscription per event, with its own delivery and the shared dead letters", () => {
+    const [issue, answer] = ["issue", "answer"].map(pushed);
+    assert.deepEqual(
+      pubsub(
+        command({
+          ...complete,
+          events: [
+            {
+              domain: "challenge",
+              service: "core",
+              actions: ["issue", "answer"],
+            },
+          ],
+        }),
+      ),
+      [
+        // The push identity's one grant: to call this service.
+        {
+          ...invocation,
+          args: invocation.args.with(4, "us-east1-complete-hash"),
+        },
+        // One topic and one pull subscription for the whole project.
+        {
+          name: "gcr.io/cloud-builders/gcloud",
+          entrypoint: "bash",
+          args: [
+            "--",
+            "pubsub",
+            "topics",
+            "describe",
+            "event-dead-letters",
+            "--project=blossm-dev",
+            "pubsub",
+            "topics",
+            "create",
+            "event-dead-letters",
+            "--project=blossm-dev",
+            "--quiet",
+          ],
+        },
+        {
+          name: "gcr.io/cloud-builders/gcloud",
+          entrypoint: "bash",
+          args: [
+            "--",
+            "pubsub",
+            "subscriptions",
+            "describe",
+            "event-dead-letters",
+            "--project=blossm-dev",
+            "pubsub",
+            "subscriptions",
+            "create",
+            "event-dead-letters",
+            "--topic=event-dead-letters",
+            "--topic-project=blossm-dev",
+            "--expiration-period=never",
+            "--ack-deadline=600",
+            "--project=blossm-dev",
+            "--quiet",
+          ],
+        },
+        {
+          name: "gcr.io/cloud-builders/gcloud",
+          args: [
+            "pubsub",
+            "topics",
+            "add-iam-policy-binding",
+            "event-dead-letters",
+            `--member=${agent}`,
+            "--role=roles/pubsub.publisher",
+            "--project=blossm-dev",
+            "--quiet",
+          ],
+        },
+        issue[0],
+        answer[0],
+        issue[1],
+        answer[1],
+      ],
+    );
+  });
+
+  it("asks nothing of Pub/Sub for a command without events, or in a build that only tests", () => {
+    for (const given of [
+      {},
+      { events: undefined },
+      { events: [] },
+      {
+        strict: false,
+        events: [{ domain: "challenge", service: "core", actions: ["issue"] }],
+      },
+    ])
+      assert.deepEqual(pubsub(command({ ...complete, ...given })), []);
+  });
+
+  it("refuses to reuse a command's subscription that pushes somewhere else", () => {
+    const [step] = command({
+      ...complete,
+      events: [{ domain: "challenge", service: "core", actions: ["issue"] }],
+    })
+      .flat()
+      .filter((step) => step.args?.includes("--max-delivery-attempts=20"));
+    // The script holds what it read to its last argument.
+    assert.match(step.args[1], /refusing to replace it/);
+    assert.equal(
+      step.args.at(-1),
+      "https://us-east1-complete-hash-abc123.us-east1.run.app/_events/issue.challenge.core",
+    );
+  });
+
+  it("encodes a rule's id as one segment of the path it is pushed to", () => {
+    const [step] = eventSubscriptions({
+      events: [{ domain: "a/b", service: "c d", actions: ["e?f"] }],
+      subscriber: complete,
+      pathFn: ({ id }) => `/_events/${encodeURIComponent(id)}`,
+    });
+    assert.ok(
+      step.args.includes(
+        "--push-endpoint=https://us-east1-complete-hash-abc123.us-east1.run.app/_events/e%3Ff.a%2Fb.c%20d",
+      ),
     );
   });
 });
