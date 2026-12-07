@@ -586,19 +586,30 @@ const writeConfig = ({
     addDefaultDependencies({ config, localNetwork, localCoreNetwork }),
   );
   const dependencies = realOverStandIn(resolved);
-  // A stand-in the build adds gives way to the procedure itself. One that is
-  // stated would too, and its mocks would then answer nothing.
-  const lost = config.testing.dependencies.findIndex(
-    (stated) => stated.mocks && !dependencies.includes(stated),
-  );
-  if (lost >= 0)
-    throw new Error(
-      `testing.dependencies[${lost}] is not read: this build runs the procedure it stands in for, so its mocks would answer nothing.`,
-    );
-
   const adjustedDependencies = dependencies.map((dependency) =>
     standIn(dependency, { localNetwork, localCoreNetwork }),
   );
+
+  // A stated stand-in has to be the one thing at its host. It is not when it
+  // gave way to the procedure itself, or when the build adds a different
+  // stand-in there, which would replace it. Either way its mocks would answer
+  // nothing, so that is said instead.
+  const unread = config.testing.dependencies.findIndex((stated) => {
+    if (!stated.mocks) return false;
+    const own = adjustedDependencies[dependencies.indexOf(stated)];
+    return (
+      !own ||
+      adjustedDependencies.some(
+        (other) =>
+          other.host == own.host &&
+          JSON.stringify(other) != JSON.stringify(own),
+      )
+    );
+  });
+  if (unread >= 0)
+    throw new Error(
+      `testing.dependencies[${unread}] is not read: the build itself runs or stands in for the same thing, so these mocks would answer nothing.`,
+    );
 
   config.testing = {
     ...config.testing,

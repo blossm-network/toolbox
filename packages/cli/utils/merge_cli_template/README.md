@@ -640,7 +640,14 @@ key (`a-b` with `c`, and `a` with `b-c`). `src/stand_in.js` owns a stand-in's
 host and routes and `src/write_compose/service_key.js` a procedure's key, for
 the build and for this check. A stated stand-in for a procedure the build
 itself runs, stated or added (a command's own store), is refused when the
-build resolves its dependencies, since its mocks would answer nothing.
+build resolves its dependencies, since its mocks would answer nothing. So is
+one where the build adds a different stand-in of its own (a projection's
+`push` command): the build's would replace it. Stated as the build adds it,
+it is taken.
+
+A mock's `path` is taken as written, not as a pattern. It is left out, or is
+`*`, or starts with `/` and holds none of `: * ? + ( )`. Any other is refused:
+`api` would be a route no request reaches, and `/*` a pattern.
 
 A mock answers its path and everything under it, whatever the case, and the
 path `*` answers every path. The first mock of a method that answers a request
@@ -684,6 +691,12 @@ when none does, so no field is passed over.
   list gets the mock's own `code` and `response`.
 - A `response` of `null` is read as none stated, and `{}` is sent, not JSON
   `null`.
+- Two mocks of one method are refused whenever one path is the start of the
+  other, which is more than the stand-in's router overlaps: `/a` answers
+  `/a/b` and not `/a/b/c`, yet `/a` with `/a/b/c` is refused too.
+- A stated stand-in is held against what the build runs or adds at its host.
+  A stated procedure that shares a service key with one the build adds is not
+  looked for.
 - A method Express has no route for, a status code that is not one, and a
   dependency that leaves out part of what names it (an event store with no
   `service`) are not refused here. They fail when the build or the stand-in

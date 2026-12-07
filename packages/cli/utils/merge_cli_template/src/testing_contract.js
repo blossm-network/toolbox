@@ -3,7 +3,7 @@
 // reads it, and `consumers` names where. Anything else is refused before the
 // build writes a file, so a case can't be written that runs nothing.
 //
-// A shape is `any` (not looked into), `flag` (true or false), `record` (a
+// A shape is `any` (not looked into), `flag` (true or false), `path`, `record` (a
 // map whose members are not looked into), `list(shape)`,
 // `map(members)` or `choose(pick, shapes)`, which takes the shape `pick`
 // gives for the value at hand.
@@ -56,7 +56,12 @@ const mocks = (route) =>
       min: 1,
     },
   );
-const httpMocks = mocks({ method: any, path: any });
+// A path is taken as written, not as a pattern: none, `*` for every path, or
+// one that starts with `/` and holds nothing the stand-in's router would read
+// as a pattern. Any other would be a route no request reaches, or more than
+// the check for mocks that cover each other can see.
+export const path = { path: true };
+const httpMocks = mocks({ method: any, path });
 
 // A procedure the build starts beside this one, or a stand-in for one. What
 // the build reads of a dependency depends on its `procedure`, so each has a
@@ -459,6 +464,13 @@ const check = (value, shape, at, kind, what = `a ${kind}'s tests`) => {
   if (shape.flag) {
     if (typeof value != "boolean")
       throw new Error(`${at} must be true or false.`);
+    return;
+  }
+  if (shape.path) {
+    if (value != null && !/^(\*|(\/[^:*?+()]*)?)$/.test(value))
+      throw new Error(
+        `${at} must be \`*\`, or start with \`/\` and hold none of \`: * ? + ( )\`.`,
+      );
     return;
   }
   if (shape.record) {
