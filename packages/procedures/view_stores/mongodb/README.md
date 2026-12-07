@@ -19,3 +19,12 @@ Partial-word text matching treats punctuation literally, not as regular-expressi
 syntax. The full-text branch retains MongoDB text-search syntax. Search still
 depends on the configured indexes and database execution limits; escaping a
 pattern does not make an unanchored partial-word search constant-cost.
+
+Text search is tested live on MongoDB 8.0 and 8.3. A read with `text` needs a
+declared text index, and MongoDB's own rules for one apply, none of them checked
+here: one text index per view; no keys after the text keys in a compound text
+index (the store appends `headers.id` as a text key, and text keys must be
+adjacent); keys before the text keys must be matched by equality in every text
+read; a partial or hidden text index, or a partial or hidden explicit index on a
+searched field, serves only reads that imply its filter. A declaration that
+breaks the first two fails at startup; the others fail at the read.
