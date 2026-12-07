@@ -11,7 +11,6 @@ const url = `http://${process.env.MAIN_CONTAINER_NAME}`;
 
 const { expect } = chai;
 
-
 const formattedPayload = async (payload) => {
   let result = {};
   for (const property in payload) {
@@ -25,7 +24,7 @@ const formattedPayload = async (payload) => {
       payload[property].startsWith("#")
     ) {
       result[property] = await hash(
-        payload[property].substring(payload[property].indexOf("#") + 1)
+        payload[property].substring(payload[property].indexOf("#") + 1),
       );
     } else {
       result[property] = payload[property];
@@ -75,12 +74,12 @@ const executeStep = async (step) => {
         query: step.query || {},
         ...(step.claims && { claims: step.claims }),
       },
-    }
+    },
   );
 
-  const correctCode = step.response != undefined ? 200 : step.code;
+  // The code is checked whether or not a response is stated.
+  const correctCode = step.code ?? 200;
   if (response.statusCode != correctCode) {
-    //eslint-disable-next-line no-console
     console.log("response: ", response);
   }
 
@@ -100,7 +99,6 @@ describe("Fact integration tests", () => {
   it("should return successfully", async () => {
     let i = 0;
     for (const step of config.testing.steps) {
-      //eslint-disable-next-line no-console
       console.log("Executing step ", i++);
       await executeStep(step);
     }

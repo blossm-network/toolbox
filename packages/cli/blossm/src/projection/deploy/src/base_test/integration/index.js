@@ -122,12 +122,15 @@ describe("Projection integration tests", () => {
         })
         .read(step.result.query || {});
 
-      if (step.result.value) {
+      // Whichever is written is checked, a false or empty value too.
+      if (step.result.value !== undefined) {
+        // Written blank, it only has to be there.
+        if (step.result.value == null) expect(v.content).to.exist;
         checkResponse({
           expected: step.result.value,
           data: v.content,
         });
-      } else if (step.result.values) {
+      } else {
         expect(step.result.values.length).to.equal(v.content.length);
         for (let i = 0; i < step.result.values.length; i++) {
           let value = step.result.values[i];

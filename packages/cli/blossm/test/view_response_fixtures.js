@@ -15,8 +15,10 @@ const run = async ({
     body: JSON.stringify({ updates: [], count, content }),
   });
   const responses = [response([examples[0].get])];
+  const queried = [];
   if (extra) {
-    examples.push(example("third"));
+    // A query is taken from the third example on, and is sent.
+    examples.push({ ...example("third"), query: { value: "third" } });
     responses.push(response([examples[2].get]));
   }
   responses.push(response([examples[1].get]));
@@ -49,7 +51,8 @@ const run = async ({
       uuid: () => "fixture-id",
       request: {
         put: async () => ({ statusCode: 200 }),
-        get: async () => {
+        get: async (_url, options) => {
+          queried.push(options?.query?.query);
           assert.ok(responses.length, "unexpected extra read");
           return responses.shift();
         },
@@ -62,6 +65,7 @@ const run = async ({
   );
   await cases.get("should return successfully")();
   assert.equal(responses.length, 0);
+  if (extra) assert.ok(queried.some((query) => query?.value == "third"));
 };
 
 describe("Generated view response assertions", () => {
