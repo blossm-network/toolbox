@@ -341,7 +341,7 @@ describe("View store base integration tests", () => {
         Object.entries(index).map(([key, direction]) => [key, -direction]),
       );
       // `order` places every example, first to last.
-      expect([...sort.order].sort()).to.deep.equal(
+      expect([...sort.order].sort((a, b) => a - b)).to.deep.equal(
         examples.map((_, position) => position),
       );
       const inOrder = sort.order.map((position) => examples[position]);
@@ -402,7 +402,11 @@ describe("View store base integration tests", () => {
         [index, inOrder],
         [reverseIndex, [...inOrder].reverse()],
       ]) {
-        const { count, content } = await read({ sort: given });
+        // Every row, not a first page of them.
+        const { count, content } = await read({
+          sort: given,
+          limit: examples.length,
+        });
         if (config.one) {
           expect(count).to.be.undefined;
           matches(content, expected[0]);

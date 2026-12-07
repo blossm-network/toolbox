@@ -68,9 +68,12 @@ other. It refuses a sort or a unique index on a list, and any index option but
 MongoDB.
 
 A view's `testing.sorts` names declared indexes and, for each, its examples
-first to last: `{ index: 0, order: [1, 0] }`. The base suite reads them that
-way, the other way round, and a page into each example written twice, for
-views of one row or many, with a context or none.
+first to last: `{ index: 0, order: [1, 0] }`. The examples differ in what they
+are sorted by, since nothing says how equal rows are ordered, and are no more
+than the 10,000 rows one read gives. The base suite reads them that way and
+the other way round, with a context or none. For a view of many rows it
+checks every row, and a page into each example written twice. A view of one
+row gives only the first row of each direction, so that is what is checked.
 
 Local builds give a PostgreSQL view store the same disposable fixture as a
 PostgreSQL event store, each under its own namespace, and every pairing of
