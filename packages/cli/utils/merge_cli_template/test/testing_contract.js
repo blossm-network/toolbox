@@ -238,17 +238,115 @@ describe("What a testing block may hold", () => {
       procedure: "projection",
       testing: { steps: [{ event, pre: null, result: { values: [] } }] },
     });
-    refuses(
-      {
-        procedure: "command",
-        testing: { steps: [step], validate: { context: {} } },
-      },
-      "testing.validate must hold at least one of ok and bad.",
+    for (const validate of [{ context: {} }, { bad: [{ a: 1 }] }, null])
+      refuses(
+        { procedure: "command", testing: { steps: [step], validate } },
+        "testing.validate.ok is missing.",
+      );
+    checkTesting({
+      procedure: "command",
+      testing: { steps: [step], validate: { ok: [{}], bad: [{}] } },
+    });
+  });
+
+  it("refuses two dependencies or mocks of which the build keeps one", () => {
+    const command = (...dependencies) => ({
+      procedure: "command",
+      testing: { steps: [{ code: 202 }], dependencies },
+    });
+    const get = { method: "get", path: "/a", code: 200 };
+    const http = (host, ...mocks) => ({ procedure: "http", host, mocks });
+    const gateway = (mocks, service = "s") => ({
+      procedure: "command-gateway",
+      domain: "d",
+      service,
+      mocks,
+    });
+    const store = { procedure: "event-store", domain: "d", service: "s" };
+    const standIn = { ...store, mocks: [get] };
+    for (const [dependencies, message] of [
+      [
+        [http("h", get), http("other", get), http("h", get)],
+        "testing.dependencies[2] is not read: it stands in at the same host as testing.dependencies[0], and the build would keep only one of them.",
+      ],
+      [
+        [gateway([{ command: "c" }]), gateway([{ command: "e" }])],
+        /^testing\.dependencies\[1\] is not read: it stands in at the same host/,
+      ],
+      [
+        [standIn, standIn],
+        /^testing\.dependencies\[1\] is not read: it stands in/,
+      ],
+      [
+        [store, store],
+        "testing.dependencies[1] is the same procedure as testing.dependencies[0].",
+      ],
+      // A stand-in gives way to the procedure, stated before it or after.
+      [
+        [standIn, store],
+        "testing.dependencies[0] is not read: testing.dependencies[1] runs the procedure it stands in for.",
+      ],
+      [
+        [{ ...store, network: "n" }, standIn],
+        "testing.dependencies[1] is not read: testing.dependencies[0] runs the procedure it stands in for.",
+      ],
+      [
+        [http("h", get, { ...get, method: "GET", code: 500 })],
+        "testing.dependencies[0].mocks[1] is not read: testing.dependencies[0].mocks[0] answers the same route first. For one answer after another, give one mock `calls`.",
+      ],
+      [
+        [http("h", { method: "get" }, { method: "get", path: "" })],
+        /^testing\.dependencies\[0\]\.mocks\[1\] is not read/,
+      ],
+      [
+        [
+          gateway([
+            { command: "c", code: 202 },
+            { command: "c", code: 500 },
+          ]),
+        ],
+        /^testing\.dependencies\[0\]\.mocks\[1\] is not read: .*mocks\[0\] answers the same route first/,
+      ],
+      [
+        [
+          {
+            procedure: "view-gateway",
+            context: "c",
+            mocks: [{ view: "v" }, { view: "v" }],
+          },
+        ],
+        /^testing\.dependencies\[0\]\.mocks\[1\] is not read/,
+      ],
+      [
+        [{ procedure: "fact-gateway", mocks: [{ fact: "f" }, { fact: "f" }] }],
+        /^testing\.dependencies\[0\]\.mocks\[1\] is not read/,
+      ],
+    ])
+      refuses(command(...dependencies), message);
+    // Each of these has a host, an identity or a route of its own.
+    checkTesting(
+      command(
+        http("h", get, { ...get, method: "post" }, { ...get, path: "/b" }),
+        http("other", get),
+        gateway([{ command: "c" }, { command: "e" }]),
+        gateway([{ command: "c" }], "other"),
+        store,
+        { ...store, service: "other" },
+        { ...store, network: "n" },
+        { ...store, domain: "other", mocks: [get] },
+      ),
     );
-    refuses(
-      { procedure: "command", testing: { steps: [step], validate: null } },
-      "testing.validate must hold at least one of ok and bad.",
-    );
+  });
+
+  it("refuses a view store's empty that the suite would pass by", () => {
+    const store = (empty) => ({
+      procedure: "view-store",
+      testing: { examples: [{}, {}], empty },
+    });
+    for (const empty of [null, false, 0, "", []])
+      refuses(store(empty), "testing.empty must be a map.");
+    checkTesting(store({}));
+    checkTesting(store({ body: { anything: [1] } }));
   });
 
   it("holds each kind of dependency to what the build reads of it", () => {
@@ -439,6 +537,8 @@ describe("What a testing block may hold", () => {
     // What each can't be found or answered without.
     for (const [dependency, missing] of [
       [{ domain: "d" }, "procedure"],
+      [{ mocks: [{ method: "get" }] }, "procedure"],
+      [{ name: "n", domain: "d", mocks: [{ method: "get" }] }, "procedure"],
       [{ procedure: "http", mocks: [{ method: "get" }] }, "host"],
       [{ procedure: "http", host: "h" }, "mocks"],
       [

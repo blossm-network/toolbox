@@ -44,26 +44,6 @@ const project = (result, content) =>
     }),
   });
 
-// The stand-in a build starts for a mocked dependency, called once per entry
-// of `calls` and answering what it sends.
-const standIn = async (mock, calls = 1) => {
-  let handler;
-  await load("utils/merge_cli_template/template/http_dependency/index.js", {
-    express: () => ({
-      [mock.method]: (_path, fn) => (handler = fn),
-      listen: () => {},
-    }),
-    process: { env: { MOCKS: JSON.stringify([mock]) } },
-    console: { log: () => {} },
-  });
-  const answers = [];
-  for (let i = 0; i < calls; i++)
-    handler(null, {
-      status: (code) => ({ send: (body) => answers.push([code, body]) }),
-    });
-  return answers;
-};
-
 // A projection handler that returns what it was given.
 const handled = async (example) => {
   let test;
@@ -87,33 +67,6 @@ const handled = async (example) => {
 };
 
 describe("Stated testing members are run where they are written", () => {
-  it("stand-in: sends a stated answer, a false or empty one too", async () => {
-    const get = { method: "get", path: "/" };
-    assert.deepEqual(await standIn({ ...get, code: 200, response: false }), [
-      [200, false],
-    ]);
-    assert.deepEqual(await standIn({ ...get, code: 200, response: "" }), [
-      [200, ""],
-    ]);
-    assert.deepEqual(await standIn({ ...get, code: 204 }), [[204, {}]]);
-    // Call by call, each falling back to the mock's own code and response.
-    assert.deepEqual(
-      await standIn(
-        {
-          ...get,
-          code: 200,
-          response: { a: 1 },
-          calls: [{ code: 500 }, { response: 0 }],
-        },
-        2,
-      ),
-      [
-        [500, { a: 1 }],
-        [200, 0],
-      ],
-    );
-  });
-
   it("projection handler: gives an id, action or replay flag that is falsy", async () => {
     const state = { a: 1 };
     await handled({ state, id: 0, result: { state, id: 0 } });

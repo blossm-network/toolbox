@@ -14,8 +14,11 @@ for (const mock of mocks) {
     // A call's own answer first. A stated response is sent as it is, a false
     // or empty one too.
     const call = mock.calls?.[count];
-    const code = call?.code ?? mock.code;
-    res.status(code).send(call?.response ?? mock.response ?? {});
+    const body = call?.response ?? mock.response ?? {};
+    const answer = res.status(call?.code ?? mock.code ?? 200);
+    // Express reads a number given to `send` as a status code.
+    if (typeof body == "number") answer.json(body);
+    else answer.send(body);
   });
 }
 
