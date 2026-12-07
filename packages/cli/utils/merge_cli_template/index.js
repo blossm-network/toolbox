@@ -586,6 +586,15 @@ const writeConfig = ({
     addDefaultDependencies({ config, localNetwork, localCoreNetwork }),
   );
   const dependencies = realOverStandIn(resolved);
+  // A stand-in the build adds gives way to the procedure itself. One that is
+  // stated would too, and its mocks would then answer nothing.
+  const lost = config.testing.dependencies.findIndex(
+    (stated) => stated.mocks && !dependencies.includes(stated),
+  );
+  if (lost >= 0)
+    throw new Error(
+      `testing.dependencies[${lost}] is not read: this build runs the procedure it stands in for, so its mocks would answer nothing.`,
+    );
 
   const adjustedDependencies = dependencies.map((dependency) =>
     standIn(dependency, { localNetwork, localCoreNetwork }),

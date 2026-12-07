@@ -56,6 +56,52 @@ describe("Generated operation identity", () => {
     }
   });
 
+  // The build adds a command's own store and runs it, so a stand-in stated
+  // for that store would give way to it.
+  it("refuses a stated stand-in for a procedure the build itself runs", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "blossm-identity-"));
+    const store = { procedure: "event-store", domain: "d", service: "s" };
+    const other = { procedure: "http", host: "h", mocks: [{ method: "get" }] };
+    const write = (testing) =>
+      writeConfig({
+        config: { procedure: "command", domain: "d", service: "s", testing },
+        localNetwork: "local",
+        localCoreNetwork: "core",
+        workingDir: directory,
+      });
+    const mocks = [{ method: "post", path: "", code: 204 }];
+    try {
+      assert.throws(
+        () => write({ dependencies: [other, { ...store, mocks }] }),
+        {
+          message:
+            "testing.dependencies[1] is not read: this build runs the procedure it stands in for, so its mocks would answer nothing.",
+        },
+      );
+      // Stated beside the procedure itself, too.
+      assert.throws(
+        () =>
+          write({
+            store: false,
+            dependencies: [{ ...store, mocks }, store],
+          }),
+        /^Error: testing\.dependencies\[0\] is not read/,
+      );
+      // With the store left out, the stand-in is what answers.
+      write({ store: false, dependencies: [{ ...store, mocks }] });
+      const [kept] = JSON.parse(
+        readFileSync(path.join(directory, "config.json"), "utf8"),
+      ).testing.dependencies;
+      assert.equal(
+        kept.host,
+        `${operationHash("d", "s", "event-store")}.local`,
+      );
+      assert.deepEqual(kept.mocks, mocks);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("matches view-composite dependency Compose and actual RPC names", async () => {
     process.env.HOST = "local";
     process.env.NODE_ENV = "local";

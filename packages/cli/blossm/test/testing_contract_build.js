@@ -32,6 +32,24 @@ describe("A testing block the build would not run", function () {
       },
       "testing.examples[0].state is not a known member",
     ],
+    [
+      "a stand-in beside the procedure it stands in for",
+      {
+        ...procedure.testing,
+        dependencies: [
+          { procedure: "event-store", domain: "d", service: "s" },
+          {
+            procedure: "command",
+            name: "n",
+            domain: "d",
+            service: "s",
+            mocks: [{ method: "post" }],
+          },
+          { procedure: "command", name: "n", domain: "d", service: "s" },
+        ],
+      },
+      "testing.dependencies[1] is not read: this build runs the procedure it stands in for",
+    ],
   ])
     it(`stops the build at ${name}, before anything is submitted`, () => {
       const { result, calls, remaining } = deploy(root, profile(), [], {
