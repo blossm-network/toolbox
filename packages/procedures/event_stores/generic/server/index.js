@@ -23,15 +23,17 @@ export default async ({
   eventStreamFn,
   handlers,
   isPublic,
+  // Whether the adapter's exact-event and step routes are proven. Others refuse.
+  steps,
 } = {}) => {
   if (process.env.NODE_ENV != "local" && typeof publishPendingFn != "function")
     throw deps.internalServerError.message(
-      "Event stores require durable publication."
+      "Event stores require durable publication.",
     );
 
   if (typeof normalizeTransactionFn != "function")
     throw deps.internalServerError.message(
-      "Event stores require transaction normalization."
+      "Event stores require transaction normalization.",
     );
 
   const recoverPublications = async () => {
@@ -43,12 +45,18 @@ export default async ({
         {
           name: error?.name,
           code: error?.code,
-        }
+        },
       );
     }
   };
 
   if (process.env.NODE_ENV != "local") await recoverPublications();
+
+  const refuse = async () => {
+    throw deps.badRequestError.message(
+      "This event store does not serve exact events or steps.",
+    );
+  };
 
   deps
     .server()
@@ -61,7 +69,7 @@ export default async ({
       }),
       {
         path: "/stream-aggregates",
-      }
+      },
     )
     .get(deps.count({ countFn }), {
       path: "/count/:root",
@@ -69,6 +77,10 @@ export default async ({
     .get(deps.rootStream({ rootStreamFn }), {
       path: "/roots",
     })
+    .get(steps ? deps.getEvent({ findEventsFn }) : refuse, {
+      path: "/events/:hash?",
+    })
+    .get(steps ? deps.readStep({ findEventsFn }) : refuse, { path: "/steps" })
     .get(
       deps.get({
         rootStreamFn,
@@ -77,7 +89,7 @@ export default async ({
         eventStreamFn,
         handlers,
       }),
-      { path: "/:root?" }
+      { path: "/:root?" },
     )
     .post(
       deps.createBlock({
@@ -96,7 +108,21 @@ export default async ({
         isPublic,
         publishPendingFn: recoverPublications,
       }),
-      { path: "/create-block" }
+      { path: "/create-block" },
+    )
+    .post(
+      steps
+        ? deps.commitStep({
+            findEventsFn,
+            createTransactionFn,
+            saveEventsFn,
+            reserveRootCountsFn,
+            normalizeTransactionFn,
+            ...(normalizePayloadFn && { normalizePayloadFn }),
+            publishPendingFn: recoverPublications,
+          })
+        : refuse,
+      { path: "/steps" },
     )
     .post(
       deps.post({
@@ -107,10 +133,11 @@ export default async ({
         publishPendingFn: recoverPublications,
         createTransactionFn,
         idempotencyConflictCheckFn,
+        ...(steps && { findEventsFn }),
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
-      })
+      }),
     )
     .listen();
 };

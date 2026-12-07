@@ -1,0 +1,538 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { COMMITTED, DUPLICATE } from "@blossm/event-outcome-consts";
+import { replace, restore } from "sinon";
+import { connect } from "@blossm/postgres-database";
+import prepareStores, { find } from "@blossm/postgres-event-store-storage";
+import eventRoute, { run } from "@blossm/command-event";
+import commandLogger from "@blossm/logger";
+
+import genericDeps from "@blossm/event-store/deps.js";
+import eventStore from "../../index.js";
+import deps from "../../deps.js";
+
+if (!process.env.TEST_POSTGRES_URL)
+  throw new Error(
+    "Set TEST_POSTGRES_URL to a disposable PostgreSQL test database.",
+  );
+
+const namespace = `blossm_test_${randomUUID().replaceAll("-", "")}`;
+const rules = [
+  { id: "finish", action: "add", domain: "counter", service: "test" },
+];
+const step = {
+  consumer: "finish.counter.test",
+  rule: "finish",
+  operation: "some-source-hash",
+  step: "some-step",
+};
+const event = (root, payload = { amount: 1 }) => ({
+  headers: {
+    root,
+    action: "add",
+    domain: "counter",
+    service: "test",
+    network: "test",
+    topic: "add.counter.test",
+    version: 0,
+    created: new Date().toISOString(),
+    idempotency: randomUUID(),
+  },
+  payload,
+  context: { shop: { root: "shop", service: "test", network: "test" } },
+});
+
+// Real PostgreSQL, the real generic event-store routes, and the real command
+// runner calling those routes as its event store. HTTP is the only thing left
+// out.
+describe("Postgres event store steps and events run from them", function () {
+  this.timeout(20000);
+  let database;
+  let stores;
+  let routes;
+  let failPublish;
+  let onPublish;
+  let previousEnv;
+  let recover;
+
+  const call = async (route, req = {}) => {
+    let body;
+    await routes[route](
+      { params: {}, query: {}, body: {}, ...req },
+      {
+        send: (sent) => (body = sent),
+        sendStatus: (status) => (body = status),
+      },
+    );
+    return body;
+  };
+  const commit = (eventData, overrides = {}) =>
+    call("POST /steps", {
+      body: {
+        ...step,
+        eventData,
+        tx: { id: randomUUID(), path: [] },
+        ...overrides,
+      },
+    });
+  const read = (overrides = {}) =>
+    call("GET /steps", { query: { ...step, ...overrides } });
+  const post = (eventData, body = {}) =>
+    call("POST /", {
+      body: { eventData, tx: { id: randomUUID(), path: [] }, ...body },
+    });
+  const rows = () =>
+    find({
+      store: stores.eventStore,
+      sort: { "headers.created": 1 },
+      limit: 1000,
+    });
+  const status = async (fn) => {
+    try {
+      await fn();
+    } catch (error) {
+      return error.statusCode;
+    }
+    assert.fail("Expected the call to fail.");
+  };
+
+  // The command side, wired to the routes above as a deployed command is
+  // wired to its event store over RPC.
+  const runner = (mainFn) => {
+    const counts = { main: 0 };
+    const options = {
+      rules,
+      mainFn: async (input) => {
+        counts.main++;
+        return mainFn(input);
+      },
+      readStepFn: async ({ domain, service, ...query }) =>
+        (await call("GET /steps", { query })).events,
+      commitStepFn: ({ domain, service, context, claims, ...body }) =>
+        call("POST /steps", { body }),
+      aggregateFn: () => () => {},
+      queryAggregatesFn: () => () => {},
+      readFactFn: () => () => {},
+      streamFactFn: () => () => {},
+      countFn: () => () => {},
+      commandFn: () => () => {},
+    };
+    const runFn = run(options);
+    const push = async (notice) => {
+      let answered;
+      await eventRoute({
+        rules,
+        eventFn: ({ hash }) => call("GET /events/:hash?", { params: { hash } }),
+        runFn,
+      })(
+        {
+          params: { rule: "finish" },
+          body: {
+            message: {
+              data: Buffer.from(JSON.stringify(notice)).toString("base64"),
+            },
+          },
+        },
+        { sendStatus: (code) => (answered = code) },
+      );
+      return answered;
+    };
+    return { runFn, push, counts };
+  };
+
+  // Three writes with a pause between them, so that runs interleave.
+  const threeSteps = async ({ operation, logEventsFn }) => {
+    const { root } = operation.source.headers;
+    for (const name of ["first", "second"]) {
+      await logEventsFn([{ action: "note", root: `${root}-${name}` }], {
+        step: name,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return { events: [{ action: "note", root: `${root}-done` }] };
+  };
+
+  before(async () => {
+    previousEnv = { ...process.env };
+    Object.assign(process.env, {
+      NAME: "finish",
+      PROCEDURE: "command",
+      HOST: "test.host",
+      OPERATION_HASH: "finish-hash",
+      DOMAIN: "counter",
+      SERVICE: "test",
+      NETWORK: "test",
+      NODE_ENV: "test",
+    });
+    replace(deps.db, "connect", (config) => (database = connect(config)));
+    routes = {};
+    const server = {
+      get: (handler, { path } = {}) => (
+        (routes[`GET ${path}`] = handler),
+        server
+      ),
+      post: (handler, { path = "/" } = {}) => (
+        (routes[`POST ${path}`] = handler),
+        server
+      ),
+      listen() {},
+    };
+    replace(genericDeps, "server", () => server);
+    const compose = deps.eventStore;
+    replace(deps, "eventStore", async (options) => {
+      await compose(options);
+      recover = options.publishPendingFn;
+    });
+    await eventStore({
+      connection: { connectionString: process.env.TEST_POSTGRES_URL, max: 12 },
+      namespace,
+      // The rule runs for "add". What the command writes is "note", or each
+      // of its own events would start the work again.
+      handlers: {
+        add: (state, payload) => ({ ...state, ...payload }),
+        note: (state, payload) => ({ ...state, ...payload }),
+      },
+      publishFn: async (data) => {
+        if (failPublish) throw new Error("publication unavailable");
+        if (onPublish) await onPublish(data);
+      },
+      encryptFn: async (message) => message,
+      signFn: async (hash) => `signed:${hash}`,
+      blockPublisherPublicKeyFn: async () => Buffer.from("test-key"),
+      isPublic: true,
+    });
+    restore();
+    stores = await prepareStores({ database, namespace });
+    replace(commandLogger, "error", () => {});
+  });
+
+  beforeEach(async () => {
+    await database.query(
+      `TRUNCATE ${Object.values(stores)
+        .map(({ table }) => table)
+        .join(", ")}`,
+    );
+    failPublish = false;
+    onPublish = undefined;
+  });
+
+  after(async () => {
+    restore();
+    if (database && !database.ended) {
+      await database.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
+      await database.end();
+    }
+    for (const key of [
+      "NAME",
+      "PROCEDURE",
+      "HOST",
+      "OPERATION_HASH",
+      "DOMAIN",
+      "SERVICE",
+      "NETWORK",
+      "NODE_ENV",
+    ])
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+  });
+
+  it("commits a step once and answers the same stored events to an identical retry", async () => {
+    const eventData = () => [
+      { event: event("a", { amount: 1 }), number: 0 },
+      { event: event("b", { amount: 2 }) },
+    ];
+    const first = await commit(eventData());
+    assert.equal(first.outcome, COMMITTED);
+    assert.deepEqual(
+      first.events.map(({ headers }) => [headers.root, headers.number]),
+      [
+        ["a", 0],
+        ["b", 0],
+      ],
+    );
+    // Stored, and exactly what the store reads back.
+    assert.deepEqual((await read()).events, first.events);
+    assert.deepEqual(
+      (await rows()).map(({ hash }) => hash).sort(),
+      first.events.map(({ hash }) => hash).sort(),
+    );
+
+    // Made at a later time, by another transaction, with other caller keys.
+    const again = await commit(eventData());
+    assert.equal(again.outcome, DUPLICATE);
+    assert.deepEqual(again.events, first.events);
+    assert.equal((await rows()).length, 2);
+    assert.equal((await find({ store: stores.countsStore })).length, 2);
+  });
+
+  it("refuses a step's key reused for something else, and writes nothing", async () => {
+    await commit([{ event: event("a", { amount: 1 }), number: 0 }]);
+    for (const eventData of [
+      [{ event: event("a", { amount: 2 }), number: 0 }],
+      [{ event: event("other", { amount: 1 }), number: 0 }],
+      [{ event: event("a", { amount: 1 }), number: 1 }],
+      [{ event: { ...event("a", { amount: 1 }), context: {} }, number: 0 }],
+      [
+        { event: event("a", { amount: 1 }), number: 0 },
+        { event: event("a", { amount: 1 }) },
+      ],
+    ])
+      assert.equal(await status(() => commit(eventData)), 409);
+    assert.equal((await rows()).length, 1);
+    assert.deepEqual(
+      (await find({ store: stores.countsStore })).map(({ value }) => value),
+      [1],
+    );
+  });
+
+  for (const numbered of [true, false])
+    it(`lets concurrent writers of one step produce one event set (${
+      numbered ? "numbered" : "unnumbered"
+    })`, async () => {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          commit([
+            { event: event("raced"), ...(numbered && { number: 0 }) },
+            { event: event("raced", { amount: 2 }) },
+          ]),
+        ),
+      );
+      assert.equal(
+        results.filter(({ outcome }) => outcome == COMMITTED).length,
+        1,
+      );
+      const [winner] = results;
+      for (const result of results)
+        assert.deepEqual(result.events, winner.events);
+      assert.equal((await rows()).length, 2);
+      // The losers' reserved numbers were rolled back with their writes.
+      assert.deepEqual(
+        (await find({ store: stores.countsStore })).map(({ value }) => value),
+        [2],
+      );
+      assert.equal((await find({ store: stores.publicationsStore })).length, 0);
+    });
+
+  it("answers the stored events to a retry after the first answer was lost", async () => {
+    const eventData = () => [{ event: event("lost"), number: 0 }];
+    // The write commits, then the response never reaches the caller.
+    await assert.rejects(
+      routes["POST /steps"](
+        { body: { ...step, eventData: eventData(), tx: { path: [] } } },
+        {
+          send: () => {
+            throw new Error("connection reset");
+          },
+        },
+      ),
+      /connection reset/,
+    );
+    const [stored] = await rows();
+    const retry = await commit(eventData());
+    assert.equal(retry.outcome, DUPLICATE);
+    assert.deepEqual(retry.events, [stored]);
+    assert.equal((await rows()).length, 1);
+  });
+
+  it("answers a commit's exact events even when publishing them then fails", async () => {
+    failPublish = true;
+    const source = event("source");
+    const { outcomes, events } = await post([{ event: source }], {
+      returnEvents: true,
+    });
+    assert.deepEqual(outcomes, [COMMITTED]);
+    const [stored] = await rows();
+    assert.deepEqual(events, [stored]);
+    assert.equal(typeof stored.hash, "string");
+    assert.equal(stored.headers.number, 0);
+    // Its notice is still owed.
+    assert.equal((await find({ store: stores.publicationsStore })).length, 1);
+
+    // A duplicate answers the same stored event.
+    const again = await post([{ event: source }], { returnEvents: true });
+    assert.deepEqual(again.outcomes, [DUPLICATE]);
+    assert.deepEqual(again.events, [stored]);
+
+    // A step fails the same way: committed and answered, notice still owed.
+    const stepped = await commit([{ event: event("stepped"), number: 0 }]);
+    assert.equal(stepped.outcome, COMMITTED);
+    assert.equal((await find({ store: stores.publicationsStore })).length, 2);
+  });
+
+  it("reads one event exactly, by hash or by root and number, whatever came after", async () => {
+    const { events } = await post(
+      [
+        { event: event("exact", { amount: 1 }) },
+        { event: event("exact", { amount: 5 }) },
+      ],
+      { returnEvents: true },
+    );
+    const [first, second] = events;
+    assert.deepEqual(
+      await call("GET /events/:hash?", { params: { hash: first.hash } }),
+      first,
+    );
+    assert.deepEqual(
+      await call("GET /events/:hash?", {
+        query: { root: "exact", number: "1" },
+      }),
+      second,
+    );
+    for (const req of [
+      { params: { hash: "missing" } },
+      { query: { root: "exact", number: "2" } },
+    ])
+      assert.equal(await status(() => call("GET /events/:hash?", req)), 404);
+  });
+
+  it("runs racing deliveries of one event through several steps to one completion", async () => {
+    const {
+      events: [source],
+    } = await post([{ event: event("order") }], { returnEvents: true });
+    const { runFn, counts } = runner(threeSteps);
+
+    // The request that saved the event and redeliveries of its notice, at once.
+    const completions = await Promise.all(
+      Array.from({ length: 6 }, () => runFn({ rule: "finish", event: source })),
+    );
+    for (const completion of completions)
+      assert.equal(completion.hash, completions[0].hash);
+    assert.deepEqual((await rows()).map(({ headers }) => headers.root).sort(), [
+      "order",
+      "order-done",
+      "order-first",
+      "order-second",
+    ]);
+    assert.deepEqual(
+      (await find({ store: stores.countsStore })).map(({ value }) => value),
+      [1, 1, 1, 1],
+    );
+
+    // Finished: a later delivery answers the stored completion and runs nothing.
+    const before = counts.main;
+    const later = await runFn({ rule: "finish", event: source });
+    assert.equal(later.hash, completions[0].hash);
+    assert.equal(counts.main, before);
+    assert.equal((await rows()).length, 4);
+  });
+
+  it("recovers a source commit whose notice was never published into one effect", async () => {
+    // The source event and its outbox row commit; publishing fails, as when
+    // the process stops there.
+    failPublish = true;
+    await post([{ event: event("recovered") }]);
+    assert.equal((await rows()).length, 1);
+
+    // A restart drains the outbox to Pub/Sub, which pushes the notice to the
+    // command's event route, and then once more.
+    failPublish = false;
+    const { push, counts } = runner(threeSteps);
+    const notices = [];
+    onPublish = async (notice) => notices.push(notice);
+    await recover();
+    assert.equal(notices.length, 1);
+    assert.equal((await find({ store: stores.publicationsStore })).length, 0);
+    assert.equal(await push(notices[0]), 204);
+    assert.equal(await push(notices[0]), 204);
+    assert.equal(counts.main, 1);
+    assert.deepEqual((await rows()).map(({ headers }) => headers.root).sort(), [
+      "recovered",
+      "recovered-done",
+      "recovered-first",
+      "recovered-second",
+    ]);
+  });
+
+  it("resumes after stopping between steps, without repeating the step it finished", async () => {
+    const {
+      events: [source],
+    } = await post([{ event: event("resumed") }], { returnEvents: true });
+    let stop = true;
+    const { runFn, push } = runner(async (input) => {
+      await input.logEventsFn([{ action: "note", root: "resumed-first" }], {
+        step: "first",
+      });
+      if (stop) throw new Error("process stopped");
+      return { events: [{ action: "note", root: "resumed-done" }] };
+    });
+    const notice = {
+      hash: source.hash,
+      root: "resumed",
+      action: "add",
+      domain: "counter",
+      service: "test",
+      network: "test",
+    };
+    // Not acknowledged, so it will be sent again.
+    assert.equal(await push(notice), 503);
+    assert.deepEqual((await rows()).map(({ headers }) => headers.root).sort(), [
+      "resumed",
+      "resumed-first",
+    ]);
+    stop = false;
+    assert.equal(await push(notice), 204);
+    const completion = await runFn({ rule: "finish", event: source });
+    assert.equal(completion.headers.root, "resumed-done");
+    assert.deepEqual((await rows()).map(({ headers }) => headers.root).sort(), [
+      "resumed",
+      "resumed-done",
+      "resumed-first",
+    ]);
+  });
+
+  it("refuses for good a rerun that would write something else, with no second effect", async () => {
+    const {
+      events: [source],
+    } = await post([{ event: event("changed") }], { returnEvents: true });
+    let attempt = 0;
+    const { push } = runner(async (input) => {
+      // Not derived from the source event: differs on each run.
+      await input.logEventsFn(
+        [
+          {
+            action: "note",
+            root: "changed-step",
+            payload: { attempt: ++attempt },
+          },
+        ],
+        { step: "first" },
+      );
+      throw new Error("process stopped");
+    });
+    const notice = {
+      hash: source.hash,
+      root: "changed",
+      action: "add",
+      domain: "counter",
+      service: "test",
+      network: "test",
+    };
+    assert.equal(await push(notice), 503);
+    assert.equal(await status(() => push(notice)), 409);
+    const stored = await rows();
+    assert.equal(stored.length, 2);
+    assert.deepEqual(
+      stored.find(({ headers }) => headers.root == "changed-step").payload,
+      { attempt: 1 },
+    );
+  });
+
+  it("refuses a notice whose event was never stored", async () => {
+    const { push, counts } = runner(threeSteps);
+    assert.equal(
+      await status(() =>
+        push({
+          hash: "never-stored",
+          root: "nowhere",
+          action: "add",
+          domain: "counter",
+          service: "test",
+          network: "test",
+        }),
+      ),
+      400,
+    );
+    assert.equal(counts.main, 0);
+    assert.equal((await rows()).length, 0);
+  });
+});

@@ -205,6 +205,17 @@ in a running process.
 Applications retain the generic block builder's existing root/time selection
 rules; this adapter does not change them.
 
+## Exact events and steps
+
+This adapter serves the generic server's exact-event and step routes
+(`steps: true`). A step's events take their keys from the store, and the
+existing `UNIQUE` constraint on `idempotency` is what keeps a step to one write:
+there is no separate table of operations. `test/integration/steps.js` proves, on
+PostgreSQL, one event set under concurrent writers, the stored events after a
+lost answer, refusal of a changed step with nothing written, and one completion
+when the command runner is raced, stopped between steps, or reached only by
+outbox recovery.
+
 ## Verification
 
 From the Toolbox root, run its package tests through the existing Lerna workflow:

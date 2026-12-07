@@ -37,14 +37,23 @@ describe("Event store", () => {
     const postFake = fake.returns({
       listen: listenFake,
     });
-    const createBlockFake = fake.returns({
+    const stepPostFake = fake.returns({
       post: postFake,
+    });
+    const createBlockFake = fake.returns({
+      post: stepPostFake,
     });
     const getFake = fake.returns({
       post: createBlockFake,
     });
-    const rootStreamFake = fake.returns({
+    const stepGetFake = fake.returns({
       get: getFake,
+    });
+    const eventGetFake = fake.returns({
+      get: stepGetFake,
+    });
+    const rootStreamFake = fake.returns({
+      get: eventGetFake,
     });
     const countFake = fake.returns({
       get: rootStreamFake,
@@ -61,7 +70,7 @@ describe("Event store", () => {
     replace(deps, "get", eventStoreGetFake);
     const eventStoreAggregateStreamResult = "some-aggregate-stream-result";
     const eventStoreAggregateStreamFake = fake.returns(
-      eventStoreAggregateStreamResult
+      eventStoreAggregateStreamResult,
     );
     replace(deps, "aggregateStream", eventStoreAggregateStreamFake);
     const eventStoreRootStreamResult = "some-root-stream-result";
@@ -109,7 +118,7 @@ describe("Event store", () => {
       eventStoreAggregateStreamResult,
       {
         path: "/stream-aggregates",
-      }
+      },
     );
     expect(rootStreamFake).to.have.been.calledWith(eventStoreRootStreamResult, {
       path: "/roots",
@@ -121,9 +130,25 @@ describe("Event store", () => {
       eventStoreCreateBlockResult,
       {
         path: "/create-block",
-      }
+      },
     );
     expect(postFake).to.have.been.calledWith(eventStorePostResult);
+    // Exact events and steps sit before the root route, and refuse unless the
+    // adapter says it serves them.
+    for (const [route, path] of [
+      [eventGetFake, "/events/:hash?"],
+      [stepGetFake, "/steps"],
+      [stepPostFake, "/steps"],
+    ]) {
+      expect(route.firstCall.args[1]).to.deep.equal({ path });
+      let refusal;
+      try {
+        await route.firstCall.args[0]();
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal.statusCode).to.equal(400);
+    }
     expect(eventStoreGetFake).to.have.been.calledWith({
       rootStreamFn,
       findSnapshotsFn,
@@ -168,5 +193,69 @@ describe("Event store", () => {
       eventStreamFn,
       handlers,
     });
+  });
+  it("serves exact events and steps for an adapter that says so", async () => {
+    const eventStore = (await import("../index.js")).default;
+    const routes = [];
+    const server = {
+      get: (handler, options) => (
+        routes.push(["get", handler, options]),
+        server
+      ),
+      post: (handler, options) => (
+        routes.push(["post", handler, options]),
+        server
+      ),
+      listen: () => {},
+    };
+    replace(deps, "server", () => server);
+    for (const name of ["getEvent", "readStep", "commitStep"])
+      replace(deps, name, fake.returns(name));
+    await eventStore({
+      normalizeTransactionFn,
+      findEventsFn,
+      reserveRootCountsFn,
+      saveEventsFn,
+      publishPendingFn,
+      createTransactionFn,
+      steps: true,
+    });
+    const paths = routes.map(([method, , options]) => [method, options?.path]);
+    expect(paths.findIndex(([, path]) => path == "/events/:hash?")).to.be.below(
+      paths.findIndex(([, path]) => path == "/:root?"),
+    );
+    expect(
+      routes
+        .filter(([, handler]) => typeof handler == "string")
+        .map(([method, handler, options]) => [method, handler, options.path]),
+    ).to.deep.equal([
+      ["get", "getEvent", "/events/:hash?"],
+      ["get", "readStep", "/steps"],
+      ["post", "commitStep", "/steps"],
+    ]);
+    replace(
+      deps,
+      "post",
+      fake.returns(() => {}),
+    );
+    await eventStore({
+      normalizeTransactionFn,
+      findEventsFn,
+      publishPendingFn,
+      steps: true,
+    });
+    expect(deps.post.firstCall.args[0].findEventsFn).to.equal(findEventsFn);
+    expect(deps.getEvent).to.have.been.calledWith({ findEventsFn });
+    expect(deps.readStep).to.have.been.calledWith({ findEventsFn });
+    const { publishPendingFn: recover, ...rest } =
+      deps.commitStep.firstCall.args[0];
+    expect(rest).to.deep.equal({
+      findEventsFn,
+      createTransactionFn,
+      saveEventsFn,
+      reserveRootCountsFn,
+      normalizeTransactionFn,
+    });
+    expect(recover).to.be.a("function");
   });
 });

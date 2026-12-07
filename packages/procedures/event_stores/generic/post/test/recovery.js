@@ -31,7 +31,7 @@ describe("Durable publication recovery", () => {
           eventData: [{ event: { headers: { idempotency: "existing" } } }],
         },
       },
-      { sendStatus() {} }
+      { sendStatus() {} },
     );
     expect(publishPendingFn.callCount).to.equal(1);
   });
@@ -42,7 +42,7 @@ describe("Durable publication recovery", () => {
       () =>
         new Promise((resolve) => {
           acknowledge = resolve;
-        })
+        }),
     );
     const sendStatus = fake();
     const pending = post({
@@ -69,11 +69,12 @@ describe("Durable publication recovery", () => {
     const publishPendingFn = fake.resolves();
     const sendStatus = fake();
     await rejects(
-      post({ normalizeTransactionFn, createTransactionFn: fake.rejects(failure), publishPendingFn })(
-        { body: { eventData: [] } },
-        { sendStatus }
-      ),
-      (error) => error === failure
+      post({
+        normalizeTransactionFn,
+        createTransactionFn: fake.rejects(failure),
+        publishPendingFn,
+      })({ body: { eventData: [] } }, { sendStatus }),
+      (error) => error === failure,
     );
     expect(publishPendingFn.callCount).to.equal(0);
     expect(sendStatus.callCount).to.equal(0);
@@ -84,11 +85,12 @@ describe("Durable publication recovery", () => {
     const createTransactionFn = fake.resolves();
     const sendStatus = fake();
     await rejects(
-      post({ normalizeTransactionFn, createTransactionFn, publishPendingFn: fake.rejects(failure) })(
-        { body: { eventData: [] } },
-        { sendStatus }
-      ),
-      (error) => error === failure
+      post({
+        normalizeTransactionFn,
+        createTransactionFn,
+        publishPendingFn: fake.rejects(failure),
+      })({ body: { eventData: [] } }, { sendStatus }),
+      (error) => error === failure,
     );
     expect(createTransactionFn.callCount).to.equal(1);
     expect(sendStatus.callCount).to.equal(0);

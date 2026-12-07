@@ -38,6 +38,7 @@ export default async ({
       ...(normalizePayloadFn && { normalizePayloadFn }),
       findSnapshotsFn: deps.findSnapshots({ snapshotStore }),
       findEventsFn: deps.findEvents({ eventStore }),
+      steps: true,
       findOneSnapshotFn: deps.findOneSnapshot({ snapshotStore }),
       eventStreamFn: deps.eventStream({ eventStore }),
       handlers,

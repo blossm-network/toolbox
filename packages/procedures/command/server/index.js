@@ -15,9 +15,34 @@ export default async ({
   countFn,
   contexts,
   requiresRoot,
-} = {}) =>
-  deps
-    .server()
+  // Work this command does because an event was saved: each rule is
+  // { id, action, domain, service }, and the three functions reach event
+  // stores for an exact event and for named steps.
+  rules,
+  eventFn,
+  readStepFn,
+  commitStepFn,
+} = {}) => {
+  const runEventFn =
+    rules?.length &&
+    deps.run({
+      mainFn,
+      rules,
+      readStepFn,
+      commitStepFn,
+      aggregateFn,
+      queryAggregatesFn,
+      readFactFn,
+      streamFactFn,
+      countFn,
+      commandFn,
+    });
+  const server = runEventFn
+    ? deps.server().post(deps.event({ rules, eventFn, runFn: runEventFn }), {
+        path: "/_events/:rule",
+      })
+    : deps.server();
+  return server
     .post(
       deps.post({
         version,
@@ -34,6 +59,8 @@ export default async ({
         ...(countFn && { countFn }),
         ...(contexts && { contexts }),
         ...(requiresRoot && { requiresRoot }),
-      })
+        ...(runEventFn && { eventFn, runEventFn }),
+      }),
     )
     .listen();
+};

@@ -15,6 +15,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@blossm/command-event": "^0.0.1",
     "@blossm/command-post": "^0.0.314",
     "@blossm/server": "^0.0.50"
   },
