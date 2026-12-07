@@ -20,7 +20,7 @@ integration("MongoDB view store startup", function () {
   before(async () => {
     assert.match(
       uri,
-      /^mongodb:\/\/127\.0\.0\.1:\d+\/\?replicaSet=[A-Za-z0-9_-]+$/
+      /^mongodb:\/\/127\.0\.0\.1:\d+\/\?replicaSet=[A-Za-z0-9_-]+$/,
     );
     process.env.CONTEXT = "tenant";
     for (const key of [
@@ -80,7 +80,7 @@ integration("MongoDB view store startup", function () {
     assert.equal(typeof composition.writeFn, "function");
     const model = mongoose.model("views");
     const indexes = (await model.collection.indexes()).filter(
-      ({ key }) => Object.keys(key).length === 1 && key["headers.id"] === 1
+      ({ key }) => Object.keys(key).length === 1 && key["headers.id"] === 1,
     );
     assert.equal(indexes.length, 1);
     assert.equal(indexes[0].unique, true);
@@ -138,7 +138,7 @@ integration("MongoDB view store startup", function () {
           context: { tenant: context("A") },
         },
       },
-      response
+      response,
     );
     assert.deepEqual(result, { deletedCount: 1 });
     assert.equal(await model.countDocuments({ "headers.id": "tenant-a" }), 0);
@@ -152,13 +152,13 @@ integration("MongoDB view store startup", function () {
             context: { tenant: context("B") },
           },
         },
-        response
+        response,
       ),
-      (error) => error.statusCode === 400
+      (error) => error.statusCode === 400,
     );
     await assert.rejects(
       handler({ params: { id: "tenant-b" }, query: {} }, response),
-      (error) => error.statusCode === 403
+      (error) => error.statusCode === 403,
     );
     assert.equal(await model.countDocuments({ "headers.id": "tenant-b" }), 1);
   });
@@ -209,7 +209,7 @@ integration("MongoDB view store startup", function () {
                     writeFn: composition.writeFn,
                     formatFn: ({ body }) => body,
                   }),
-                  { params: { id: body.id }, body: { ...body, context } }
+                  { params: { id: body.id }, body: { ...body, context } },
                 ),
               delete: (id, { query }) =>
                 dispatch(del({ removeFn: composition.removeFn }), {
@@ -226,7 +226,7 @@ integration("MongoDB view store startup", function () {
             throw new Error("No-op must not notify");
           },
           logger: { error() {} },
-        }
+        },
       );
       await projection.mainFn({
         aggregate: {
@@ -241,11 +241,11 @@ integration("MongoDB view store startup", function () {
         query: { status: "active" },
         update: { status: "changed" },
       },
-      true
+      true,
     );
     assert.equal(
       (await model.findOne({ "headers.id": "guarded" }).lean()).body.status,
-      "inactive"
+      "inactive",
     );
     assert.equal(notifications, 0);
     await run(
@@ -254,7 +254,7 @@ integration("MongoDB view store startup", function () {
         query: { status: "active" },
         update: { status: "changed" },
       },
-      true
+      true,
     );
     assert.equal(await model.countDocuments({ "headers.id": "missing" }), 0);
     await run({
@@ -264,7 +264,7 @@ integration("MongoDB view store startup", function () {
     });
     assert.equal(
       (await model.findOne({ "headers.id": "guarded" }).lean()).body.status,
-      "active"
+      "active",
     );
     await run({
       id: "guarded",
@@ -274,9 +274,9 @@ integration("MongoDB view store startup", function () {
     });
     assert.deepEqual(
       (await model.findOne({ "headers.id": "guarded" }).lean()).body.items.map(
-        ({ label }) => label
+        ({ label }) => label,
       ),
-      ["new", "old"]
+      ["new", "old"],
     );
     await run({ id: "created", update: { status: "created" } });
     assert.equal(await model.countDocuments({ "headers.id": "created" }), 1);
@@ -294,13 +294,13 @@ integration("MongoDB view store startup", function () {
     assert.deepEqual(email.partialFilterExpression, { "body.enabled": true });
     assert.equal(
       indexes.find(({ key }) => key["body.optional"] === 1).sparse,
-      true
+      true,
     );
     assert.equal(
       indexes.find(({ name }) => name === "custom-search").weights[
         "body.title"
       ],
-      3
+      3,
     );
     const title = indexes.filter(({ key }) => key["body.title"] === 1);
     assert.equal(title.length, 1);
@@ -321,17 +321,96 @@ integration("MongoDB view store startup", function () {
     await model.create(row("index-one", true, "alpha"));
     await assert.rejects(
       model.create(row("index-two", true, "beta")),
-      (error) => error.code === 11000 && error.keyPattern["body.email"] === 1
+      (error) => error.code === 11000 && error.keyPattern["body.email"] === 1,
     );
     await model.create(row("index-three", false, "gamma"));
     await model.create(row("index-four", false, "delta"));
     await assert.rejects(
       model.create(row("index-five", false, "alpha")),
-      (error) => error.code === 11000 && error.keyPattern["body.title"] === 1
+      (error) => error.code === 11000 && error.keyPattern["body.title"] === 1,
     );
     assert.equal(
       await model.countDocuments({ $text: { $search: "alpha" } }),
-      1
+      1,
     );
+  });
+
+  // Reads the rows the test above left: alpha (enabled), gamma and delta.
+  it("searches by word and by part of a word, alone and beside a query", async () => {
+    const ids = async (read) =>
+      (await composition.findFn(read)).map((row) => row.headers.id);
+    assert.deepEqual(await ids({ query: {}, text: "alpha" }), ["index-one"]);
+    // Part of a word matches where a whole word doesn't.
+    assert.deepEqual(await ids({ query: {}, text: "gam" }), ["index-three"]);
+    assert.deepEqual(
+      await ids({ query: { "body.enabled": false }, text: "alpha" }),
+      [],
+    );
+    assert.deepEqual(
+      await ids({ query: { "body.enabled": false }, text: "delt" }),
+      ["index-four"],
+    );
+    // A query with alternatives of its own keeps them beside the search.
+    assert.deepEqual(
+      await ids({
+        query: { $or: [{ "body.title": "alpha" }, { "body.title": "gamma" }] },
+        text: "gamma",
+      }),
+      ["index-three"],
+    );
+    // Whole words come before parts of words, then the asked order.
+    assert.deepEqual(
+      await ids({ query: {}, text: "a", sort: { "body.title": -1 } }),
+      ["index-three", "index-four", "index-one"],
+    );
+    assert.deepEqual(
+      await ids({
+        query: {},
+        text: "a",
+        sort: { "body.title": 1 },
+        skip: 1,
+        limit: 1,
+      }),
+      ["index-four"],
+    );
+    // As a read arrives: within its context, and with chosen fields.
+    const context = {
+      "headers.context": {
+        root: "A",
+        domain: "tenant",
+        service: "core",
+        network: "local",
+      },
+    };
+    assert.deepEqual(await ids({ query: context, text: "gam" }), [
+      "index-three",
+    ]);
+    assert.deepEqual(
+      await ids({
+        query: { ...context, "headers.context.root": "B" },
+        text: "gam",
+      }),
+      [],
+    );
+    const [chosen] = await composition.findFn({
+      query: context,
+      text: "alpha",
+      select: { "headers.id": 1 },
+    });
+    assert.equal(chosen.headers.id, "index-one");
+    // An id is looked for whole, never in part.
+    assert.deepEqual(
+      await ids({ query: {}, text: "2f6a1c1e-8a0b-4c53-9d2e-1b7a5e4c3d21" }),
+      [],
+    );
+    assert.equal(await composition.countFn({ query: {}, text: "gam" }), 1);
+    assert.equal(await composition.countFn({ query: {}, text: "a" }), 3);
+    const streamed = [];
+    await composition.streamFn({
+      query: {},
+      text: "delt",
+      fn: (row) => streamed.push(row.headers.id),
+    });
+    assert.deepEqual(streamed, ["index-four"]);
   });
 });
