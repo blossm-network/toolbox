@@ -3,7 +3,8 @@
 // reads it, and `consumers` names where. Anything else is refused before the
 // build writes a file, so a case can't be written that runs nothing.
 //
-// A shape is `any` (not looked into), `flag` (true or false), `list(shape)`,
+// A shape is `any` (not looked into), `flag` (true or false), `record` (a
+// map whose members are not looked into), `list(shape)`,
 // `map(members)` or `choose(pick, shapes)`, which takes the shape `pick`
 // gives for the value at hand.
 //
@@ -12,12 +13,15 @@
 // their own (`first: [count, shape]`).
 //
 // A map can name members that are required, and sets of which exactly one
-// (`oneOf`), at least one (`atLeastOneOf`) or no more than one
-// (`atMostOneOf`) must be there: a suite that reads one of two members would
+// (`oneOf`) or no more than one (`atMostOneOf`) must be there: a suite that reads one of two members would
 // pass the other by.
+
+import standIn from "./stand_in.js";
+import { identity } from "./real_over_stand_in.js";
 
 export const any = { any: true };
 export const flag = { flag: true };
+export const record = { record: true };
 export const list = (item, { min = 0, first = [0] } = {}) => ({
   item,
   min,
@@ -25,8 +29,8 @@ export const list = (item, { min = 0, first = [0] } = {}) => ({
 });
 export const map = (
   members,
-  { required = [], oneOf = [], atLeastOneOf = [], atMostOneOf = [] } = {},
-) => ({ members, required, oneOf, atLeastOneOf, atMostOneOf });
+  { required = [], oneOf = [], atMostOneOf = [] } = {},
+) => ({ members, required, oneOf, atMostOneOf });
 export const choose = (pick, shapes) => ({ pick, shapes });
 
 // An event written to a store before a step runs.
@@ -90,14 +94,17 @@ const dependency = {
   ),
   // A stand-in for a procedure of this network, at the host the procedure
   // would have. Its network is not part of that host.
-  standIn: map({
-    procedure: any,
-    name: any,
-    domain: any,
-    service: any,
-    context: any,
-    mocks: httpMocks,
-  }),
+  standIn: map(
+    {
+      procedure: any,
+      name: any,
+      domain: any,
+      service: any,
+      context: any,
+      mocks: httpMocks,
+    },
+    { required: ["procedure"] },
+  ),
   // The procedure itself, found by all that names it.
   real: map(
     {
@@ -114,14 +121,71 @@ const dependency = {
 const dependencies = list(
   choose(
     (value) =>
-      dependency[value.procedure] ??
-      dependency["mocks" in value ? "standIn" : "real"],
+      ["http", "command-gateway", "view-gateway", "fact-gateway"].includes(
+        value.procedure,
+      )
+        ? dependency[value.procedure]
+        : dependency["mocks" in value ? "standIn" : "real"],
     Object.values(dependency),
   ),
 );
 
+// Each dependency has a host or an identity of its own, and each of its
+// mocks a route of its own. Of two that share one, the build would keep one
+// and say nothing: the later service replaces the earlier, a stand-in gives
+// way to the procedure it stands in for, and the first mock of a route
+// answers every call to it. `./stand_in.js` gives the host and routes.
+const distinct = (dependencies) => {
+  const seen = new Map();
+  const claim = (key, at, clash) => {
+    if (seen.has(key)) throw new Error(clash(seen.get(key)));
+    seen.set(key, at);
+  };
+  dependencies.forEach((stated, i) => {
+    const at = `testing.dependencies[${i}]`;
+    const { host, mocks } = standIn(stated, {
+      localNetwork: "local",
+      localCoreNetwork: "core",
+    });
+    if (!mocks) {
+      seen.set(`real ${identity(stated)}`, at);
+      claim(
+        `procedure ${identity(stated)}|${stated.network ?? ""}`,
+        at,
+        (other) => `${at} is the same procedure as ${other}.`,
+      );
+    } else {
+      claim(
+        `host ${host}`,
+        at,
+        (other) =>
+          `${at} is not read: it stands in at the same host as ${other}, and the build would keep only one of them.`,
+      );
+      mocks.forEach((mock, j) =>
+        claim(
+          `route ${host} ${mock.method.toLowerCase()} ${mock.path ?? ""}`,
+          `${at}.mocks[${j}]`,
+          (other) =>
+            `${at}.mocks[${j}] is not read: ${other} answers the same route first. For one answer after another, give one mock \`calls\`.`,
+        ),
+      );
+    }
+  });
+  // Looked for last, so the procedure may be stated before or after.
+  dependencies.forEach((stated, i) => {
+    if (stated.procedure == "http" || !stated.mocks) return;
+    const real = seen.get(`real ${identity(stated)}`);
+    if (real)
+      throw new Error(
+        `testing.dependencies[${i}] is not read: ${real} runs the procedure it stands in for.`,
+      );
+  });
+};
+
 const GENERATOR = [
   "utils/merge_cli_template/index.js",
+  "utils/merge_cli_template/src/stand_in.js",
+  "utils/merge_cli_template/src/write_compose/procedure_services.js",
   "utils/merge_cli_template/src/resolve_transient_info.js",
   "utils/merge_cli_template/src/direct_callees.js",
   "utils/merge_cli_template/template/http_dependency/index.js",
@@ -169,11 +233,12 @@ export const kinds = {
       store: flag,
       validate: map(
         {
+          // The first is also what a bad payload is made from.
           ok: list(any, { min: 1 }),
           bad: list(any, { min: 1 }),
           context: any,
         },
-        { atLeastOneOf: [["ok", "bad"]] },
+        { required: ["ok"] },
       ),
       normalize: list(map({ payload: any, normalized: any }), { min: 1 }),
       steps: list(
@@ -331,7 +396,9 @@ export const kinds = {
         min: 2,
         first: [2, map({ update: any, get: any })],
       }),
-      empty: any,
+      // What a store with nothing written reads as. The read is made when
+      // this is there, so it has to be.
+      empty: record,
       sorts: list(map({ index: any, order: any }), { min: 1 }),
     }),
   },
@@ -381,7 +448,6 @@ const INSTEAD = {
 
 const sets = (shape) => [
   [shape.oneOf, "one", (found) => found == 1],
-  [shape.atLeastOneOf, "at least one", (found) => found >= 1],
   [shape.atMostOneOf, "no more than one", (found) => found <= 1],
 ];
 
@@ -390,6 +456,11 @@ const check = (value, shape, at, kind, what = `a ${kind}'s tests`) => {
   if (shape.flag) {
     if (typeof value != "boolean")
       throw new Error(`${at} must be true or false.`);
+    return;
+  }
+  if (shape.record) {
+    if (value === null || typeof value != "object" || Array.isArray(value))
+      throw new Error(`${at} must be a map.`);
     return;
   }
   if (shape.item) {
@@ -453,5 +524,6 @@ export default (config) => {
     return;
   }
   check(config.testing, kinds[kind].shape, "testing", kind);
+  if (config.testing.dependencies) distinct(config.testing.dependencies);
   kinds[kind].also?.(config);
 };

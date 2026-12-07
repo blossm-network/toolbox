@@ -628,13 +628,24 @@ Every mock also takes `code`, `response` and `calls`, each call a `code` and
 a `response`. A stand-in sends a stated response as it is, a false or empty
 one too.
 
+A dependency always states its `procedure`. Each has a host or an identity of
+its own, and each of its mocks a route of its own, since of two that share one
+the build keeps one: two stand-ins at one host, the same procedure twice, a
+stand-in beside the procedure it stands in for, or two mocks of one method and
+path (or one command, fact or view). For one answer after another, a mock
+states `calls`. `src/stand_in.js` owns the host and routes a mocked dependency
+gets, for the build and for this check. A mock that states no `code` answers
+200, and a number is sent as the body.
+
 Some members are read only when another says so, and are refused otherwise. A
 projection step's `payload`, `groupsAdded` and `context` go into the event the
 step writes, which it writes only when its `event` names an `action`; its
 `context` and `result.context` are given only to a view that has a `context`.
 A gateway's `testing.context` goes into the token a route is called with, so
 it is refused when every route has `protection: none`. A command's `store` is
-`true` or `false`.
+`true` or `false`. Its `validate` holds `ok`, whose first payload is also
+what a `bad` one is made from. A view store's `empty` is a map, of what a store
+with nothing written reads as; `{}` checks only that nothing is there.
 
 A command step states a `code`, and any of `response`, `tokens` and `revoke`.
 Each is checked whether or not the others are there: `response` against the
