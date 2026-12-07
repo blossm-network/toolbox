@@ -633,6 +633,17 @@ A command's events must come from PostgreSQL event stores in the same workspace.
 
 Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a command that runs on events. A notice lands there when a command could not finish its work in about 20 attempts. The dead letter is kept for 31 days, the longest Pub/Sub keeps a message, and then dropped, so look and send again within that time. Nothing alerts you that one has arrived yet; that comes with a later change. The event itself stays in its store whatever happens, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
 
+The account you run these steps as needs two roles on the project, which an account that only deploys does not have: `roles/pubsub.subscriber` to pull and acknowledge a dead letter, and `roles/pubsub.publisher` to send its notice again. Without them the commands below answer `IAM_PERMISSION_DENIED`. Grant them for the length of the recovery and take them away after:
+
+```
+for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
+  gcloud projects add-iam-policy-binding <PROJECT_ID> \
+    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
+done
+```
+
+A new grant can take a minute or two to work. When you are done, run the same loop with `remove-iam-policy-binding`.
+
 To look at what is there, without removing anything:
 
 ```
