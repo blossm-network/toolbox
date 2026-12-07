@@ -67,9 +67,7 @@ export default ({
         grHash: undefined,
         ...deps.hashContent({
           ...event,
-          payload: normalizePayloadFn
-            ? await normalizePayloadFn(structuredClone(event.payload ?? {}))
-            : (event.payload ?? {}),
+          payload: await deps.castPayload(event, normalizePayloadFn),
         }),
         ...(number != undefined && { number }),
       })),
