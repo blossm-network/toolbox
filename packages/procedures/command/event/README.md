@@ -79,6 +79,11 @@ The rules:
 - **Nothing here is ordered.** Events of one root can arrive in any order and
   more than once. If the work needs something else to have happened first, check
   for it and throw; the notice is sent again.
+- **Every run makes the same plan.** Whenever `mainFn` is rerun for the same `operation.id`, it must reproduce the same named-step plan and destination for each step (`domain`/`service` for events and `name`/`domain`/`service` for child commands), deriving every retry-sensitive step name, destination, root, ID, timestamp, payload, and command input from `operation.source` or deterministically from `operation.id`.
+  The runner cannot enforce this: a step under another name, or sent to another
+  store, is a new step there and is written again. Test it with
+  `@blossm/command-event/rerun.js`, which runs the work, forces `mainFn` to run
+  again, and fails if any store holds more events than before.
 - **Do not write an event that the command's own rule runs for.** It would start
   the work again for that event, without end. The runner refuses such an event,
   in a step or as the final one, before anything is written.

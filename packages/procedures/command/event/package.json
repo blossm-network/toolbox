@@ -17,6 +17,7 @@
   "dependencies": {
     "@blossm/create-event": "^0.0.57",
     "@blossm/datetime": "^0.0.19",
+    "@blossm/event-outcome-consts": "^0.0.2",
     "@blossm/errors": "^0.0.41",
     "@blossm/logger": "^0.0.14",
     "@blossm/step-key": "^0.0.1",
