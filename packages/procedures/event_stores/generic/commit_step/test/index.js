@@ -170,6 +170,31 @@ describe("Event store commit step", () => {
     assert.equal((await f.commit([event({ a: 1 })])).outcome, DUPLICATE);
   });
 
+  it("treats a null payload as null and an absent one as empty, as storage does", async () => {
+    const f = fixture();
+    const nothing = () => [event(null)];
+    const first = await f.commit(nothing());
+    assert.equal(first.events[0].payload, null);
+    assert.equal((await f.commit(nothing())).outcome, DUPLICATE);
+    await assert.rejects(
+      f.commit([event({})]),
+      (error) => error.statusCode === 409,
+    );
+
+    const absent = () => {
+      const [
+        {
+          event: { headers },
+        },
+      ] = [event()];
+      return [{ event: { headers } }];
+    };
+    const other = { step: "another-step" };
+    const stored = await f.commit(absent(), other);
+    assert.deepEqual(stored.events[0].payload, {});
+    assert.equal((await f.commit([event({})], other)).outcome, DUPLICATE);
+  });
+
   it("answers the winner's events when it loses a race to write the step", async () => {
     const f = fixture();
     let winner;
