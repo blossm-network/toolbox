@@ -12,7 +12,6 @@ const url = `http://${process.env.MAIN_CONTAINER_NAME}`;
 
 // const stateTopics = [];
 
-
 const executeStep = async (step) => {
   if (step.pre) {
     for (const { name, domain, service, context, root, view } of step.pre) {
@@ -27,12 +26,12 @@ const executeStep = async (step) => {
         ...(step.context && { context: step.context }),
         ...(step.query && { query: step.query }),
       },
-    }
+    },
   );
 
-  const correctCode = step.response != undefined ? 200 : step.code;
+  // The code is checked whether or not a response is stated.
+  const correctCode = step.code ?? 200;
   if (response.statusCode != correctCode) {
-    //eslint-disable-next-line no-console
     console.log("response: ", response);
   }
 
@@ -62,7 +61,6 @@ describe("Composite integration tests", () => {
   it("should return successfully", async () => {
     let i = 0;
     for (const step of config.testing.steps) {
-      //eslint-disable-next-line no-console
       console.log("Executing step ", i++);
       await executeStep(step);
     }
