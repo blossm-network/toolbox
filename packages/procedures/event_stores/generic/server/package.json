@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store",
   "description": "An event store server.",
-  "version": "0.0.328",
+  "version": "0.0.329",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -17,12 +17,12 @@
   "dependencies": {
     "@blossm/errors": "^0.0.41",
     "@blossm/event-store-aggregate-stream": "^0.0.24",
-    "@blossm/event-store-commit-step": "^0.0.1",
+    "@blossm/event-store-commit-step": "^0.0.2",
     "@blossm/event-store-count": "^0.0.10",
-    "@blossm/event-store-create-block": "^0.0.102",
+    "@blossm/event-store-create-block": "^0.0.103",
     "@blossm/event-store-get": "^0.0.92",
-    "@blossm/event-store-get-event": "^0.0.1",
-    "@blossm/event-store-post": "^0.0.159",
+    "@blossm/event-store-get-event": "^0.0.2",
+    "@blossm/event-store-post": "^0.0.160",
     "@blossm/event-store-root-stream": "^0.0.14",
     "@blossm/logger": "^0.0.14",
     "@blossm/server": "^0.0.50"

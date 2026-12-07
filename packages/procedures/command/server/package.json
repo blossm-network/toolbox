@@ -1,7 +1,7 @@
 {
   "name": "@blossm/command",
   "description": "A command server.",
-  "version": "0.0.343",
+  "version": "0.0.344",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,8 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/command-event": "^0.0.1",
-    "@blossm/command-post": "^0.0.314",
+    "@blossm/command-event": "^0.0.2",
+    "@blossm/command-post": "^0.0.315",
     "@blossm/server": "^0.0.50"
   },
   "devDependencies": {

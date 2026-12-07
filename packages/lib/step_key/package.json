@@ -1,6 +1,6 @@
 {
   "name": "@blossm/step-key",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "The key of an event written by a named step of an event-driven operation.",
   "main": "index.js",
   "type": "module",
