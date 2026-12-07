@@ -17,7 +17,7 @@
 // pass the other by.
 
 import standIn from "./stand_in.js";
-import { identity } from "./real_over_stand_in.js";
+import serviceKey, { procedures } from "./write_compose/service_key.js";
 
 export const any = { any: true };
 export const flag = { flag: true };
@@ -118,73 +118,76 @@ const dependency = {
     { required: ["procedure"] },
   ),
 };
+// What a build can run beside a procedure or stand in for: the procedures
+// Compose has a service for, and the stand-ins `./stand_in.js` makes.
+export const procedureNames = [
+  ...procedures,
+  "http",
+  "command-gateway",
+  "view-gateway",
+  "fact-gateway",
+];
 const dependencies = list(
   choose(
     (value) =>
-      ["http", "command-gateway", "view-gateway", "fact-gateway"].includes(
-        value.procedure,
-      )
-        ? dependency[value.procedure]
-        : dependency["mocks" in value ? "standIn" : "real"],
+      procedures.includes(value.procedure ?? procedures[0])
+        ? dependency["mocks" in value ? "standIn" : "real"]
+        : procedureNames.includes(value.procedure)
+          ? dependency[value.procedure]
+          : undefined,
     Object.values(dependency),
   ),
 );
 
-// Each dependency has a host or an identity of its own, and each of its
-// mocks a route of its own. Of two that share one, the build would keep one
-// and say nothing: the later service replaces the earlier, a stand-in gives
-// way to the procedure it stands in for, and the first mock of a route
-// answers every call to it. `./stand_in.js` gives the host and routes.
-const distinct = (dependencies) => {
+// A mock answers its path and everything under it, whatever the case, and
+// `*` answers every path. The first mock of a method that answers a request
+// is the only one that does, so a later one it covers would never run. This
+// holds paths apart instead of working out what the stand-in's router matches.
+const shadowed = (mocks, at) => {
+  const path = (mock) => (mock.path ?? "").toLowerCase().replace(/\/+$/, "");
+  const covers = (a, b) => a == "*" || a == b || b.startsWith(`${a}/`);
+  mocks.forEach((mock, j) => {
+    const first = mocks.findIndex(
+      (earlier, i) =>
+        i < j &&
+        earlier.method.toLowerCase() == mock.method.toLowerCase() &&
+        (covers(path(earlier), path(mock)) ||
+          // A `*` that comes after the rest answers what they leave.
+          (path(mock) != "*" && covers(path(mock), path(earlier)))),
+    );
+    if (first >= 0)
+      throw new Error(
+        `${at}.mocks[${j}] is not read: ${at}.mocks[${first}] has the same method and a path that is the same, holds it or is held by it${path(mocks[first]) == "*" ? " (`*` holds every path, so it goes last)" : ""}, so only one of them would answer. For one answer after another, give one mock \`calls\`.`,
+      );
+  });
+};
+
+// Each dependency is a service of its own in the build's Compose file. Of
+// two with one key the later replaces the earlier and nothing says so.
+// `./stand_in.js` gives a stand-in's host and `./write_compose/service_key.js`
+// a procedure's key: the build's own.
+const distinct = (config) => {
   const seen = new Map();
-  const claim = (key, at, clash) => {
-    if (seen.has(key)) throw new Error(clash(seen.get(key)));
-    seen.set(key, at);
-  };
-  dependencies.forEach((stated, i) => {
+  config.testing.dependencies.forEach((stated, i) => {
     const at = `testing.dependencies[${i}]`;
     const { host, mocks } = standIn(stated, {
-      localNetwork: "local",
-      localCoreNetwork: "core",
+      localNetwork: "<local>",
+      localCoreNetwork: "<core>",
     });
-    if (!mocks) {
-      seen.set(`real ${identity(stated)}`, at);
-      claim(
-        `procedure ${identity(stated)}|${stated.network ?? ""}`,
-        at,
-        (other) => `${at} is the same procedure as ${other}.`,
-      );
-    } else {
-      claim(
-        `host ${host}`,
-        at,
-        (other) =>
-          `${at} is not read: it stands in at the same host as ${other}, and the build would keep only one of them.`,
-      );
-      mocks.forEach((mock, j) =>
-        claim(
-          `route ${host} ${mock.method.toLowerCase()} ${mock.path ?? ""}`,
-          `${at}.mocks[${j}]`,
-          (other) =>
-            `${at}.mocks[${j}] is not read: ${other} answers the same route first. For one answer after another, give one mock \`calls\`.`,
-        ),
-      );
-    }
-  });
-  // Looked for last, so the procedure may be stated before or after.
-  dependencies.forEach((stated, i) => {
-    if (stated.procedure == "http" || !stated.mocks) return;
-    const real = seen.get(`real ${identity(stated)}`);
-    if (real)
+    const key = mocks ? host : serviceKey(stated, config);
+    if (seen.has(key))
       throw new Error(
-        `testing.dependencies[${i}] is not read: ${real} runs the procedure it stands in for.`,
+        `${at} is not read: it would be the same local service as ${seen.get(key)}, and the build would keep only one of them.`,
       );
+    seen.set(key, at);
+    if (mocks) shadowed(mocks, at);
   });
 };
 
 const GENERATOR = [
   "utils/merge_cli_template/index.js",
   "utils/merge_cli_template/src/stand_in.js",
+  "utils/merge_cli_template/src/write_compose/service_key.js",
   "utils/merge_cli_template/src/write_compose/procedure_services.js",
   "utils/merge_cli_template/src/resolve_transient_info.js",
   "utils/merge_cli_template/src/direct_callees.js",
@@ -483,6 +486,10 @@ const check = (value, shape, at, kind, what = `a ${kind}'s tests`) => {
     throw new Error(`${at} must be a map.`);
   if (shape.pick) {
     shape = shape.pick(value);
+    if (!shape)
+      throw new Error(
+        `${at}.procedure is not one a build can run or stand in for: ${JSON.stringify(value.procedure)}. It is one of ${procedureNames.join(", ")}.`,
+      );
     what = value.procedure
       ? `a ${value.procedure} dependency${shape == dependency.standIn ? " with mocks" : ""}`
       : "a dependency";
@@ -524,6 +531,6 @@ export default (config) => {
     return;
   }
   check(config.testing, kinds[kind].shape, "testing", kind);
-  if (config.testing.dependencies) distinct(config.testing.dependencies);
+  if (config.testing.dependencies) distinct(config);
   kinds[kind].also?.(config);
 };

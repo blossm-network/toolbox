@@ -3,7 +3,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "yaml";
 
-import checkTesting, { kinds } from "../src/testing_contract.js";
+import checkTesting, {
+  kinds,
+  procedureNames,
+} from "../src/testing_contract.js";
 import { cliDir } from "../../../blossm/test/load.js";
 
 const example = { action: "start", payload: { device: "a" } };
@@ -249,7 +252,7 @@ describe("What a testing block may hold", () => {
     });
   });
 
-  it("refuses two dependencies or mocks of which the build keeps one", () => {
+  it("refuses two dependencies of which the build keeps one", () => {
     const command = (...dependencies) => ({
       procedure: "command",
       testing: { steps: [{ code: 202 }], dependencies },
@@ -263,79 +266,196 @@ describe("What a testing block may hold", () => {
       mocks,
     });
     const store = { procedure: "event-store", domain: "d", service: "s" };
-    const standIn = { ...store, mocks: [get] };
+    const kept = (later, earlier) =>
+      `testing.dependencies[${later}] is not read: it would be the same local service as testing.dependencies[${earlier}], and the build would keep only one of them.`;
     for (const [dependencies, message] of [
+      [[http("h", get), http("other", get), http("h", get)], kept(2, 0)],
+      [[gateway([{ command: "c" }]), gateway([{ command: "e" }])], kept(1, 0)],
       [
-        [http("h", get), http("other", get), http("h", get)],
-        "testing.dependencies[2] is not read: it stands in at the same host as testing.dependencies[0], and the build would keep only one of them.",
+        [
+          { ...store, mocks: [get] },
+          { ...store, mocks: [get] },
+        ],
+        kept(1, 0),
       ],
+      [[store, store], kept(1, 0)],
+      // The network a procedure comes from is no part of its local service.
+      [[store, { ...store, network: "n" }], kept(1, 0)],
       [
-        [gateway([{ command: "c" }]), gateway([{ command: "e" }])],
-        /^testing\.dependencies\[1\] is not read: it stands in at the same host/,
+        [
+          { procedure: "view-store", name: "n", context: "c" },
+          { procedure: "view-store", name: "n", context: "c", network: "n" },
+        ],
+        kept(1, 0),
       ],
+      // Nor is where a hyphen falls: both are the service `a-b-c`.
       [
-        [standIn, standIn],
-        /^testing\.dependencies\[1\] is not read: it stands in/,
-      ],
-      [
-        [store, store],
-        "testing.dependencies[1] is the same procedure as testing.dependencies[0].",
-      ],
-      // A stand-in gives way to the procedure, stated before it or after.
-      [
-        [standIn, store],
-        "testing.dependencies[0] is not read: testing.dependencies[1] runs the procedure it stands in for.",
-      ],
-      [
-        [{ ...store, network: "n" }, standIn],
-        "testing.dependencies[1] is not read: testing.dependencies[0] runs the procedure it stands in for.",
-      ],
-      [
-        [http("h", get, { ...get, method: "GET", code: 500 })],
-        "testing.dependencies[0].mocks[1] is not read: testing.dependencies[0].mocks[0] answers the same route first. For one answer after another, give one mock `calls`.",
-      ],
-      [
-        [http("h", { method: "get" }, { method: "get", path: "" })],
-        /^testing\.dependencies\[0\]\.mocks\[1\] is not read/,
+        [
+          { procedure: "event-store", domain: "a-b", service: "c" },
+          { procedure: "event-store", domain: "a", service: "b-c" },
+        ],
+        kept(1, 0),
       ],
       [
         [
-          gateway([
-            { command: "c", code: 202 },
-            { command: "c", code: 500 },
-          ]),
+          { procedure: "command", name: "a", domain: "b", service: "c" },
+          { procedure: "event-store", domain: "a-b", service: "c" },
         ],
-        /^testing\.dependencies\[0\]\.mocks\[1\] is not read: .*mocks\[0\] answers the same route first/,
-      ],
-      [
-        [
-          {
-            procedure: "view-gateway",
-            context: "c",
-            mocks: [{ view: "v" }, { view: "v" }],
-          },
-        ],
-        /^testing\.dependencies\[0\]\.mocks\[1\] is not read/,
-      ],
-      [
-        [{ procedure: "fact-gateway", mocks: [{ fact: "f" }, { fact: "f" }] }],
-        /^testing\.dependencies\[0\]\.mocks\[1\] is not read/,
+        kept(1, 0),
       ],
     ])
       refuses(command(...dependencies), message);
-    // Each of these has a host, an identity or a route of its own.
+    // Each of these is a service of its own.
     checkTesting(
       command(
-        http("h", get, { ...get, method: "post" }, { ...get, path: "/b" }),
+        http("h", get),
         http("other", get),
         gateway([{ command: "c" }, { command: "e" }]),
         gateway([{ command: "c" }], "other"),
         store,
         { ...store, service: "other" },
-        { ...store, network: "n" },
         { ...store, domain: "other", mocks: [get] },
+        { procedure: "command", name: "n", domain: "d", service: "s" },
+        {
+          procedure: "fact",
+          name: "n",
+          domain: "d",
+          service: "s",
+          mocks: [get],
+        },
+        { procedure: "view-store", name: "n", context: "c" },
+        { procedure: "view-composite", name: "n", context: "c" },
       ),
     );
+  });
+
+  it("refuses a mock that an earlier one of its method would answer for", () => {
+    const http = (...mocks) => ({
+      procedure: "command",
+      testing: {
+        steps: [{ code: 202 }],
+        dependencies: [{ procedure: "http", host: "h", mocks }],
+      },
+    });
+    const get = (path) => ({ method: "get", path, code: 200 });
+    const shadowed = (later, earlier) =>
+      new RegExp(
+        `^testing\\.dependencies\\[0\\]\\.mocks\\[${later}\\] is not read: testing\\.dependencies\\[0\\]\\.mocks\\[${earlier}\\] has the same method .* give one mock \`calls\`\\.$`,
+      );
+    for (const [mocks, later, earlier = 0] of [
+      [[get("/a"), get("/a")], 1],
+      [[get("/a"), { ...get("/a"), method: "GET" }], 1],
+      [[get("/a"), get("/A")], 1],
+      [[get("/a"), get("/a/")], 1],
+      // A path also answers what is under it, stated before or after.
+      [[get("/a"), get("/a/b")], 1],
+      [[get("/a/b"), get("/A")], 1],
+      [[get("/x"), get("/a/b/c"), get("/a")], 2, 1],
+      // No path is every path's start.
+      [[{ method: "get" }, get("")], 1],
+      [[get(""), get("/a")], 1],
+      // `*` answers everything, so nothing of its method comes after it.
+      [[get("*"), get("/a")], 1],
+      [[get("*"), get("*")], 1],
+      [[get("/a"), get("*"), get("/b")], 2, 1],
+    ])
+      refuses(http(...mocks), shadowed(later, earlier));
+    refuses(
+      http(get("*"), get("/a")),
+      /`\*` holds every path, so it goes last/,
+    );
+    // Apart: another method, another path, a name that only starts alike,
+    // and `*` after the rest.
+    checkTesting(
+      http(
+        get("/a"),
+        { ...get("/a"), method: "post" },
+        get("/ab"),
+        get("/b/c"),
+        get("*"),
+      ),
+    );
+    checkTesting(http(get("*")));
+    // A gateway's routes are held apart the same way.
+    for (const [procedure, route, rest] of [
+      ["command-gateway", "command", { domain: "d", service: "s" }],
+      ["view-gateway", "view", { context: "c" }],
+      ["fact-gateway", "fact", {}],
+    ])
+      refuses(
+        {
+          procedure: "command",
+          testing: {
+            steps: [{ code: 202 }],
+            dependencies: [
+              {
+                procedure,
+                ...rest,
+                mocks: [{ [route]: "r" }, { [route]: "R", code: 500 }],
+              },
+            ],
+          },
+        },
+        shadowed(1, 0),
+      );
+  });
+
+  it("refuses a dependency procedure no build can run or stand in for", () => {
+    const stating = (dependency) => ({
+      procedure: "command",
+      testing: { steps: [{ code: 202 }], dependencies: [dependency] },
+    });
+    const get = { method: "get" };
+    for (const procedure of [
+      "event-stroe",
+      "projection",
+      "job",
+      "standIn",
+      "real",
+      "",
+      7,
+    ])
+      for (const mocks of [undefined, [get]])
+        refuses(
+          stating({
+            procedure,
+            name: "n",
+            domain: "d",
+            service: "s",
+            ...(mocks && { mocks }),
+          }),
+          new RegExp(
+            `^testing\\.dependencies\\[0\\]\\.procedure is not one a build can run or stand in for: ${JSON.stringify(procedure)}\\. It is one of `,
+          ),
+        );
+    refuses(
+      stating({ procedure: null, domain: "d", service: "s" }),
+      "testing.dependencies[0].procedure is missing.",
+    );
+    // The names are the generator's own: each branch of the two files that
+    // act on a dependency's procedure, and nothing else.
+    const branches = (file) =>
+      [
+        ...readFileSync(
+          join(cliDir, "utils/merge_cli_template/src", file),
+          "utf8",
+        ).matchAll(/case "([^"]+)":/g),
+      ].map(([, name]) => name);
+    assert.deepEqual(
+      [
+        ...new Set([
+          ...branches("write_compose/procedure_services.js"),
+          ...branches("stand_in.js"),
+        ]),
+      ].sort(),
+      [...procedureNames].sort(),
+    );
+    for (const procedure of procedureNames)
+      try {
+        checkTesting(stating({ procedure }));
+      } catch ({ message }) {
+        assert.doesNotMatch(message, /is not one a build can run/);
+      }
   });
 
   it("refuses a view store's empty that the suite would pass by", () => {

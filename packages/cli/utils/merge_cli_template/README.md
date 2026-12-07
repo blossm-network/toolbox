@@ -628,14 +628,28 @@ Every mock also takes `code`, `response` and `calls`, each call a `code` and
 a `response`. A stand-in sends a stated response as it is, a false or empty
 one too.
 
-A dependency always states its `procedure`. Each has a host or an identity of
-its own, and each of its mocks a route of its own, since of two that share one
-the build keeps one: two stand-ins at one host, the same procedure twice, a
-stand-in beside the procedure it stands in for, or two mocks of one method and
-path (or one command, fact or view). For one answer after another, a mock
-states `calls`. `src/stand_in.js` owns the host and routes a mocked dependency
-gets, for the build and for this check. A mock that states no `code` answers
-200, and a number is sent as the body.
+A dependency states a `procedure` the build can run or stand in for:
+`event-store`, `command`, `fact`, `view-store`, `view-composite`, `http` or
+one of the three gateways. Any other name is refused, a misspelt one too.
+
+Each dependency is a service of its own in the build's Compose file, and of
+two with one key the build would keep the later. So two stand-ins at one host
+are refused, and two procedures with one service key: the same procedure
+twice, the same one from two networks, or two whose names join to the same
+key (`a-b` with `c`, and `a` with `b-c`). `src/stand_in.js` owns a stand-in's
+host and routes and `src/write_compose/service_key.js` a procedure's key, for
+the build and for this check. A stated stand-in for a procedure the build
+itself runs, stated or added (a command's own store), is refused when the
+build resolves its dependencies, since its mocks would answer nothing.
+
+A mock answers its path and everything under it, whatever the case, and the
+path `*` answers every path. The first mock of a method that answers a request
+is the only one that does. So two mocks of one method are refused when their
+paths are the same ignoring case, or when one is the start of the other
+segment by segment (`/a` and `/a/b`, or no path and any path), and `*` is
+refused unless it is the last of its method. For one answer after another, a
+mock states `calls`. A mock that states no `code` answers 200, and a number is
+sent as the body.
 
 Some members are read only when another says so, and are refused otherwise. A
 projection step's `payload`, `groupsAdded` and `context` go into the event the
@@ -663,3 +677,14 @@ states no `result`. A handler that leaves anything but its payload needs a
 applied. The suite also sends a wrong value for every field of the schema. It
 puts the value into an example that holds the field, or into the first example
 when none does, so no field is passed over.
+
+### Known limits
+
+- `calls` does not check how many calls were made. A call past the end of the
+  list gets the mock's own `code` and `response`.
+- A `response` of `null` is read as none stated, and `{}` is sent, not JSON
+  `null`.
+- A method Express has no route for, a status code that is not one, and a
+  dependency that leaves out part of what names it (an event store with no
+  `service`) are not refused here. They fail when the build or the stand-in
+  runs.
