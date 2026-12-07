@@ -45,6 +45,8 @@ const subscription = ({ context, action, domain }) => {
       "describe",
       name,
       "--project=blossm-dev",
+      // The check: what a subscription already of this name is read for.
+      '--format=value[separator=" "](topic,pushConfig.pushEndpoint)',
       "pubsub",
       "subscriptions",
       "create",
@@ -61,6 +63,8 @@ const subscription = ({ context, action, domain }) => {
         context ? `context=${context},` : ""
       }name=sessions,store-domain=${domain},store-service=core`,
       "--quiet",
+      // And what it must be on and push to, to be reused.
+      `projects/blossm-dev/topics/${action}.${domain}.core https://us-east1-sessions-hash-abc123.us-east1.run.app`,
     ],
   };
 };
@@ -131,7 +135,7 @@ describe("Event subscriptions", () => {
           "describe",
           name,
           "--project=blossm-dev",
-          "--format=value(pushConfig.pushEndpoint)",
+          '--format=value[separator=" "](topic,pushConfig.pushEndpoint)',
           "pubsub",
           "subscriptions",
           "create",
@@ -151,8 +155,8 @@ describe("Event subscriptions", () => {
           "--project=blossm-dev",
           "--labels=procedure=command,hash=hash,domain=challenge,service=core,name=complete,store-domain=challenge,store-service=core",
           "--quiet",
-          // What an existing subscription of this name must push to.
-          `${endpoint}/_events/${action}.challenge.core`,
+          // What an existing subscription of this name must be on and push to.
+          `projects/blossm-dev/topics/${action}.challenge.core ${endpoint}/_events/${action}.challenge.core`,
         ],
       },
       {
@@ -221,6 +225,7 @@ describe("Event subscriptions", () => {
             "describe",
             "event-dead-letters",
             "--project=blossm-dev",
+            "--format=value(topic)",
             "pubsub",
             "subscriptions",
             "create",
@@ -228,9 +233,11 @@ describe("Event subscriptions", () => {
             "--topic=event-dead-letters",
             "--topic-project=blossm-dev",
             "--expiration-period=never",
+            "--message-retention-duration=31d",
             "--ack-deadline=600",
             "--project=blossm-dev",
             "--quiet",
+            "projects/blossm-dev/topics/event-dead-letters",
           ],
         },
         {
@@ -267,7 +274,7 @@ describe("Event subscriptions", () => {
       assert.deepEqual(pubsub(command({ ...complete, ...given })), []);
   });
 
-  it("refuses to reuse a command's subscription that pushes somewhere else", () => {
+  it("refuses to reuse a subscription on another topic or that pushes somewhere else", () => {
     const [step] = command({
       ...complete,
       events: [{ domain: "challenge", service: "core", actions: ["issue"] }],
@@ -278,8 +285,22 @@ describe("Event subscriptions", () => {
     assert.match(step.args[1], /refusing to replace it/);
     assert.equal(
       step.args.at(-1),
-      "https://us-east1-complete-hash-abc123.us-east1.run.app/_events/issue.challenge.core",
+      "projects/blossm-dev/topics/issue.challenge.core https://us-east1-complete-hash-abc123.us-east1.run.app/_events/issue.challenge.core",
     );
+    // A projection's and the dead letters' are held the same way.
+    for (const other of [
+      ...projection({ ...built, events }).flat(),
+      ...command({
+        ...complete,
+        events: [{ domain: "challenge", service: "core", actions: ["issue"] }],
+      }).flat(),
+    ].filter(
+      (step) =>
+        step.entrypoint == "bash" &&
+        step.args.includes("subscriptions") &&
+        step.args.includes("create"),
+    ))
+      assert.match(other.args[1], /refusing to replace it/);
   });
 
   it("encodes a rule's id as one segment of the path it is pushed to", () => {
