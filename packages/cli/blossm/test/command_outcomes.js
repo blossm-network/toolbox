@@ -15,30 +15,27 @@ describe("Generated command write outcomes", () => {
         const gcpToken = () => {};
         const enqueue = () => {};
         let destination, settings, submitted;
-        const adapter = await load("blossm/src/command/deploy/src/index.js", {
-          commandProcedure: (options) => options,
-          main: () => {},
-          validate: null,
-          normalize: null,
-          fill: null,
-          config: {},
-          gcpToken,
-          gcpQueue: { enqueue },
-          eventStore: (options) => {
-            destination = options;
-            return {
-              set: (options) => {
-                settings = options;
-                return {
-                  add: (data) => {
-                    submitted = data;
-                    return response;
-                  },
-                };
-              },
-            };
+        const adapter = await load(
+          "blossm/src/command/deploy/src/functions.js",
+          {
+            gcpToken,
+            gcpQueue: { enqueue },
+            eventStore: (options) => {
+              destination = options;
+              return {
+                set: (options) => {
+                  settings = options;
+                  return {
+                    add: (data) => {
+                      submitted = data;
+                      return response;
+                    },
+                  };
+                },
+              };
+            },
           },
-        });
+        );
         assert.equal(
           await adapter.addFn({
             ...target,
@@ -49,7 +46,7 @@ describe("Generated command write outcomes", () => {
             async,
             returnOutcomes,
           }),
-          response
+          response,
         );
         assert.deepEqual(destination, target);
         assert.deepEqual(settings, {
