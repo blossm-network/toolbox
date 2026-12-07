@@ -80,7 +80,8 @@ The rules:
   more than once. If the work needs something else to have happened first, check
   for it and throw; the notice is sent again.
 - **Do not write an event that the command's own rule runs for.** It would start
-  the work again for that event, without end.
+  the work again for that event, without end. The runner refuses such an event,
+  in a step or as the final one, before anything is written.
 
 What the runner does around `mainFn`:
 

@@ -209,6 +209,15 @@ describe("Command run for an event", () => {
       ({ logEventsFn }) =>
         logEventsFn([{ action: "register" }], { step: "one" }),
     ],
+    [
+      "a step event that its own rule runs for",
+      ({ logEventsFn }) =>
+        logEventsFn([{ ...done, action: "answer" }], { step: "one" }),
+    ],
+    [
+      "a final event that its own rule runs for",
+      () => ({ events: [{ ...done, action: "answer" }] }),
+    ],
     ["no final event", () => ({})],
     ["two final events", () => ({ events: [done, done] })],
     [
@@ -223,6 +232,7 @@ describe("Command run for an event", () => {
         (error) => error.statusCode === 500,
       );
       assert.equal(f.calls.command.length, 0);
+      assert.equal(f.calls.commit.length, title.includes("twice") ? 1 : 0);
       assert.equal(
         f.steps.has(
           f.id({
