@@ -683,7 +683,14 @@ states no `result`. A handler that leaves anything but its payload needs a
 `result`: the state once the examples up to and including that one have been
 applied. The suite also sends a wrong value for every field of the schema. It
 puts the value into an example that holds the field, or into the first example
-when none does, so no field is passed over.
+when none does, so no field is passed over. A field that is a map of fields
+is sent each of its children wrong, then a value that is no map; one that is
+a single field with options is sent wrong whole. `hasOptions` of
+`@blossm/format-mongodb-schema`, the formatter both stores build their schema
+with, says which a field with a `type` in it is: `{ type: String, unique:
+true }` is one field, and `{ ip: String, type: { type: String } }` a map with
+a child called `type`. A field declared `Object`, or a list of them, takes any
+value, so none is sent.
 
 ### Known limits
 

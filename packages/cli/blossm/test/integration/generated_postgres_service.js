@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import yaml from "yaml";
 import { connect } from "@blossm/postgres-database";
+import { hasOptions } from "@blossm/format-mongodb-schema";
 import * as chai from "chai";
 import { cliDir, load } from "../load.js";
 import { deploy, profile, procedure } from "../postgres_deploy_fixture.js";
@@ -38,6 +39,8 @@ const unheld = {
   owner: { name: "String" },
   tags: ["String"],
   items: [{ code: "String" }],
+  // A map with a child called `type`, as a session's device is declared.
+  origin: { ip: "String", type: { type: "String" } },
 };
 
 // Preloaded into the service: records every resolved module and every
@@ -336,6 +339,7 @@ describe("Generated PostgreSQL event-store service", function () {
       sinonChai: () => {},
       crypto,
       hash: undefined,
+      hasOptions,
       dateString: () => new Date().toISOString(),
       uuid: crypto.randomUUID,
       config,
@@ -387,6 +391,17 @@ describe("Generated PostgreSQL event-store service", function () {
     assert.deepEqual(wrong("owner"), [{ name: { a: 1 } }, "bad-object"]);
     assert.deepEqual(wrong("tags"), [[{ a: 1 }], { some: "bad-array" }]);
     assert.deepEqual(wrong("items"), [[{ code: { a: 1 } }], "bad-array"]);
+    assert.deepEqual(wrong("origin"), [
+      { ip: { a: 1 } },
+      { type: { a: 1 } },
+      "bad-object",
+    ]);
+    // The generated service declares what its suite imports.
+    assert.ok(
+      JSON.parse(
+        fs.readFileSync(path.join(generatedSuite, "../package.json"), "utf8"),
+      ).devDependencies["@blossm/format-mongodb-schema"],
+    );
   });
 
   it("creates chained blocks signed by the local key", async () => {
