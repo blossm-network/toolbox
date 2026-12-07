@@ -45,4 +45,27 @@ describe("A testing block the build would not run", function () {
       assert.deepEqual(calls, []);
       assert.deepEqual(remaining, []);
     });
+
+  it("starts an event store's stated dependency beside it", () => {
+    const { result, read } = deploy(root, profile(), [], {
+      testing: {
+        ...procedure.testing,
+        dependencies: [
+          {
+            procedure: "http",
+            host: "stated.example.test",
+            mocks: [{ method: "get", path: "/", code: 200 }],
+          },
+        ],
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(read("docker-compose.yaml"), /stated\.example\.test/);
+    assert.deepEqual(
+      JSON.parse(read("config.json")).testing.dependencies.map(
+        ({ host }) => host,
+      ),
+      ["stated.example.test"],
+    );
+  });
 });
