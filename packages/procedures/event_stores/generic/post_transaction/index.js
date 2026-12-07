@@ -1,5 +1,18 @@
 import deps from "./deps.js";
 
+// What an event says, apart from when and by whom it was written.
+export const hashContent = ({
+  payload,
+  context = {},
+  groupsAdded,
+  groupsRemoved,
+}) => ({
+  pHash: deps.hash(payload).create(),
+  cHash: deps.hash(context).create(),
+  ...(groupsAdded && { gaHash: deps.hash(groupsAdded).create() }),
+  ...(groupsRemoved && { grHash: deps.hash(groupsRemoved).create() }),
+});
+
 export default ({
     // eventData is { event, number }, where `number` is the only acceptable number for this event.
     eventData,
@@ -121,12 +134,12 @@ export default ({
               const context = event.context || {};
               const groupsAdded = event.groupsAdded;
               const groupsRemoved = event.groupsRemoved;
-              const hashedPayload = deps.hash(payload).create();
-              const hashedContext = deps.hash(context).create();
-              const hashedGroupsAdded =
-                groupsAdded && deps.hash(groupsAdded).create();
-              const hashedGroupsRemoved =
-                groupsRemoved && deps.hash(groupsRemoved).create();
+              const contentHashes = hashContent({
+                payload,
+                context,
+                groupsAdded,
+                groupsRemoved,
+              });
               const hashedTx = deps.hash(tx).create();
 
               const headers = {
@@ -142,10 +155,7 @@ export default ({
                 committed: deps.dateString(),
                 nonce: `${event.headers.root}_${allottedNumber}`,
                 number: allottedNumber,
-                pHash: hashedPayload,
-                cHash: hashedContext,
-                ...(hashedGroupsAdded && { gaHash: hashedGroupsAdded }),
-                ...(hashedGroupsRemoved && { grHash: hashedGroupsRemoved }),
+                ...contentHashes,
                 tHash: hashedTx,
               };
 
