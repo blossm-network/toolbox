@@ -1,5 +1,10 @@
 import deps from "./deps.js";
 
+// The payload as it will be hashed and stored: an absent one is empty, any
+// other is kept or cast by the adapter. A normalizer gets its own copy.
+export const castPayload = async ({ payload = {} }, normalizePayloadFn) =>
+  normalizePayloadFn ? normalizePayloadFn(structuredClone(payload)) : payload;
+
 // What an event says, apart from when and by whom it was written.
 export const hashContent = ({
   payload,
@@ -35,11 +40,7 @@ export default ({
     // its own copy of the JSON payload: mutating it cannot alter the submission
     // or a later attempt. Without a normalizer the submitted payload is kept.
     const payloads = await Promise.all(
-      eventData.map(async ({ event: { payload = {} } }) =>
-        normalizePayloadFn
-          ? normalizePayloadFn(structuredClone(payload))
-          : payload,
-      ),
+      eventData.map(({ event }) => castPayload(event, normalizePayloadFn)),
     );
 
     const eventRootCounts = eventData.reduce((result, { event }) => {
