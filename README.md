@@ -496,8 +496,7 @@ Lets specific Blossm processes manipulate specific parts of your compute infrast
 
    **Narrower alternative: one identity per service.** Instead of sharing the default identity above, a procedure can name its own runtime identity under `runtimeServiceAccounts.<env>` in its `blossm.yaml`. `blossm deploy` then creates that identity if it is missing, using the deployer's own credentials, and the build grants it exactly the services, queues and declared keys the procedure uses. No per-service IAM commands are needed. The first deployment of a new identity, and the first of a service that queues tasks, needs a deployer who may create service accounts and set their policy. See [Access granted by each deployment](packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
    * In **IAM & Admin > Service Accounts**
-      * Create a service account named **“Cloud Run PubSub Invoker”** with ID **cloud-run-pubsub-invoker@**. Give it the roles:
-        * **Cloud Run Invoker** - allows pubsub to invoke Blossm services. Every event subscription pushes as this account: a projection's, and a command's that runs on events. See [Event subscriptions](#event-subscriptions).
+      * Create a service account named **“Cloud Run PubSub Invoker”** with ID **cloud-run-pubsub-invoker@**. Give it no project roles: each deployment grants it **Cloud Run Invoker** on its own service. Every event subscription pushes as this account: a projection's, and a command's that runs on events. See [Event subscriptions](#event-subscriptions).
 
 2. Repeat step 1 with the `production`, `sandbox` and `staging` projects.
 
