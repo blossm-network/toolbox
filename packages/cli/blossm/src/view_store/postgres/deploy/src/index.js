@@ -50,14 +50,18 @@ export default await viewStore({
   ...(empty && { emptyFn: empty }),
   ...(config.one && { one: config.one }),
   ...(config.group && { group: config.group }),
-  groupsLookupFn: async ({ token }) => {
+  groupsLookupFn: async ({ token, context }) => {
     const { body } = await fact({
       name: "groups",
       domain: "principal",
       service: "core",
       network: process.env.CORE_NETWORK,
     })
+      // Asked as the caller: the network's own core reads the context, and
+      // another network's core reads the token.
       .set({
+        context,
+        currentToken: token,
         token: {
           externalFn: () => ({ token, type: "Bearer" }),
           internalFn: gcpToken,

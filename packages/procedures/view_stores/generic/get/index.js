@@ -102,8 +102,11 @@ export default ({
     const principalGroups =
       group &&
       !bootstrap &&
+      // Whose groups, and the token they came with: the fact is asked as
+      // the caller, whichever network answers it.
       (await groupsLookupFn({
         token: deps.forwardedToken(req),
+        context: req.query.context,
       }));
 
     const query = {

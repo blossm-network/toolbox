@@ -513,6 +513,7 @@ describe("View store get", () => {
     });
     expect(groupsLookupFnFake).to.have.been.calledWith({
       token,
+      context: req.query.context,
     });
     expect(urlEncodeQueryDataFake).to.have.been.calledWith(
       `https://v.${envNetwork}/${envName}`,

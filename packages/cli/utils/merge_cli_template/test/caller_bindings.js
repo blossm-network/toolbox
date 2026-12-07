@@ -169,6 +169,20 @@ describe("Caller bindings", () => {
     ]);
   });
 
+  it("lets only a grouped view store in the core network ask for groups", () => {
+    const viewStore = { procedure: "view-store", name: "scenes" };
+    const groups = serviceOf("groups", "principal", "core", "fact");
+    assert.deepEqual(rendered({ ...viewStore, group: true }), [
+      invoker("own-service", runtime),
+      invoker(groups, runtime),
+    ]);
+    for (const lines of [
+      rendered(viewStore),
+      rendered({ ...viewStore, group: true }, { coreIsOwn: false }),
+    ])
+      assert(!lines.join("\n").includes(groups));
+  });
+
   it("leaves another network's core to its gateways for a projection", () => {
     const projection = {
       procedure: "projection",

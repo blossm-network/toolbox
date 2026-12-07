@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import yaml from "yaml";
 import { connect } from "@blossm/postgres-database";
 import { cliDir } from "../load.js";
@@ -56,6 +57,18 @@ const viewStore = {
   files: {},
 };
 
+const run = (command, args, options) =>
+  new Promise((resolve) => {
+    const child = spawn(command, args, {
+      ...options,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const out = { stdout: "", stderr: "" };
+    for (const name of ["stdout", "stderr"])
+      child[name].on("data", (chunk) => (out[name] += chunk));
+    child.once("close", (status) => resolve({ status, ...out }));
+  });
+
 const freePort = () =>
   new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -99,6 +112,9 @@ const kinds = {
       },
     ]),
   ),
+  // Its rows belong to groups, and a read asks core which groups the caller
+  // is in. Here a stand-in answers with the group the suite writes.
+  "a grouped view": { group: true },
   "a view of one row, with further examples": {
     one: true,
     testing: { examples },
@@ -117,6 +133,8 @@ for (const [kind, overrides] of Object.entries(kinds))
     let output = "";
     let capture;
     let port;
+    let standIn;
+    const asked = [];
 
     before(async () => {
       root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-pg-view-service-"));
@@ -168,7 +186,33 @@ for (const [kind, overrides] of Object.entries(kinds))
         generated.PG_NAMESPACE,
         overrides.context ? `${overrides.context}_sessions` : "sessions",
       );
-      child = spawn(process.execPath, ["index.js"], {
+      // The service addresses core's fact by a name only Compose resolves, so
+      // its calls to the local network are sent to the stand-in instead.
+      standIn = http.createServer((request, response) => {
+        // The service first asks Google for a token to call with.
+        if (!request.url.startsWith("/computeMetadata/"))
+          asked.push(decodeURIComponent(request.url));
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify([
+            {
+              root: "some-group-root",
+              service: "some-group-service",
+              network: "some-group-network",
+            },
+          ]),
+        );
+      });
+      await new Promise((resolve) => standIn.listen(0, "127.0.0.1", resolve));
+      const redirect = path.join(root, "redirect.mjs");
+      fs.writeFileSync(
+        redirect,
+        `const send = globalThis.fetch;
+globalThis.fetch = (url, options) =>
+  send(String(url).replace(/^http:\\/\\/(metadata\\.google\\.internal|[^/]*\\.local\\.network)/, "http://127.0.0.1:${standIn.address().port}"), options);
+`,
+      );
+      child = spawn(process.execPath, ["--import", redirect, "index.js"], {
         cwd: capture,
         env: {
           ...Object.fromEntries(
@@ -213,6 +257,7 @@ for (const [kind, overrides] of Object.entries(kinds))
 
     after(async () => {
       try {
+        if (standIn) standIn.close();
         if (child && child.exitCode == null && child.signalCode == null) {
           child.kill("SIGTERM");
           const kill = setTimeout(() => child.kill("SIGKILL"), 5000);
@@ -242,7 +287,8 @@ for (const [kind, overrides] of Object.entries(kinds))
     });
 
     it("passes the base integration suite its build runs before deploying", async () => {
-      const suite = spawnSync(
+      // Not run synchronously: the stand-in answers from this process.
+      const suite = await run(
         process.execPath,
         [
           path.join(cliDir, "../../node_modules/mocha/bin/mocha.js"),
@@ -252,7 +298,6 @@ for (const [kind, overrides] of Object.entries(kinds))
         ],
         {
           cwd: capture,
-          encoding: "utf8",
           env: {
             MAIN_CONTAINER_NAME: `127.0.0.1:${port}`,
             // The suite scopes its rows as the view is scoped.
@@ -270,5 +315,8 @@ for (const [kind, overrides] of Object.entries(kinds))
       assert.match(suite.stdout, /\d+ passing/);
       assert.doesNotMatch(suite.stdout, /failing|pending/);
       assert.equal(child.exitCode, null, output);
+      // Only a grouped view asks for groups, and it asks as the caller.
+      assert.equal(asked.length > 0, !!overrides.group);
+      for (const url of asked) assert.match(url, /context\[principal\]/);
     });
   });

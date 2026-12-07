@@ -539,6 +539,9 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
               procedure: view.procedure,
             };
           }),
+        // A grouped store behind the gateway asks which groups the caller is
+        // in, as it does when tested alone.
+        groupsFactProcedure,
       ];
     case "fact-gateway": {
       return [
