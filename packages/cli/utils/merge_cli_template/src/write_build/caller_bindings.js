@@ -111,7 +111,10 @@ export default ({
     });
   const queues = enqueuingProcedures.includes(procedure)
     ? [
-        ...callees.map(queue).filter(Boolean),
+        ...callees
+          .filter(({ queued }) => queued !== false)
+          .map(queue)
+          .filter(Boolean),
         // A projection continues its own play through its queue.
         ...(procedure == "projection"
           ? [`projection${context ? `-${context}` : ""}-${name}-play`]

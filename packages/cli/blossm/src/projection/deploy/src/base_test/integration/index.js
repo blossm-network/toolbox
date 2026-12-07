@@ -19,17 +19,12 @@ const principalService = "some-principal-service";
 const principalNetwork = "some-principal-network";
 
 //These must match whats in merge-cli-template
-const groupRoot = "some-group-root";
-const groupService = "some-group-service";
-const groupNetwork = "some-group-network";
-
 
 //TODO add integration tests for /replay
 describe("Projection integration tests", () => {
   it("should return successfully", async () => {
     let stepCount = 0;
     for (const step of config.testing.steps) {
-      //eslint-disable-next-line no-console
       console.log(`Executing step ${stepCount++}`);
 
       if (step.pre) {
@@ -76,13 +71,9 @@ describe("Projection integration tests", () => {
               },
             }),
           },
-          groupsAdded: [
-            {
-              root: groupRoot,
-              service: groupService,
-              network: groupNetwork,
-            },
-          ],
+          // Only a step that names groups gets them: a made-up group has no
+          // principals to ask for.
+          groupsAdded: step.groupsAdded,
         });
 
         await eventStore({
@@ -101,7 +92,7 @@ describe("Projection integration tests", () => {
                 domain: step.event.domain,
                 service: step.event.service,
                 timestamp: now,
-              })
+              }),
             ),
           },
         },

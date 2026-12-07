@@ -351,7 +351,11 @@ const eventStoreDependencies = ({ dependencies }) => {
   return result;
 };
 
-const addDefaultDependencies = ({ config, localCoreNetwork }) => {
+const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
+  // A call into the network's own core goes straight to the procedure, and
+  // one into another network's core goes through its gateway. A stand-in has
+  // to be where the call lands.
+  const coreIsOwn = localCoreNetwork == localNetwork;
   const tokenDependencies = [
     {
       name: "upgrade",
@@ -422,25 +426,31 @@ const addDefaultDependencies = ({ config, localCoreNetwork }) => {
     },
   ];
 
-  const groupsFactProcedure = {
-    procedure: "fact-gateway",
-    domain: "principal",
-    service: "core",
-    network: localCoreNetwork,
-    mocks: [
+  const groups = {
+    code: 200,
+    response: [
       {
-        fact: "groups",
-        code: 200,
-        response: [
-          {
-            root: "some-group-root",
-            service: "some-group-service",
-            network: "some-group-network",
-          },
-        ],
+        root: "some-group-root",
+        service: "some-group-service",
+        network: "some-group-network",
       },
     ],
   };
+  const groupsFactProcedure = coreIsOwn
+    ? {
+        procedure: "fact",
+        name: "groups",
+        domain: "principal",
+        service: "core",
+        mocks: [{ method: "get", path: "", ...groups }],
+      }
+    : {
+        procedure: "fact-gateway",
+        domain: "principal",
+        service: "core",
+        network: localCoreNetwork,
+        mocks: [{ fact: "groups", ...groups }],
+      };
 
   switch (config.procedure) {
     case "command":
@@ -474,51 +484,23 @@ const addDefaultDependencies = ({ config, localCoreNetwork }) => {
           context: config.context,
           procedure: "view-store",
         },
-        {
-          domain: "connection",
-          service: "system",
-          network: localCoreNetwork,
-          procedure: "command-gateway",
-          mocks: [
-            {
-              command: "open",
-              code: 202,
+        // Where a written view's update is pushed.
+        coreIsOwn
+          ? {
+              procedure: "command",
+              name: "push",
+              domain: "updates",
+              service: "system",
+              mocks: [{ method: "post", path: "", code: 202 }],
+            }
+          : {
+              domain: "updates",
+              service: "system",
+              network: localCoreNetwork,
+              procedure: "command-gateway",
+              mocks: [{ command: "push", code: 202 }],
             },
-          ],
-        },
-        {
-          domain: "updates",
-          service: "system",
-          network: localCoreNetwork,
-          procedure: "command-gateway",
-          mocks: [
-            {
-              command: "push",
-              code: 202,
-            },
-          ],
-        },
         groupsFactProcedure,
-        // added below to debug projection deploy
-        {
-          procedure: "fact",
-          name: "principals",
-          domain: "group",
-          service: "core",
-          network: localCoreNetwork,
-        },
-        {
-          procedure: "fact-gateway",
-          domain: "group",
-          service: "core",
-          network: localCoreNetwork,
-          mocks: [
-            {
-              fact: "principals",
-              code: 200,
-            },
-          ],
-        },
       ];
     case "command-gateway": {
       const dependencies = [
@@ -596,7 +578,7 @@ const writeConfig = ({
   if (!config.testing.dependencies) config.testing.dependencies = [];
 
   const { dependencies, events } = resolveTransientInfo(
-    addDefaultDependencies({ config, localCoreNetwork }),
+    addDefaultDependencies({ config, localNetwork, localCoreNetwork }),
   );
 
   const adjustedDependencies = [];

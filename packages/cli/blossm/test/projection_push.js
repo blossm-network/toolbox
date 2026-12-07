@@ -6,6 +6,7 @@ const fixture = async ({ handler, response = { body: {} } }) => {
   const updates = [];
   const deletions = [];
   const notifications = [];
+  const lookups = [];
   const projection = await load("blossm/src/projection/deploy/src/index.js", {
     projection: (options) => options,
     config: { name: "cards" },
@@ -23,6 +24,16 @@ const fixture = async ({ handler, response = { body: {} } }) => {
     command: () => ({
       set: () => ({ issue: async (args) => notifications.push(args) }),
     }),
+    // Answers with the principals of a group, or fails as its fact would.
+    fact: (asked) => ({
+      set: () => ({
+        stream: async (fn, { root }) => {
+          lookups.push({ ...asked, root });
+          if (root == "gone") throw new Error("not found");
+          await fn({ root: `principal-of-${root}` });
+        },
+      }),
+    }),
     logger: { error: () => {} },
     gcpToken: () => {},
     nodeExternalToken: () => {},
@@ -34,6 +45,7 @@ const fixture = async ({ handler, response = { body: {} } }) => {
     updates,
     deletions,
     notifications,
+    lookups,
     run: (push = false) =>
       projection.mainFn({
         aggregate: {
@@ -83,5 +95,38 @@ describe("Generated projection helper semantics", () => {
     assert.strictEqual(pushed.name, "sessions");
     assert.deepStrictEqual(pushed.context, { root: "context" });
     assert(!("channel" in pushed));
+  });
+  it("pushes to each group's principals, asked where the group is, and survives a group that can't be asked", async () => {
+    const groups = [
+      { root: "gone", service: "core", network: "here.network" },
+      { root: "team", service: "core", network: "there.network" },
+    ];
+    const test = await fixture({
+      handler: async () => ({ id: "id", update: { label: "new" } }),
+      response: {
+        statusCode: 200,
+        body: formatView(
+          { formatFn: ({ body }) => body },
+          {
+            headers: { id: "id", groups, created: "now", modified: "now" },
+            body: { label: "new" },
+          },
+        ),
+      },
+    });
+    // The view is written by now: a failed lookup must not fail the event.
+    await test.run(true);
+    assert.deepStrictEqual(
+      test.lookups.map(({ service, network, root }) => [
+        service,
+        network,
+        root,
+      ]),
+      groups.map(({ root, service, network }) => [service, network, root]),
+    );
+    assert.deepStrictEqual(
+      test.notifications.map(({ principal }) => principal),
+      [{ root: "principal-of-team" }],
+    );
   });
 });

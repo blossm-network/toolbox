@@ -160,10 +160,24 @@ describe("Caller bindings", () => {
       invoker("own-service", runtime),
       invoker(store, runtime),
       invoker(serviceOf("sessions", "account", "view-store"), runtime),
+      // Where it pushes a written view's update, and asks who is in a group.
+      invoker(serviceOf("push", "updates", "system", "command"), runtime),
+      invoker(serviceOf("principals", "group", "core", "fact"), runtime),
       enqueuer("event-store-core-session"),
       enqueuer("view-store-account-sessions"),
       enqueuer("projection-account-sessions-play"),
     ]);
+  });
+
+  it("leaves another network's core to its gateways for a projection", () => {
+    const projection = {
+      procedure: "projection",
+      name: "sessions",
+      events: [],
+    };
+    const lines = rendered(projection, { coreIsOwn: false }).join("\n");
+    assert(!lines.includes(serviceOf("push", "updates", "system", "command")));
+    assert(!lines.includes(serviceOf("principals", "group", "core", "fact")));
   });
 
   it("grants the declared use of each key and rejects an unknown one", () => {

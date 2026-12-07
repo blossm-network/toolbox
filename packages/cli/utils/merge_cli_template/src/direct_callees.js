@@ -63,6 +63,26 @@ export default (config, { coreIsOwn = true } = {}) => {
               procedure: "event-store",
             })),
             { name: config.name, context, procedure: "view-store" },
+            // A written view's update is pushed, to the principals of its
+            // groups among others. Another network's core is reached through
+            // its gateways instead. The push is called and never queued.
+            ...(coreIsOwn
+              ? [
+                  {
+                    name: "push",
+                    domain: "updates",
+                    service: "system",
+                    procedure: "command",
+                    queued: false,
+                  },
+                  {
+                    name: "principals",
+                    domain: "group",
+                    service: "core",
+                    procedure: "fact",
+                  },
+                ]
+              : []),
           ];
         case "command-gateway":
           return gateway({
