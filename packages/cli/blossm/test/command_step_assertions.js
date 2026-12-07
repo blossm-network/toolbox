@@ -4,7 +4,7 @@ import { load } from "./load.js";
 
 // Runs the command's generated integration suite against a command that
 // answers every request with `body`.
-const run = async (step, body) => {
+const run = async (step, body, sent = []) => {
   const cases = new Map();
   await load("blossm/src/command/deploy/src/base_test/integration/index.js", {
     chai,
@@ -19,7 +19,12 @@ const run = async (step, body) => {
     it: (name, fn) => cases.set(name, fn),
     dateString: () => "now",
     uuid: () => "id",
-    request: { post: async () => ({ statusCode: 202, body }) },
+    request: {
+      post: async (_url, request) => {
+        sent.push(request.body);
+        return { statusCode: 202, body };
+      },
+    },
   });
   await cases.get("should return successfully")();
 };
@@ -81,6 +86,19 @@ describe("Generated command step assertions", () => {
 
   it("checks nothing of the body when a step states none of them", async () => {
     await run({}, undefined);
+  });
+
+  it("sends a step's idempotency as the request's, and none when not stated", async () => {
+    const sent = [];
+    await run({ idempotency: "once" }, undefined, sent);
+    await run({}, undefined, sent);
+    assert.deepEqual(
+      sent.map(({ headers }) => headers),
+      [
+        { issued: "now", accepted: "now", id: "id", idempotency: "once" },
+        { issued: "now", accepted: "now", id: "id" },
+      ],
+    );
   });
 });
 

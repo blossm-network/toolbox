@@ -136,6 +136,10 @@ testing:
   # The 'root' property is the root that should be used in this integration test step.
   # Leave it out if no root should be passed in.
   #
+  # The 'idempotency' property is sent as the request's idempotency value, for a
+  # command that reads one. Two steps with the same value are the same request sent twice.
+  # Leave it out if none should be sent.
+  #
   # The 'code' property is the response code that is expected to be returned.
   #
   # The 'response' property is the response body that is expected to be returned.

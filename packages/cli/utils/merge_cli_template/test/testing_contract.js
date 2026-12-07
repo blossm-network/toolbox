@@ -86,6 +86,13 @@ describe("What a testing block may hold", () => {
     );
   });
 
+  it("takes a command step's idempotency value", () => {
+    checkTesting({
+      procedure: "command",
+      testing: { steps: [{ code: 202, idempotency: "once" }] },
+    });
+  });
+
   it("says what to write for a name the build does not read", () => {
     refuses(
       {
@@ -845,7 +852,14 @@ describe("What a testing block may hold", () => {
         "testing.steps[0].event is not run: the command's events do not hold it, so there is no route to push it to.",
       );
     // What only a request carries or answers.
-    for (const member of ["options", "ip", "response", "tokens", "revoke"])
+    for (const member of [
+      "options",
+      "idempotency",
+      "ip",
+      "response",
+      "tokens",
+      "revoke",
+    ])
       refuses(
         command({ event, [member]: {} }),
         `testing.steps[0].${member} is not read: the step states an event, and a command run for an event answers only a code.`,

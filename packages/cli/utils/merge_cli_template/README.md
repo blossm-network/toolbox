@@ -667,9 +667,10 @@ once, once more, and then twice at the same time. Each is held to the step's
 to any event store beside the command. The suite then runs the work again in
 its own process with the stored completion hidden, through
 `@blossm/command-event/rerun.js`, which fails if a step writes anything that
-is not already stored. A step with an `event` may not state `options`, `ip`,
-`response`, `tokens` or `revoke`: a push carries and answers none of them. A
-`code` other than 204 is held once and nothing more is done.
+is not already stored. A step with an `event` may not state `options`,
+`idempotency`, `ip`, `response`, `tokens` or `revoke`: a push carries and
+answers none of them. A `code` other than 204 is held once and nothing more is
+done.
 
 Where a suite reads one of two members, the contract takes only one: a
 projection step's `result` holds `value` or `values`, never both or neither,
@@ -747,7 +748,9 @@ A command step states a `code`, and any of `response`, `tokens` and `revoke`.
 Each is checked whether or not the others are there: `response` against the
 body, `tokens` against its `_tokens` and `revoke` against its `_revoke`, all
 with `template/base_test/assert_response.js`, so what is written must be there
-and a value left blank only has to be present. A command that declares
+and a value left blank only has to be present. A step's `idempotency` is sent
+as the request's `headers.idempotency`, so two steps that state the same value
+are one request sent twice. A command that declares
 `normalize` cases and has no `normalize.js` fails its unit suite before any
 test: `testing.normalize is declared but this command has no normalize.js`.
 
