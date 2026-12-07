@@ -111,9 +111,10 @@ describe("Event store post", () => {
       reserveRootCountsFn: reserveRootCountsFnFake,
     })(transaction);
 
-    expect(result).to.deep.equal({
-      receipt: [{ topic, created, action, root }],
-    });
+    expect(result.receipt).to.deep.equal([{ topic, created, action, root }]);
+    expect(result.events).to.deep.equal(
+      saveEventsFnFake.lastCall.args[0].events,
+    );
 
     expect(saveEventsFnFake).to.have.been.calledWith({
       events: [
@@ -219,9 +220,10 @@ describe("Event store post", () => {
       reserveRootCountsFn: reserveRootCountsFnFake,
     })(transaction);
 
-    expect(result).to.deep.equal({
-      receipt: [{ created, topic, action, root }],
-    });
+    expect(result.receipt).to.deep.equal([{ created, topic, action, root }]);
+    expect(result.events).to.deep.equal(
+      saveEventsFnFake.lastCall.args[0].events,
+    );
 
     expect(saveEventsFnFake).to.have.been.calledWith({
       events: [
@@ -323,9 +325,10 @@ describe("Event store post", () => {
       reserveRootCountsFn: reserveRootCountsFnFake,
     })(transaction);
 
-    expect(result).to.deep.equal({
-      receipt: [{ created, topic, action, root }],
-    });
+    expect(result.receipt).to.deep.equal([{ created, topic, action, root }]);
+    expect(result.events).to.deep.equal(
+      saveEventsFnFake.lastCall.args[0].events,
+    );
 
     expect(saveEventsFnFake).to.have.been.calledWith({
       events: [
@@ -491,13 +494,14 @@ describe("Event store post", () => {
       reserveRootCountsFn: reserveRootCountsFnFake,
     })(transaction);
 
-    expect(result).to.deep.equal({
-      receipt: [
-        { created, topic, action, root },
-        { created, topic, action, root },
-        { created, topic, action, root: "some-other-root" },
-      ],
-    });
+    expect(result.receipt).to.deep.equal([
+      { created, topic, action, root },
+      { created, topic, action, root },
+      { created, topic, action, root: "some-other-root" },
+    ]);
+    expect(result.events).to.deep.equal(
+      saveEventsFnFake.lastCall.args[0].events,
+    );
 
     expect(saveEventsFnFake).to.have.been.calledWith({
       events: [
@@ -695,9 +699,10 @@ describe("Event store post", () => {
       reserveRootCountsFn: reserveRootCountsFnFake,
     })();
 
-    expect(result).to.deep.equal({
-      receipt: [{ created, topic, action, root }],
-    });
+    expect(result.receipt).to.deep.equal([{ created, topic, action, root }]);
+    expect(result.events).to.deep.equal(
+      saveEventsFnFake.lastCall.args[0].events,
+    );
 
     expect(saveEventsFnFake).to.have.been.calledWith({
       events: [
@@ -837,7 +842,7 @@ describe("Event store post", () => {
       expect(2).to.equal(1);
     } catch (e) {
       expect(messageFake).to.have.been.calledWith(
-        "This event store can't accept this event."
+        "This event store can't accept this event.",
       );
       expect(e).to.equal(error);
     }
@@ -871,7 +876,7 @@ describe("Event store post", () => {
       expect(2).to.equal(1);
     } catch (e) {
       expect(messageFake).to.have.been.calledWith(
-        "This event store can't accept this event."
+        "This event store can't accept this event.",
       );
       expect(e).to.equal(error);
     }
@@ -905,7 +910,7 @@ describe("Event store post", () => {
       expect(2).to.equal(1);
     } catch (e) {
       expect(messageFake).to.have.been.calledWith(
-        "This event store can't accept this event."
+        "This event store can't accept this event.",
       );
       expect(e).to.equal(error);
     }
