@@ -284,14 +284,16 @@ blossm view-gateway init
 
 Each procedure is a small directory made up of a `blossm.yaml` file where it's configured, and a few other files where the necessary peices of functionality can be coded. Here's some info about the file contents of each type of procedure:
 
+The `testing` block of a `blossm.yaml` holds only what the build of that kind of procedure runs. Anything else stops the build and names the member, so a test can't be written that nothing runs. [What `testing` may hold](packages/cli/utils/merge_cli_template/README.md#what-testing-may-hold) lists the members of each kind.
+
 On the write side:
 
 * `event-store`
-  * `blossm.yaml` - Specify what the `domain` and `service` of this event store are, list the event actions that can be handled, define the schema of a valid event that should be accepted and stored, and write some example events for the unit tests and integration tests to check against that must pass before deployment is possible.
+  * `blossm.yaml` - Specify what the `domain` and `service` of this event store are, list the event actions that can be handled, define the schema of a valid event that should be accepted and stored, and write some example events for the unit tests and integration tests to check against that must pass before deployment is possible. Every example is applied, in order, and its `result` (or its `payload`, when it states none) is what the aggregate's state must then hold.
   * `handlers.js` - Write instructions for how to transform the state of an aggregate for each event actions. 
 
 * `command`
-  * `blossm.yaml` - Specify what the `domain` and `service` of this command are, define the schema of a valid payload that should be accepted, and write some example payloads for the unit tests and integration tests to check against that must pass before deployment is possible.
+  * `blossm.yaml` - Specify what the `domain` and `service` of this command are, define the schema of a valid payload that should be accepted, and write some example payloads for the unit tests and integration tests to check against that must pass before deployment is possible. A step can state the `response`, `tokens` and `revoke` it expects.
   * `main.js` - Write a function that runs when the command is called that does a specific routine. Blossm provides tools to make it easy to call other commands, read from the state of the app, conditionally log new `events`, and return some data to the command issuer from within this function.
   * `normalize.js` - Specify how a valid payload should be cleaned/formatted before its given to `main.js`.
   * `deps.js` - Export external dependencies that can be used in `main.js` and easily mocked out in tests.

@@ -22,6 +22,7 @@ const access = promisify(fs.access);
 import writeCompose from "./src/write_compose/index.js";
 import writeBuild from "./src/write_build/index.js";
 import realOverStandIn from "./src/real_over_stand_in.js";
+import checkTesting from "./src/testing_contract.js";
 import resolveTransientInfo, {
   examplePayloads,
 } from "./src/resolve_transient_info.js";
@@ -719,6 +720,8 @@ const configure = async (workingDir, configFn, env, strict) => {
 
   try {
     const config = yaml.parse(fs.readFileSync(configPath, "utf8"));
+    // Before anything is written or added to it.
+    checkTesting(config);
     const baseConfig = (
       await import(baseConfigPath, { with: { type: "json" } })
     ).default;

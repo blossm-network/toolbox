@@ -571,3 +571,44 @@ suite sends it, so the request passes validation and reaches the command's
 logic and its store. A command without an example is sent an empty payload.
 The suite requires a response that is not 401 and is below 500, not a success:
 a command that needs earlier state answers a valid payload with a 4xx.
+
+## What `testing` may hold
+
+`src/testing_contract.js` owns what a procedure's `testing` block may hold, by
+kind of procedure. The build reads `blossm.yaml`, checks the block against it,
+and only then adds its own defaults. A member is listed there only because the
+build of that kind reads it, and each kind names the files that do;
+`test/testing_contract.js` fails when a listed member appears in none of them.
+
+A member that is not listed stops the build, with where it is:
+`testing.steps[0].revokeKeys is not read: the command answers with `revoke`;
+write `revoke`.` So does one that another kind runs, such as `normalize` on a
+fact, which has no normalizer. The contents of a payload, a response, a state,
+a context, a query or a result are not looked into.
+
+| Kind                            | Members of `testing`                                      |
+| ------------------------------- | --------------------------------------------------------- |
+| command                         | `dependencies`, `store`, `validate`, `normalize`, `steps` |
+| fact, view-composite            | `dependencies`, `steps`                                   |
+| event-store                     | `examples` (two or more), `handlers`                      |
+| projection                      | `dependencies`, `handlers`, `steps`                       |
+| view-store                      | `examples`, `empty`, `sorts`                              |
+| command, fact and view gateways | `context`                                                 |
+| job                             | `dependencies`                                            |
+
+A command step states a `code`, and any of `response`, `tokens` and `revoke`.
+Each is checked whether or not the others are there: `response` against the
+body, `tokens` against its `_tokens` and `revoke` against its `_revoke`, all
+with `template/base_test/assert_response.js`, so what is written must be there
+and a value left blank only has to be present. A command that declares
+`normalize` cases and has no `normalize.js` fails its unit suite before any
+test: `testing.normalize is declared but this command has no normalize.js`.
+
+An event store's suite writes every example to one new root, in order. After
+each it expects a 204, a count one higher, and an aggregate whose state holds
+each top-level field of the example's `result`, or of its `payload` where it
+states no `result`. A handler that leaves anything but its payload needs a
+`result`: the state once the examples up to and including that one have been
+applied. The suite also sends a wrong value for every field of the schema. It
+puts the value into an example that holds the field, or into the first example
+when none does, so no field is passed over.

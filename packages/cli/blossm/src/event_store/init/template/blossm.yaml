@@ -80,7 +80,13 @@ testing:
   #
   # 'action' must be an action that specified in the handlers.js file.
   #
-  # Feel free to add more events to test your handler outcomes.
+  # Feel free to add more events to test your handler outcomes. Every example is
+  # written to one root in the order given, and after each the aggregate's state is
+  # read back.
+  #
+  # The state is expected to hold the example's 'payload'. Where the handler leaves
+  # something else, add a 'result' property with the state expected once the examples
+  # up to and including this one have been applied.
   #
   examples:
     - action: chirp

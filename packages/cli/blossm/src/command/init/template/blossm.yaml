@@ -73,13 +73,16 @@ testing:
   #
   # Add any outcomes of normalized payloads that you want to test against.
   #
-  normalize:
-    - payload:
-        volume: 1
-        sound: teeeeterteeeeeterteeet
-      normalized:
-        volume: 1
-        sound: teeeeterteeeeeterteeet
+  # These are run by normalize.js, so the build refuses them while the command has
+  # none. Uncomment them once _normalize.js is renamed to normalize.js.
+  #
+  # normalize:
+  #   - payload:
+  #       volume: 1
+  #       sound: teeeeterteeeeeterteeet
+  #     normalized:
+  #       volume: 1
+  #       sound: teeeeterteeeeeterteeet
 
   #
   # Add network dependencies that will be used when running integration tests.
@@ -127,12 +130,20 @@ testing:
   # You can also leave the response empty if a particular response body isn't expected,
   # like in the case of an expected error.
   #
+  # The 'tokens' property is what the answer's tokens must hold, and the 'revoke'
+  # property is what it must say to revoke. Each is a list checked the way 'response'
+  # is: what you write must be there, and a value left empty only has to be present.
+  # For example, 'tokens: [{ type: access, value: }]'.
+  #
+  # A property the build does not know is refused, so a test can't be written that
+  # nothing runs.
+  #
   steps:
     - pre:
       payload:
       context:
       root:
-      code:
+      code: 202
       response:
 
 #don't change
