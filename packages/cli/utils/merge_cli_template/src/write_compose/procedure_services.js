@@ -4,6 +4,7 @@ import rootDir from "@blossm/cli-root-dir";
 import databaseName from "../database_name.js";
 import procedureConfigs from "../procedure_configs.js";
 import mainService from "./main_service.js";
+import serviceKey from "./service_key.js";
 import { localPostgresEnv, postgresReady } from "./postgres_service.js";
 
 const findConfigForDependency = (dependency, configs, networks) => {
@@ -131,7 +132,7 @@ export default ({
             dependency.procedure,
           );
 
-          const key = operationHash;
+          const key = serviceKey(dependency, config);
 
           services = {
             ...services,
@@ -169,7 +170,7 @@ export default ({
             dependency.procedure,
           );
 
-          const key = operationHash;
+          const key = serviceKey(dependency, config);
 
           services = {
             ...services,
@@ -199,7 +200,7 @@ export default ({
             dependency.procedure,
           );
 
-          const key = `${dependency.domain}-${dependency.service}`;
+          const key = serviceKey(dependency, config);
           services = {
             ...services,
             [key]: {
@@ -233,7 +234,7 @@ export default ({
             dependency.service,
             dependency.procedure,
           );
-          const key = `${dependency.name}-${dependency.domain}-${dependency.service}`;
+          const key = serviceKey(dependency, config);
           services = {
             ...services,
             [key]: {
@@ -261,9 +262,7 @@ export default ({
             ...(dependency.service ? [dependency.service] : []),
             dependency.procedure,
           );
-          const key = `${dependency.name}${
-            dependency.domain ? `-${dependency.domain}` : ""
-          }${config.service ? `-${dependency.service}` : ""}`;
+          const key = serviceKey(dependency, config);
           services = {
             ...services,
             [key]: {
