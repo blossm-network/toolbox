@@ -1,9 +1,28 @@
 import * as chai from "chai";
-import formatSchema from "../index.js";
+import formatSchema, { hasOptions } from "../index.js";
 
 const { expect } = chai;
 
 describe("Format schema", () => {
+  it("tells a field with options from a map with a child called type", () => {
+    for (const field of [
+      { type: String, unique: true },
+      { type: "String" },
+      { type: [String] },
+      { type: { a: String }, default: {} },
+    ])
+      expect(hasOptions(field)).to.be.true;
+    for (const field of [
+      { ip: String, type: { type: String } },
+      { type: { type: String } },
+      { a: String },
+      [{ type: String }],
+      "String",
+      String,
+      null,
+    ])
+      expect(hasOptions(field)).to.be.false;
+  });
   it("should format correctly", () => {
     const schema = {
       a: {

@@ -130,6 +130,18 @@ const removeIds = ({ schema, typeKey, subdocumentsOnly = true }) => {
   return newSchema;
 };
 
+// Field options are read only on a top-level field with a `type`.
+// Its other keys (default, enum, ...) hold data, not type declarations. A
+// `type` that itself has a `type` instead declares a nested object's field.
+export const hasOptions = (field) =>
+  field !== null &&
+  typeof field == "object" &&
+  !Array.isArray(field) &&
+  field.type != undefined &&
+  (typeof field.type != "object" ||
+    Array.isArray(field.type) ||
+    field.type.type == undefined);
+
 const copySchema = (value) => {
   if (Array.isArray(value)) return value.map(copySchema);
   if (value && Object.getPrototypeOf(value) === Object.prototype)

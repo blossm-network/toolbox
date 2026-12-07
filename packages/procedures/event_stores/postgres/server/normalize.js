@@ -1,5 +1,5 @@
 import { Mongoose } from "mongoose";
-import formatSchema from "@blossm/format-mongodb-schema";
+import formatSchema, { hasOptions } from "@blossm/format-mongodb-schema";
 import transactionSchema from "@blossm/event-transaction-schema";
 import hash from "@blossm/hash";
 import { badRequest } from "@blossm/errors";
@@ -36,18 +36,6 @@ const assertNoNestedArrays = (value, path) => {
   for (const [key, child] of Object.entries(value))
     assertNoNestedArrays(child, `${path}.${key}`);
 };
-
-// The formatter reads field options only on a top-level field with a `type`.
-// Its other keys (default, enum, ...) hold data, not type declarations. A
-// `type` that itself has a `type` instead declares a nested object's field.
-const hasOptions = (field) =>
-  field !== null &&
-  typeof field == "object" &&
-  !Array.isArray(field) &&
-  field.type != undefined &&
-  (typeof field.type != "object" ||
-    Array.isArray(field.type) ||
-    field.type.type == undefined);
 
 const at = (value, path) =>
   path
