@@ -21,6 +21,19 @@ const topic = `some-topic.${process.env.DOMAIN}.${process.env.SERVICE}`;
 // const sub = `a${uuid()}`; //needs to start with a letter
 const version = 0;
 
+// The state an example leaves behind, where that is not its payload: `result`
+// is the aggregate's state once the examples up to and including this one
+// have been applied in order.
+const stateAfter = (example) => example.result ?? example.payload;
+
+const expectState = (state, example) => {
+  const expected = stateAfter(example);
+  for (const property in expected)
+    expect(state[property], `state.${property}`).to.deep.equal(
+      expected[property],
+    );
+};
+
 describe("Event store integration tests", () => {
   expect(config.testing.examples.length).to.be.greaterThan(1);
   const example0 = config.testing.examples[0];
@@ -85,11 +98,7 @@ describe("Event store integration tests", () => {
     expect(response1.statusCode).to.equal(200);
 
     const parsedBody1 = JSON.parse(response1.body);
-    for (const property in example0.payload) {
-      expect(parsedBody1.state[property]).to.deep.equal(
-        example0.payload[property],
-      );
-    }
+    expectState(parsedBody1.state, example0);
 
     const response2 = await request.post(url, {
       body: {
@@ -120,11 +129,7 @@ describe("Event store integration tests", () => {
     expect(response3.statusCode).to.equal(200);
 
     const parsedBody3 = JSON.parse(response3.body);
-    for (const property in example1) {
-      expect(parsedBody3.state[property]).to.deep.equal(
-        example1.payload[property],
-      );
-    }
+    expectState(parsedBody3.state, example1);
 
     //Test stream
     let currentNumber = 0;
@@ -274,9 +279,10 @@ describe("Event store integration tests", () => {
 
       const parsedBody4 = JSON.parse(response4.body);
 
-      for (const key in example1.result || example1) {
-        expect(parsedBody4[0].state[key]).to.deep.equal(example1.payload[key]);
-      }
+      // The root both examples were applied to, among the roots that match.
+      const found = parsedBody4.find(({ headers }) => headers.root == root);
+      expect(found, `the root read by ${index}`).to.exist;
+      expectState(found.state, example1);
     }
 
     // const beforeDate = dateString();
@@ -337,6 +343,42 @@ describe("Event store integration tests", () => {
     // expect(bigBlockResponse.statusCode).to.equal(200);
     // const parsedBigBlockBody = JSON.parse(bigBlockResponse.body);
     // expect(parsedBigBlockBody.headers.sCount).to.equal(100);
+  });
+  it("should apply every example in order", async () => {
+    const root = uuid();
+    let count = 0;
+    for (const example of config.testing.examples) {
+      const response = await request.post(url, {
+        body: {
+          eventData: [
+            {
+              event: {
+                headers: {
+                  root,
+                  topic,
+                  idempotency: uuid(),
+                  created: dateString(),
+                  version,
+                  action: example.action,
+                  domain: config.domain,
+                  service: config.service,
+                  network: process.env.NETWORK,
+                },
+                payload: example.payload,
+              },
+            },
+          ],
+        },
+      });
+      expect(response.statusCode, `example ${count}`).to.equal(204);
+
+      const countResponse = await request.get(`${url}/count/${root}`);
+      expect(JSON.parse(countResponse.body).count).to.equal(++count);
+
+      const aggregateResponse = await request.get(`${url}/${root}`);
+      expect(aggregateResponse.statusCode).to.equal(200);
+      expectState(JSON.parse(aggregateResponse.body).state, example);
+    }
   });
   it("should return successfully adding two events together", async () => {
     const root = uuid();
@@ -513,39 +555,48 @@ describe("Event store integration tests", () => {
       : "some-string"; // or, pass a string to a non-String property
   };
 
+  // The example to put a wrong value into: one that holds the field, or the
+  // first. A field no example holds is still sent wrong, so none is skipped.
+  const seedFor = (property) =>
+    config.testing.examples.find(
+      (example) => example.payload?.[property] != undefined,
+    ) ?? example0;
+
   const badObjectValue = async (key, schema) => {
+    const seed = seedFor(key);
     for (const property in schema) {
       const badValue = findBadValue(schema, property);
       await testIncorrectParams({
         payload: {
-          ...example0.payload,
+          ...seed.payload,
           [key]: {
-            ...example0.payload[key],
+            ...seed.payload?.[key],
             [property]: badValue,
           },
         },
-        action: example0.action,
+        action: seed.action,
       });
     }
     return "bad-object";
   };
 
   const badArraySubObjectValue = async (key, subkey, schema) => {
+    const seed = seedFor(key);
     for (const property in schema[0][subkey]) {
       const badValue = findBadValue(schema[0][subkey], property);
       await testIncorrectParams({
         payload: {
-          ...example0.payload,
+          ...seed.payload,
           [key]: [
             {
-              ...example0.payload[key][0],
+              ...seed.payload?.[key]?.[0],
               [subkey]: {
                 [property]: badValue,
               },
             },
           ],
         },
-        action: example0.action,
+        action: seed.action,
       });
     }
     return "bad-object";
@@ -553,11 +604,7 @@ describe("Event store integration tests", () => {
 
   const badArrayValue = async (property, schema) => {
     const element = schema[0];
-    const [exampleToUse] = config.testing.examples.filter(
-      (example) => example.payload[property] != undefined,
-    );
-
-    if (!exampleToUse) return { some: "bad-array" };
+    const exampleToUse = seedFor(property);
 
     if (
       typeof element == "object" &&
@@ -608,11 +655,7 @@ describe("Event store integration tests", () => {
         badValue = findBadValue(config.schema, property);
       }
 
-      const [exampleToUse] = config.testing.examples.filter(
-        (example) => example.payload[property] != undefined,
-      );
-
-      if (!exampleToUse) return;
+      const exampleToUse = seedFor(property);
 
       await testIncorrectParams({
         payload: { ...exampleToUse.payload, [property]: badValue },
