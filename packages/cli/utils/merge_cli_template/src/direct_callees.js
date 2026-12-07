@@ -84,6 +84,19 @@ export default (config, { coreIsOwn = true } = {}) => {
                 ]
               : []),
           ];
+        // A grouped store asks which groups each caller is in. Another
+        // network's core is asked through its gateway, with the caller's token.
+        case "view-store":
+          return config.group && coreIsOwn
+            ? [
+                {
+                  name: "groups",
+                  domain: "principal",
+                  service: "core",
+                  procedure: "fact",
+                },
+              ]
+            : [];
         case "command-gateway":
           return gateway({
             routes: config.commands,

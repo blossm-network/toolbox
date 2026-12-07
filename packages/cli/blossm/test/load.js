@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 
 export const cliDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../.."
+  "../..",
 );
 
 // Execute generated entrypoints with explicit transport/platform seams. This
@@ -12,14 +12,16 @@ export const cliDir = path.resolve(
 export const load = async (
   relative,
   deps = {},
-  declaration = "export default "
+  declaration = "export default ",
 ) => {
   const source = fs
     .readFileSync(path.join(cliDir, relative), "utf8")
     .replace(/^import\s[\s\S]*?;\s*$/gm, "")
+    // A function body has no module of its own to name.
+    .replace(/import\.meta\.url/g, '"file:///generated/"')
     .replace(declaration, "return ");
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   return new AsyncFunction(...Object.keys(deps), source)(
-    ...Object.values(deps)
+    ...Object.values(deps),
   );
 };
