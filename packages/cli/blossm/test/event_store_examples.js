@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import * as chai from "chai";
+import { hasOptions } from "@blossm/format-mongodb-schema";
 import { load } from "./load.js";
 
 const types = { String: "string", Boolean: "boolean", Number: "number" };
+
+// Whether a value fits what is declared for it, as a store reads the
+// declaration: a member that is not declared is dropped, not refused.
+const fits = (value, declared) =>
+  typeof declared == "string"
+    ? typeof value == types[declared]
+    : hasOptions(declared)
+      ? fits(value, declared.type)
+      : value !== null &&
+        typeof value == "object" &&
+        Object.entries(value).every(
+          ([key, member]) => !(key in declared) || fits(member, declared[key]),
+        );
 
 // Runs one test of the event store's generated integration suite against a
 // store held in memory. `handlers` make an aggregate's state from its events,
@@ -35,6 +49,7 @@ const run = async (name, { examples, handlers, schema = {}, indexes }) => {
       sinonChai: () => {},
       crypto: { verify: () => true },
       hash: () => ({ create: () => "h" }),
+      hasOptions,
       dateString: () => "now",
       uuid: () => `id-${ids++}`,
       config: {
@@ -57,8 +72,7 @@ const run = async (name, { examples, handlers, schema = {}, indexes }) => {
           for (const { event } of body.eventData) {
             const { root, action } = event.headers;
             posted.push(event);
-            for (const [field, value] of Object.entries(event.payload))
-              if (typeof value != types[schema[field]]) return json({}, 400);
+            if (!fits(event.payload, schema)) return json({}, 400);
             roots.set(root, [
               ...(roots.get(root) ?? []),
               { action, payload: event.payload },
@@ -190,6 +204,33 @@ describe("Generated event store examples", () => {
         ["issue", { issued: true, note: { a: 1 } }],
         ["issue", { issued: "some-string" }],
         ["fail", { attemptId: { a: 1 } }],
+      ],
+    );
+  });
+
+  // A map with a child called `type` is not a field with options: each of its
+  // children is sent wrong, then the map itself. A field with options is sent
+  // wrong whole.
+  it("sends a nested map's children wrong, one called type too", async () => {
+    const schema = {
+      device: { ip: "String", type: { type: "String" } },
+      label: { type: "String", required: false },
+    };
+    const posted = await run("should return an error if incorrect params", {
+      handlers,
+      schema,
+      examples: [
+        { action: "issue", payload: { device: { ip: "i", type: "t" } } },
+        issue,
+      ],
+    });
+    assert.deepEqual(
+      posted.map(({ payload }) => payload),
+      [
+        { device: { ip: { a: 1 }, type: "t" } },
+        { device: { ip: "i", type: { a: 1 } } },
+        { device: "bad-object" },
+        { device: { ip: "i", type: "t" }, label: { a: 1 } },
       ],
     );
   });

@@ -19,6 +19,7 @@
     "@blossm/uuid": "*",
     "@blossm/cononical-string": "*",
     "@blossm/hash": "*",
+    "@blossm/format-mongodb-schema": "*",
     "@blossm/rlp": "*",
     "@blossm/merkle-tree": "*"
   }

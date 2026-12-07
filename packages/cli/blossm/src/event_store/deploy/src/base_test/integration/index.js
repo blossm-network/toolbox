@@ -6,6 +6,7 @@ import crypto from "crypto";
 import request from "@blossm/request";
 import { string as dateString } from "@blossm/datetime";
 import hash from "@blossm/hash";
+import { hasOptions } from "@blossm/format-mongodb-schema";
 import uuid from "@blossm/uuid";
 import config from "./../../config.json" with { type: "json" };
 import topics from "../topic.js";
@@ -641,12 +642,15 @@ describe("Event store integration tests", () => {
   it("should return an error if incorrect params", async () => {
     //Grab a property from the schema and pass a wrong value to it.
     for (const property in config.schema) {
-      if (config.schema[property] == "Object") continue;
+      // Nothing is a wrong value for an `Object`, or for a list of them.
+      if (String(config.schema[property]) == "Object") continue;
       let badValue;
       if (
         typeof config.schema[property] == "object" &&
         !(config.schema[property] instanceof Array) &&
-        config.schema[property]["type"] == undefined
+        // A map of fields, one of which may be called `type`, and not one
+        // field with options. The store's own formatter says which.
+        !hasOptions(config.schema[property])
       ) {
         badValue = await badObjectValue(property, config.schema[property]);
       } else if (config.schema[property] instanceof Array) {

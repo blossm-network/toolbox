@@ -73,7 +73,13 @@ describe("PostgreSQL event-store deployment", function () {
       ...manifest.dependencies,
       ...manifest.devDependencies,
     }))
-      assert(!name.includes("mongo"), name);
+      // No MongoDB store or driver. The schema formatter is named for
+      // MongoDB and is what the PostgreSQL store itself reads a schema with;
+      // the base suite asks it which fields are maps.
+      assert(
+        !name.includes("mongo") || name == "@blossm/format-mongodb-schema",
+        name,
+      );
     assert.match(read("index.js"), /from "@blossm\/postgres-event-store"/);
     assert.doesNotMatch(read("index.js"), /mongodb/);
     assert.equal(read("handlers.js"), handlersSource);
