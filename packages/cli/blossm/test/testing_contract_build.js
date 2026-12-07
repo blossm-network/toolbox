@@ -48,7 +48,7 @@ describe("A testing block the build would not run", function () {
           { procedure: "command", name: "n", domain: "d", service: "s" },
         ],
       },
-      "testing.dependencies[1] is not read: this build runs the procedure it stands in for",
+      "testing.dependencies[1] is not read: the build itself runs or stands in for the same thing",
     ],
   ])
     it(`stops the build at ${name}, before anything is submitted`, () => {

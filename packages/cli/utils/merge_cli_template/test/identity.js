@@ -75,7 +75,7 @@ describe("Generated operation identity", () => {
         () => write({ dependencies: [other, { ...store, mocks }] }),
         {
           message:
-            "testing.dependencies[1] is not read: this build runs the procedure it stands in for, so its mocks would answer nothing.",
+            "testing.dependencies[1] is not read: the build itself runs or stands in for the same thing, so these mocks would answer nothing.",
         },
       );
       // Stated beside the procedure itself, too.
@@ -87,6 +87,32 @@ describe("Generated operation identity", () => {
           }),
         /^Error: testing\.dependencies\[0\] is not read/,
       );
+      // A projection's build adds its own stand-in where updates are pushed.
+      // A stated one there, answering otherwise, would be replaced by it.
+      const push = {
+        procedure: "command",
+        name: "push",
+        domain: "updates",
+        service: "system",
+      };
+      const project = (mock) =>
+        writeConfig({
+          config: {
+            procedure: "projection",
+            name: "v",
+            events: [],
+            testing: { dependencies: [other, { ...push, mocks: [mock] }] },
+          },
+          localNetwork: "local",
+          localCoreNetwork: "local",
+          workingDir: directory,
+        });
+      assert.throws(
+        () => project({ method: "post", path: "", code: 500 }),
+        /^Error: testing\.dependencies\[1\] is not read: the build itself/,
+      );
+      // Stated as the build would add it, nothing is lost.
+      project({ method: "post", path: "", code: 202 });
       // With the store left out, the stand-in is what answers.
       write({ store: false, dependencies: [{ ...store, mocks }] });
       const [kept] = JSON.parse(

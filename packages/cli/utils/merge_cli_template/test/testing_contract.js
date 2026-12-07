@@ -400,6 +400,53 @@ describe("What a testing block may hold", () => {
       );
   });
 
+  it("takes a mock's path only as written, not as a pattern", () => {
+    const mocking = (path) => ({
+      procedure: "command",
+      testing: {
+        steps: [{ code: 202 }],
+        dependencies: [
+          { procedure: "http", host: "h", mocks: [{ method: "get", path }] },
+          {
+            procedure: "command",
+            name: "n",
+            domain: "d",
+            service: "s",
+            mocks: [{ method: "get", path }],
+          },
+        ],
+      },
+    });
+    for (const path of [
+      "api",
+      "a/b",
+      "/*",
+      "/a/*",
+      "**",
+      "/a/:id",
+      "/a?",
+      "/a+",
+      "/(a)",
+      " /a",
+      7,
+    ])
+      refuses(
+        mocking(path),
+        "testing.dependencies[0].mocks[0].path must be `*`, or start with `/` and hold none of `: * ? + ( )`.",
+      );
+    for (const path of [
+      undefined,
+      null,
+      "",
+      "*",
+      "/",
+      "/a",
+      "/a/b-c_d.e/",
+      "/A/1",
+    ])
+      checkTesting(mocking(path));
+  });
+
   it("refuses a dependency procedure no build can run or stand in for", () => {
     const stating = (dependency) => ({
       procedure: "command",
