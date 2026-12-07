@@ -10,6 +10,7 @@ import rpcDeps from "@blossm/rpc/deps.js";
 import loadServices from "./load_services.js";
 import realOverStandIn from "../src/real_over_stand_in.js";
 import standIn from "../src/stand_in.js";
+import { eventStores } from "../src/event_rules.js";
 import compositeBuild from "../src/write_build/view_composite.js";
 
 const mergerSource = readFileSync(
@@ -22,6 +23,7 @@ const writeConfig = new Function(
   "fs",
   "resolveTransientInfo",
   "realOverStandIn",
+  "eventStores",
   mergerSource.slice(
     mergerSource.indexOf("const topicsForDependencies ="),
     mergerSource.indexOf("const writePackage ="),
@@ -35,6 +37,7 @@ const writeConfig = new Function(
     events: [],
   }),
   realOverStandIn,
+  eventStores,
 );
 
 const previous = Object.fromEntries(

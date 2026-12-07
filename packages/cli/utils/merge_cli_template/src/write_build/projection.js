@@ -12,7 +12,7 @@ import dockerPush from "./steps/docker_push.js";
 import deployRun from "./steps/deploy_run.js";
 // import startDnsTransaction from "./steps/start_dns_transaction.js";
 import addPubSubPolicy from "./steps/add_pubsub_policy.js";
-import createPubsubSubscription from "./steps/create_pubsub_subscription.js";
+import eventSubscriptions from "./event_subscriptions.js";
 // import addDnsTransaction from "./steps/add_dns_transaction.js";
 // import executeDnsTransaction from "./steps/execute_dns_transaction.js";
 // import abortDnsTransaction from "./steps/abort_dns_transaction.js";
@@ -181,25 +181,19 @@ export default ({
             serviceName,
             project,
           }),
-          ...events
-            .map((store) =>
-              store.actions.map((action) =>
-                createPubsubSubscription({
-                  name,
-                  ...(context && { context }),
-                  operationHash,
-                  serviceName,
-                  storeDomain: store.domain,
-                  storeService: store.service,
-                  storeAction: action,
-                  procedure,
-                  region,
-                  computeUrlId,
-                  project,
-                }),
-              ),
-            )
-            .flat(),
+          eventSubscriptions({
+            events,
+            subscriber: {
+              name,
+              ...(context && { context }),
+              operationHash,
+              serviceName,
+              procedure,
+              region,
+              computeUrlId,
+              project,
+            },
+          }),
           scheduleJob({
             cloudRun,
             name: `projection${context ? `-${context}` : ""}-${name}-check-in`,

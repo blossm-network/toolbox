@@ -3,6 +3,8 @@
 // dependencies, nothing here is transitive or mocked: each entry is one
 // service this procedure's runtime identity must be allowed to reach.
 
+import { eventStores } from "./event_rules.js";
+
 // What a gateway's authorization checks read for a strict route.
 const strictRouteFacts = [
   { name: "terminated", domain: "session", service: "core" },
@@ -57,11 +59,7 @@ export default (config, { coreIsOwn = true } = {}) => {
             : [{ domain, service, procedure: "event-store" }];
         case "projection":
           return [
-            ...(config.events || []).map((store) => ({
-              domain: store.domain,
-              service: store.service,
-              procedure: "event-store",
-            })),
+            ...eventStores(config.events),
             { name: config.name, context, procedure: "view-store" },
             // A written view's update is pushed, to the principals of its
             // groups among others. Another network's core is reached through

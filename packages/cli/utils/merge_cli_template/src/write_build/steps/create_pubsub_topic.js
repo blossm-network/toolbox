@@ -1,19 +1,20 @@
 import ensureResource from "./ensure_resource.js";
 
-export default ({ action, domain, service, project }) =>
+// An event store's topic for one action, or a topic with a name of its own.
+export default ({
+  action,
+  domain,
+  service,
+  name = `${action}.${domain}.${service}`,
+  project,
+}) =>
   ensureResource({
-    describe: [
-      "pubsub",
-      "topics",
-      "describe",
-      `${action}.${domain}.${service}`,
-      `--project=${project}`,
-    ],
+    describe: ["pubsub", "topics", "describe", name, `--project=${project}`],
     create: [
       "pubsub",
       "topics",
       "create",
-      `${action}.${domain}.${service}`,
+      name,
       `--project=${project}`,
       "--quiet",
     ],
