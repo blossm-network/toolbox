@@ -185,7 +185,7 @@ core network also reaches the `push` command of `system.updates` and the
 `principals` fact of `core.group`, to push a written view's update; it calls
 that command and never queues it, so it gets no grant on its queue. A view
 store with `group: true` in the core network reaches the `groups` fact of
-`core.principal`, which it asks as the caller on every read; a view gateway's
+`core.principal`, which it asks as the caller on every read but a bootstrap one; a view gateway's
 suite gets a stand-in for that fact, as a view store's own suite does. A
 projection's suite adds groups to an event only when its step names them
 (`groupsAdded`). A called service

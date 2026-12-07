@@ -8,6 +8,7 @@ import operationShortName from "@blossm/operation-short-name";
 import viewComposite from "@blossm/view-composite-rpc";
 import rpcDeps from "@blossm/rpc/deps.js";
 import loadServices from "./load_services.js";
+import realOverStandIn from "../src/real_over_stand_in.js";
 import compositeBuild from "../src/write_build/view_composite.js";
 
 const mergerSource = readFileSync(
@@ -19,14 +20,21 @@ const writeConfig = new Function(
   "path",
   "fs",
   "resolveTransientInfo",
+  "realOverStandIn",
   mergerSource.slice(
     mergerSource.indexOf("const topicsForDependencies ="),
     mergerSource.indexOf("const writePackage ="),
   ) + "; return writeConfig;",
-)(operationHash, path, { writeFileSync }, (dependencies) => ({
-  dependencies,
-  events: [],
-}));
+)(
+  operationHash,
+  path,
+  { writeFileSync },
+  (dependencies) => ({
+    dependencies,
+    events: [],
+  }),
+  realOverStandIn,
+);
 
 const previous = Object.fromEntries(
   ["HOST", "NODE_ENV", "CONTEXT", "GCP_COMPUTE_URL_ID"].map((key) => [
