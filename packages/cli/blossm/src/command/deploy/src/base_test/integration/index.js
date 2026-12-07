@@ -1,4 +1,5 @@
 import assertResponse from "../assert_response.js";
+import push from "../pubsub.js";
 import "localenv";
 import * as chai from "chai";
 import { string as dateString } from "@blossm/datetime";
@@ -9,7 +10,10 @@ import { hash } from "@blossm/crypt";
 import gcpKms from "@blossm/gcp-kms";
 import gcpSecret from "@blossm/gcp-secret";
 import hmac from "@blossm/hmac";
+import rerun from "@blossm/command-event/rerun.js";
 import config from "../../config.json" with { type: "json" };
+import main from "../../main.js";
+import functions from "../../functions.js";
 
 import request from "@blossm/request";
 
@@ -72,6 +76,85 @@ const formattedPayload = async (payload) => {
 
   return result;
 };
+// How many events each event store beside the command holds.
+const eventCounts = async () => {
+  const counts = {};
+  for (const { procedure, domain, service } of config.testing.dependencies) {
+    if (procedure != "event-store") continue;
+    const store = eventStore({ domain, service });
+    const roots = [];
+    await store.rootStream(({ root }) => roots.push(root));
+    counts[`${domain}.${service}`] = 0;
+    for (const root of roots)
+      counts[`${domain}.${service}`] += (await store.count(root)).body.count;
+  }
+  return counts;
+};
+
+// A step that states an `event` runs the command because that event was
+// saved. The event is stored for real, and its notice is pushed to the
+// command's route for it as Pub/Sub pushes it: once, once more, and then twice
+// at the same time. Pub/Sub sends a notice at least once, so all of them are
+// answered alike and none after the first may write anything.
+const executeEventStep = async (step, context) => {
+  const rule = config.rules.find((rule) =>
+    ["action", "domain", "service"].every(
+      (key) => rule[key] == step.event[key],
+    ),
+  );
+  const {
+    body: {
+      events: [source],
+    },
+  } = await eventStore({ domain: rule.domain, service: rule.service })
+    .set({ ...(step.claims && { claims: step.claims }) })
+    .add({
+      eventData: [
+        {
+          event: createEvent({
+            root: step.root,
+            payload: await formattedPayload(step.payload || {}),
+            action: rule.action,
+            domain: rule.domain,
+            service: rule.service,
+            network: process.env.NETWORK,
+            context,
+          }),
+        },
+      ],
+      returnEvents: true,
+    });
+
+  const deliver = async () => {
+    const response = await request.post(
+      `${url}/_events/${encodeURIComponent(rule.id)}`,
+      { body: push(source) },
+    );
+    if (response.statusCode != step.code) console.log("response: ", response);
+    expect(response.statusCode).to.equal(step.code);
+  };
+
+  await deliver();
+  // Only finished work leaves something to hold a second delivery to.
+  if (step.code != 204) return;
+
+  const counts = await eventCounts();
+  await deliver();
+  await Promise.all([deliver(), deliver()]);
+  expect(await eventCounts(), "events written by a repeated notice").to.eql(
+    counts,
+  );
+
+  // The same work once more with its completion hidden, as after a crash
+  // that lost it: every step it takes must be one already stored.
+  await rerun({
+    options: { mainFn: main, rules: config.rules, ...functions },
+    rule: rule.id,
+    event: source,
+    countsFn: eventCounts,
+  });
+};
+
 const executeStep = async (step) => {
   if (step.pre) {
     for (const {
@@ -104,6 +187,9 @@ const executeStep = async (step) => {
       necessaryContext[c] = "something";
     }
   }
+
+  if (step.event)
+    return executeEventStep(step, { ...necessaryContext, ...step.context });
 
   const response = await request.post(url, {
     body: {

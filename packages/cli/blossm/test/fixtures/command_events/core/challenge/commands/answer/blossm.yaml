@@ -1,0 +1,41 @@
+# A command that saves an event and also runs on it: the request that saves
+# an answer finishes the work at once, and the answer's notice finishes it
+# when the request could not.
+procedure: command
+name: answer
+domain: challenge
+service: core
+root: true
+
+payload:
+  code: string
+
+events:
+  - domain: challenge
+    service: core
+    actions:
+      - answer
+
+testing:
+  validate:
+    ok:
+      - code: "123456"
+    bad:
+      - code: 3
+  steps:
+    # By a request, which answers with the completion of the work.
+    - root: some-challenge
+      payload:
+        code: "123456"
+      code: 202
+      response:
+        completion:
+    # Because the event was saved, with no request.
+    - event:
+        action: answer
+        domain: challenge
+        service: core
+      root: some-other-challenge
+      payload:
+        code: "654321"
+      code: 204

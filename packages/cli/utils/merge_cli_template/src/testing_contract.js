@@ -16,6 +16,7 @@
 // (`oneOf`) or no more than one (`atMostOneOf`) must be there: a suite that reads one of two members would
 // pass the other by.
 
+import eventRules from "./event_rules.js";
 import standIn from "./stand_in.js";
 import serviceKey, { procedures } from "./write_compose/service_key.js";
 
@@ -254,6 +255,12 @@ export const kinds = {
           {
             pre: list(preEvent),
             root: any,
+            // The step is the command run because this event was saved,
+            // instead of by a request.
+            event: map(
+              { action: any, domain: any, service: any },
+              { required: ["action", "domain", "service"] },
+            ),
             options: any,
             context: any,
             ip: any,
@@ -269,6 +276,28 @@ export const kinds = {
         { min: 1 },
       ),
     }),
+    also: (config) =>
+      config.testing.steps?.forEach((step, i) => {
+        if (!("event" in step)) return;
+        const at = `testing.steps[${i}]`;
+        if (
+          !eventRules(config.events ?? undefined).some((rule) =>
+            ["action", "domain", "service"].every(
+              (key) => rule[key] == step.event[key],
+            ),
+          )
+        )
+          throw new Error(
+            `${at}.event is not run: the command's events do not hold it, so there is no route to push it to.`,
+          );
+        // A push is answered with a code and nothing else, and carries none
+        // of what a request does.
+        for (const member of ["options", "ip", "response", "tokens", "revoke"])
+          if (member in step)
+            throw new Error(
+              `${at}.${member} is not read: the step states an event, and a command run for an event answers only a code.`,
+            );
+      }),
   },
   fact: {
     consumers: [...base("fact", "integration/index.js"), ...GENERATOR],

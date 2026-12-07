@@ -804,6 +804,59 @@ describe("What a testing block may hold", () => {
     );
   });
 
+  it("takes a command step that states an event the command runs on", () => {
+    const event = { action: "answer", domain: "challenge", service: "core" };
+    const command = (step, events = [{ ...event, actions: ["answer"] }]) => ({
+      procedure: "command",
+      events: events?.map(({ domain, service, actions }) => ({
+        domain,
+        service,
+        actions,
+      })),
+      testing: { steps: [{ code: 204, ...step }] },
+    });
+    checkTesting(
+      command({
+        pre: [],
+        event,
+        root: "r",
+        payload: { a: 1 },
+        context: {},
+        claims: {},
+      }),
+    );
+    for (const member of ["action", "domain", "service"])
+      refuses(
+        command({ event: { ...event, [member]: undefined } }),
+        `testing.steps[0].event.${member} is missing.`,
+      );
+    refuses(
+      command({ event: { ...event, id: "answer.challenge.core" } }),
+      /^testing\.steps\[0\]\.event\.id is not a known member/,
+    );
+    // An event the command does not run on has no route to be pushed to.
+    for (const events of [
+      null,
+      [{ ...event, actions: ["issue"] }],
+      [{ ...event, domain: "scene", actions: ["answer"] }],
+    ])
+      refuses(
+        command({ event }, events),
+        "testing.steps[0].event is not run: the command's events do not hold it, so there is no route to push it to.",
+      );
+    // What only a request carries or answers.
+    for (const member of ["options", "ip", "response", "tokens", "revoke"])
+      refuses(
+        command({ event, [member]: {} }),
+        `testing.steps[0].${member} is not read: the step states an event, and a command run for an event answers only a code.`,
+      );
+    // The later output assertion is not this member.
+    refuses(
+      command({ event, events: [] }),
+      /^testing\.steps\[0\]\.events is not a known member/,
+    );
+  });
+
   it("refuses a view store query where the suite reads by id", () => {
     const store = (...examples) => ({
       procedure: "view-store",
