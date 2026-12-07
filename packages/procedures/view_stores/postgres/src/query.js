@@ -1,4 +1,5 @@
 import deps from "../deps.js";
+import { literal } from "./search.js";
 
 const refuse = (message, info) => {
   throw deps.badRequestError.message(message, { info });
@@ -29,6 +30,45 @@ const jsonPath = (path) => {
     .join("")}`;
 };
 
+// A path a view declares, as constants: an index is made of them, and a
+// read is answered from one only where it is written the same way.
+const segments = (path) => `ARRAY[${path.split(".").map(literal).join(", ")}]`;
+
+// Every value at a path and, where one is a list, each of its members too,
+// as one list: all a row can be equal to there.
+export const held = (path) => {
+  const found = (suffix = "") =>
+    `jsonb_path_query_array(doc, ${literal(
+      jsonPath(path) + suffix,
+    )}::jsonpath, '{}', true)`;
+  return `(${found()} || ${found("[*]")})`;
+};
+
+// What rows are ordered by at a path: by the field's type where the schema
+// says one value is there, otherwise as PostgreSQL orders JSON. `parts`
+// gives the path's parts each time they are written.
+const ordering = ({ kind, parts }) => {
+  const at = () => `doc #> ${parts()}`;
+  const text = () => `doc #>> ${parts()}`;
+  return kind == "number"
+    ? `CASE WHEN jsonb_typeof(${at()}) = 'number' THEN (${text()})::numeric END`
+    : kind == "boolean"
+      ? `CASE WHEN jsonb_typeof(${at()}) = 'boolean' THEN (${text()})::boolean END`
+      : kind
+        ? `${text()} COLLATE "C"`
+        : at();
+};
+// Absent sorts first ascending.
+const placed = (direction) =>
+  direction == 1 ? "ASC NULLS FIRST" : "DESC NULLS LAST";
+
+// One key of a declared sort, as its index has it.
+export const sorted = ({ schema, path, direction }) =>
+  `(${ordering({
+    kind: schema.field(path).kind,
+    parts: () => segments(path),
+  })}) ${placed(direction)}`;
+
 const ranges = { $gt: ">", $gte: ">=", $lt: "<", $lte: "<=" };
 // MongoDB's regular expression options as PostgreSQL's: whether a dot
 // matches a line end (s) and whether ^ and $ match at each line (m).
@@ -54,7 +94,8 @@ const isOperators = (value) =>
 
 // Translates a query the shared grammar accepted (@blossm/view-query) into
 // one SQL condition on a row. `schema` casts it to the fields' types first.
-export default ({ schema }) => {
+// `filters` and `sorts` are the paths the store keeps an index for.
+export default ({ schema, filters = new Set(), sorts = new Set() }) => {
   const values = [];
   const parameter = (value) => {
     values.push(value);
@@ -225,11 +266,42 @@ export default ({ schema }) => {
       .map((test) => `(${test})`)
       .join(" AND ");
 
-  const fields = (doc, query) => {
+  // What an index can answer of a condition on a declared field: that the
+  // row holds the value, which every row the condition finds does. It
+  // chooses the rows to look at, and the condition itself still decides.
+  // None for null, which a row without the field equals too.
+  const holding = (path, condition) => {
+    const one = (value) =>
+      `${held(path)} @> ${parameter(JSON.stringify([value]))}::jsonb`;
+    const among = (list) =>
+      list.length && list.every((value) => value != null)
+        ? [`(${list.map(one).join(" OR ")})`]
+        : [];
+    return Object.entries(condition).flatMap(([operator, value]) =>
+      operator == "$eq"
+        ? among([value])
+        : operator == "$in"
+          ? among(value)
+          : operator == "$all"
+            ? value.filter((each) => each != null).map(one)
+            : // A member that is equal to a value.
+              operator == "$elemMatch" && isOperators(value)
+              ? holding(path, {
+                  ...("$eq" in value && { $eq: value.$eq }),
+                  ...("$in" in value && { $in: value.$in }),
+                })
+              : [],
+    );
+  };
+
+  // `indexed` is whether the conditions are on the row and must all hold
+  // for it to be found: under a negation, a row the index leaves out may
+  // be one the query finds.
+  const fields = (doc, query, indexed = false) => {
     const conditions = Object.entries(query).map(([key, value]) => {
       if (key == "$and" || key == "$or")
         return `(${value
-          .map((each) => fields(doc, each))
+          .map((each) => fields(doc, each, indexed))
           .join(key == "$and" ? " AND " : " OR ")})`;
       if (key == "$nor")
         return `NOT (${value.map((each) => fields(doc, each)).join(" OR ")})`;
@@ -247,10 +319,10 @@ export default ({ schema }) => {
         return `doc #> '{headers,context}' = ${parameter(
           JSON.stringify(value),
         )}::jsonb`;
-      return operators(
-        field(doc, key),
-        isOperators(value) ? value : { $eq: value },
-      );
+      const condition = isOperators(value) ? value : { $eq: value };
+      const exact = operators(field(doc, key), condition);
+      const quick = indexed && filters.has(key) ? holding(key, condition) : [];
+      return quick.length ? `(${[...quick, exact].join(" AND ")})` : exact;
     });
     return conditions.length ? `(${conditions.join(" AND ")})` : "TRUE";
   };
@@ -262,25 +334,18 @@ export default ({ schema }) => {
   const order = (sort = {}) =>
     [
       ...Object.entries(sort).map(([path, direction]) => {
-        const segments = () => `${parameter(path.split("."))}::text[]`;
-        const at = () => `doc #> ${segments()}`;
-        const text = () => `doc #>> ${segments()}`;
         const { kind, list } = schema.field(path);
         if (list || path.split(".").some((segment) => /^\d+$/.test(segment)))
           refuse("A sort can't go by a list, or by a position in one.", {
             field: path,
           });
-        const expression =
-          kind == "number"
-            ? `CASE WHEN jsonb_typeof(${at()}) = 'number' THEN (${text()})::numeric END`
-            : kind == "boolean"
-              ? `CASE WHEN jsonb_typeof(${at()}) = 'boolean' THEN (${text()})::boolean END`
-              : kind
-                ? `${text()} COLLATE "C"`
-                : at();
-        return `${expression} ${
-          direction == 1 ? "ASC NULLS FIRST" : "DESC NULLS LAST"
-        }`;
+        // As its index has it where the view declares the sort. Any other
+        // path is the asker's, and stays a parameter.
+        if (sorts.has(path)) return sorted({ schema, path, direction });
+        return `${ordering({
+          kind,
+          parts: () => `${parameter(path.split("."))}::text[]`,
+        })} ${placed(direction)}`;
       }),
       "id ASC",
     ].join(", ");
@@ -289,7 +354,7 @@ export default ({ schema }) => {
     // `typed` is a query already cast, which is not cast again: a schema's
     // setters run once.
     where: (query = {}, { typed = false } = {}) =>
-      fields("doc", typed ? query : schema.cast(query)),
+      fields("doc", typed ? query : schema.cast(query), true),
     order,
     parameter,
     values,

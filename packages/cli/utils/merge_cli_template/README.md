@@ -60,12 +60,12 @@ revision starts, the store's runtime identity is granted
 `roles/cloudsql.client` on the instance's project and
 `roles/secretmanager.secretAccessor` on that one secret.
 
-Beside its primary key and its context index, a PostgreSQL view store makes
-only text-search and unique indexes: its reads are not answered from any
-other. It refuses a sort or a unique index on a list, and any index option but
-`unique`, `sparse`, `partialFilterExpression`, `name` and `weights`. The
-`@blossm/postgres-view-store` README has the rest of what differs from
-MongoDB.
+A PostgreSQL view store makes an index for each thing a view declares: its
+text search, each unique index, each declared index's fields as a filter, and
+each sort. It refuses a sort or a unique index on a list, and any index
+option but `unique`, `sparse`, `partialFilterExpression`, `name` and
+`weights`. The `@blossm/postgres-view-store` README says which reads each
+index answers, and the rest of what differs from MongoDB.
 
 The view store base suite's checks of `testing.sorts` are older than this and
 hold on neither store for every view: they expect a view with a `context`,

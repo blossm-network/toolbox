@@ -142,12 +142,18 @@ export default async ({
   namespace,
   ...server
 } = {}) => {
+  const declared = deps.viewIndexes({
+    indexes,
+    sorts,
+    context: process.env.CONTEXT,
+  });
   const views = await store({
     database: connect(connection),
     namespace,
     schema,
-    indexes: deps.viewIndexes({ indexes, sorts, context: process.env.CONTEXT })
-      .indexes,
+    indexes: declared.indexes,
+    filters: declared.filters,
+    sorts: declared.sorts,
   });
   return deps.viewStore({
     ...server,
