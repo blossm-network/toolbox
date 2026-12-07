@@ -54,9 +54,13 @@ export default (config, { coreIsOwn = true } = {}) => {
     ...(() => {
       switch (config.procedure) {
         case "command":
-          return (config.testing || {}).store === false
-            ? []
-            : [{ domain, service, procedure: "event-store" }];
+          return [
+            ...((config.testing || {}).store === false
+              ? []
+              : [{ domain, service, procedure: "event-store" }]),
+            // It reads each event it runs on from that event's store.
+            ...eventStores(config.events),
+          ];
         case "projection":
           return [
             ...eventStores(config.events),

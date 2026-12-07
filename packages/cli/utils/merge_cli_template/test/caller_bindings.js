@@ -65,6 +65,40 @@ describe("Caller bindings", () => {
     ]);
   });
 
+  it("lets a command read the stores of the events it runs on", () => {
+    const scene = serviceOf("scene", "core", "event-store");
+    assert.deepEqual(
+      rendered({
+        ...start,
+        events: [
+          // Its own store, named once.
+          { domain: "session", service: "core", actions: ["upgrade"] },
+          { domain: "scene", service: "core", actions: ["register", "delete"] },
+        ],
+      }),
+      [
+        invoker("own-service", runtime),
+        invoker(store, runtime),
+        invoker(scene, runtime),
+        enqueuer("event-store-core-session"),
+        enqueuer("event-store-core-scene"),
+      ],
+    );
+    // With its own store left out, the store it reads is still reached.
+    assert.deepEqual(
+      rendered({
+        ...start,
+        testing: { store: false },
+        events: [{ domain: "scene", service: "core", actions: ["register"] }],
+      }),
+      [
+        invoker("own-service", runtime),
+        invoker(scene, runtime),
+        enqueuer("event-store-core-scene"),
+      ],
+    );
+  });
+
   it("adds declared procedures, never mocked or foreign ones", () => {
     const command = {
       ...start,

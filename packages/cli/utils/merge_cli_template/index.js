@@ -23,7 +23,11 @@ import writeBuild from "./src/write_build/index.js";
 import realOverStandIn from "./src/real_over_stand_in.js";
 import checkTesting from "./src/testing_contract.js";
 import standIn from "./src/stand_in.js";
-import { eventStores } from "./src/event_rules.js";
+import eventRules, {
+  eventStores,
+  checkCommandEvents,
+} from "./src/event_rules.js";
+import procedureConfigs from "./src/procedure_configs.js";
 import resolveTransientInfo, {
   examplePayloads,
 } from "./src/resolve_transient_info.js";
@@ -456,8 +460,8 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
       };
 
   switch (config.procedure) {
-    case "command":
-      return [
+    case "command": {
+      const dependencies = [
         ...config.testing.dependencies,
         ...eventStoreDependencies({
           dependencies: config.testing.dependencies,
@@ -472,6 +476,22 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
             ]
           : []),
       ];
+      return [
+        ...dependencies,
+        // The stores of the events the command runs on, as a projection's
+        // are, unless the store is already beside it.
+        ...eventStores(config.events).filter(
+          (source) =>
+            !dependencies.some(
+              (d) =>
+                d.procedure == "event-store" &&
+                !d.mocks &&
+                d.domain == source.domain &&
+                d.service == source.service,
+            ),
+        ),
+      ];
+    }
     case "projection":
       return [
         ...config.testing.dependencies,
@@ -660,7 +680,17 @@ const configure = async (workingDir, configFn, env, strict) => {
 
   try {
     const config = yaml.parse(fs.readFileSync(configPath, "utf8"));
-    // Before anything is written or added to it.
+    // Both before anything is written or added to it. The events first: a
+    // step of the testing block may state one of them.
+    const blossmConfig = rootDir.config();
+    if (config.procedure == "command")
+      checkCommandEvents({
+        config,
+        eventStore: eventStoreKind(blossmConfig),
+        timeout: configTimeout({ config, blossmConfig }),
+        proceduresFn: () =>
+          procedureConfigs(rootDir.path()).map(({ config }) => config),
+      });
     checkTesting(config);
     const baseConfig = (
       await import(baseConfigPath, { with: { type: "json" } })
@@ -670,7 +700,6 @@ const configure = async (workingDir, configFn, env, strict) => {
     delete config.dependencies;
     delete config.devDependencies;
 
-    const blossmConfig = rootDir.config();
     const project = envProject({ env, config: blossmConfig });
     const envUriSpecifier = environmentPrefix(env, blossmConfig);
     const eventStore = eventStoreKind(blossmConfig);
@@ -742,6 +771,9 @@ const configure = async (workingDir, configFn, env, strict) => {
     const callees = directCallees(config, {
       coreIsOwn: coreNetworkSuffix == network,
     });
+
+    // What a command's entrypoint and suite read to know its event routes.
+    if (procedure == "command" && events) config.rules = eventRules(events);
 
     writeConfig({
       config,

@@ -262,6 +262,7 @@ const steps = ({
         name,
         region,
         domain,
+        events,
         project,
         host,
         network,
