@@ -82,44 +82,50 @@ const pushToChannels = async ({
     }
   }
 
-  //Const get all principals
+  // Each group's principals are asked of the group's own service and
+  // network. The view is already written by now, so a group that can't be
+  // asked costs its principals this update and nothing else.
   await Promise.all(
-    (groups || []).map((group) =>
-      fact({
-        name: "principals",
-        domain: "group",
-        service: "core",
-        network: process.env.CORE_NETWORK,
-      })
-        .set({
-          token: {
-            externalFn: nodeExternalToken,
-            internalFn: gcpToken,
-          },
+    (groups || []).map(async (group) => {
+      try {
+        await fact({
+          name: "principals",
+          domain: "group",
+          service: group.service,
+          network: group.network,
         })
-        .stream(
-          async (principal) => {
-            for (const key of keys || [null]) {
-              //If there is no context, the channel is always the principal's channel.
-              await pushToChannel({
-                ...(context && { context }),
-                principal,
-                ...(key && { key }),
-                ...(view && { view }),
-                id,
-                ...(trace && { trace }),
-                type,
-              });
-            }
-          },
-          {
-            root: group.root,
-            query: {
-              parallel: 100,
+          .set({
+            token: {
+              externalFn: nodeExternalToken,
+              internalFn: gcpToken,
             },
-          },
-        ),
-    ),
+          })
+          .stream(
+            async (principal) => {
+              for (const key of keys || [null]) {
+                //If there is no context, the channel is always the principal's channel.
+                await pushToChannel({
+                  ...(context && { context }),
+                  principal,
+                  ...(key && { key }),
+                  ...(view && { view }),
+                  id,
+                  ...(trace && { trace }),
+                  type,
+                });
+              }
+            },
+            {
+              root: group.root,
+              query: {
+                parallel: 100,
+              },
+            },
+          );
+      } catch (err) {
+        logger.error("Failed to find a group's principals.", { err, group });
+      }
+    }),
   );
 };
 
