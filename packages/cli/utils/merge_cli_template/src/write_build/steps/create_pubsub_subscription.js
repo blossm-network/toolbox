@@ -6,9 +6,11 @@ import subscriptionName from "./subscription_name.js";
 //
 // What follows `region` is stated only where delivery differs from a
 // projection's: a `path` under the service, a longer `ackDeadline`, the
-// seconds to wait before a failed push is sent again (`retry`), where a
-// message goes after too many attempts (`deadLetter`), and `sameEndpoint` to
-// refuse a subscription of this name that pushes somewhere else.
+// seconds to wait before a failed push is sent again (`retry`), and where a
+// message goes after too many attempts (`deadLetter`).
+//
+// A subscription of this name that is already there is reused only if it is
+// on the same topic and, for a push, pushes to the same place.
 export default ({
   name,
   context,
@@ -27,9 +29,9 @@ export default ({
   ackDeadline = 60,
   retry,
   deadLetter,
-  sameEndpoint = false,
   pull,
 }) => {
+  const topic = pull?.topic ?? `${storeAction}.${storeDomain}.${storeService}`;
   const subscription =
     pull?.name ??
     subscriptionName({
@@ -37,7 +39,7 @@ export default ({
       context,
       procedure,
       operationHash,
-      topic: `${storeAction}.${storeDomain}.${storeService}`,
+      topic,
     });
   const endpoint = `https://${serviceName}-${computeUrlId}.${region}.run.app`;
   return ensureResource({
@@ -47,14 +49,16 @@ export default ({
       "describe",
       subscription,
       `--project=${project}`,
-      ...(sameEndpoint ? ["--format=value(pushConfig.pushEndpoint)"] : []),
+      pull
+        ? "--format=value(topic)"
+        : '--format=value[separator=" "](topic,pushConfig.pushEndpoint)',
     ],
     create: [
       "pubsub",
       "subscriptions",
       "create",
       subscription,
-      `--topic=${pull?.topic ?? `${storeAction}.${storeDomain}.${storeService}`}`,
+      `--topic=${topic}`,
       ...(pull
         ? []
         : [
@@ -66,6 +70,8 @@ export default ({
           ]),
       `--topic-project=${project}`,
       "--expiration-period=never",
+      // The longest Pub/Sub keeps a message nobody has acknowledged.
+      ...(pull ? ["--message-retention-duration=31d"] : []),
       `--ack-deadline=${ackDeadline}`,
       ...(retry
         ? [`--min-retry-delay=${retry.min}s`, `--max-retry-delay=${retry.max}s`]
@@ -96,6 +102,8 @@ export default ({
           ]),
       "--quiet",
     ],
-    ...(sameEndpoint && { expected: `${endpoint}${path}` }),
+    expected: `projects/${project}/topics/${topic}${
+      pull ? "" : ` ${endpoint}${path}`
+    }`,
   });
 };

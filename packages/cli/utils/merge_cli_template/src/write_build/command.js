@@ -87,7 +87,6 @@ const eventDelivery = ({
           topic: deadLetters,
           maxDeliveryAttempts: commandDelivery.maxDeliveryAttempts,
         },
-        sameEndpoint: true,
       },
     }),
     ...eventRules(events).map(({ id }) =>
