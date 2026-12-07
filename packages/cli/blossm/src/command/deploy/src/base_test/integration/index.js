@@ -17,10 +17,21 @@ const { expect } = chai;
 
 const url = `http://${process.env.MAIN_CONTAINER_NAME}`;
 
-const checkResponse = ({ data, expected, tokens, revokeKeys }) => {
-  assertResponse({ data, expected });
-  if (tokens) expect(data._tokens).to.exist;
-  if (revokeKeys) expect(data._revokeKeys).to.exist;
+// Each of the three is checked when the step states it, whether or not the
+// others are there. `tokens` is held against the answer's `_tokens` and
+// `revoke` against its `_revoke`, each as `response` is held against the body:
+// what is stated must be there, and a blank value only has to be present.
+const checkResponse = ({ data, step }) => {
+  if (step.response !== undefined)
+    assertResponse({ data, expected: step.response });
+  for (const [stated, answered] of [
+    ["tokens", "_tokens"],
+    ["revoke", "_revoke"],
+  ]) {
+    if (step[stated] === undefined) continue;
+    expect(data?.[answered], `the answer's ${answered}`).to.exist;
+    assertResponse({ data: data[answered], expected: step[stated] });
+  }
 };
 
 const formattedPayload = async (payload) => {
@@ -127,14 +138,7 @@ const executeStep = async (step) => {
 
   expect(response.statusCode).to.equal(step.code);
 
-  if (!step.response) return;
-
-  checkResponse({
-    expected: step.response,
-    tokens: step.tokens,
-    revokeKeys: step.revokeKeys,
-    data: response.body,
-  });
+  checkResponse({ data: response.body, step });
 };
 
 describe("Command handler integration tests", () => {
