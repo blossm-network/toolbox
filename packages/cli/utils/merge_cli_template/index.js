@@ -1,7 +1,6 @@
 import roboSay from "@blossm/robo-say";
 import rootDir from "@blossm/cli-root-dir";
 import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
-import hash from "@blossm/operation-hash";
 import directCallees, { readsRoles } from "./src/direct_callees.js";
 import environmentName from "@blossm/node-external-token/environment_name.js";
 import { promisify } from "util";
@@ -23,6 +22,7 @@ import writeCompose from "./src/write_compose/index.js";
 import writeBuild from "./src/write_build/index.js";
 import realOverStandIn from "./src/real_over_stand_in.js";
 import checkTesting from "./src/testing_contract.js";
+import standIn from "./src/stand_in.js";
 import resolveTransientInfo, {
   examplePayloads,
 } from "./src/resolve_transient_info.js";
@@ -587,84 +587,9 @@ const writeConfig = ({
   );
   const dependencies = realOverStandIn(resolved);
 
-  const adjustedDependencies = [];
-  for (const dependency of dependencies) {
-    switch (dependency.procedure) {
-      case "command-gateway":
-        adjustedDependencies.push({
-          procedure: "http",
-          host: `c.${dependency.domain}.${dependency.service}.${localCoreNetwork}`,
-          mocks: dependency.mocks.map((mock) => {
-            return {
-              method: "post",
-              path: `/${mock.command}`,
-              code: mock.code,
-              response: mock.response,
-              calls: mock.calls,
-            };
-          }),
-        });
-        break;
-      case "view-gateway":
-        adjustedDependencies.push({
-          procedure: "http",
-          host: `v.${dependency.context}.${localCoreNetwork}`,
-          mocks: dependency.mocks.map((mock) => {
-            return {
-              method: "get",
-              path: `/${mock.view}`,
-              code: mock.code,
-              response: mock.response,
-              calls: mock.calls,
-            };
-          }),
-        });
-
-        if (!dependency.procedure) {
-          adjustedDependencies.push(dependency);
-          continue;
-        }
-        break;
-      case "fact-gateway":
-        adjustedDependencies.push({
-          procedure: "http",
-          host: `f${dependency.domain ? `.${dependency.domain}` : ""}${
-            dependency.service ? `.${dependency.service}` : ""
-          }.${dependency.network || localCoreNetwork}`,
-          mocks: dependency.mocks.map((mock) => {
-            return {
-              method: "get",
-              path: `/${mock.fact}`,
-              code: mock.code,
-              response: mock.response,
-              calls: mock.calls,
-            };
-          }),
-        });
-        break;
-      case "http":
-        adjustedDependencies.push(dependency);
-        break;
-      default:
-        if (dependency.mocks) {
-          adjustedDependencies.push({
-            procedure: "http",
-            host: `${hash(
-              ...(dependency.name ? [dependency.name] : []),
-              ...(dependency.domain ? [dependency.domain] : []),
-              ...(dependency.service ? [dependency.service] : []),
-              ...(dependency.context || dependency.procedure == "view-composite"
-                ? [dependency.context]
-                : []),
-              dependency.procedure,
-            )}.${localNetwork}`,
-            mocks: dependency.mocks,
-          });
-        } else {
-          adjustedDependencies.push(dependency);
-        }
-    }
-  }
+  const adjustedDependencies = dependencies.map((dependency) =>
+    standIn(dependency, { localNetwork, localCoreNetwork }),
+  );
 
   config.testing = {
     ...config.testing,

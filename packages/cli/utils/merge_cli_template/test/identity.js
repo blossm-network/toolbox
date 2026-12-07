@@ -9,6 +9,7 @@ import viewComposite from "@blossm/view-composite-rpc";
 import rpcDeps from "@blossm/rpc/deps.js";
 import loadServices from "./load_services.js";
 import realOverStandIn from "../src/real_over_stand_in.js";
+import standIn from "../src/stand_in.js";
 import compositeBuild from "../src/write_build/view_composite.js";
 
 const mergerSource = readFileSync(
@@ -16,7 +17,7 @@ const mergerSource = readFileSync(
   "utf8",
 );
 const writeConfig = new Function(
-  "hash",
+  "standIn",
   "path",
   "fs",
   "resolveTransientInfo",
@@ -26,7 +27,7 @@ const writeConfig = new Function(
     mergerSource.indexOf("const writePackage ="),
   ) + "; return writeConfig;",
 )(
-  operationHash,
+  standIn,
   path,
   { writeFileSync },
   (dependencies) => ({
