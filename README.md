@@ -480,7 +480,7 @@ Lets specific Blossm processes manipulate specific parts of your compute infrast
       * **Cloud Run Admin** - allows the build process to deploy services.
       * **Cloud Tasks Queue Admin** - to create queues.
       * **DNS Administrator** - to configure domains. This role can be granted on the environment's DNS zone alone instead of the whole project: a build only reads and adds records in that zone.
-      * **Pub/Sub Admin** - to create topics and subscriptions.
+      * **Pub/Sub Admin** - to create topics and subscriptions, and to let Pub/Sub's own account use the dead-letter topic and the subscriptions of commands that run on events.
       * **Cloud Scheduler Admin** - to create and modify jobs.
       * **Cloud KMS CryptoKey Signer/Verifier** - to sign and verify messages. Used in integration tests.
       * **Cloud KMS CryptoKey Encrypter/Decrypter** - to encrypt and decrypt messages. Used in integration tests.
@@ -497,7 +497,7 @@ Lets specific Blossm processes manipulate specific parts of your compute infrast
    **Narrower alternative: one identity per service.** Instead of sharing the default identity above, a procedure can name its own runtime identity under `runtimeServiceAccounts.<env>` in its `blossm.yaml`. `blossm deploy` then creates that identity if it is missing, using the deployer's own credentials, and the build grants it exactly the services, queues and declared keys the procedure uses. No per-service IAM commands are needed. The first deployment of a new identity, and the first of a service that queues tasks, needs a deployer who may create service accounts and set their policy. See [Access granted by each deployment](packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
    * In **IAM & Admin > Service Accounts**
       * Create a service account named **“Cloud Run PubSub Invoker”** with ID **cloud-run-pubsub-invoker@**. Give it the roles:
-        * **Cloud Run Invoker** - allows pubsub to invoke Blossm services.
+        * **Cloud Run Invoker** - allows pubsub to invoke Blossm services. Every event subscription pushes as this account: a projection's, and a command's that runs on events. See [Event subscriptions](#event-subscriptions).
 
 2. Repeat step 1 with the `production`, `sandbox` and `staging` projects.
 
@@ -587,6 +587,79 @@ Configure the task queues that Blossm uses to manage load and asychronisity.
       * There’s no need to fill out subsequent forms. Just cancel out.
  
 2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
+
+#### Event subscriptions
+
+An event store publishes a notice of each event it saves to the Pub/Sub topic `<action>.<domain>.<service>`. A procedure that declares `events` in its **blossm.yaml** gets one push subscription per action when it is deployed:
+
+```yaml
+events:
+  - domain: challenge
+    service: core
+    actions:
+      - issue
+      - answer
+```
+
+A projection declares the events it projects this way. A command can declare the same block, unchanged, to also be run once for each such event that is saved; see the README of `@blossm/command-event` for how its **main.js** is written. Each deployment creates its own subscriptions and grants, so there is no command to run per procedure.
+
+Once per project, before the first of either is deployed:
+
+1. Create the **cloud-run-pubsub-invoker@** service account, as described under [Permissions](#permissions). Every subscription pushes as it, and each deployment lets it invoke that one service.
+2. Let Pub/Sub's own account make tokens for it. Either click **"Grant"** as described in step 13 of [Deploying](#deploying) after the first subscription exists, or run:
+
+    ```
+    gcloud iam service-accounts add-iam-policy-binding \
+      cloud-run-pubsub-invoker@<PROJECT_ID>.iam.gserviceaccount.com \
+      --member=serviceAccount:service-<PROJECT_NUMBER>@gcp-sa-pubsub.iam.gserviceaccount.com \
+      --role=roles/iam.serviceAccountTokenCreator \
+      --condition=None \
+      --project=<PROJECT_ID>
+    ```
+
+A projection's subscription waits 60 seconds for a push and has no dead-letter topic. A command's differs, because its work must not be lost and may take longer:
+
+| Setting | A command's subscription |
+| --- | --- |
+| Route | `/_events/<action>.<domain>.<service>` on the command's own service |
+| Acknowledgement deadline | 600 seconds, the longest Pub/Sub allows. The command's `timeout` may not be longer, and its build is refused if it is. |
+| Retry | After 10 seconds at first, 600 at most. |
+| Dead letters | After 20 failed attempts the notice is moved to the topic `event-dead-letters`. |
+| Expiry | Never. |
+
+A command's events must come from PostgreSQL event stores in the same workspace.
+
+##### Dead letters
+
+Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a command that runs on events. A notice lands there when a command could not finish its work in 20 attempts. Nothing is lost: the event is still in its store, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
+
+To look at what is there, without removing anything:
+
+```
+gcloud pubsub subscriptions pull event-dead-letters \
+  --project=<PROJECT_ID> --limit=10 --format=json > dead-letters.json
+```
+
+Each entry has an `ackId` and a `message`. `message.data` is the notice as it was first published, encoded in base64, and `message.attributes.CloudPubSubDeadLetterSourceSubscription` names the subscription of the command that failed. To read the first notice:
+
+```
+jq -r '.[0].message.data' dead-letters.json | base64 --decode > notice.json
+cat notice.json
+```
+
+Find the cause in that command's logs, where each failure is logged with the event's hash, and fix it. Then send the notice again and, only once that has succeeded, remove the dead letter. The first command publishes the same bytes to the topic they first went to, and the second runs only if the first printed a message id:
+
+```
+gcloud pubsub topics publish \
+  "$(jq -r '"\(.action).\(.domain).\(.service)"' notice.json)" \
+  --project=<PROJECT_ID> --message="$(cat notice.json)" \
+&& gcloud pubsub subscriptions ack event-dead-letters \
+  --project=<PROJECT_ID> --ack-ids="$(jq -r '.[0].ackId' dead-letters.json)"
+```
+
+Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after another 20 attempts.
+
+Email addresses, codes, tokens and other personal or secret values never go into a log line, a label, a notice or the event that records a command's completion. A command that needs such a value reads it from the stored event, encrypted there if it is secret, and refers to the event by its hash everywhere else.
 
 #### Gateway load balancer
 
@@ -686,7 +759,7 @@ Somewhere at the top, you should see the service’s URL, which ends in **XXXXXX
 13. * In **Pub/Sub > Subscriptions**, there should be one row in the table, which represents the subscription from the projection you just deployed. Click it.
       * Click **Edit** at the top. 
       * Under "Enable authentication", you should see a form that pops up that says "Cloud Pub/Sub needs the role roles/iam.serviceAccountTokenCreator granted to service account [<SOME IDENTIFIER>]@gcp-sa-pubsub.iam.gserviceaccount.com on this project to create identity tokens. You can change this later.".
-        * Click **"Grant"**. You'll only have to do this once.
+        * Click **"Grant"**. You'll only have to do this once per project, for every event subscription: those of projections and those of commands that run on events. [Event subscriptions](#event-subscriptions) gives the same grant as a command.
 
 14. Lastly you'll want to deploy your view gateway, `cd ../../view_gateway` and `blossm deploy`
 

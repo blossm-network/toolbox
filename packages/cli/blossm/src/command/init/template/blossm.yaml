@@ -49,6 +49,20 @@ payload:
   sound: string
 
 #
+# Optionally set the events that this command also runs on, written as a
+# projection's are. The command is then run once for each such event that is
+# saved, as well as by its issuers, and main.js is given 'operation' in place
+# of a payload. See "Event subscriptions" in the blossm README, and the README
+# of @blossm/command-event for how main.js is written.
+# The event stores must be PostgreSQL and the command's timeout at most 600s.
+#
+# events:
+#   - domain: some-event-domain
+#     service: some-event-service
+#     actions:
+#       - some-action
+
+#
 # Optionally add dependencies and devDependencies, just like a package.json file.
 #
 dependencies:
@@ -134,6 +148,12 @@ testing:
   # property is what it must say to revoke. Each is a list checked the way 'response'
   # is: what you write must be there, and a value left empty only has to be present.
   # For example, 'tokens: [{ type: access, value: }]'.
+  #
+  # Set an 'event' property, as 'action', 'domain' and 'service', to run the step
+  # because that event was saved in place of sending the command. It must be one of
+  # the command's 'events'. The step's 'root' and 'payload' are then the event's, and
+  # 'code' is what its notice is answered with: 204 once the work is done. The notice
+  # is pushed more than once, and the work run again, to check it happens only once.
   #
   # A property the build does not know is refused, so a test can't be written that
   # nothing runs.
