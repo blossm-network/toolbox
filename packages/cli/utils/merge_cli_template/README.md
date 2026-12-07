@@ -180,7 +180,12 @@ routes in its own network, a command's own event store unless
 `testing.store` is `false`, a projection's event stores and view store, and
 every entry of `testing.dependencies` that names a procedure and has neither
 `mocks` nor a `network`. A gateway in the core network with a strict route
-also reaches the four core facts its authorization reads. A called service
+also reaches the four core facts its authorization reads. A projection in the
+core network also reaches the `push` command of `system.updates` and the
+`principals` fact of `core.group`, to push a written view's update; it calls
+that command and never queues it, so it gets no grant on its queue. A
+projection's suite adds groups to an event only when its step names them
+(`groupsAdded`). A called service
 must already be deployed, which the integration suites require anyway.
 
 A procedure that uses a Cloud KMS key declares it:
