@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import stepKey from "@blossm/step-key";
 
 import { run, COMPLETE } from "../index.js";
+import rerun from "../rerun.js";
 
 const rules = [
   { id: "finish", action: "answer", domain: "challenge", service: "core" },
@@ -37,6 +38,7 @@ const fixture = (mainFn, overrides = {}) => {
     readStepFn: async (step) => steps.get(id(step)) || [],
     commitStepFn: async (step) => {
       calls.commit.push(step);
+      const outcome = steps.has(id(step)) ? "duplicate" : "committed";
       if (!steps.has(id(step)))
         steps.set(
           id(step),
@@ -46,7 +48,7 @@ const fixture = (mainFn, overrides = {}) => {
             payload: event.payload,
           })),
         );
-      return { events: steps.get(id(step)) };
+      return { outcome, events: steps.get(id(step)) };
     },
     aggregateFn: (set) => ({ aggregate: set }),
     queryAggregatesFn: () => {},
@@ -59,7 +61,17 @@ const fixture = (mainFn, overrides = {}) => {
     },
     ...overrides,
   };
-  return { steps, calls, run: run(options), id };
+  // How many events each store holds.
+  const counts = () => {
+    const result = {};
+    for (const events of steps.values())
+      for (const { headers } of events) {
+        const store = `${headers.domain}.${headers.service}`;
+        result[store] = (result[store] || 0) + 1;
+      }
+    return result;
+  };
+  return { steps, calls, run: run(options), id, options, counts };
 };
 
 const done = { action: "complete", root: "challenge-root", payload: {} };
@@ -305,6 +317,68 @@ describe("Command run for an event", () => {
     ])
       await assert.rejects(f.run(input), (error) => error.statusCode === 400);
     assert.equal(f.calls.main, 0);
+  });
+
+  // What the runner cannot enforce and a command's test must: a rerun of the
+  // handler names and sends every step as the first run did.
+  describe("rerun with its completion hidden", () => {
+    const plan =
+      (vary = () => ({})) =>
+      async ({ operation, logEventsFn }) => {
+        const { name = "upgrade", domain = "session" } = vary();
+        await logEventsFn(
+          [
+            {
+              action: "upgrade",
+              root: operation.source.payload.upgrade,
+              domain,
+            },
+          ],
+          { step: name },
+        );
+        return { events: [done] };
+      };
+    const check = (f) =>
+      rerun({
+        options: f.options,
+        rule: "finish",
+        event: source,
+        countsFn: f.counts,
+      });
+
+    it("passes a plan that is the same on every run", async () => {
+      const f = fixture(plan());
+      const completion = await check(f);
+      assert.equal(completion.hash, "complete-0");
+      assert.equal(f.calls.main, 2);
+      assert.deepEqual(f.counts(), { "session.core": 1, "challenge.core": 1 });
+    });
+
+    for (const [title, second, counts] of [
+      [
+        "name",
+        { name: "upgrade-again" },
+        { "session.core": 2, "challenge.core": 1 },
+      ],
+      [
+        "destination",
+        { domain: "account" },
+        { "session.core": 1, "account.core": 1, "challenge.core": 1 },
+      ],
+    ])
+      it(`fails a plan whose rerun changes only a step's ${title}`, async () => {
+        let runs = 0;
+        const f = fixture(plan(() => (runs++ ? second : {})));
+        await assert.rejects(
+          check(f),
+          (error) =>
+            error.code === "ERR_ASSERTION" &&
+            /name or destination changed/.test(error.message),
+        );
+        assert.equal(f.calls.main, 2);
+        // The second effect that the gate is there to catch.
+        assert.deepEqual(f.counts(), counts);
+      });
   });
 
   it("lets two runs of one event race to one completion", async () => {
