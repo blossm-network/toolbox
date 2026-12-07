@@ -41,6 +41,7 @@
   },
   "devDependencies": {
     "@blossm/command-event": "^0.0.1",
+    "@blossm/command-post": "^0.0.314",
     "@blossm/event-outcome-consts": "^0.0.2",
     "@blossm/event-store-aggregate": "^0.0.19",
     "@blossm/event-store-create-block": "^0.0.102",
