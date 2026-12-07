@@ -24,6 +24,7 @@
     "@blossm/request": "*",
     "@blossm/view-store-rpc": "*",
     "@blossm/event-store-rpc": "*",
+    "@blossm/event-store-create-publication": "*",
     "@blossm/create-event": "*"
   }
 }

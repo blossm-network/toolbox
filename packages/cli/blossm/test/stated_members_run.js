@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as chai from "chai";
+import createPublication from "@blossm/event-store-create-publication";
 import { load } from "./load.js";
 
 // Each member below is taken by the testing contract. These run the generated
@@ -31,14 +32,26 @@ const read = (kind, step, answer) =>
   });
 
 // A projection whose view store then reads back `content`.
-const project = (result, content) =>
+const project = async (result, content) =>
   suite("projection", {
     config: {
       name: "v",
       testing: { steps: [{ event: { domain: "d", service: "s" }, result }] },
     },
     dateString: () => "now",
-    request: { post: async () => ({ statusCode: 204 }) },
+    push: await load("utils/merge_cli_template/template/base_test/pubsub.js", {
+      createPublication,
+    }),
+    request: {
+      // What is pushed is a notice as the event store publishes it.
+      post: async (_url, { body }) => {
+        assert.deepEqual(
+          JSON.parse(Buffer.from(body.message.data, "base64").toString()),
+          { domain: "d", service: "s", timestamp: "now" },
+        );
+        return { statusCode: 204 };
+      },
+    },
     viewStore: () => ({
       set: () => ({ read: async () => ({ body: { content } }) }),
     }),

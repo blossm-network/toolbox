@@ -1,4 +1,5 @@
 import checkResponse from "../assert_response.js";
+import push from "../pubsub.js";
 import "localenv";
 import * as chai from "chai";
 import viewStore from "@blossm/view-store-rpc";
@@ -83,19 +84,15 @@ describe("Projection integration tests", () => {
       }
 
       const response = await request.post(url, {
-        body: {
-          message: {
-            data: Buffer.from(
-              JSON.stringify({
-                root: step.root,
-                ...(step.event.action && { action: step.event.action }),
-                domain: step.event.domain,
-                service: step.event.service,
-                timestamp: now,
-              }),
-            ),
+        body: push({
+          headers: {
+            root: step.root,
+            ...(step.event.action && { action: step.event.action }),
+            domain: step.event.domain,
+            service: step.event.service,
+            committed: now,
           },
-        },
+        }),
       });
 
       expect(response.statusCode).to.equal(204);

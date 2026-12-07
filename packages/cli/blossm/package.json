@@ -10,6 +10,7 @@
   },
   "devDependencies": {
     "@blossm/event-outcome-consts": "^0.0.2",
+    "@blossm/event-store-create-publication": "^0.0.2",
     "@blossm/format-mongodb-schema": "^0.0.20",
     "@blossm/postgres-database": "^0.0.3",
     "arg": "^5.0.2",
