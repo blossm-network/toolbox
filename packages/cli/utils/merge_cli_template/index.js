@@ -23,6 +23,7 @@ import writeBuild from "./src/write_build/index.js";
 import realOverStandIn from "./src/real_over_stand_in.js";
 import checkTesting from "./src/testing_contract.js";
 import standIn from "./src/stand_in.js";
+import { eventStores } from "./src/event_rules.js";
 import resolveTransientInfo, {
   examplePayloads,
 } from "./src/resolve_transient_info.js";
@@ -474,13 +475,7 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
     case "projection":
       return [
         ...config.testing.dependencies,
-        ...config.events.map((store) => {
-          return {
-            domain: store.domain,
-            service: store.service,
-            procedure: "event-store",
-          };
-        }),
+        ...eventStores(config.events),
         {
           name: config.name,
           context: config.context,
