@@ -125,6 +125,55 @@ describe("What a testing block may hold", () => {
     );
   });
 
+  it("refuses two members of which a suite reads only one", () => {
+    const step = (result) => ({
+      procedure: "projection",
+      testing: { steps: [{ event: {}, result }] },
+    });
+    refuses(
+      step({ value: {}, values: [] }),
+      "testing.steps[0].result must hold one of value and values.",
+    );
+    refuses(
+      step({ query: {} }),
+      "testing.steps[0].result must hold one of value and values.",
+    );
+    refuses(
+      { procedure: "projection", testing: { steps: [{ event: {} }] } },
+      "testing.steps[0].result is missing.",
+    );
+    // A falsy or blank value is still the one that is written.
+    for (const value of [false, 0, null]) checkTesting(step({ value }));
+    refuses(
+      {
+        procedure: "projection",
+        testing: {
+          handlers: [{ examples: [{ action: "a", actions: ["a", "b"] }] }],
+        },
+      },
+      "testing.handlers[0].examples[0] must hold no more than one of action and actions.",
+    );
+  });
+
+  it("refuses a view store query where the suite reads by id", () => {
+    const store = (...examples) => ({
+      procedure: "view-store",
+      testing: { examples },
+    });
+    const queried = { update: {}, get: {}, query: {} };
+    for (const [examples, at] of [
+      [[queried, {}], 0],
+      [[{}, queried], 1],
+    ])
+      refuses(
+        store(...examples),
+        new RegExp(
+          `^testing\\.examples\\[${at}\\]\\.query is not a known member`,
+        ),
+      );
+    checkTesting(store({}, {}, queried));
+  });
+
   it("takes every member each kind runs, with anything inside a payload", () => {
     const pre = [
       { action: "a", domain: "d", service: "s", root: "r", payload: { x: 1 } },
@@ -172,6 +221,7 @@ describe("What a testing block may hold", () => {
       {
         procedure: "event-store",
         testing: {
+          dependencies,
           examples: [example, { ...example, result: { device: "a" } }],
           handlers: [
             { action: "start", examples: [{ state: {}, payload: {} }] },
@@ -210,7 +260,11 @@ describe("What a testing block may hold", () => {
       {
         procedure: "view-store",
         testing: {
-          examples: [{ update: {}, get: {}, query: {} }],
+          examples: [
+            { update: {}, get: {} },
+            { update: {}, get: {} },
+            { update: {}, get: {}, query: {} },
+          ],
           empty: {},
           sorts: [{ index: 0, order: [0] }],
         },
@@ -235,9 +289,10 @@ describe("What a testing block may hold", () => {
       );
   });
 
-  // The contract may only list what something reads. Each member's name has
-  // to appear in a file the kind names as reading it.
-  it("lists no member that its consumers never mention", () => {
+  // A supplement only: it catches a member whose name no consumer mentions at
+  // all, and proves nothing about where or when one is read. The suites'
+  // own tests in blossm/test run each member at its path.
+  it("supplement: lists no member whose name its consumers never mention", () => {
     const names = (shape, out = new Set()) => {
       for (const [name, member] of Object.entries(shape.members ?? {})) {
         out.add(name);

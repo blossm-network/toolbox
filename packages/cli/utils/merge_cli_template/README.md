@@ -590,11 +590,19 @@ a context, a query or a result are not looked into.
 | ------------------------------- | --------------------------------------------------------- |
 | command                         | `dependencies`, `store`, `validate`, `normalize`, `steps` |
 | fact, view-composite            | `dependencies`, `steps`                                   |
-| event-store                     | `examples` (two or more), `handlers`                      |
+| event-store                     | `dependencies`, `examples` (two or more), `handlers`      |
 | projection                      | `dependencies`, `handlers`, `steps`                       |
 | view-store                      | `examples`, `empty`, `sorts`                              |
 | command, fact and view gateways | `context`                                                 |
 | job                             | `dependencies`                                            |
+
+Where a suite reads one of two members, the contract takes only one: a
+projection step's `result` holds `value` or `values`, never both or neither,
+and a handler example holds `action` or `actions`. A view store example may
+hold a `query` from the third on; the first two are read by their id. A fact
+or view composite step is held to its `code`, or to 200 when it states none,
+whether or not it states a `response`. A projection's `value` is checked
+whenever it is written, a false one too.
 
 A command step states a `code`, and any of `response`, `tokens` and `revoke`.
 Each is checked whether or not the others are there: `response` against the

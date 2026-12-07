@@ -3,11 +3,22 @@
 // reads it, and `consumers` names where. Anything else is refused before the
 // build writes a file, so a case can't be written that runs nothing.
 //
-// A shape is `any` (not looked into), `list(shape)` or `map(members)`.
+// A shape is `any` (not looked into), `list(shape)` or `map(members)`. A list
+// can give its first entries a shape of their own (`first: [count, shape]`).
+// A map can name members that are required, sets of which exactly one must be
+// there (`oneOf`) and sets of which no more than one may be (`atMostOneOf`):
+// a suite that reads one of two members would pass the other by.
 
 export const any = { any: true };
-export const list = (item, { min = 0 } = {}) => ({ item, min });
-export const map = (members, { required = [] } = {}) => ({ members, required });
+export const list = (item, { min = 0, first = [0] } = {}) => ({
+  item,
+  min,
+  first,
+});
+export const map = (
+  members,
+  { required = [], oneOf = [], atMostOneOf = [] } = {},
+) => ({ members, required, oneOf, atMostOneOf });
 
 // An event written to a store before a step runs.
 const preEvent = map({
@@ -113,9 +124,13 @@ export const kinds = {
     }),
   },
   "event-store": {
-    consumers: base("event_store", "integration/index.js", "unit/handlers.js"),
+    consumers: [
+      ...base("event_store", "integration/index.js", "unit/handlers.js"),
+      ...GENERATOR,
+    ],
     shape: map(
       {
+        dependencies,
         // Two, since the suite also writes the second over the first.
         examples: list(map({ action: any, payload: any, result: any }), {
           min: 2,
@@ -141,37 +156,49 @@ export const kinds = {
         map({
           event: map({ domain: any, service: any }),
           examples: list(
-            map({
-              state: any,
-              id: any,
-              action: any,
-              actions: any,
-              replayFlag: any,
-              readFact: map({
-                calls: list(map({ params: any, returns: any })),
-              }),
-              result: any,
-            }),
+            map(
+              {
+                state: any,
+                id: any,
+                action: any,
+                actions: any,
+                replayFlag: any,
+                readFact: map({
+                  calls: list(map({ params: any, returns: any })),
+                }),
+                result: any,
+              },
+              { atMostOneOf: [["action", "actions"]] },
+            ),
           ),
         }),
       ),
       steps: list(
-        map({
-          pre: list(preEvent),
-          root: any,
-          event: map({ action: any, domain: any, service: any }),
-          payload: any,
-          context: any,
-          groupsAdded: any,
-          result: map({ context: any, query: any, value: any, values: any }),
-        }),
+        map(
+          {
+            pre: list(preEvent),
+            root: any,
+            event: map({ action: any, domain: any, service: any }),
+            payload: any,
+            context: any,
+            groupsAdded: any,
+            result: map(
+              { context: any, query: any, value: any, values: any },
+              { oneOf: [["value", "values"]] },
+            ),
+          },
+          { required: ["result"] },
+        ),
       ),
     }),
   },
   "view-store": {
     consumers: base("view_store", "integration/index.js"),
     shape: map({
-      examples: list(map({ update: any, get: any, query: any })),
+      // The first two are read by their id, so a query there would do nothing.
+      examples: list(map({ update: any, get: any, query: any }), {
+        first: [2, map({ update: any, get: any })],
+      }),
       empty: any,
       sorts: list(map({ index: any, order: any })),
     }),
@@ -225,7 +252,10 @@ const check = (value, shape, at, kind) => {
     if (!Array.isArray(value)) throw new Error(`${at} must be a list.`);
     if (value.length < shape.min)
       throw new Error(`${at} must hold at least ${shape.min} entries.`);
-    value.forEach((entry, i) => check(entry, shape.item, `${at}[${i}]`, kind));
+    const [count, first] = shape.first;
+    value.forEach((entry, i) =>
+      check(entry, i < count ? first : shape.item, `${at}[${i}]`, kind),
+    );
     return;
   }
   if (typeof value != "object" || Array.isArray(value))
@@ -247,6 +277,16 @@ const check = (value, shape, at, kind) => {
   }
   for (const key of shape.required)
     if (value[key] == null) throw new Error(`${at}.${key} is missing.`);
+  // A member written with no value still counts as there.
+  for (const [sets, allowed] of [
+    [shape.oneOf, (found) => found == 1],
+    [shape.atMostOneOf, (found) => found <= 1],
+  ])
+    for (const set of sets)
+      if (!allowed(set.filter((key) => key in value).length))
+        throw new Error(
+          `${at} must hold ${sets == shape.oneOf ? "one" : "no more than one"} of ${set.join(" and ")}.`,
+        );
 };
 
 // Throws for the first member of `config.testing` that the build of this
