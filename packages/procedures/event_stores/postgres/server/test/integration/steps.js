@@ -5,6 +5,7 @@ import { replace, restore } from "sinon";
 import { connect } from "@blossm/postgres-database";
 import prepareStores, { find } from "@blossm/postgres-event-store-storage";
 import eventRoute, { run } from "@blossm/command-event";
+import commandPost from "@blossm/command-post";
 import commandLogger from "@blossm/logger";
 
 import genericDeps from "@blossm/event-store/deps.js";
@@ -137,7 +138,70 @@ describe("Postgres event store steps and events run from them", function () {
       );
       return answered;
     };
-    return { runFn, push, counts };
+    return { runFn, push, counts, options };
+  };
+
+  // An ordinary command request: it stores an "add" event, finishes the work
+  // for it in the same request, and answers from the stored completion.
+  // `stored` gets the source event's published notice once that event is
+  // committed, before that work starts.
+  const command = (stored) => {
+    const notices = [];
+    onPublish = async (notice) => notices.push(notice);
+    // Any request's write may be the one that publishes this notice.
+    const noticeOf = async (root) => {
+      for (;;) {
+        const notice = notices.find((sent) => sent.root == root);
+        if (notice) return notice;
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+    };
+    const counts = { event: 0 };
+    const { runFn, push, options } = runner((input) => {
+      if (input.operation) {
+        counts.event++;
+        return threeSteps(input);
+      }
+      return {
+        events: [
+          { action: "add", root: input.payload.root, payload: { amount: 1 } },
+        ],
+        afterCommit: { rule: "finish", event: 0 },
+        thenFn: ({ outcomes, completion }) => ({
+          response: {
+            source: outcomes[0].stored.hash,
+            completion: completion.hash,
+          },
+        }),
+      };
+    });
+    const issue = async (root) => {
+      const sent = {};
+      await commandPost({
+        ...options,
+        runEventFn: runFn,
+        eventFn: ({ hash }) => call("GET /events/:hash?", { params: { hash } }),
+        addFn: async ({ eventData, tx, returnOutcomes, returnEvents }) => {
+          const body = await call("POST /", {
+            body: { eventData, tx, returnOutcomes, returnEvents },
+          });
+          await stored(await noticeOf(eventData[0].event.headers.root));
+          return { delivery: "completed", body };
+        },
+      })(
+        { body: { payload: { root }, headers: { idempotency: randomUUID() } } },
+        {
+          set: () => ({
+            status: (statusCode) => ({
+              send: (body) => Object.assign(sent, { statusCode, body }),
+            }),
+            sendStatus: (statusCode) => Object.assign(sent, { statusCode }),
+          }),
+        },
+      );
+      return sent;
+    };
+    return { issue, push, counts };
   };
 
   // Three writes with a pause between them, so that runs interleave.
@@ -263,6 +327,25 @@ describe("Postgres event store steps and events run from them", function () {
     assert.deepEqual(again.events, first.events);
     assert.equal((await rows()).length, 2);
     assert.equal((await find({ store: stores.countsStore })).length, 2);
+  });
+
+  it("answers the stored events to an identical retry of a step with a null payload", async () => {
+    const eventData = () => [{ event: { ...event("nothing"), payload: null } }];
+    const first = await commit(eventData());
+    assert.equal(first.outcome, COMMITTED);
+    assert.equal(first.events[0].payload, null);
+
+    const retry = await commit(eventData());
+    assert.equal(retry.outcome, DUPLICATE);
+    assert.equal(retry.events[0].hash, first.events[0].hash);
+    assert.equal((await rows()).length, 1);
+
+    // Null is not empty: that is a different step.
+    assert.equal(
+      await status(() => commit([{ event: event("nothing", {}) }])),
+      409,
+    );
+    assert.equal((await rows()).length, 1);
   });
 
   it("refuses a step's key reused for something else, and writes nothing", async () => {
@@ -414,6 +497,80 @@ describe("Postgres event store steps and events run from them", function () {
     assert.equal(later.hash, completions[0].hash);
     assert.equal(counts.main, before);
     assert.equal((await rows()).length, 4);
+  });
+
+  it("races a request's own completion against its notice's push delivery to one effect", async () => {
+    // Twelve requests, each racing the route its saved event's notice reaches.
+    const roots = Array.from({ length: 12 }, (_, index) => `raced-${index}`);
+    const pushes = [];
+    const { issue, push } = command((notice) => {
+      // The source event is committed and its notice is out: Pub/Sub delivers
+      // it, twice, while the request goes on to finish inline.
+      pushes.push(push(notice), push(notice));
+    });
+    const answers = await Promise.all(roots.map((root) => issue(root)));
+    assert.equal(pushes.length, 24);
+    assert.deepEqual([...new Set(await Promise.all(pushes))], [204]);
+
+    const stored = await rows();
+    assert.equal(stored.length, 48);
+    for (const [index, root] of roots.entries()) {
+      const mine = stored.filter(
+        ({ headers }) =>
+          headers.root.startsWith(`${root}-`) || headers.root == root,
+      );
+      assert.deepEqual(mine.map(({ headers }) => headers.root).sort(), [
+        root,
+        `${root}-done`,
+        `${root}-first`,
+        `${root}-second`,
+      ]);
+      // The caller was answered from the one stored completion.
+      assert.equal(answers[index].statusCode, 202);
+      assert.equal(
+        answers[index].body.completion,
+        mine.find(({ headers }) => headers.root == `${root}-done`).hash,
+      );
+      assert.equal(
+        answers[index].body.source,
+        mine.find(({ headers }) => headers.root == root).hash,
+      );
+    }
+    assert.deepEqual(
+      [
+        ...new Set(
+          (await find({ store: stores.countsStore, limit: 1000 })).map(
+            ({ value }) => value,
+          ),
+        ),
+      ],
+      [1],
+    );
+  });
+
+  it("answers a request from the completion its notice's push delivery stored first", async () => {
+    let pushed;
+    const { issue, push, counts } = command(async (notice) => {
+      // Push delivery finishes the whole work before the request gets to it.
+      pushed = await push(notice);
+      assert.equal(counts.event, 1);
+      assert.equal((await rows()).length, 4);
+    });
+    const sent = await issue("beaten");
+    assert.equal(pushed, 204);
+    // The request ran none of the work, and answered the winner's event.
+    assert.equal(counts.event, 1);
+    const stored = await rows();
+    assert.equal(stored.length, 4);
+    assert.equal(sent.statusCode, 202);
+    assert.equal(
+      sent.body.completion,
+      stored.find(({ headers }) => headers.root == "beaten-done").hash,
+    );
+    assert.equal(
+      sent.body.source,
+      stored.find(({ headers }) => headers.root == "beaten").hash,
+    );
   });
 
   it("recovers a source commit whose notice was never published into one effect", async () => {
