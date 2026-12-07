@@ -177,7 +177,8 @@ the next section.
 
 The services a procedure calls are read from its `blossm.yaml`: a gateway's
 routes in its own network, a command's own event store unless
-`testing.store` is `false`, a projection's event stores and view store, and
+`testing.store` is `false`, the event stores of a command's or projection's
+`events`, a projection's view store, and
 every entry of `testing.dependencies` that names a procedure and has neither
 `mocks` nor a `network`. A gateway in the core network with a strict route
 also reaches the four core facts its authorization reads. A projection in the
@@ -190,6 +191,57 @@ suite gets a stand-in for that fact, as a view store's own suite does. A
 projection's suite adds groups to an event only when its step names them
 (`groupsAdded`). A called service
 must already be deployed, which the integration suites require anyway.
+
+### Event subscriptions
+
+A projection or a command that declares `events` is pushed a notice of each
+such event. `src/event_rules.js` owns what the block comes to: one rule per
+action, with the id `<action>.<domain>.<service>`, which is also the name of
+the topic the event store publishes that action to. Nothing else names a rule.
+`src/write_build/event_subscriptions.js` makes the subscriptions for both
+kinds from those rules, with `steps/create_pubsub_subscription.js`.
+
+| Grant                     | To                                              | On                                  | For                    |
+| ------------------------- | ----------------------------------------------- | ----------------------------------- | ---------------------- |
+| `roles/run.invoker`       | `cloud-run-pubsub-invoker@<project>`            | the procedure's own service         | projection and command |
+| `roles/pubsub.publisher`  | `service-<number>@gcp-sa-pubsub`, Pub/Sub's own | the topic `event-dead-letters`      | command                |
+| `roles/pubsub.subscriber` | the same account                                | each of the command's subscriptions | command                |
+
+The push identity gets nothing but the leave to call the service. Pub/Sub's
+own account needs the other two to move a notice that keeps failing to the
+dead letters and take it off the subscription.
+
+A projection's subscriptions are as they have always been: pushed to the
+service's address, a 60-second acknowledgement deadline, no retry policy and
+no dead letters. `test/event_subscriptions.js` holds every argument of them.
+
+A command's subscriptions push to `/_events/<rule id>` on the command's
+service, with the id encoded as one path segment. They wait 600 seconds for an
+answer, try again after 10 to 600 seconds, move a notice to the project's one
+`event-dead-letters` topic after 20 attempts, and never expire. A subscription
+of the same name that pushes somewhere else stops the build instead of being
+reused. The same build creates the dead-letter topic and its one pull
+subscription if the project has neither. A command without `events` gets none
+of this.
+
+A command's `events` are checked before its build writes anything. The build
+is refused when an entry holds a member other than `domain`, `service` and
+`actions`, when `actions` is empty, when an event is stated twice, when the
+event store or the action is not in the workspace, when the workspace's event
+stores are not PostgreSQL, when the command's timeout is longer than 600
+seconds, and when `rules` is written by hand. Whether a command writes an
+event it runs on cannot be read from `blossm.yaml`; the command's runtime
+refuses such a write when it is tried.
+
+The build writes the rules to the command's `config.json` as `rules`. The
+entrypoint gives them to `@blossm/command` with the functions that read an
+exact event and read and write a named step, and the command's suite reads
+them to know where to push. Locally the event stores of `events` are started
+beside the command as a projection's are, on PostgreSQL, with no Pub/Sub: the
+suite posts each notice itself.
+
+One-time project setup, and how to look at and send again what lands in the
+dead letters, are in the [setup guide](../../../../README.md#event-subscriptions).
 
 A procedure that uses a Cloud KMS key declares it:
 
@@ -595,6 +647,21 @@ a context, a query or a result are not looked into.
 | view-store                      | `examples`, `empty`, `sorts`                              |
 | command, fact and view gateways | `context`                                                 |
 | job                             | `dependencies`                                            |
+
+A command step that states an `event`, as `action`, `domain` and `service`, is
+the command run because that event was saved, with no request. It is written
+as a projection step's `event` is, and must be one of the command's `events`.
+The step's `root`, `payload`, `context` and `claims` are the event's. The
+suite saves the event to its store, makes its notice with the event store's
+own builder (`template/base_test/pubsub.js`), and posts it to the rule's route
+once, once more, and then twice at the same time. Each is held to the step's
+`code`, 204 for work that finishes, and none after the first may add an event
+to any event store beside the command. The suite then runs the work again in
+its own process with the stored completion hidden, through
+`@blossm/command-event/rerun.js`, which fails if a step writes anything that
+is not already stored. A step with an `event` may not state `options`, `ip`,
+`response`, `tokens` or `revoke`: a push carries and answers none of them. A
+`code` other than 204 is held once and nothing more is done.
 
 Where a suite reads one of two members, the contract takes only one: a
 projection step's `result` holds `value` or `values`, never both or neither,
