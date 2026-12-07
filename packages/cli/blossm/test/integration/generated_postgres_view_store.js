@@ -76,6 +76,29 @@ const examples = [
 const kinds = {
   "a view of many rows": {},
   "a view of many rows, with further examples": { testing: { examples } },
+  // Sorted by agent: the examples' agents are some, some-other, a-third and
+  // a-fourth.
+  ...Object.fromEntries(
+    [
+      ["many rows", {}],
+      ["one row", { one: true }],
+      ["many rows and a context", { context: "principal" }],
+    ].map(([kind, shape]) => [
+      `a view of ${kind}, with sorts`,
+      {
+        ...shape,
+        indexes: [[{ "device.agent": 1 }], [{ "device.ip": -1 }]],
+        sorts: [{ "device.agent": 1 }, { "device.ip": -1 }],
+        testing: {
+          examples,
+          sorts: [
+            { index: 0, order: [3, 2, 0, 1] },
+            { index: 1, order: [1, 0, 2, 3] },
+          ],
+        },
+      },
+    ]),
+  ),
   "a view of one row, with further examples": {
     one: true,
     testing: { examples },
@@ -141,7 +164,10 @@ for (const [kind, overrides] of Object.entries(kinds))
       const generated = yaml.parse(made.read("docker-compose.yaml")).services
         .main.environment;
       assert.equal(generated.NODE_ENV, "local");
-      assert.equal(generated.PG_NAMESPACE, "sessions");
+      assert.equal(
+        generated.PG_NAMESPACE,
+        overrides.context ? `${overrides.context}_sessions` : "sessions",
+      );
       child = spawn(process.execPath, ["index.js"], {
         cwd: capture,
         env: {
@@ -229,6 +255,8 @@ for (const [kind, overrides] of Object.entries(kinds))
           encoding: "utf8",
           env: {
             MAIN_CONTAINER_NAME: `127.0.0.1:${port}`,
+            // The suite scopes its rows as the view is scoped.
+            ...(overrides.context && { CONTEXT: overrides.context }),
             NODE_ENV: "local",
             PATH: "",
           },

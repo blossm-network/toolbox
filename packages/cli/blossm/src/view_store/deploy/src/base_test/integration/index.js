@@ -32,6 +32,7 @@ describe("View store base integration tests", () => {
   const testParamQueries = async () => {
     const id = "some-id";
     const examples = config.testing.examples;
+    const moreIds = [];
     expect(examples.length).to.be.greaterThan(1);
 
     if (config.testing.empty) {
@@ -163,6 +164,7 @@ describe("View store base integration tests", () => {
       ? config.testing.examples.slice(2)
       : []) {
       const moreId = uuid();
+      moreIds.push(moreId);
       const moreResponse0 = await request.put(`${url}/${moreId}`, {
         body: {
           update: example.update,
@@ -296,249 +298,6 @@ describe("View store base integration tests", () => {
       expect(parsedBody1[key]).to.deep.equal(examples[1].get[key]);
     }
 
-    if (config.testing.sorts) {
-      for (const sort of config.testing.sorts) {
-        const index = config.indexes[sort.index][0];
-        let reverseIndex = {};
-        for (const key in index) reverseIndex[key] = -index[key];
-
-        const newContextRoot = "some-new-context-root";
-        for (const example of examples) {
-          await request.put(`${url}/${uuid()}`, {
-            body: {
-              update: example.update,
-              context: {
-                ...(process.env.CONTEXT && {
-                  [process.env.CONTEXT]: {
-                    root: newContextRoot,
-                    service: contextService,
-                    network: contextNetwork,
-                  },
-                }),
-              },
-              ...(config.group && {
-                groups: [
-                  {
-                    root: groupRoot,
-                    service: groupService,
-                    network: groupNetwork,
-                  },
-                ],
-              }),
-            },
-          });
-        }
-        const response5 = await request.get(url, {
-          query: {
-            context: {
-              ...(process.env.CONTEXT && {
-                [process.env.CONTEXT]: {
-                  root: newContextRoot,
-                  service: contextService,
-                  network: contextNetwork,
-                },
-              }),
-              ...(config.group && {
-                principal: {
-                  root: principalRoot,
-                  service: principalService,
-                  network: principalNetwork,
-                },
-              }),
-            },
-            sort: index,
-          },
-        });
-
-        const {
-          updates: updates2,
-          count: count2,
-          content: content2,
-        } = JSON.parse(response5.body);
-
-        const firstSortFirst = config.one ? content2 : content2[0];
-        const firstSortLast = config.one ? null : content2[content2.length - 1];
-
-        expect(updates2).to.exist;
-        !config.one
-          ? expect(count2).to.equal(2)
-          : expect(count2).to.be.undefined;
-
-        const response6 = await request.get(url, {
-          query: {
-            context: {
-              ...(process.env.CONTEXT && {
-                [process.env.CONTEXT]: {
-                  root: newContextRoot,
-                  service: contextService,
-                  network: contextNetwork,
-                },
-              }),
-              ...(config.group && {
-                principal: {
-                  root: principalRoot,
-                  service: principalService,
-                  network: principalNetwork,
-                },
-              }),
-            },
-            sort: reverseIndex,
-          },
-        });
-
-        const {
-          updates: updates3,
-          count: count3,
-          content: content3,
-        } = JSON.parse(response6.body);
-
-        const secondSortFirst = config.one ? content3 : content3[0];
-        const secondSortLast = config.one
-          ? null
-          : content3[content3.length - 1];
-        expect(updates3).to.exist;
-        !config.one
-          ? expect(count3).to.equal(2)
-          : expect(count3).to.be.undefined;
-
-        if (config.one) {
-          expect(firstSortFirst).to.deep.equal(secondSortFirst);
-        } else {
-          expect(firstSortFirst).to.deep.equal(secondSortLast);
-          expect(firstSortLast).to.deep.equal(secondSortFirst);
-        }
-
-        //add all remaining examples
-        for (const example of examples.length > 2 ? examples.slice(2) : []) {
-          await request.put(`${url}/${uuid()}`, {
-            body: {
-              update: example,
-              context: {
-                ...(process.env.CONTEXT && {
-                  [process.env.CONTEXT]: {
-                    root: newContextRoot,
-                    service: contextService,
-                    network: contextNetwork,
-                  },
-                }),
-              },
-              ...(config.group && {
-                groups: [
-                  {
-                    root: groupRoot,
-                    service: groupService,
-                    network: groupNetwork,
-                  },
-                ],
-              }),
-            },
-          });
-        }
-        if (!config.one) {
-          const response7 = await request.get(url, {
-            query: {
-              context: {
-                ...(process.env.CONTEXT && {
-                  [process.env.CONTEXT]: {
-                    root: newContextRoot,
-                    service: contextService,
-                    network: contextNetwork,
-                  },
-                }),
-                ...(config.group && {
-                  principal: {
-                    root: principalRoot,
-                    service: principalService,
-                    network: principalNetwork,
-                  },
-                }),
-              },
-              sort: index,
-            },
-          });
-
-          const { content: sortedContent } = JSON.parse(response7.body);
-
-          for (let i = 0; i < sortedContent.length; i++) {
-            for (const key in examples[sort.order[i]].get) {
-              expect(sortedContent[i][key]).to.deep.equal(
-                examples[sort.order[i]].get[key],
-              );
-            }
-          }
-        }
-        //double all examples
-        for (const example of examples) {
-          await request.put(`${url}/${uuid()}`, {
-            body: {
-              update: example.update,
-              context: {
-                ...(process.env.CONTEXT && {
-                  [process.env.CONTEXT]: {
-                    root: newContextRoot,
-                    service: contextService,
-                    network: contextNetwork,
-                  },
-                }),
-              },
-              ...(config.group && {
-                groups: [
-                  {
-                    root: groupRoot,
-                    service: groupService,
-                    network: groupNetwork,
-                  },
-                ],
-              }),
-            },
-          });
-        }
-
-        const response8 = await request.get(url, {
-          query: {
-            context: {
-              ...(process.env.CONTEXT && {
-                [process.env.CONTEXT]: {
-                  root: newContextRoot,
-                  service: contextService,
-                  network: contextNetwork,
-                },
-              }),
-              ...(config.group && {
-                principal: {
-                  root: principalRoot,
-                  service: principalService,
-                  network: principalNetwork,
-                },
-              }),
-            },
-            limit: 1,
-            skip: 1,
-            sort: index,
-          },
-        });
-
-        const {
-          updates: updates4,
-          content: content4,
-          count: count4,
-        } = JSON.parse(response8.body);
-
-        !config.one && expect(content4).to.have.length(1);
-        expect(updates4).to.exist;
-        !config.one
-          ? expect(count4).to.equal(examples.length * 2)
-          : expect(count4).to.be.undefined;
-
-        const formattedExample2Get = examples[sort.order[0]];
-        for (const key in formattedExample2Get.get) {
-          expect((!config.one ? content4[0] : content4)[key]).to.deep.equal(
-            formattedExample2Get.get[key],
-          );
-        }
-      }
-    }
-
     const response9 = await request.del(`${url}/${id}`, {
       query: {
         context: {
@@ -556,6 +315,120 @@ describe("View store base integration tests", () => {
     const parsedBody9 = JSON.parse(response9.body);
     expect(response9.statusCode).to.equal(200);
     expect(parsedBody9.deletedCount).to.equal(1);
+
+    // Each sort reads rows of its own: under a context of its own where the
+    // view has one, and with every earlier row gone where it has none.
+    const scoped = (root) => ({
+      ...(process.env.CONTEXT && {
+        [process.env.CONTEXT]: {
+          root,
+          service: contextService,
+          network: contextNetwork,
+        },
+      }),
+    });
+    const remove = async (rowId, root) => {
+      const response = await request.del(`${url}/${rowId}`, {
+        query: { context: scoped(root) },
+      });
+      expect(response.statusCode).to.equal(200);
+    };
+    for (const moreId of moreIds) await remove(moreId, contextRoot);
+
+    for (const sort of config.testing.sorts ?? []) {
+      const index = config.indexes[sort.index][0];
+      const reverseIndex = Object.fromEntries(
+        Object.entries(index).map(([key, direction]) => [key, -direction]),
+      );
+      // `order` places every example, first to last.
+      expect([...sort.order].sort()).to.deep.equal(
+        examples.map((_, position) => position),
+      );
+      const inOrder = sort.order.map((position) => examples[position]);
+      const root = uuid();
+      const rowIds = [];
+      const write = async () => {
+        for (const example of examples) {
+          const rowId = uuid();
+          rowIds.push(rowId);
+          const response = await request.put(`${url}/${rowId}`, {
+            body: {
+              update: example.update,
+              context: scoped(root),
+              ...(config.group && {
+                groups: [
+                  {
+                    root: groupRoot,
+                    service: groupService,
+                    network: groupNetwork,
+                  },
+                ],
+              }),
+            },
+          });
+          expect(response.statusCode).to.equal(200);
+        }
+      };
+      const read = async (query) => {
+        const response = await request.get(url, {
+          query: {
+            context: {
+              ...scoped(root),
+              ...(config.group && {
+                principal: {
+                  root: principalRoot,
+                  service: principalService,
+                  network: principalNetwork,
+                },
+              }),
+            },
+            ...query,
+          },
+        });
+        expect(response.statusCode).to.equal(200);
+        const { updates, count, content } = JSON.parse(response.body);
+        expect(updates).to.exist;
+        return { count, content };
+      };
+      const matches = (row, example) => {
+        for (const key in example.get)
+          expect(row[key]).to.deep.equal(example.get[key]);
+      };
+
+      await write();
+      // As declared, then the other way round. A view of one row gives the
+      // first of each.
+      for (const [given, expected] of [
+        [index, inOrder],
+        [reverseIndex, [...inOrder].reverse()],
+      ]) {
+        const { count, content } = await read({ sort: given });
+        if (config.one) {
+          expect(count).to.be.undefined;
+          matches(content, expected[0]);
+          continue;
+        }
+        expect(count).to.equal(examples.length);
+        expect(content).to.have.length(examples.length);
+        content.forEach((row, position) => matches(row, expected[position]));
+      }
+
+      // With each example twice, the second row is the first example again.
+      await write();
+      const { count, content } = await read({
+        sort: index,
+        limit: 1,
+        skip: 1,
+      });
+      if (config.one) expect(count).to.be.undefined;
+      else {
+        expect(count).to.equal(examples.length * 2);
+        expect(content).to.have.length(1);
+      }
+      matches(config.one ? content : content[0], inOrder[0]);
+
+      for (const rowId of rowIds) await remove(rowId, root);
+    }
   };
 
   // const testStreaming = async () => {
