@@ -22,14 +22,14 @@ const run = async ({
   responses.push(response([examples[1].get]));
   if (sorted)
     responses.push(
-      response([examples[0].get, examples[1].get], 2),
-      response([examples[1].get, examples[0].get], 2),
+      // As declared, the other way round, then a page of each row twice.
       response(
         brokenSort
           ? [examples[1].get, examples[0].get]
           : [examples[0].get, examples[1].get],
         2,
       ),
+      response([examples[1].get, examples[0].get], 2),
       response([examples[0].get], 4),
     );
   await load(
