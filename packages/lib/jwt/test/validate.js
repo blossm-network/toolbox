@@ -355,6 +355,26 @@ describe("Compact token encoding", () => {
     });
     expect(claims.aud).to.equal(audience);
   });
+  it("holds a token made with expiresAt to that instant", async () => {
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const token = await create({
+      options: { ...options, expiresIn: undefined, expiresAt },
+      keyId,
+      signFn: (message) =>
+        crypto
+          .sign(null, Buffer.from(message), keys.privateKey)
+          .toString("base64"),
+    });
+    const check = () =>
+      validate({ token, verifyFn: verify, audience, algorithm });
+    expect((await check()).exp).to.equal(expiresAt);
+    const clock = useFakeTimers(Date.parse(expiresAt));
+    try {
+      await assert.rejects(check(), { message: "The token is expired." });
+    } finally {
+      clock.restore();
+    }
+  });
   for (const [description, alter] of [
     ["an extra segment", (parts) => [...parts, "ignored"].join(".")],
     ["a missing segment", (parts) => parts.slice(0, 2).join(".")],
