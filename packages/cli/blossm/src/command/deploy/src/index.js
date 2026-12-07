@@ -13,5 +13,7 @@ export default commandProcedure({
   ...(validate && { validateFn: validate }),
   ...(normalize && { normalizeFn: normalize }),
   ...(fill && { fillFn: fill }),
+  // The events this command runs on, as the build read them from `events`.
+  ...(config.rules && { rules: config.rules }),
   ...functions,
 });

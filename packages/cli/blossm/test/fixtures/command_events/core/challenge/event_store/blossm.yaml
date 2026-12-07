@@ -1,0 +1,24 @@
+# The store the fixture's command reads its event from and writes to.
+procedure: event-store
+domain: challenge
+service: core
+actions:
+  - answer
+  - note
+  - complete
+schema:
+  code: String
+  answer: String
+testing:
+  handlers:
+    - action: answer
+      examples:
+        - payload:
+            code: "123456"
+  examples:
+    - action: answer
+      payload:
+        code: "123456"
+    - action: complete
+      payload:
+        answer: some-hash

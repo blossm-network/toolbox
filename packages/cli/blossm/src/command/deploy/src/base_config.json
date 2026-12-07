@@ -22,6 +22,10 @@
     "@blossm/datetime": "*",
     "@blossm/request": "*",
     "@blossm/uuid": "*",
-    "@blossm/create-event": "*"
+    "@blossm/create-event": "*",
+    "@blossm/command-event": "*",
+    "@blossm/gcp-kms": "*",
+    "@blossm/gcp-secret": "*",
+    "@blossm/event-store-create-publication": "*"
   }
 }

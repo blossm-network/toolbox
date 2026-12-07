@@ -202,6 +202,7 @@ export default {
     tx,
     async,
     returnOutcomes,
+    returnEvents,
   }) =>
     eventStore({ domain, service })
       .set({
@@ -212,7 +213,12 @@ export default {
         },
         ...(async && { enqueue: { fn: gcpQueue.enqueue } }),
       })
-      .add({ eventData, tx, ...(returnOutcomes && { returnOutcomes }) }),
+      .add({
+        eventData,
+        tx,
+        ...(returnOutcomes && { returnOutcomes }),
+        ...(returnEvents && { returnEvents }),
+      }),
   countFn:
     ({ context, claims, token }) =>
     async ({ domain, service, root }) => {
@@ -231,4 +237,28 @@ export default {
 
       return count;
     },
+  // The three below are how a command that runs on events reaches event
+  // stores: for the exact event a notice names, and for its named steps.
+  eventFn: async ({ domain, service, hash, root, number }) =>
+    (
+      await eventStore({ domain, service })
+        .set({ token: { internalFn: gcpToken } })
+        .event(hash ?? { root, number })
+    ).body,
+  readStepFn: async ({ domain, service, ...step }) =>
+    (
+      await eventStore({ domain, service })
+        .set({ token: { internalFn: gcpToken } })
+        .step(step)
+    ).body.events,
+  commitStepFn: async ({ domain, service, context, claims, ...step }) =>
+    (
+      await eventStore({ domain, service })
+        .set({
+          ...(context && { context }),
+          ...(claims && { claims }),
+          token: { internalFn: gcpToken },
+        })
+        .commitStep(step)
+    ).body,
 };

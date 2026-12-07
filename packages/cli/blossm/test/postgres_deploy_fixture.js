@@ -121,8 +121,11 @@ export const deploy = (
     path.join(source, "blossm.yaml"),
     yaml.stringify({ ...procedure, ...overrides }),
   );
-  for (const [name, contents] of Object.entries(files))
+  for (const [name, contents] of Object.entries(files)) {
+    // A file may belong to another procedure of the workspace.
+    fs.mkdirSync(path.dirname(path.join(source, name)), { recursive: true });
     fs.writeFileSync(path.join(source, name), contents);
+  }
   fs.writeFileSync(
     path.join(bin, "gcloud"),
     `#!/bin/sh\necho "$@" >> "${calls}"\n/bin/cp -R . "${capture}"\n`,
@@ -148,6 +151,34 @@ export const deploy = (
     remaining: fs
       .readdirSync(workspace)
       .filter((entry) => entry.startsWith("blossm-")),
+  };
+};
+
+// A kind of procedure for `deploy`, read from a workspace kept under
+// test/fixtures: the procedure in `folder`, with every other file of that
+// workspace written beside it.
+export const fixture = (workspace, folder, domain) => {
+  const root = path.join(cliDir, "blossm/test/fixtures", workspace);
+  const own = path.join(folder, "blossm.yaml");
+  return {
+    domain,
+    scriptDir: path.join(
+      cliDir,
+      `blossm/src/${domain.replaceAll("-", "_")}/deploy`,
+    ),
+    source: folder,
+    procedure: yaml.parse(fs.readFileSync(path.join(root, own), "utf8")),
+    files: Object.fromEntries(
+      fs
+        .readdirSync(root, { recursive: true })
+        .filter(
+          (file) => file != own && fs.statSync(path.join(root, file)).isFile(),
+        )
+        .map((file) => [
+          path.relative(folder, file),
+          fs.readFileSync(path.join(root, file), "utf8"),
+        ]),
+    ),
   };
 };
 
