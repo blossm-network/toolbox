@@ -1,6 +1,5 @@
-import deps from "../deps.js";
 import translate from "./query.js";
-import { literal, named } from "./search.js";
+import { literal, named, plain } from "./search.js";
 
 // What a statement would take as a parameter, written into it: an index and
 // a function are made of constants.
@@ -31,10 +30,7 @@ export default ({ indexes = [], schema, within }) => {
     const bad = paths.find(
       (path) =>
         ![1, -1].includes(keys[path]) ||
-        !deps.sound(path) ||
-        path
-          .split(".")
-          .some((segment) => !segment.length || /^\d+$/.test(segment)) ||
+        !plain(path) ||
         // One value a row, which a list is not.
         schema.field(path).list,
     );
