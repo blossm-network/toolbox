@@ -17,14 +17,18 @@ describe("Generated build steps", () => {
     "create_pubsub_subscription",
     "schedule_job",
   ]) {
-    for (const [describeStatus, writeStatus, expectedStatus] of [
+    for (const [describeStatus, writeStatus, expectedStatus, described] of [
       [0, 0, 0],
+      // A subscription already there on another topic is not reused.
+      ...(filename === "create_pubsub_subscription"
+        ? [[0, 0, 1, "projects/target/topics/another"]]
+        : []),
       [1, 0, 0],
       [1, 7, 7],
       [1, 2, 2],
       [0, 7, filename === "schedule_job" ? 7 : 0],
     ]) {
-      it(`${filename}: describe=${describeStatus}, write=${writeStatus}, expected=${expectedStatus}`, async function () {
+      it(`${filename}: describe=${describeStatus}, write=${writeStatus}, expected=${expectedStatus}${described ? ", another target" : ""}`, async function () {
         this.timeout(10000);
         const ensureResource = await load(
           `${buildDir}/steps/ensure_resource.js`,
@@ -40,6 +44,7 @@ describe("Generated build steps", () => {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.CALLS_PATH, JSON.stringify(args) + "\\n");
+if (args.includes("describe")) console.log(process.env.DESCRIBED);
 process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : process.env.WRITE_STATUS));
 `,
             { mode: 0o755 },
@@ -92,6 +97,13 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
               CALLS_PATH: callsPath,
               DESCRIBE_STATUS: String(describeStatus),
               WRITE_STATUS: String(writeStatus),
+              // What a subscription is read for is its own target, unless
+              // the case says it is on another.
+              DESCRIBED:
+                described ??
+                (filename === "create_pubsub_subscription"
+                  ? step.args.at(-1)
+                  : ""),
             },
           });
           assert.strictEqual(
