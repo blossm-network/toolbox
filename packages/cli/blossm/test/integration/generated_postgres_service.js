@@ -8,7 +8,8 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import yaml from "yaml";
 import { connect } from "@blossm/postgres-database";
-import { cliDir } from "../load.js";
+import * as chai from "chai";
+import { cliDir, load } from "../load.js";
 import { deploy, profile, procedure } from "../postgres_deploy_fixture.js";
 
 // Starts the entrypoint the real deploy command renders, with the generated
@@ -30,6 +31,14 @@ const endpoint = `${target.hostname}:${target.port || 5432}`;
 const namespace = `blossm_cli_${crypto.randomUUID().replaceAll("-", "")}`;
 const applicationName = `blossm-cli-${crypto.randomUUID().slice(0, 8)}`;
 const tables = ["blockchain", "counts", "events", "publications", "snapshots"];
+// Declared beside the fixture's `device`, and held by none of its examples: a
+// plain field, a nested one, a list of values and a list of objects.
+const unheld = {
+  note: "String",
+  owner: { name: "String" },
+  tags: ["String"],
+  items: [{ code: "String" }],
+};
 
 // Preloaded into the service: records every resolved module and every
 // outbound socket destination.
@@ -85,6 +94,8 @@ describe("Generated PostgreSQL event-store service", function () {
   let loaded;
   let sockets;
   let gcloudCalls;
+  let generatedSuite;
+  let config;
 
   const request = (route, options = {}) =>
     fetch(`${url}${route}`, {
@@ -134,7 +145,11 @@ describe("Generated PostgreSQL event-store service", function () {
 
     // The real deploy command assembles the service; its only `gcloud` is the
     // fixture's recording double.
-    const { result, capture, read, calls } = deploy(root, profile());
+    const { result, capture, read, calls } = deploy(root, profile(), [], {
+      schema: { ...procedure.schema, ...unheld },
+    });
+    generatedSuite = path.join(capture, "base_test");
+    config = JSON.parse(read("config.json"));
     assert.equal(result.status, 0, result.stderr);
     // After the deployer's own identity checks, which the fixture's double
     // only records (see ../postgres_event_store.js for the whole list).
@@ -300,6 +315,78 @@ describe("Generated PostgreSQL event-store service", function () {
     assert.equal(response.status, 400);
     assert.equal(await count("events", eventRoot), 0);
     assert.equal(await count("counts", eventRoot), 0);
+  });
+
+  // The generated suite's own wrong-value test, run against this service, so
+  // the store's real schema validation is what refuses each value.
+  it("refuses a wrong value for every declared field no example holds", async () => {
+    const suite = "blossm/src/event_store/deploy/src/base_test/integration";
+    assert.equal(
+      fs.readFileSync(
+        path.join(generatedSuite, "integration/index.js"),
+        "utf8",
+      ),
+      fs.readFileSync(path.join(cliDir, suite, "index.js"), "utf8"),
+    );
+    const sent = [];
+    const cases = new Map();
+    await load(`${suite}/index.js`, {
+      chai,
+      chaiDatetime: () => {},
+      sinonChai: () => {},
+      crypto,
+      hash: undefined,
+      dateString: () => new Date().toISOString(),
+      uuid: crypto.randomUUID,
+      config,
+      topics: {},
+      expectations: (
+        await import(
+          pathToFileURL(path.join(generatedSuite, "expectations.js"))
+        )
+      ).default,
+      process: {
+        env: { ...environment, MAIN_CONTAINER_NAME: new URL(url).host },
+      },
+      describe: (_name, fn) => fn(),
+      before: () => {},
+      after: () => {},
+      it: (name, fn) => cases.set(name, fn),
+      request: {
+        post: async (to, { body }) => {
+          const response = await fetch(to, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(15000),
+          });
+          const [{ event }] = body.eventData;
+          sent.push({ ...event, status: response.status });
+          return { statusCode: response.status };
+        },
+      },
+    });
+    await cases.get("should return an error if incorrect params")();
+
+    // Every request was refused as a client error and stored nothing.
+    assert.ok(sent.length);
+    for (const { headers, payload, status } of sent) {
+      assert.equal(status, 400, JSON.stringify(payload));
+      assert.equal(await count("events", headers.root), 0);
+    }
+    // Each unheld field was sent wrong inside the first example's payload,
+    // whole and, for the nested and listed ones, one level down.
+    const wrong = (field) =>
+      sent
+        .filter(({ payload }) => field in payload)
+        .map(({ payload }) => {
+          assert.equal(payload.device, "a");
+          return payload[field];
+        });
+    assert.deepEqual(wrong("note"), [{ a: 1 }]);
+    assert.deepEqual(wrong("owner"), [{ name: { a: 1 } }, "bad-object"]);
+    assert.deepEqual(wrong("tags"), [[{ a: 1 }], { some: "bad-array" }]);
+    assert.deepEqual(wrong("items"), [[{ code: { a: 1 } }], "bad-array"]);
   });
 
   it("creates chained blocks signed by the local key", async () => {
