@@ -93,10 +93,10 @@ describe("Callbacks after committed event outcomes", () => {
             sendStatus: (statusCode) => {
               response = { statusCode };
             },
-          }
+          },
         );
         return response;
-      })
+      }),
     );
     const handler = commandPost({
       mainFn: async () => ({
@@ -143,7 +143,7 @@ describe("Callbacks after committed event outcomes", () => {
           },
           send() {},
           sendStatus() {},
-        }
+        },
       );
     return { run, upgrade, outcomes, written };
   };
@@ -157,18 +157,10 @@ describe("Callbacks after committed event outcomes", () => {
     assert.equal("answerId" in f.written[0].payload, false);
   });
 
-  it("propagates the number conflict when both lookups miss the competing write", async () => {
+  it("reports the loser as a duplicate when both lookups miss the competing write", async () => {
     const f = fixture(false);
-    const results = await Promise.allSettled([f.run(), f.run()]);
-    assert.equal(
-      results.filter((result) => result.status === "fulfilled").length,
-      1
-    );
-    assert.equal(
-      results.find((result) => result.status === "rejected").reason.statusCode,
-      412
-    );
-    assert.deepEqual(f.outcomes, [COMMITTED]);
+    await Promise.all([f.run(), f.run()]);
+    assert.deepEqual(f.outcomes.sort(), [COMMITTED, DUPLICATE]);
     assert.equal(f.upgrade.callCount, 1);
     assert.equal(f.written.length, 1);
   });
