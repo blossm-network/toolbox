@@ -1,7 +1,7 @@
 {
   "name": "@blossm/command-post",
   "description": "A command handler server POST handler.",
-  "version": "0.0.316",
+  "version": "0.0.317",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",

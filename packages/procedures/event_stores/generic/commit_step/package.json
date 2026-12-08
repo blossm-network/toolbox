@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store-commit-step",
   "description": "Event store handlers that write and read the events of a named step.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/errors": "^0.0.41",
     "@blossm/event-outcome-consts": "^0.0.2",
-    "@blossm/event-store-post-transaction": "^0.0.50",
+    "@blossm/event-store-post-transaction": "^0.0.51",
     "@blossm/step-key": "^0.0.2"
   },
   "devDependencies": {

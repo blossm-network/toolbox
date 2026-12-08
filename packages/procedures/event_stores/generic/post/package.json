@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store-post",
   "description": "An event store POST handler.",
-  "version": "0.0.160",
+  "version": "0.0.161",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/errors": "^0.0.41",
     "@blossm/event-outcome-consts": "^0.0.2",
-    "@blossm/event-store-post-transaction": "^0.0.50"
+    "@blossm/event-store-post-transaction": "^0.0.51"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",
