@@ -791,6 +791,10 @@ describe("Event store post", () => {
       expect(2).to.equal(1);
     } catch (e) {
       expect(e.statusCode).to.equal(412);
+      expect(e.toJSON().info).to.deep.equal({
+        expected: currentEventsForRoot + 1,
+        actual: currentEventsForRoot,
+      });
     }
   });
 
