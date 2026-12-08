@@ -396,6 +396,32 @@ describe("Postgres event store steps and events run from them", function () {
       assert.equal((await find({ store: stores.publicationsStore })).length, 0);
     });
 
+  it("never refuses a step read while another writer commits it", async () => {
+    // Writers start a little apart, so that some read the step while one
+    // commits it.
+    for (let round = 0; round < 40; round++) {
+      const name = { step: `overlapped-${round}` };
+      const results = await Promise.all(
+        Array.from({ length: 10 }, async () => {
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.random() * 6),
+          );
+          return commit(
+            [
+              { event: event(`overlapped-${round}`) },
+              { event: event(`overlapped-${round}`, { amount: 2 }) },
+              { event: event(`overlapped-${round}`, { amount: 3 }) },
+            ],
+            name,
+          );
+        }),
+      );
+      for (const { events } of results)
+        assert.deepEqual(events, results[0].events);
+    }
+    assert.equal((await rows()).length, 120);
+  });
+
   for (const numbered of [true, false])
     it(`answers concurrent identical posts with one stored event set (${
       numbered ? "numbered" : "unnumbered"
