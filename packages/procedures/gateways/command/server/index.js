@@ -1,3 +1,5 @@
+import { secretName } from "@blossm/caller-hmac";
+
 import deps from "./deps.js";
 
 export default async ({
@@ -17,7 +19,23 @@ export default async ({
   keyClaimsFn,
   redirect,
   services,
+  secretFn,
 }) => {
+  // Read once, before the first request. A gateway that can't name its
+  // callers doesn't start: the counts kept against a caller rest on it.
+  const callerHmac = deps.callerHmac({
+    secret: await secretFn(secretName),
+    hops: process.env.CLIENT_ADDRESS_HOPS,
+  });
+  // Names the caller before the route's handler is reached, whether the
+  // gateway serves the route itself or passes it on, so neither is handed
+  // the caller's address.
+  const nameCaller = (req, _res, next) => {
+    const hmac = callerHmac(req.headers["x-forwarded-for"]);
+    if (hmac) req.callerHmac = hmac;
+    next();
+  };
+
   let server = deps.server({
     prehook: (app) =>
       deps.corsMiddleware({
@@ -67,6 +85,7 @@ export default async ({
       {
         path: `/${name}`,
         preMiddleware: [
+          nameCaller,
           deps.authentication({
             verifyFn: verifyFn({ key }),
             cookieKey: key,

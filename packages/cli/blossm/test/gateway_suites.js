@@ -122,6 +122,9 @@ const suite = async (domain, { broken = false, context } = {}) => {
   });
   await gateway({
     [key]: routes,
+    ...(domain === "command_gateway" && {
+      secretFn: async () => "some-caller-hmac-secret",
+    }),
     context,
     verifyFn: () => () => {},
     permissionsLookupFn: async ({ principal, context }) =>

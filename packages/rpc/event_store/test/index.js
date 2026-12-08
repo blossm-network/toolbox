@@ -32,14 +32,16 @@ const claims = "some-claims";
 const internalTokenFn = "some-internal-token-fn";
 const externalTokenFn = "some-external-token-fn";
 
-const query = [{
-  key: "some-key",
-  value: "some-value",
-}];
+const query = [
+  {
+    key: "some-key",
+    value: "some-value",
+  },
+];
 
 const path = "some-path";
 const id = "some-id";
-const ip = "some-ip";
+const callerHmac = "some-caller-hmac";
 const eventData = "some-event-data";
 
 describe("Event store", () => {
@@ -82,15 +84,15 @@ describe("Event store", () => {
           wait: enqueueWait,
         },
       })
-      .add({ eventData, tx: { id, ip, path } });
+      .add({ eventData, tx: { id, callerHmac, path } });
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(postFake).to.have.been.calledWith({
       eventData,
-      tx: { id, ip, path, claims },
+      tx: { id, callerHmac, path, claims },
     });
     expect(inFake).to.have.been.calledWith({
       context,
@@ -106,7 +108,7 @@ describe("Event store", () => {
       wait: enqueueWait,
     });
   });
-  it("should call add with the right params with event header context and no id or ip", async () => {
+  it("should call add with the right params with event header context and no id or caller", async () => {
     const withFake = fake();
     const inFake = fake.returns({
       with: withFake,
@@ -131,7 +133,7 @@ describe("Event store", () => {
       .add({ eventData, tx: { path } });
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(postFake).to.have.been.calledWith({
       eventData,
@@ -164,7 +166,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, envService, "event-store"]
+      operationNameComponents: [domain, envService, "event-store"],
     });
     expect(postFake).to.have.been.calledWith({ eventData });
     expect(inFake).to.have.been.calledWith({});
@@ -202,7 +204,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(getFake).to.have.been.calledWith({ id: root, notFoundThrows });
     expect(inFake).to.have.been.calledWith({
@@ -235,7 +237,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, envService, "event-store"]
+      operationNameComponents: [domain, envService, "event-store"],
     });
     expect(getFake).to.have.been.calledWith({ id: root });
     expect(inFake).to.have.been.calledWith({});
@@ -269,7 +271,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(getFake).to.have.been.calledWith({ pairs: JSON.stringify(query) });
     expect(inFake).to.have.been.calledWith({
@@ -300,7 +302,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, envService, "event-store"]
+      operationNameComponents: [domain, envService, "event-store"],
     });
     expect(getFake).to.have.been.calledWith({ pairs: JSON.stringify(query) });
     expect(inFake).to.have.been.calledWith({});
@@ -338,7 +340,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn, {
       timestamp,
@@ -372,14 +374,15 @@ describe("Event store", () => {
     replace(deps, "rpc", rpcFake);
 
     const fn = "some-fn";
-    const result = await eventStore({ domain, service, region }).aggregateStream(
-      fn,
-      {}
-    );
+    const result = await eventStore({
+      domain,
+      service,
+      region,
+    }).aggregateStream(fn, {});
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn);
     expect(inFake).to.have.been.calledWith({});
@@ -416,7 +419,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn, {
       parallel,
@@ -451,7 +454,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn);
     expect(inFake).to.have.been.calledWith({});
@@ -487,7 +490,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(getFake).to.have.been.calledWith({
       id: root,
@@ -521,7 +524,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(getFake).to.have.been.calledWith({
       id: root,
@@ -567,7 +570,7 @@ describe("Event store", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [domain, service, "event-store"]
+      operationNameComponents: [domain, service, "event-store"],
     });
     expect(postFake).to.have.been.calledWith();
     expect(inFake).to.have.been.calledWith({

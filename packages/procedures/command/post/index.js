@@ -86,7 +86,7 @@ const processEvents = async ({
             ...(returnEvents && { returnEvents: true }),
             async,
             tx: {
-              ...(tx && tx.ip && { ip: tx.ip }),
+              ...(tx && tx.callerHmac && { callerHmac: tx.callerHmac }),
               id: txId,
               path,
             },
@@ -184,7 +184,8 @@ export default ({
       ...(req.body.options && { options: req.body.options }),
       ...(req.body.claims && { claims: req.body.claims }),
       ...(req.body.context && { context: req.body.context }),
-      ...(req.body.tx && req.body.tx.ip && { ip: req.body.tx.ip }),
+      ...(req.body.tx &&
+        req.body.tx.callerHmac && { callerHmac: req.body.tx.callerHmac }),
       aggregateFn: aggregateFn({
         ...(req.body.context && { context: req.body.context }),
         ...(req.body.claims && { claims: req.body.claims }),
@@ -209,7 +210,8 @@ export default ({
         ...(req.body.claims && { claims: req.body.claims }),
         ...(req.body.context && { context: req.body.context }),
         ...(req.body.token && { token: req.body.token }),
-        ...(req.body.tx && req.body.tx.ip && { ip: req.body.tx.ip }),
+        ...(req.body.tx &&
+          req.body.tx.callerHmac && { callerHmac: req.body.tx.callerHmac }),
         ...(req.body.headers.idempotency && {
           idempotency: req.body.headers.idempotency,
         }),

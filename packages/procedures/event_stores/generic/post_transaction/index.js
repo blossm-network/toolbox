@@ -26,13 +26,13 @@ export default ({
     // Optional adapter casting; the returned payload is hashed and persisted as is.
     normalizePayloadFn,
     reserveRootCountsFn,
-    tx: { path: txPath = [], claims: txClaims, id: txId, ip: txIp } = {},
+    tx: { path: txPath = [], claims: txClaims, id: txId, callerHmac } = {},
   }) =>
   async (transaction) => {
     const tx = await normalizeTransactionFn({
       ...(txClaims && { claims: txClaims }),
       ...(txId && { id: txId }),
-      ...(txIp && { ip: txIp }),
+      ...(callerHmac && { callerHmac }),
       path: txPath,
     });
 

@@ -15,6 +15,7 @@
     "test": "mocha --recursive test"
   },
   "dependencies": {
+    "@blossm/caller-hmac": "^0.0.0",
     "@blossm/cli-root-dir": "^0.0.17",
     "@blossm/node-external-token": "^0.0.209",
     "@blossm/operation-hash": "^0.0.18",

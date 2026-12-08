@@ -29,7 +29,8 @@ describe("Event transaction schema", () => {
     const iso = date.toISOString();
     assert.deepEqual(
       await normalize({
-        ip: "1.2.3.4",
+        callerHmac:
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         id: "some-id",
         dropped: "undeclared",
         claims: {
@@ -45,7 +46,8 @@ describe("Event transaction schema", () => {
         path: [{ ...step, issued: date, timestamp: iso, extra: 1 }],
       }),
       {
-        ip: "1.2.3.4",
+        callerHmac:
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         id: "some-id",
         claims: {
           iss: "issuer",
@@ -68,6 +70,25 @@ describe("Event transaction schema", () => {
       claims: { aud: "a" },
       path: [],
     });
+  });
+
+  it("keeps a caller's name and no address", async () => {
+    const callerHmac = "0123456789abcdef".repeat(4);
+    assert.deepEqual(await normalize({ callerHmac, ip: "203.0.113.7" }), {
+      callerHmac,
+    });
+    for (const other of [
+      "203.0.113.7",
+      "2001:db8::1",
+      callerHmac.toUpperCase(),
+      callerHmac.slice(1),
+      `${callerHmac}0`,
+      "",
+    ])
+      await assert.rejects(normalize({ callerHmac: other }), (error) => {
+        assert(error.errors["tx.callerHmac"], `expected an error for ${other}`);
+        return true;
+      });
   });
 
   it("rejects invalid dates, audiences and incomplete path entries", async () => {

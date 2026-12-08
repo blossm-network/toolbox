@@ -74,12 +74,18 @@ describe("Issue command", () => {
     replace(deps, "rpc", rpcFake);
 
     const path = ["some-path"];
-    const ip = "some-ip";
+    const callerHmac = "some-caller-hmac";
     const idempotency = "some-idempotency";
     const enqueueFnResult = "some-enqueue-fn-result";
     const enqueueFnFake = fake.returns(enqueueFnResult);
     const enqueueWait = "some-enqueue-wait";
-    const { body: result } = await command({ name, domain, service, region, network })
+    const { body: result } = await command({
+      name,
+      domain,
+      service,
+      region,
+      network,
+    })
       .set({
         context,
         claims,
@@ -99,7 +105,7 @@ describe("Issue command", () => {
         },
         tx: {
           id,
-          ip,
+          callerHmac,
           path,
         },
         root,
@@ -109,7 +115,7 @@ describe("Issue command", () => {
     expect(result).to.equal(response);
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [name, domain, service, "command"]
+      operationNameComponents: [name, domain, service, "command"],
     });
     expect(postFake).to.have.been.calledWith({
       payload,
@@ -118,7 +124,7 @@ describe("Issue command", () => {
         idempotency,
       },
       tx: {
-        ip,
+        callerHmac,
         id,
         path,
       },
@@ -159,7 +165,7 @@ describe("Issue command", () => {
     expect(result).to.equal(response);
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, domain, envService, "command"]
+      operationNameComponents: [name, domain, envService, "command"],
     });
     expect(postFake).to.have.been.calledWith({
       payload,
@@ -194,7 +200,7 @@ describe("Issue command", () => {
     expect(result).to.equal(response);
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, domain, envService, "command"]
+      operationNameComponents: [name, domain, envService, "command"],
     });
     expect(postFake).to.have.been.calledWith({
       payload,
@@ -241,7 +247,7 @@ describe("Issue command", () => {
     expect(result).to.equal(response);
     expect(rpcFake).to.have.been.calledWith({
       region: otherRegion,
-      operationNameComponents: [name, domain, service, "command"]
+      operationNameComponents: [name, domain, service, "command"],
     });
     expect(postFake).to.have.been.calledWith({
       payload,

@@ -10,6 +10,7 @@ import deletedSceneCheck from "@blossm/deleted-scene-check";
 import permissionsLookup from "@blossm/permissions-lookup";
 import nodeExternalToken from "@blossm/node-external-token";
 import gcpStorage from "@blossm/gcp-storage";
+import gcpSecret from "@blossm/gcp-secret";
 
 import config from "./config.json" with { type: "json" };
 
@@ -41,6 +42,8 @@ export default gateway({
   deletedSceneCheckFn: deletedSceneCheck,
   revokedKeyCheckFn: revokedKeyCheck,
   ...(services && { services }),
+  // Reads the secret a gateway names its callers with.
+  secretFn: gcpSecret.get,
   verifyFn: ({ key }) =>
     // The public key is an access key.
     // The local dev uses the images from the core network that uses gcp keys.

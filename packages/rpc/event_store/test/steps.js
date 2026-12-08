@@ -101,7 +101,11 @@ describe("Event store exact events and steps", () => {
       set().commitStep({
         ...step,
         eventData: "some-event-data",
-        tx: { id: "some-tx-id", path: "some-tx-path", ip: "some-tx-ip" },
+        tx: {
+          id: "some-tx-id",
+          path: "some-tx-path",
+          callerHmac: "some-caller-hmac",
+        },
       }),
       result,
     );
@@ -109,13 +113,32 @@ describe("Event store exact events and steps", () => {
     assert.deepEqual(calls.data, {
       ...step,
       eventData: "some-event-data",
-      tx: { claims, path: "some-tx-path", ip: "some-tx-ip", id: "some-tx-id" },
+      tx: {
+        claims,
+        path: "some-tx-path",
+        callerHmac: "some-caller-hmac",
+        id: "some-tx-id",
+      },
     });
     assert.deepEqual(calls.with, {
       path: "/steps",
       internalTokenFn: internalFn,
       claims,
     });
+  });
+
+  it("sends a transaction that names only the caller, when adding and for a step", () => {
+    const tx = { callerHmac: "some-caller-hmac" };
+    const { calls } = record();
+    eventStore({ domain, service, region }).add({
+      eventData: "some-event-data",
+      tx,
+    });
+    assert.deepEqual(calls.data.tx, tx);
+    eventStore({ domain, service, region })
+      .set()
+      .commitStep({ ...step, tx });
+    assert.deepEqual(calls.data.tx, tx);
   });
 
   it("asks for stored events when adding", () => {

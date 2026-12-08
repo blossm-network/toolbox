@@ -3,6 +3,7 @@ import server from "@blossm/server";
 import corsMiddleware from "@blossm/cors-middleware";
 import authorization from "@blossm/authorization-middleware";
 import authentication from "@blossm/authentication-middleware";
+import callerHmac from "@blossm/caller-hmac";
 import multer from "multer";
 
 export default {
@@ -11,6 +12,7 @@ export default {
   corsMiddleware,
   authorization,
   authentication,
+  callerHmac,
   uploader: (limits) =>
     multer({
       limits: {

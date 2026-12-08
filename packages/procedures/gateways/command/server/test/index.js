@@ -1,5 +1,7 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
+import { createHmac } from "node:crypto";
+
 import { restore, replace, fake, match } from "sinon";
 
 import deps from "../deps.js";
@@ -23,6 +25,8 @@ const internalTokenFn = "some-internal-token-fn";
 const nodeExternalTokenFn = "some-node-external-token-fn";
 const audience = "some-audience";
 const redirect = "some-redirect";
+const callerHmacSecret = "some-caller-hmac-secret";
+const secretFn = async () => callerHmacSecret;
 
 process.env.DOMAIN = domain;
 process.env.SERVICE = service;
@@ -46,11 +50,12 @@ describe("Command gateway", () => {
     const uploadLimits = { fileSize: 1024 };
 
     await gateway({
+      secretFn,
       commands: [{ name: "upload", multipart: true, uploadLimits }],
       verifyFn: fake(),
     });
 
-    expect(post.firstCall.args[1].preMiddleware).to.deep.equal([
+    expect(post.firstCall.args[1].preMiddleware.slice(1)).to.deep.equal([
       authentication,
       authorization,
       upload,
@@ -91,6 +96,7 @@ describe("Command gateway", () => {
     const verifyFnFake = fake.returns(verifyFnResult);
 
     await gateway({
+      secretFn,
       commands,
       allow,
       internalTokenFn,
@@ -131,7 +137,7 @@ describe("Command gateway", () => {
     });
     expect(postFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name}`,
-      preMiddleware: [authenticationResult, authorizationResult],
+      preMiddleware: [match.func, authenticationResult, authorizationResult],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -195,6 +201,7 @@ describe("Command gateway", () => {
       [name]: serviceFake,
     };
     await gateway({
+      secretFn,
       commands,
       allow,
       internalTokenFn,
@@ -227,7 +234,7 @@ describe("Command gateway", () => {
     });
     expect(postFake).to.have.been.calledWith(nameService, {
       path: `/${name}`,
-      preMiddleware: [authenticationResult, authorizationResult],
+      preMiddleware: [match.func, authenticationResult, authorizationResult],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -302,6 +309,7 @@ describe("Command gateway", () => {
     replace(deps, "uploader", anyFake);
 
     await gateway({
+      secretFn,
       commands,
       allow,
       internalTokenFn,
@@ -344,7 +352,12 @@ describe("Command gateway", () => {
     });
     expect(postFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name}`,
-      preMiddleware: [authenticationResult, authorizationResult, anyResult],
+      preMiddleware: [
+        match.func,
+        authenticationResult,
+        authorizationResult,
+        anyResult,
+      ],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -405,6 +418,7 @@ describe("Command gateway", () => {
     const verifyFnFake = fake.returns(verifyFnResult);
 
     await gateway({
+      secretFn,
       commands,
       allow,
       permissionsLookupFn,
@@ -483,6 +497,7 @@ describe("Command gateway", () => {
     const verifyFnFake = fake.returns(verifyFnResult);
 
     await gateway({
+      secretFn,
       commands,
       allow,
       internalTokenFn,
@@ -516,11 +531,11 @@ describe("Command gateway", () => {
     expect(gatewayPostFake).to.have.been.calledTwice;
     expect(postFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name1}`,
-      preMiddleware: [authenticationResult],
+      preMiddleware: [match.func, authenticationResult],
     });
     expect(secondPostFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name2}`,
-      preMiddleware: [authenticationResult, authorizationResult],
+      preMiddleware: [match.func, authenticationResult, authorizationResult],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -594,6 +609,7 @@ describe("Command gateway", () => {
     const verifyFnFake = fake.returns(verifyFnResult);
 
     await gateway({
+      secretFn,
       commands,
       domain: otherDomain,
       service: otherService,
@@ -637,6 +653,7 @@ describe("Command gateway", () => {
     replace(deps, "server", serverFake);
     try {
       await gateway({
+        secretFn,
         commands: [],
         allow,
         permissionsLookupFn,
@@ -655,6 +672,7 @@ describe("Command gateway", () => {
     replace(deps, "corsMiddleware", fake());
     try {
       await gateway({
+        secretFn,
         commands: [{ name: "some-name", vouched: true, protection: "none" }],
         allow,
       });
@@ -677,6 +695,7 @@ describe("Command gateway", () => {
     process.env.NETWORK = "some.home-network";
     const route = { name: "some-name", context: "group", subject: "node" };
     await gateway({
+      secretFn,
       commands: [
         route,
         {
@@ -699,5 +718,103 @@ describe("Command gateway", () => {
         network: "some.core-network",
       },
     ]);
+  });
+  describe("naming the caller", () => {
+    const address = "203.0.113.7";
+    // The same routes, one the gateway serves itself and one it passes on.
+    const start = async (extra = {}) => {
+      const posts = [];
+      const server = {
+        post: (handler, options) => {
+          posts.push({ handler, options });
+          return server;
+        },
+        listen: fake(),
+      };
+      replace(deps, "server", fake.returns(server));
+      replace(deps, "corsMiddleware", fake());
+      replace(deps, "authentication", fake.returns("some-authentication"));
+      replace(deps, "authorization", fake.returns("some-authorization"));
+      replace(deps, "post", fake.returns("some-forwarding-handler"));
+      await gateway({
+        secretFn,
+        commands: [{ name: "served", local: true }, { name: "forwarded" }],
+        services: { served: () => "some-serving-handler" },
+        verifyFn: fake(),
+        ...extra,
+      });
+      return posts;
+    };
+    const named = (post, header) => {
+      const req = { headers: { ...(header && { "x-forwarded-for": header }) } };
+      const next = fake();
+      post.options.preMiddleware[0](req, {}, next);
+      expect(next).to.have.been.calledOnceWithExactly();
+      return req;
+    };
+    afterEach(() => {
+      delete process.env.CLIENT_ADDRESS_HOPS;
+    });
+    it("gives a served route and a forwarded one the same name, first of all", async () => {
+      const [served, forwarded] = await start();
+      expect(served.handler).to.equal("some-serving-handler");
+      expect(forwarded.handler).to.equal("some-forwarding-handler");
+      const one = named(served, address).callerHmac;
+      expect(one).to.match(/^[0-9a-f]{64}$/);
+      expect(named(forwarded, `spoofed, ${address}`).callerHmac).to.equal(one);
+      expect(one).to.equal(
+        createHmac("sha256", callerHmacSecret)
+          .update(`blossm.caller\nipv4:${address}`)
+          .digest("hex"),
+      );
+    });
+    it("gives the request no address, and no name when none can be trusted", async () => {
+      const [served] = await start();
+      const req = named(served, address);
+      expect(Object.keys(req)).to.deep.equal(["headers", "callerHmac"]);
+      expect(named(served)).to.not.have.property("callerHmac");
+      expect(named(served, "some-text")).to.not.have.property("callerHmac");
+    });
+    it("reads the secret once, when it starts", async () => {
+      const secretFn = fake.resolves(callerHmacSecret);
+      const [served, forwarded] = await start({ secretFn });
+      named(served, address);
+      named(forwarded, address);
+      expect(secretFn).to.have.been.calledOnceWithExactly("caller-hmac-key");
+    });
+    it("reads as many addresses from the end as it is told were appended", async () => {
+      process.env.CLIENT_ADDRESS_HOPS = "2";
+      const [served] = await start();
+      expect(named(served, `${address}, 35.191.0.1`).callerHmac).to.equal(
+        createHmac("sha256", callerHmacSecret)
+          .update(`blossm.caller\nipv4:${address}`)
+          .digest("hex"),
+      );
+      expect(named(served, address)).to.not.have.property("callerHmac");
+    });
+    it("refuses to start when the number appended is not a positive whole number", async () => {
+      for (const hops of ["0", "-1", "two", "1.5", ""]) {
+        process.env.CLIENT_ADDRESS_HOPS = hops;
+        let error;
+        await start().catch((e) => (error = e));
+        expect(error?.message, hops).to.include("positive whole number");
+        restore();
+      }
+    });
+    it("refuses to start without the secret", async () => {
+      for (const secretFn of [async () => "", async () => undefined]) {
+        let error;
+        await start({ secretFn }).catch((e) => (error = e));
+        expect(error?.message).to.include("secret");
+        restore();
+      }
+      let error;
+      await start({
+        secretFn: async () => {
+          throw new Error("some-download-error");
+        },
+      }).catch((e) => (error = e));
+      expect(error?.message).to.equal("some-download-error");
+    });
   });
 });

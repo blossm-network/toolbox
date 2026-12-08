@@ -265,7 +265,7 @@ export const kinds = {
             // Sent as the request's `headers.idempotency`.
             idempotency: any,
             context: any,
-            ip: any,
+            callerHmac: any,
             payload: any,
             claims: any,
             code: any,
@@ -297,7 +297,7 @@ export const kinds = {
         for (const member of [
           "options",
           "idempotency",
-          "ip",
+          "callerHmac",
           "response",
           "tokens",
           "revoke",

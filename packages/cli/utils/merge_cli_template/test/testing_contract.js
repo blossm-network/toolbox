@@ -855,7 +855,7 @@ describe("What a testing block may hold", () => {
     for (const member of [
       "options",
       "idempotency",
-      "ip",
+      "callerHmac",
       "response",
       "tokens",
       "revoke",
@@ -916,7 +916,7 @@ describe("What a testing block may hold", () => {
               root: "r",
               options: {},
               context: {},
-              ip: "1",
+              callerHmac: "1",
               payload: { anything: { goes: [1] } },
               claims: {},
               code: 202,

@@ -16,7 +16,7 @@ const now = new Date();
 const response = { a: 1 };
 const payload = "some-payload";
 const issued = "some-issued";
-const ip = "some-ip";
+const callerHmac = "some-caller-hmac";
 const headers = {
   issued,
 };
@@ -85,9 +85,8 @@ describe("Command gateway post", () => {
     const req = {
       body,
       params: {},
-      headers: {
-        "x-forwarded-for": ip,
-      },
+      headers: {},
+      callerHmac,
     };
     const sendFake = fake();
     const statusFake = fake.returns({
@@ -140,7 +139,7 @@ describe("Command gateway post", () => {
     });
     expect(issueFake).to.have.been.calledWith(payload, {
       tx: {
-        ip,
+        callerHmac,
         path: [
           {
             procedure,
@@ -190,9 +189,8 @@ describe("Command gateway post", () => {
       token: reqToken,
       body,
       params: {},
-      headers: {
-        "x-forwarded-for": ip,
-      },
+      headers: {},
+      callerHmac,
     };
     const sendFake = fake();
     const statusFake = fake.returns({
@@ -243,7 +241,7 @@ describe("Command gateway post", () => {
     });
     expect(issueFake).to.have.been.calledWith(payload, {
       tx: {
-        ip,
+        callerHmac,
         path: [
           {
             procedure,
@@ -284,9 +282,8 @@ describe("Command gateway post", () => {
       token: reqToken,
       body,
       params: {},
-      headers: {
-        "x-forwarded-for": ip,
-      },
+      headers: {},
+      callerHmac,
     };
     const sendFake = fake();
     const statusFake = fake.returns({
@@ -333,7 +330,7 @@ describe("Command gateway post", () => {
     });
     expect(issueFake).to.have.been.calledWith(payload, {
       tx: {
-        ip,
+        callerHmac,
         path: [
           {
             procedure,
@@ -366,9 +363,8 @@ describe("Command gateway post", () => {
       claims,
       body,
       params: {},
-      headers: {
-        "x-forwarded-for": ip,
-      },
+      headers: {},
+      callerHmac,
     };
     const sendFake = fake();
     const statusFake = fake.returns({
@@ -415,7 +411,7 @@ describe("Command gateway post", () => {
     });
     expect(issueFake).to.have.been.calledWith(payload, {
       tx: {
-        ip,
+        callerHmac,
         path: [
           {
             procedure,
@@ -483,9 +479,8 @@ describe("Command gateway post", () => {
       },
       token: reqToken,
       params: {},
-      headers: {
-        "x-forwarded-for": ip,
-      },
+      headers: {},
+      callerHmac,
     };
     const sendFake = fake();
     const statusFake = fake.returns({
@@ -554,7 +549,7 @@ describe("Command gateway post", () => {
         idempotency,
       },
       tx: {
-        ip,
+        callerHmac,
         path: [
           {
             procedure,
@@ -619,9 +614,8 @@ describe("Command gateway post", () => {
     const req = {
       body,
       params: {},
-      headers: {
-        "x-forwarded-for": ip,
-      },
+      headers: {},
+      callerHmac,
     };
     const sendFake = fake();
     const statusFake = fake.returns({
@@ -658,37 +652,27 @@ describe("Command gateway post", () => {
       expect(e).to.equal(error);
     }
   });
-  it("should pass on the address Google appended, never one the caller wrote", async () => {
+  it("should pass on the name the server gave the caller, and never read an address", async () => {
     const issueFake = fake.returns({ body: {}, statusCode: 200 });
     const setFake = fake.returns({ issue: issueFake });
     replace(deps, "validate", fake());
     replace(deps, "command", fake.returns({ set: setFake }));
     const res = { status: fake.returns({ send: fake() }), set: fake() };
     res.set = fake.returns(res);
-    const addressFor = async (header, hops) => {
-      if (hops) process.env.CLIENT_ADDRESS_HOPS = hops;
-      else delete process.env.CLIENT_ADDRESS_HOPS;
+    const txFor = async (req) => {
       await post({ name: "some-name", domain: "some-domain" })(
-        {
-          body: { payload: {}, headers: {} },
-          headers: { ...(header && { "x-forwarded-for": header }) },
-        },
+        { body: { payload: {}, headers: {} }, headers: {}, ...req },
         res,
       );
-      delete process.env.CLIENT_ADDRESS_HOPS;
-      return issueFake.lastCall.args[1].tx.ip;
+      return issueFake.lastCall.args[1].tx;
     };
-    // Called directly, Google appends the caller's address last.
-    expect(await addressFor("9.9.9.9, 203.0.113.5")).to.equal("203.0.113.5");
-    expect(await addressFor("203.0.113.5", "1")).to.equal("203.0.113.5");
-    // Behind a load balancer, its own address follows the caller's.
-    expect(await addressFor("9.9.9.9,203.0.113.5, 34.1.1.1", "2")).to.equal(
-      "203.0.113.5",
-    );
-    // Fewer addresses than Google would have appended: nothing to trust.
-    expect(await addressFor("203.0.113.5", "2")).to.equal(undefined);
-    expect(await addressFor(undefined, "2")).to.equal(undefined);
-    // IPv6, and surrounding spaces.
-    expect(await addressFor("evil , 2001:db8::1 ")).to.equal("2001:db8::1");
+    expect((await txFor({ callerHmac })).callerHmac).to.equal(callerHmac);
+    // No name from the server: none is made here from the request.
+    const unnamed = await txFor({
+      headers: { "x-forwarded-for": "203.0.113.5" },
+      ip: "203.0.113.5",
+    });
+    expect(unnamed).to.have.all.keys("path");
+    expect(JSON.stringify(unnamed)).to.not.include("203.0.113.5");
   });
 });
