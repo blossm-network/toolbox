@@ -25,8 +25,11 @@ describe("Generated build steps", () => {
         },
       },
       yaml: { stringify: (value) => value },
+      // No keys are declared here, so nothing is granted.
+      keyBindings: () => [],
+      bucketBindings: () => [],
       ...Object.fromEntries(
-        Object.values(procedures).map((name) => [name, (options) => [options]])
+        Object.values(procedures).map((name) => [name, (options) => [options]]),
       ),
     });
     for (const procedure of Object.keys(procedures)) {
@@ -40,7 +43,7 @@ describe("Generated build steps", () => {
       });
       assert.strictEqual(
         build.steps[0].uri,
-        "us-central1-operation-hash-project.us-central1.run.app"
+        "us-central1-operation-hash-project.us-central1.run.app",
       );
       assert(!/\s/.test(build.steps[0].uri));
     }

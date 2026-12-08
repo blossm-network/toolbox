@@ -87,6 +87,18 @@ describe("Transaction token claims", () => {
       );
   });
 
+  it("refuses a caller's name that is not one, an empty one too", async () => {
+    for (const callerHmac of ["", null, false, "203.0.113.7"])
+      await assert.rejects(
+        normalizeTransaction({ callerHmac, path: [] }),
+        (error) => {
+          assert.equal(error.message, "Invalid transaction metadata.");
+          assert(error.cause().errors["tx.callerHmac"]);
+          return true;
+        },
+      );
+  });
+
   it("allows claims without optional token dates", async () => {
     const tx = { claims: { sub: "api-key" }, path: [] };
     assert.deepEqual(await normalizeTransaction(tx), tx);

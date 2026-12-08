@@ -5,9 +5,10 @@ import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import grantBucketRead from "./steps/grant_bucket_read.js";
 import runtimeIdentity from "./steps/runtime_identity.js";
 
-// The access a deployed procedure needs from its callers, on its callees and
-// on the keys it declares and the buckets it reads,
-// granted by its own build. A service that queues tasks also needs leave to
+// The access a deployed procedure needs from its callers and on its callees,
+// granted by its own build once the service and its queues exist. The keys it
+// declares and the buckets it reads exist beforehand, and the build grants
+// those first: see keyBindings and bucketBindings. A service that queues tasks also needs leave to
 // act as itself, since its tasks carry its own identity. That one grant is on
 // a service account, which a build has no authority over, so the deployer
 // makes it before the build starts. Every binding is additive, so a redeploy repeats
@@ -42,8 +43,8 @@ const keyRoles = {
   decrypt: ["roles/cloudkms.cryptoKeyDecrypter"],
 };
 
-// The declared use of each key, granted to one member. The build identity
-// takes the same grants ahead of the suites, which use the real keys.
+// The declared use of each key, granted to one member: the build's identity
+// and the runtime's, ahead of the suites and of the deploy.
 export const keyBindings = ({ keys = [], member, project }) =>
   keys.flatMap(({ ring, name: key, location = "global", use }) => {
     if (!ring || !key || !keyRoles[use])
@@ -89,8 +90,6 @@ export const bucketBindings = ({
 
 export default ({
   procedure,
-  keys = [],
-  buckets = {},
   name,
   context,
   callees = [],
@@ -151,13 +150,6 @@ export default ({
               project,
             }),
           ),
-          ...keyBindings({ keys, member: serviceAccount, project }),
-          ...bucketBindings({
-            ...buckets,
-            keys,
-            member: serviceAccount,
-            project,
-          }),
         ]
       : []),
   ];

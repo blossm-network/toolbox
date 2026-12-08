@@ -35,7 +35,7 @@ export default ({
       };
 
       const tx = {
-        ...(callerHmac && { callerHmac }),
+        ...(callerHmac !== undefined && { callerHmac }),
         ...(id && { id }),
         ...(path && { path }),
       };

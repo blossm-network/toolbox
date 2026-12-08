@@ -439,6 +439,12 @@ describe("Postgres event store schema normalization", () => {
     assert.deepEqual(await normalizeTransactionFn({ path: [] }), { path: [] });
   });
 
+  it("refuses a caller's name that is not one, an empty one too", async () => {
+    const { normalizeTransactionFn } = normalize();
+    for (const callerHmac of ["", null, false, "203.0.113.7"])
+      await assert.rejects(normalizeTransactionFn({ callerHmac, path: [] }));
+  });
+
   it("rejects invalid transaction metadata", async () => {
     const { normalizeTransactionFn } = normalize(schema);
     for (const field of ["exp", "iat", "nbf"])
