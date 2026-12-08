@@ -92,6 +92,7 @@ export default ({
       if (!same)
         throw deps.conflictError.message(
           "This step already wrote something else.",
+          { info: { step: req.body.step } },
         );
       return events;
     };
