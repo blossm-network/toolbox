@@ -25,10 +25,15 @@ const event = (key, eventRoot = root) => ({
 const fixture = (initialCount = 0) => {
   const counts = new Map([[root, initialCount]]);
   const saved = [];
+  const hooks = {};
   const handler = post({
     normalizeTransactionFn,
     idempotencyConflictCheckFn: async (key) =>
       saved.some((e) => e.headers.idempotency === key),
+    findEventsFn: async ({ query }) =>
+      saved.filter(
+        (e) => e.headers.idempotency === query["headers.idempotency"],
+      ),
     reserveRootCountsFn: async ({ root, amount }) => {
       const value = (counts.get(root) || 0) + amount;
       counts.set(root, value);
@@ -38,6 +43,8 @@ const fixture = (initialCount = 0) => {
       saved.push(...events);
     },
     createTransactionFn: async (fn) => {
+      // After this request's lookup, before its write.
+      if (hooks.beforeWrite) await hooks.beforeWrite();
       const before = new Map(counts);
       const length = saved.length;
       try {
@@ -51,10 +58,10 @@ const fixture = (initialCount = 0) => {
     },
     publishPendingFn: async () => {},
   });
-  const run = async (eventData, returnOutcomes = true) => {
+  const run = async (eventData, body = { returnOutcomes: true }) => {
     let result;
     await handler(
-      { body: { eventData, returnOutcomes } },
+      { body: { eventData, ...body } },
       {
         send: (body) => {
           result = body;
@@ -66,7 +73,14 @@ const fixture = (initialCount = 0) => {
     );
     return result;
   };
-  return { run, counts, saved };
+  // Another request writes between the next request's lookup and its write.
+  const race = (eventData) => {
+    hooks.beforeWrite = async () => {
+      hooks.beforeWrite = undefined;
+      await run(eventData);
+    };
+  };
+  return { run, race, counts, saved };
 };
 
 describe("Committed event outcomes", () => {
@@ -114,7 +128,7 @@ describe("Committed event outcomes", () => {
 
   it("keeps legacy callers on 204 and represents empty input with no outcomes", async () => {
     const f = fixture();
-    assert.equal(await f.run([{ event: event("legacy") }], false), 204);
+    assert.equal(await f.run([{ event: event("legacy") }], {}), 204);
     assert.deepEqual(await f.run([]), { outcomes: [] });
   });
 
@@ -125,6 +139,56 @@ describe("Committed event outcomes", () => {
       (e) => e.statusCode === 412,
     );
     assert.equal(f.saved.length, 0);
+    assert.equal(f.counts.get(root), 1);
+  });
+
+  it("answers a numbered write that lost a race to the same write as a duplicate, with the stored events", async () => {
+    const f = fixture();
+    const eventData = () => [
+      { event: event("first"), number: 0 },
+      { event: event("second") },
+    ];
+    f.race(eventData());
+    const loser = await f.run(eventData(), { returnEvents: true });
+    assert.deepEqual(loser, {
+      outcomes: [DUPLICATE, DUPLICATE],
+      events: f.saved,
+    });
+    assert.deepEqual(
+      f.saved.map(({ headers }) => headers.number),
+      [0, 1],
+    );
+    assert.equal(f.counts.get(root), 2);
+  });
+
+  it("still refuses a numbered write that lost a race to a different write", async () => {
+    const f = fixture();
+    f.race([{ event: event("winner"), number: 0 }]);
+    await assert.rejects(
+      f.run([{ event: event("loser"), number: 0 }]),
+      (e) =>
+        e.statusCode === 412 &&
+        e.toJSON().info.expected === 0 &&
+        e.toJSON().info.actual === 1,
+    );
+    assert.deepEqual(
+      f.saved.map(({ headers }) => headers.idempotency),
+      ["winner"],
+    );
+    assert.equal(f.counts.get(root), 1);
+  });
+
+  it("still refuses a lost race when only some of its events are stored", async () => {
+    const f = fixture();
+    f.race([{ event: event("first"), number: 0 }]);
+    await assert.rejects(
+      f.run([{ event: event("first"), number: 0 }, { event: event("second") }]),
+      (e) => e.statusCode === 412,
+    );
+    assert.deepEqual(
+      f.saved.map(({ headers }) => headers.idempotency),
+      ["first"],
+    );
     assert.equal(f.counts.get(root), 1);
   });
 });

@@ -141,9 +141,10 @@ Returning early skips only the callback's work: it does not remove response
 values, tokens or effects already produced by `mainFn`.
 
 Duplicate retries retain successful no-op behavior, including numbered events
-already found by deduplication. Concurrent requests that both miss the duplicate
-lookup can still encounter a number/unique-key conflict; those failures propagate
-and do not invoke `thenFn`. A failure in one store cannot undo a sibling store's
+already found by deduplication. Concurrent requests with the same event keys that
+both miss the duplicate lookup are settled by the store: one commits and the
+other reports `duplicate`. A number conflict with a different write still
+propagates and does not invoke `thenFn`. A failure in one store cannot undo a sibling store's
 commit. Publication can also fail after a commit and before its outcome reaches
 the caller. A committed outcome does not mean projections have caught up.
 
