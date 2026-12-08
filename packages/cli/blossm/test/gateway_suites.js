@@ -101,11 +101,14 @@ const suite = async (domain, { broken = false, context } = {}) => {
       },
     };
   });
-  replace(tokenDeps, "command", () => ({
+  // As the core session commands answer: upgrade signs nothing, access signs
+  // for the context it is sent.
+  replace(tokenDeps, "command", ({ name }) => ({
     set: ({ context }) => ({
-      issue: async ({ principal }) => {
+      issue: async () => {
+        if (name != "access") return { body: {} };
         const token = `fixture-${tokens.size}`;
-        tokens.set(token, { context: { ...context, principal } });
+        tokens.set(token, { context });
         return { body: { _tokens: [{ value: token }] } };
       },
     }),

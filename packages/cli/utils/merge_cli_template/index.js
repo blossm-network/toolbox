@@ -371,6 +371,14 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
       network: localCoreNetwork,
       procedure: "command",
     },
+    // The upgrade signs nothing; the suite's token comes from this one.
+    {
+      name: "access",
+      domain: "session",
+      service: "core",
+      network: localCoreNetwork,
+      procedure: "command",
+    },
     {
       domain: "session",
       service: "core",
