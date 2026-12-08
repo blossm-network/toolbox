@@ -1,6 +1,6 @@
 {
   "name": "@blossm/get-token",
-  "version": "0.0.416",
+  "version": "0.0.417",
   "description": "Gets a token for a development environment.",
   "main": "index.js",
   "type": "module",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@blossm/command-rpc": "^0.0.312",
-    "@blossm/create-event": "^0.0.57",
+    "@blossm/create-event": "^0.0.58",
     "@blossm/crypt": "^0.0.10",
     "@blossm/event-store-rpc": "^0.0.315",
     "@blossm/uuid": "^0.0.11"

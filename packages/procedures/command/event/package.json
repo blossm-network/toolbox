@@ -1,7 +1,7 @@
 {
   "name": "@blossm/command-event",
   "description": "Runs a command because an event was saved, once however often it is asked.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/create-event": "^0.0.57",
+    "@blossm/create-event": "^0.0.58",
     "@blossm/datetime": "^0.0.19",
     "@blossm/errors": "^0.0.41",
     "@blossm/event-outcome-consts": "^0.0.2",
