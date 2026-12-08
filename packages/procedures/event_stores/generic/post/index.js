@@ -16,13 +16,15 @@ export default ({
         "This event store does not answer stored events.",
       );
 
-    const conflicts = await Promise.all(
-      req.body.eventData.map(({ event }) =>
-        event.headers.idempotency == undefined
-          ? false
-          : idempotencyConflictCheckFn(event.headers.idempotency),
-      ),
-    );
+    const lookup = () =>
+      Promise.all(
+        req.body.eventData.map(({ event }) =>
+          event.headers.idempotency == undefined
+            ? false
+            : idempotencyConflictCheckFn(event.headers.idempotency),
+        ),
+      );
+    const conflicts = await lookup();
     const seen = new Set();
     const outcomes = [];
     const uniqueEventData = req.body.eventData.filter(({ event }, index) => {
@@ -34,17 +36,26 @@ export default ({
       return !duplicate;
     });
 
-    const { events: saved = [] } =
-      (await createTransactionFn(
-        deps.postTransaction({
-          normalizeTransactionFn,
-          ...(normalizePayloadFn && { normalizePayloadFn }),
-          eventData: uniqueEventData,
-          tx: req.body.tx,
-          saveEventsFn,
-          reserveRootCountsFn,
-        }),
-      )) || {};
+    let saved = [];
+    try {
+      ({ events: saved = [] } =
+        (await createTransactionFn(
+          deps.postTransaction({
+            normalizeTransactionFn,
+            ...(normalizePayloadFn && { normalizePayloadFn }),
+            eventData: uniqueEventData,
+            tx: req.body.tx,
+            saveEventsFn,
+            reserveRootCountsFn,
+          }),
+        )) || {});
+    } catch (error) {
+      // Another writer of the same events may have won after the lookup; then
+      // every event is a duplicate. If any is still not stored, the 412 stands.
+      if (error.statusCode != 412) throw error;
+      if (!(await lookup()).every(Boolean)) throw error;
+      outcomes.fill(deps.DUPLICATE);
+    }
 
     if (process.env.NODE_ENV != "local") await publishPendingFn();
 

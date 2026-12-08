@@ -396,6 +396,61 @@ describe("Postgres event store steps and events run from them", function () {
       assert.equal((await find({ store: stores.publicationsStore })).length, 0);
     });
 
+  for (const numbered of [true, false])
+    it(`answers concurrent identical posts with one stored event set (${
+      numbered ? "numbered" : "unnumbered"
+    })`, async () => {
+      const first = event("posted");
+      const second = event("posted", { amount: 2 });
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          post(
+            [
+              { event: first, ...(numbered && { number: 0 }) },
+              { event: second },
+            ],
+            { returnEvents: true },
+          ),
+        ),
+      );
+      assert.equal(
+        results.filter(({ outcomes }) => outcomes[0] == COMMITTED).length,
+        1,
+      );
+      const stored = await rows();
+      assert.equal(stored.length, 2);
+      for (const { outcomes, events } of results) {
+        assert.ok(
+          outcomes.every((outcome) => outcome == outcomes[0]),
+          "one request's events are all committed or all duplicates",
+        );
+        assert.deepEqual(
+          events.map(({ hash }) => hash).sort(),
+          stored.map(({ hash }) => hash).sort(),
+        );
+      }
+      // The losers' reserved numbers were rolled back with their writes.
+      assert.deepEqual(
+        (await find({ store: stores.countsStore })).map(({ value }) => value),
+        [2],
+      );
+    });
+
+  it("still refuses a concurrent post of other events at the same number", async () => {
+    const results = await Promise.allSettled(
+      Array.from({ length: 4 }, () =>
+        post([{ event: event("contested"), number: 0 }]),
+      ),
+    );
+    assert.equal(
+      results.filter(({ status }) => status == "fulfilled").length,
+      1,
+    );
+    for (const { status, reason } of results)
+      if (status == "rejected") assert.equal(reason.statusCode, 412);
+    assert.equal((await rows()).length, 1);
+  });
+
   it("answers the stored events to a retry after the first answer was lost", async () => {
     const eventData = () => [{ event: event("lost"), number: 0 }];
     // The write commits, then the response never reaches the caller.
