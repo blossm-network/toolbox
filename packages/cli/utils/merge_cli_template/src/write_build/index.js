@@ -13,6 +13,7 @@ import job from "./job.js";
 import fact from "./fact.js";
 import viewComposite from "./view_composite.js";
 import { rolesUpload } from "./steps/upload_roles.js";
+import runtimeIdentity from "./steps/runtime_identity.js";
 import callerBindings, {
   bucketBindings,
   keyBindings,
@@ -620,18 +621,21 @@ export default ({
 
   const build = {
     steps: [
-      // The suites use the declared keys as the build identity, in dry runs
-      // too. A build on the project's default identity manages its own access.
-      ...(buildServiceAccount && procedure != "event-store"
+      // The declared keys and the buckets read with them exist before the
+      // build does, so their grants come first: the suites use them as the
+      // build's identity, in dry runs too, and a deployed revision that reads
+      // a secret as it starts has to be let before it is deployed. Cloud Build
+      // substitutes the account of a build on the project's default identity.
+      ...(procedure != "event-store"
         ? [
-            ...keyBindings({ keys, member: buildServiceAccount, project }),
-            ...bucketBindings({
-              ...buckets,
-              keys,
-              member: buildServiceAccount,
-              project,
-            }),
-          ]
+            ...new Set([
+              buildServiceAccount ?? "${SERVICE_ACCOUNT_EMAIL}",
+              ...(strict ? [runtimeIdentity(cloudRun)] : []),
+            ]),
+          ].flatMap((member) => [
+            ...keyBindings({ keys, member, project }),
+            ...bucketBindings({ ...buckets, keys, member, project }),
+          ])
         : []),
       ...steps({
         cloudRun,
@@ -703,8 +707,6 @@ export default ({
             name,
             context,
             callees,
-            keys,
-            buckets,
             cloudRun,
             serviceName: `${region}-${operationName}-${operationHash}`,
             region,

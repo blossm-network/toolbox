@@ -27,11 +27,11 @@ export default ({
           eventData,
           ...(returnOutcomes && { returnOutcomes: true }),
           ...(returnEvents && { returnEvents: true }),
-          ...((claims || txId || txPath || callerHmac) && {
+          ...((claims || txId || txPath || callerHmac !== undefined) && {
             tx: {
               ...(claims && { claims }),
               ...(txPath && { path: txPath }),
-              ...(callerHmac && { callerHmac }),
+              ...(callerHmac !== undefined && { callerHmac }),
               ...(txId && { id: txId }),
             },
           }),
@@ -252,11 +252,11 @@ export default ({
           operation,
           step,
           eventData,
-          ...((claims || txId || txPath || callerHmac) && {
+          ...((claims || txId || txPath || callerHmac !== undefined) && {
             tx: {
               ...(claims && { claims }),
               ...(txPath && { path: txPath }),
-              ...(callerHmac && { callerHmac }),
+              ...(callerHmac !== undefined && { callerHmac }),
               ...(txId && { id: txId }),
             },
           }),

@@ -87,6 +87,22 @@ describe("Event store post", () => {
     restore();
   });
 
+  it("hands the schema a caller's name whenever one was sent, a wrong one too", async () => {
+    for (const callerHmac of ["", null, false]) {
+      const normalizeTransactionFn = fake.rejects(new Error("some-refusal"));
+      let error;
+      await postTransaction({
+        eventData,
+        normalizeTransactionFn,
+        tx: { callerHmac },
+      })(transaction).catch((e) => (error = e));
+      expect(error?.message).to.equal("some-refusal");
+      expect(normalizeTransactionFn).to.have.been.calledOnceWithExactly({
+        callerHmac,
+        path: [],
+      });
+    }
+  });
   it("should call with the correct params", async () => {
     const saveEventsFnFake = fake();
     const reserveRootCountsFnFake = fake.returns(reserveRootCount);

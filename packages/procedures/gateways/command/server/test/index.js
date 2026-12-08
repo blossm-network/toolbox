@@ -1,6 +1,9 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { createHmac } from "node:crypto";
+import { inspect } from "node:util";
+
+import express from "express";
 
 import { restore, replace, fake, match } from "sinon";
 
@@ -55,7 +58,7 @@ describe("Command gateway", () => {
       verifyFn: fake(),
     });
 
-    expect(post.firstCall.args[1].preMiddleware.slice(1)).to.deep.equal([
+    expect(post.firstCall.args[1].preMiddleware.slice(1, -1)).to.deep.equal([
       authentication,
       authorization,
       upload,
@@ -137,7 +140,12 @@ describe("Command gateway", () => {
     });
     expect(postFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name}`,
-      preMiddleware: [match.func, authenticationResult, authorizationResult],
+      preMiddleware: [
+        match.func,
+        authenticationResult,
+        authorizationResult,
+        match.func,
+      ],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -234,7 +242,12 @@ describe("Command gateway", () => {
     });
     expect(postFake).to.have.been.calledWith(nameService, {
       path: `/${name}`,
-      preMiddleware: [match.func, authenticationResult, authorizationResult],
+      preMiddleware: [
+        match.func,
+        authenticationResult,
+        authorizationResult,
+        match.func,
+      ],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -357,6 +370,7 @@ describe("Command gateway", () => {
         authenticationResult,
         authorizationResult,
         anyResult,
+        match.func,
       ],
     });
     expect(authenticationFake).to.have.been.calledWith({
@@ -531,11 +545,16 @@ describe("Command gateway", () => {
     expect(gatewayPostFake).to.have.been.calledTwice;
     expect(postFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name1}`,
-      preMiddleware: [match.func, authenticationResult],
+      preMiddleware: [match.func, authenticationResult, match.func],
     });
     expect(secondPostFake).to.have.been.calledWith(gatewayPostResult, {
       path: `/${name2}`,
-      preMiddleware: [match.func, authenticationResult, authorizationResult],
+      preMiddleware: [
+        match.func,
+        authenticationResult,
+        authorizationResult,
+        match.func,
+      ],
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
@@ -768,12 +787,85 @@ describe("Command gateway", () => {
           .digest("hex"),
       );
     });
-    it("gives the request no address, and no name when none can be trusted", async () => {
+    it("gives the request no name when no address can be trusted", async () => {
       const [served] = await start();
-      const req = named(served, address);
-      expect(Object.keys(req)).to.deep.equal(["headers", "callerHmac"]);
       expect(named(served)).to.not.have.property("callerHmac");
       expect(named(served, "some-text")).to.not.have.property("callerHmac");
+    });
+    it("leaves a route it serves itself, and one it passes on, no way to read the address", async () => {
+      // A real request through a real server, as the handlers would get it.
+      for (const route of ["served", "forwarded"]) {
+        const posts = await start();
+        const { options } = posts[route == "served" ? 0 : 1];
+        const seen = await new Promise((resolve, reject) => {
+          const app = express();
+          app.set("trust proxy", true);
+          app.post("/", options.preMiddleware[0], (req, res) => {
+            resolve({
+              req: inspect(
+                {
+                  headers: req.headers,
+                  rawHeaders: req.rawHeaders,
+                  headersDistinct: req.headersDistinct,
+                  ip: req.ip,
+                  ips: req.ips,
+                  forwarded: req.get("x-forwarded-for"),
+                },
+                { depth: 5 },
+              ),
+              callerHmac: req.callerHmac,
+            });
+            res.end();
+          });
+          app.use((error, _req, res, _next) => {
+            reject(error);
+            res.end();
+          });
+          const listening = app.listen(0, "127.0.0.1", () =>
+            fetch(`http://127.0.0.1:${listening.address().port}/`, {
+              method: "POST",
+              headers: {
+                "X-Forwarded-For": `198.51.100.9, ${address}`,
+                Forwarded: `for=${address}`,
+                "X-Real-IP": address,
+                "X-Kept": "some-kept-header",
+              },
+            })
+              .catch(reject)
+              .finally(() => listening.close()),
+          );
+        });
+        expect(seen.callerHmac).to.match(/^[0-9a-f]{64}$/);
+        expect(seen.req).to.include("some-kept-header");
+        for (const gone of [address, "198.51.100.9", "203.", "198."])
+          expect(seen.req, route).to.not.include(gone);
+        restore();
+      }
+    });
+    it("drops a name the caller wrote into the body, last of all", async () => {
+      for (const post of await start()) {
+        const drop = post.options.preMiddleware.at(-1);
+        const req = {
+          headers: {},
+          body: { payload: {}, tx: { callerHmac: "a".repeat(64), id: "x" } },
+        };
+        const next = fake();
+        drop(req, {}, next);
+        expect(next).to.have.been.calledOnceWithExactly();
+        expect(req.body).to.deep.equal({ payload: {}, tx: { id: "x" } });
+        expect(req).to.not.have.property("callerHmac");
+        for (const body of [undefined, {}, { tx: null }, { tx: "text" }])
+          drop({ headers: {}, body }, {}, fake());
+      }
+    });
+    it("drops that name after a multipart body is read", async () => {
+      const upload = () => {};
+      replace(deps, "uploader", fake.returns(upload));
+      const posts = await start({
+        commands: [{ name: "served", local: true, multipart: true }],
+      });
+      const list = posts[0].options.preMiddleware;
+      expect(list.indexOf(upload)).to.equal(list.length - 2);
     });
     it("reads the secret once, when it starts", async () => {
       const secretFn = fake.resolves(callerHmacSecret);

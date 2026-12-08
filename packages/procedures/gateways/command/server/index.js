@@ -27,12 +27,29 @@ export default async ({
     secret: await secretFn(secretName),
     hops: process.env.CLIENT_ADDRESS_HOPS,
   });
-  // Names the caller before the route's handler is reached, whether the
-  // gateway serves the route itself or passes it on, so neither is handed
-  // the caller's address.
+  // Names the caller before anything else on a route, whether the gateway
+  // serves the route itself or passes it on, and then takes the caller's
+  // address off the request, so nothing after this, neither a later
+  // middleware nor a route the gateway serves itself, can read, log or pass
+  // it on. Express's own `req.ip` and `req.ips` are read from these headers
+  // or from the connection, which is Google's.
+  const addressHeaders = ["x-forwarded-for", "forwarded", "x-real-ip"];
   const nameCaller = (req, _res, next) => {
     const hmac = callerHmac(req.headers["x-forwarded-for"]);
+    for (const header of addressHeaders) delete req.headers[header];
+    // Names and values in turn, as they arrived. node counts through this
+    // list by its first length, so a value is emptied where it is.
+    const raw = req.rawHeaders || [];
+    for (let i = 0; i < raw.length; i += 2)
+      if (addressHeaders.includes(raw[i].toLowerCase())) raw[i + 1] = "";
     if (hmac) req.callerHmac = hmac;
+    next();
+  };
+  // The only name a caller has is the one made above. One the caller wrote
+  // into the body is dropped once the body is whole, so a route the gateway
+  // serves itself, which is handed that body, can't take it for the caller's.
+  const dropClaimedName = (req, _res, next) => {
+    if (req.body?.tx) delete req.body.tx.callerHmac;
     next();
   };
 
@@ -124,6 +141,7 @@ export default async ({
               ]
             : []),
           ...(multipart ? [deps.uploader(uploadLimits)] : []),
+          dropClaimedName,
         ],
       },
     );

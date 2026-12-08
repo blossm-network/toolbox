@@ -84,6 +84,9 @@ describe("Event transaction schema", () => {
       callerHmac.slice(1),
       `${callerHmac}0`,
       "",
+      null,
+      false,
+      0,
     ])
       await assert.rejects(normalize({ callerHmac: other }), (error) => {
         assert(error.errors["tx.callerHmac"], `expected an error for ${other}`);

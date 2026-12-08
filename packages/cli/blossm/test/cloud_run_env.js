@@ -175,6 +175,9 @@ describe("Cloud Run environment file generation", () => {
         },
       },
       yaml: { stringify: (value) => value },
+      // No keys are declared here, so nothing is granted.
+      keyBindings: () => [],
+      bucketBindings: () => [],
       command: () => [{ name: "before" }, [prepare, deploy], { name: "after" }],
     });
     writeBuild({

@@ -32,7 +32,9 @@ export default ({
     const tx = await normalizeTransactionFn({
       ...(txClaims && { claims: txClaims }),
       ...(txId && { id: txId }),
-      ...(callerHmac && { callerHmac }),
+      // Kept whenever it was sent, so the schema refuses one that is not a
+      // caller's name instead of the event being stored as if unnamed.
+      ...(callerHmac !== undefined && { callerHmac }),
       path: txPath,
     });
 

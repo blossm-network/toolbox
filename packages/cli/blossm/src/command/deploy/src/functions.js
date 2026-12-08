@@ -87,7 +87,7 @@ export default {
             ...(idempotency && { idempotency }),
           },
           tx: {
-            ...(callerHmac && { callerHmac }),
+            ...(callerHmac !== undefined && { callerHmac }),
             ...(txId && { id: txId }),
             ...(path && { path }),
           },
