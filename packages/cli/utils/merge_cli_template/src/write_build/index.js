@@ -13,7 +13,6 @@ import job from "./job.js";
 import fact from "./fact.js";
 import viewComposite from "./view_composite.js";
 import { rolesUpload } from "./steps/upload_roles.js";
-import runtimeIdentity from "./steps/runtime_identity.js";
 import callerBindings, {
   bucketBindings,
   keyBindings,
@@ -543,6 +542,7 @@ export default ({
   callees,
   readsRoles,
   keys,
+  startupKeys = [],
   cloudRun,
   eventStore: eventStoreKind,
   postgres,
@@ -621,20 +621,36 @@ export default ({
 
   const build = {
     steps: [
-      // The declared keys and the buckets read with them exist before the
-      // build does, so their grants come first: the suites use them as the
-      // build's identity, in dry runs too, and a deployed revision that reads
-      // a secret as it starts has to be let before it is deployed. Cloud Build
-      // substitutes the account of a build on the project's default identity.
-      ...(procedure != "event-store"
+      // The suites use the declared keys as the build identity, in dry runs
+      // too. A build on the project's default identity manages its own access.
+      ...(buildServiceAccount && procedure != "event-store"
         ? [
-            ...new Set([
-              buildServiceAccount ?? "${SERVICE_ACCOUNT_EMAIL}",
-              ...(strict ? [runtimeIdentity(cloudRun)] : []),
-            ]),
+            ...keyBindings({ keys, member: buildServiceAccount, project }),
+            ...bucketBindings({
+              ...buckets,
+              keys,
+              member: buildServiceAccount,
+              project,
+            }),
+          ]
+        : []),
+      // What a service reads before it listens: let to the build's identity,
+      // which starts the service for the suites, and to the runtime's ahead
+      // of the deploy, or the new revision could never become ready. The
+      // template gives these only to a procedure whose identities are named.
+      ...(startupKeys.length
+        ? [
+            buildServiceAccount,
+            ...(strict ? [cloudRun.serviceAccount] : []),
           ].flatMap((member) => [
-            ...keyBindings({ keys, member, project }),
-            ...bucketBindings({ ...buckets, keys, member, project }),
+            ...keyBindings({ keys: startupKeys, member, project }),
+            ...bucketBindings({
+              secretBucket,
+              secretBucketKeyRing,
+              keys: startupKeys,
+              member,
+              project,
+            }),
           ])
         : []),
       ...steps({
@@ -707,6 +723,8 @@ export default ({
             name,
             context,
             callees,
+            keys,
+            buckets,
             cloudRun,
             serviceName: `${region}-${operationName}-${operationHash}`,
             region,

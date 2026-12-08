@@ -25,9 +25,6 @@ describe("Generated build steps", () => {
         },
       },
       yaml: { stringify: (value) => value },
-      // No keys are declared here, so nothing is granted.
-      keyBindings: () => [],
-      bucketBindings: () => [],
       ...Object.fromEntries(
         Object.values(procedures).map((name) => [name, (options) => [options]]),
       ),

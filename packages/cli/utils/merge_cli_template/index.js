@@ -798,9 +798,12 @@ const configure = async (workingDir, configFn, env, strict) => {
       workingDir,
       callees,
       readsRoles: readsRoles(config),
-      keys: gatewayKeys({
+      keys: config.keys,
+      startupKeys: gatewayKeys({
         procedure,
-        keys: config.keys,
+        env,
+        runtimeServiceAccounts: config.runtimeServiceAccounts,
+        buildServiceAccount: buildServiceAccount({ env, config: blossmConfig }),
         secretBucketKeyRing,
         secretBucketKeyLocation,
       }),
