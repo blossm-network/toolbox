@@ -1,6 +1,6 @@
 {
   "name": "@blossm/cli",
-  "version": "0.0.1992",
+  "version": "0.0.1993",
   "description": "A command line tool for interacting with blossm.",
   "main": "src/index.js",
   "type": "module",
