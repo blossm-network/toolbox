@@ -16,7 +16,7 @@ export default ({
       eventData,
       returnOutcomes,
       returnEvents,
-      tx: { id: txId, path: txPath, ip: txIp } = {},
+      tx: { id: txId, path: txPath, callerHmac } = {},
     }) => {
       return deps
         .rpc({
@@ -27,11 +27,11 @@ export default ({
           eventData,
           ...(returnOutcomes && { returnOutcomes: true }),
           ...(returnEvents && { returnEvents: true }),
-          ...((claims || txId || txPath) && {
+          ...((claims || txId || txPath || callerHmac) && {
             tx: {
               ...(claims && { claims }),
               ...(txPath && { path: txPath }),
-              ...(txIp && { ip: txIp }),
+              ...(callerHmac && { callerHmac }),
               ...(txId && { id: txId }),
             },
           }),
@@ -239,7 +239,7 @@ export default ({
       operation,
       step,
       eventData,
-      tx: { id: txId, path: txPath, ip: txIp } = {},
+      tx: { id: txId, path: txPath, callerHmac } = {},
     }) =>
       deps
         .rpc({
@@ -252,11 +252,11 @@ export default ({
           operation,
           step,
           eventData,
-          ...((claims || txId || txPath) && {
+          ...((claims || txId || txPath || callerHmac) && {
             tx: {
               ...(claims && { claims }),
               ...(txPath && { path: txPath }),
-              ...(txIp && { ip: txIp }),
+              ...(callerHmac && { callerHmac }),
               ...(txId && { id: txId }),
             },
           }),

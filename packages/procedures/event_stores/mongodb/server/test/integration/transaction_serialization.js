@@ -28,7 +28,7 @@ describe("MongoDB transaction operation serialization", function () {
       isPublic: true,
     });
     await Promise.all(
-      mongoose.modelNames().map((name) => mongoose.model(name).init())
+      mongoose.modelNames().map((name) => mongoose.model(name).init()),
     );
     counts = mongoose.model("counts");
     events = mongoose.model("events");
@@ -48,13 +48,13 @@ describe("MongoDB transaction operation serialization", function () {
         } finally {
           active--;
         }
-      }
+      },
     );
   });
 
   beforeEach(async () => {
     await Promise.all(
-      mongoose.modelNames().map((name) => mongoose.model(name).deleteMany({}))
+      mongoose.modelNames().map((name) => mongoose.model(name).deleteMany({})),
     );
     active = maximum = 0;
     roots = [];
@@ -97,7 +97,7 @@ describe("MongoDB transaction operation serialization", function () {
       [
         { root: "a", value: 1 },
         { root: "z", value: 2 },
-      ]
+      ],
     );
     const saved = await events
       .find()
@@ -109,7 +109,7 @@ describe("MongoDB transaction operation serialization", function () {
         ["a", 0],
         ["z", 0],
         ["z", 1],
-      ]
+      ],
     );
     assert.equal(await publications.countDocuments(), 3);
   });
@@ -117,7 +117,8 @@ describe("MongoDB transaction operation serialization", function () {
   it("preserves transaction metadata and its committed hash after Mongo readback", async () => {
     const tx = {
       id: "metadata-roundtrip",
-      ip: "127.0.0.1",
+      callerHmac:
+        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       claims: {
         exp: "2026-11-11T00:00:00.000Z",
         iat: "2026-11-10T00:00:00.000Z",
@@ -191,7 +192,7 @@ describe("MongoDB transaction operation serialization", function () {
     for (const tx of invalid) {
       await assert.rejects(
         session.withTransaction(() => append(["invalid"], tx)),
-        /Invalid transaction metadata/
+        /Invalid transaction metadata/,
       );
     }
     assert.equal(roots.length, 0);
@@ -206,7 +207,7 @@ describe("MongoDB transaction operation serialization", function () {
         await append(["z", "a", "z"]);
         throw new Error("abort multi-root");
       }),
-      /abort multi-root/
+      /abort multi-root/,
     );
     assert.equal(maximum, 1);
     assert.deepEqual(roots, ["a", "z"]);

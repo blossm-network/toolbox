@@ -210,7 +210,7 @@ const executeStep = async (step) => {
         ...step.context,
       },
       tx: {
-        ip: step.ip,
+        callerHmac: step.callerHmac,
       },
       payload: {
         ...step.payload,

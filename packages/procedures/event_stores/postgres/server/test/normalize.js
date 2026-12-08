@@ -394,7 +394,8 @@ describe("Postgres event store schema normalization", () => {
     const { normalizeTransactionFn } = normalize();
     const tx = {
       id: "authenticated",
-      ip: "127.0.0.1",
+      callerHmac:
+        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       claims: {
         iss: "issuer",
         aud: ["a", "b"],

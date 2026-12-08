@@ -12,7 +12,7 @@ export default async ({
   payload,
   // uncomment the stuff you need.
   // root,
-  // ip,
+  // callerHmac,
   // context,
   // aggregateFn,
   // commandFn,

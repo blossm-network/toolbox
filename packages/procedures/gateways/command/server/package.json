@@ -17,6 +17,7 @@
   "dependencies": {
     "@blossm/authentication-middleware": "^0.0.156",
     "@blossm/authorization-middleware": "^0.0.153",
+    "@blossm/caller-hmac": "^0.0.0",
     "@blossm/command-gateway-post": "^0.0.414",
     "@blossm/cors-middleware": "^0.0.59",
     "@blossm/server": "^0.0.50",

@@ -5,6 +5,7 @@
     "@blossm/gcp-kms": "*",
     "@blossm/gcp-token": "*",
     "@blossm/gcp-storage": "*",
+    "@blossm/gcp-secret": "*",
     "@blossm/key-claims": "*",
     "@blossm/terminated-session-check": "*",
     "@blossm/deleted-scene-check": "*",

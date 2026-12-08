@@ -602,7 +602,33 @@ records in the zone.
 A gateway's `CLIENT_ADDRESS_HOPS` is the number of addresses Google appends
 to `X-Forwarded-For` before a request reaches the service: the caller's, and
 then the load balancer's when there is one. Anything earlier in the header
-was sent by the caller and cannot be trusted.
+was sent by the caller and cannot be trusted. A command gateway does not
+start when the value is set to anything but a positive whole number.
+
+A command gateway never passes that address on. It names the caller with
+`@blossm/caller-hmac`: an HMAC-SHA-256 of the address (an IPv4 address whole,
+an IPv6 address down to its /64) under the secret `caller-hmac-key`, as 64
+lowercase hex characters. That name is the request's `tx.callerHmac`, the
+`callerHmac` a command's `main` is handed, and what every event the request
+writes keeps in its `tx`. The address is in none of them, and a store refuses
+a `tx.callerHmac` of any other shape. A request whose address can't be read
+has no `callerHmac`.
+
+The secret is one long random text for each network and environment, shared
+by all its command gateways so that one caller has one name. Make it once,
+before the first command gateway is built:
+
+```
+blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e <environment>
+```
+
+`src/gateway_keys.js` adds the secret's key (`secrets-bucket/caller-hmac-key`,
+to decrypt) to the keys of every command gateway, so the build grants each
+gateway's identity, and the build's own, leave to decrypt it and to read the
+secrets bucket. No command, store, fact or view is granted either. A new
+version of the wrapping key changes nothing. Replacing the secret's text
+changes every caller's name at once: counts kept against the old names are
+left behind, so replace it only when it has leaked.
 
 ## Integration suites in generated builds
 
@@ -668,7 +694,7 @@ to any event store beside the command. The suite then runs the work again in
 its own process with the stored completion hidden, through
 `@blossm/command-event/rerun.js`, which fails if a step writes anything that
 is not already stored. A step with an `event` may not state `options`,
-`idempotency`, `ip`, `response`, `tokens` or `revoke`: a push carries and
+`idempotency`, `callerHmac`, `response`, `tokens` or `revoke`: a push carries and
 answers none of them. A `code` other than 204 is held once and nothing more is
 done.
 

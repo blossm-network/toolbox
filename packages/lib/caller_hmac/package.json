@@ -1,0 +1,20 @@
+{
+  "name": "@blossm/caller-hmac",
+  "version": "0.0.0",
+  "description": "Names a caller by a keyed hash of its address, so the address itself is kept nowhere.",
+  "main": "index.js",
+  "type": "module",
+  "author": "blossm.network",
+  "engines": {
+    "node": ">= 24.22.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "mocha --recursive"
+  },
+  "devDependencies": {
+    "mocha": "^12.0.3"
+  }
+}

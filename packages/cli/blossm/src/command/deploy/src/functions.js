@@ -40,7 +40,7 @@ export default {
       );
     },
   commandFn:
-    ({ path, idempotency, context, claims, token, txId, ip }) =>
+    ({ path, idempotency, context, claims, token, txId, callerHmac }) =>
     ({
       name,
       domain,
@@ -87,7 +87,7 @@ export default {
             ...(idempotency && { idempotency }),
           },
           tx: {
-            ...(ip && { ip }),
+            ...(callerHmac && { callerHmac }),
             ...(txId && { id: txId }),
             ...(path && { path }),
           },

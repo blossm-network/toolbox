@@ -26,7 +26,7 @@ export default ({
         root,
         options,
         headers: { idempotency } = {},
-        tx: { ip, id, path } = {},
+        tx: { callerHmac, id, path } = {},
       } = {},
     ) => {
       const headers = {
@@ -35,7 +35,7 @@ export default ({
       };
 
       const tx = {
-        ...(ip && { ip }),
+        ...(callerHmac && { callerHmac }),
         ...(id && { id }),
         ...(path && { path }),
       };

@@ -39,7 +39,7 @@ const claims = "some-claims";
 const txId = "some-txId";
 const issued = "some-issued";
 const idempotency = "some-idempotency";
-const ip = "some-ip";
+const callerHmac = "some-caller-hmac";
 
 const headers = {
   issued,
@@ -47,7 +47,7 @@ const headers = {
 };
 
 const tx = {
-  ip,
+  callerHmac,
 };
 
 const name = "some-name";
@@ -147,7 +147,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId,
-      ip,
+      callerHmac,
       path: [
         {
           procedure,
@@ -168,7 +168,7 @@ describe("Command handler post", () => {
     expect(mainFnFake).to.have.been.calledWith({
       idempotency,
       payload: cleanedPayload,
-      ip,
+      callerHmac,
       aggregateFn,
       commandFn,
       queryAggregatesFn,
@@ -213,7 +213,7 @@ describe("Command handler post", () => {
         },
       ],
       tx: {
-        ip,
+        callerHmac,
         id: txId,
         path: [
           {
@@ -307,7 +307,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId,
-      ip,
+      callerHmac,
       path: [
         {
           procedure,
@@ -328,7 +328,7 @@ describe("Command handler post", () => {
     expect(mainFnFake).to.have.been.calledWith({
       idempotency,
       payload: cleanedPayload,
-      ip,
+      callerHmac,
       aggregateFn,
       commandFn,
       queryAggregatesFn,
@@ -373,7 +373,7 @@ describe("Command handler post", () => {
         },
       ],
       tx: {
-        ip,
+        callerHmac,
         id: txId,
         path: [
           {
@@ -476,7 +476,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId: bodyTxId,
-      ip,
+      callerHmac,
       path: [
         {
           procedure,
@@ -497,7 +497,7 @@ describe("Command handler post", () => {
     expect(mainFnFake).to.have.been.calledWith({
       idempotency,
       payload: cleanedPayload,
-      ip,
+      callerHmac,
       aggregateFn,
       commandFn,
       queryAggregatesFn,
@@ -542,7 +542,7 @@ describe("Command handler post", () => {
         },
       ],
       tx: {
-        ip,
+        callerHmac,
         id: bodyTxId,
         path: [
           {
@@ -743,7 +743,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId,
-      ip,
+      callerHmac,
       path: [
         {
           procedure,
@@ -841,7 +841,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId,
-      ip,
+      callerHmac,
       path: [
         {
           procedure,
@@ -939,7 +939,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId,
-      ip,
+      callerHmac,
       path: [
         ...(req.body.headers.path || []),
         {
@@ -961,7 +961,7 @@ describe("Command handler post", () => {
     expect(mainFnFake).to.have.been.calledWith({
       idempotency,
       payload: cleanedPayload,
-      ip,
+      callerHmac,
       aggregateFn,
       commandFn,
       queryAggregatesFn,
@@ -977,7 +977,7 @@ describe("Command handler post", () => {
       service,
       eventData: [{ event, number: correctNumber }],
       tx: {
-        ip,
+        callerHmac,
         id: txId,
         path: [
           {
@@ -1090,7 +1090,7 @@ describe("Command handler post", () => {
     expect(commandFnFake).to.have.been.calledWith({
       idempotency,
       txId,
-      ip,
+      callerHmac,
       path: [
         {
           procedure,
@@ -1111,7 +1111,7 @@ describe("Command handler post", () => {
     expect(mainFnFake).to.have.been.calledWith({
       idempotency,
       payload: cleanedPayload,
-      ip,
+      callerHmac,
       aggregateFn,
       commandFn,
       queryAggregatesFn,

@@ -11,7 +11,12 @@ const open = { _id: false, strict: false, minimize: false };
 export default (Schema) =>
   new Schema(
     {
-      ip: String,
+      // The caller, named by a keyed hash of its address. An address itself
+      // is never kept, so nothing else is taken here.
+      callerHmac: {
+        type: String,
+        validate: (value) => /^[0-9a-f]{64}$/.test(value),
+      },
       id: String,
       claims: {
         type: new Schema(

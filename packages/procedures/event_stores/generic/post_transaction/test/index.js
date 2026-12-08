@@ -43,12 +43,12 @@ const headers = {
   idempotency,
 };
 const txId = "some-tx-id";
-const txIp = "some-tx-ip";
+const callerHmac = "some-caller-hmac";
 const txPath = "some-tx-path";
 const txClaims = "some-tx-claims";
 const tx = {
   id: txId,
-  ip: txIp,
+  callerHmac,
   path: txPath,
   claims: txClaims,
   some: "bogus",
@@ -141,7 +141,7 @@ describe("Event store post", () => {
           context,
           tx: {
             id: txId,
-            ip: txIp,
+            callerHmac,
             path: txPath,
             claims: txClaims,
           },
@@ -158,7 +158,7 @@ describe("Event store post", () => {
     expect(hashFake.getCall(1)).to.have.been.calledWith(context);
     expect(hashFake.getCall(2)).to.have.been.calledWith({
       id: txId,
-      ip: txIp,
+      callerHmac,
       path: txPath,
       claims: txClaims,
     });
@@ -250,7 +250,7 @@ describe("Event store post", () => {
           context,
           tx: {
             id: txId,
-            ip: txIp,
+            callerHmac,
             path: txPath,
             claims: txClaims,
           },
@@ -267,7 +267,7 @@ describe("Event store post", () => {
     expect(hashFake.getCall(1)).to.have.been.calledWith(context);
     expect(hashFake.getCall(2)).to.have.been.calledWith({
       id: txId,
-      ip: txIp,
+      callerHmac,
       path: txPath,
       claims: txClaims,
     });
@@ -528,7 +528,7 @@ describe("Event store post", () => {
           context,
           tx: {
             id: txId,
-            ip: txIp,
+            callerHmac,
             path: txPath,
             claims: txClaims,
           },
@@ -556,7 +556,7 @@ describe("Event store post", () => {
           context,
           tx: {
             id: txId,
-            ip: txIp,
+            callerHmac,
             path: txPath,
             claims: txClaims,
           },
@@ -588,7 +588,7 @@ describe("Event store post", () => {
           groupsRemoved,
           tx: {
             id: txId,
-            ip: txIp,
+            callerHmac,
             path: txPath,
             claims: txClaims,
           },
@@ -645,7 +645,7 @@ describe("Event store post", () => {
     expect(hashFake.getCall(11)).to.have.been.calledWith(groupsRemoved);
     expect(hashFake.getCall(12)).to.have.been.calledWith({
       id: txId,
-      ip: txIp,
+      callerHmac,
       path: txPath,
       claims: txClaims,
     });
@@ -729,7 +729,7 @@ describe("Event store post", () => {
           context,
           tx: {
             id: txId,
-            ip: txIp,
+            callerHmac,
             path: txPath,
             claims: txClaims,
           },
@@ -744,7 +744,7 @@ describe("Event store post", () => {
     expect(hashFake.getCall(1)).to.have.been.calledWith(context);
     expect(hashFake.getCall(2)).to.have.been.calledWith({
       id: txId,
-      ip: txIp,
+      callerHmac,
       path: txPath,
       claims: txClaims,
     });
