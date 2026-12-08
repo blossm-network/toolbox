@@ -126,7 +126,9 @@ export default ({
                 throw deps.preconditionFailedError.message(
                   "Event number incorrect.",
                   {
-                    info: { expected: event.number, actual: number },
+                    // The number the request required, and the number this
+                    // event would have been given.
+                    info: { expected: number, actual: allottedNumber },
                   },
                 );
 
