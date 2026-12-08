@@ -75,9 +75,16 @@ export default ({
 
     const stored = async () => {
       // One past the end too: a step that wrote more before is another step.
-      const events = await Promise.all(
+      let events = await Promise.all(
         [...keyed.keys(), keyed.length].map((ordinal) => find(key(ordinal))),
       );
+      // Each event is read on its own, so a step committed between the reads
+      // shows in part. A step is written whole: once any of it is seen, the
+      // ones not seen are read again and that answer is final.
+      if (events.some(Boolean))
+        events = await Promise.all(
+          events.map((event, ordinal) => event || find(key(ordinal))),
+        );
       const extra = events.pop();
       if (!extra && !events.some(Boolean)) return;
       // A step is written whole, so a different count is a different step.

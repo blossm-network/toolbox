@@ -224,6 +224,63 @@ describe("Event store commit step", () => {
     assert.equal(f.saved.length, 1);
   });
 
+  // Another writer's step commits while this one is reading it: the first
+  // read of the given key finds nothing, later reads find what is stored.
+  const torn = (f, hidden) => {
+    const find = async ({ query }) =>
+      f.saved.filter(
+        (e) => e.headers.idempotency === query["headers.idempotency"],
+      );
+    let hide = true;
+    return async ({ query }) => {
+      if (hide && query["headers.idempotency"] === hidden) {
+        hide = false;
+        return [];
+      }
+      return find({ query });
+    };
+  };
+
+  for (const ordinal of [0, 1])
+    it(`answers a step it read while event ${ordinal} of it was not yet visible`, async () => {
+      const f = fixture();
+      const winner = await f.commit([event({ a: 1 }), event({ a: 2 })]);
+      const g = fixture({
+        findEventsFn: torn(f, stepKey({ ...step, ordinal })),
+        saveEventsFn: async () => assert.fail("Nothing is written."),
+      });
+      assert.deepEqual(await g.commit([event({ a: 1 }), event({ a: 2 })]), {
+        outcome: DUPLICATE,
+        events: winner.events,
+      });
+    });
+
+  it("answers a longer step as another step when its last event was not yet visible", async () => {
+    const f = fixture();
+    await f.commit([event({ a: 1 }), event({ a: 2 })]);
+    const g = fixture({
+      findEventsFn: torn(f, stepKey({ ...step, ordinal: 1 })),
+    });
+    await assert.rejects(
+      g.commit([event({ a: 1 })]),
+      (error) => error.statusCode === 409,
+    );
+  });
+
+  it("still refuses a step that really differs after reading it again", async () => {
+    const f = fixture();
+    await f.commit([event({ a: 1 }), event({ a: 2 })]);
+    const g = fixture({
+      findEventsFn: torn(f, stepKey({ ...step, ordinal: 1 })),
+    });
+    await assert.rejects(
+      g.commit([event({ a: 1 }), event({ a: 3 })]),
+      (error) =>
+        error.statusCode === 409 && error.toJSON().info.step === "some-step",
+    );
+    assert.equal(f.saved.length, 2);
+  });
+
   it("passes on a stale number that no other writer of the step explains", async () => {
     const f = fixture();
     await assert.rejects(

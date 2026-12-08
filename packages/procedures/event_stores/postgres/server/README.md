@@ -212,7 +212,8 @@ This adapter serves the generic server's exact-event and step routes
 existing `UNIQUE` constraint on `idempotency` is what keeps a step to one write:
 there is no separate table of operations. `test/integration/steps.js` proves, on
 PostgreSQL, one event set under concurrent writers of a step or of the same
-posted events, the stored events after a
+posted events, no refusal of a step read while it is being committed, the stored
+events after a
 lost answer, refusal of a changed step with nothing written, and one completion
 when the command runner is raced, stopped between steps, or reached only by
 outbox recovery.
