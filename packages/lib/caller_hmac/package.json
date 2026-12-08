@@ -1,6 +1,6 @@
 {
   "name": "@blossm/caller-hmac",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Names a caller by a keyed hash of its address, so the address itself is kept nowhere.",
   "main": "index.js",
   "type": "module",

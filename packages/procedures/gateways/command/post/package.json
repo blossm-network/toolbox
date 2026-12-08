@@ -1,7 +1,7 @@
 {
   "name": "@blossm/command-gateway-post",
   "description": "A command gateway server POST handler.",
-  "version": "0.0.414",
+  "version": "0.0.415",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/command-rpc": "^0.0.312",
+    "@blossm/command-rpc": "^0.0.313",
     "@blossm/datetime": "^0.0.19",
     "@blossm/errors": "^0.0.41",
     "@blossm/jwt": "^0.0.75",

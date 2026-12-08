@@ -1,7 +1,7 @@
 {
   "name": "@blossm/command-rpc",
   "description": "Issues a command.",
-  "version": "0.0.312",
+  "version": "0.0.313",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
