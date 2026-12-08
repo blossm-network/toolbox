@@ -3,7 +3,10 @@ import sinonChai from "sinon-chai";
 chai.use(sinonChai);
 const { expect } = chai;
 import { restore, replace, stub, fake, useFakeTimers } from "sinon";
+import { createHash } from "node:crypto";
 import createEvent from "../index.js";
+
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 import { string as dateString } from "@blossm/datetime";
 import deps from "../deps.js";
 
@@ -82,9 +85,9 @@ describe("Create event", () => {
       headers: {
         root,
         topic: `${action}.${domain}.${service}`,
-        idempotency: Buffer.from(
-          `some-idempotency-root!-some-action-some-domain-some-service-some-path-hash${payloadString}`
-        ).toString("hex"),
+        idempotency: sha256(
+          `some-idempotency-root!-some-action-some-domain-some-service-some-path-hash${payloadString}`,
+        ),
         created: dateString(),
         action,
         domain,
@@ -105,7 +108,7 @@ describe("Create event", () => {
     replace(
       deps,
       "uuid",
-      stub().onFirstCall().returns(rootUuid).onSecondCall().returns(idempUuid)
+      stub().onFirstCall().returns(rootUuid).onSecondCall().returns(idempUuid),
     );
 
     const payloadString = "some-payload-string";
@@ -125,9 +128,9 @@ describe("Create event", () => {
       headers: {
         root: rootUuid,
         topic: `${action}.${domain}.${service}`,
-        idempotency: Buffer.from(
-          `idemptUuid!-some-action-some-domain-some-service${payloadString}`
-        ).toString("hex"),
+        idempotency: sha256(
+          `idemptUuid!-some-action-some-domain-some-service${payloadString}`,
+        ),
         created: dateString(),
         action,
         domain,
@@ -173,9 +176,9 @@ describe("Create event", () => {
       headers: {
         root,
         topic: `${action}.${domain}.${service}`,
-        idempotency: Buffer.from(
-          `some-idempotency-root!-some-action-some-domain-some-service-some-path-hash${payloadString}`
-        ).toString("hex"),
+        idempotency: sha256(
+          `some-idempotency-root!-some-action-some-domain-some-service-some-path-hash${payloadString}`,
+        ),
         created: dateString(),
         action,
         domain,
@@ -221,9 +224,9 @@ describe("Create event", () => {
       headers: {
         root,
         topic: `${action}.${domain}.${service}`,
-        idempotency: Buffer.from(
-          `some-idempotency-root!-some-action-some-domain-some-service-some-path-hash${payloadString}`
-        ).toString("hex"),
+        idempotency: sha256(
+          `some-idempotency-root!-some-action-some-domain-some-service-some-path-hash${payloadString}`,
+        ),
         created: dateString(),
         action,
         domain,
