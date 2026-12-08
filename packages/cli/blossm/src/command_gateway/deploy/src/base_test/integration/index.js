@@ -14,6 +14,17 @@ const url = `http://${process.env.MAIN_CONTAINER_NAME}`;
 const existingTopics = [];
 describe("Command gateway integration tests", () => {
   before(async () => {
+    // The gateway reads the secret it names callers with before it listens,
+    // so a request sent as soon as its container is up can be refused.
+    for (let tries = 0; ; tries++) {
+      try {
+        await fetch(url);
+        break;
+      } catch (err) {
+        if (tries == 60) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
     const existence = await Promise.all(
       config.testing.topics.map((topic) => gcpPubsub.exists(topic)),
     );
