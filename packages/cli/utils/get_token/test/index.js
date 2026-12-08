@@ -6,7 +6,9 @@ import deps from "../deps.js";
 // Keep real event construction; replace only credential/store/command seams.
 const create = (failure) => {
   const events = [];
-  const issue = stub().resolves({
+  // Only the second command, session.access, answers with a token.
+  const issue = stub().resolves({ body: {} });
+  issue.onSecondCall().resolves({
     body: { _tokens: [{ value: "access-token" }] },
   });
   const set = stub().returns({ issue });
@@ -78,6 +80,21 @@ describe("Integration token fixture", () => {
       domain: "session",
       service: "core",
     });
+    // The upgrade signs nothing: the token comes from a second command,
+    // sent the context the session now holds.
+    expect(fixture.command.secondCall.args[0]).to.deep.equal({
+      name: "access",
+      domain: "session",
+      service: "core",
+    });
+    expect(fixture.set.secondCall.args[0].context).to.deep.equal({
+      ...fixture.set.firstCall.args[0].context,
+      principal,
+    });
+    expect(fixture.set.secondCall.args[0].claims).to.deep.equal(
+      fixture.set.firstCall.args[0].claims,
+    );
+    expect(fixture.issue.secondCall.args).to.deep.equal([{}]);
   });
 
   it("keeps explicitly supplied context and binds a scoped permission role to its subject", async () => {

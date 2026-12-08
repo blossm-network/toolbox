@@ -1,8 +1,9 @@
 # Integration token fixture
 
 `getToken({permissions, context, subject, password, email})` creates core account,
-role, principal and session events, then calls the core session upgrade command.
-It returns `{token}`. Run it only against a disposable integration environment:
+role, principal and session events, calls the core session `upgrade` command to
+give the session its principal, then the core session `access` command, which
+signs. It returns `{token}`. Run it only against a disposable integration environment:
 it writes fixture entities and uses that environment's signing infrastructure.
 All principal/session references point to `core`, including when the calling
 procedure belongs to another service. Role state includes its network and roles

@@ -122,40 +122,41 @@ export default async ({
       ],
     });
 
+  const principal = {
+    root: principalRoot,
+    service: "core",
+    network: process.env.NETWORK,
+  };
+  const session = {
+    context: {
+      network: process.env.NETWORK,
+      ...context,
+      session: {
+        root: sessionRoot,
+        service: "core",
+        network: process.env.NETWORK,
+      },
+    },
+    claims: {
+      iss: `session.core.${process.env.NETWORK}/upgrade`,
+      aud: `${process.env.NETWORK}`,
+      exp: "9999-12-31T00:00:00.000Z",
+    },
+  };
+
+  // Give the session its principal. This writes and signs nothing.
+  await deps
+    .command({ name: "upgrade", domain: "session", service: "core" })
+    .set(session)
+    .issue({ principal }, { root: sessionRoot });
+
+  // Sign for what the session now holds.
   const {
     body: { _tokens },
   } = await deps
-    .command({
-      name: "upgrade",
-      domain: "session",
-      service: "core",
-    })
-    .set({
-      context: {
-        network: process.env.NETWORK,
-        ...context,
-        session: {
-          root: sessionRoot,
-          service: "core",
-          network: process.env.NETWORK,
-        },
-      },
-      claims: {
-        iss: `session.core.${process.env.NETWORK}/upgrade`,
-        aud: `${process.env.NETWORK}`,
-        exp: "9999-12-31T00:00:00.000Z",
-      },
-    })
-    .issue(
-      {
-        principal: {
-          root: principalRoot,
-          service: "core",
-          network: process.env.NETWORK,
-        },
-      },
-      { root: sessionRoot },
-    );
+    .command({ name: "access", domain: "session", service: "core" })
+    .set({ ...session, context: { ...session.context, principal } })
+    .issue({});
 
   return { token: _tokens[0].value };
 };
