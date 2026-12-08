@@ -1,6 +1,6 @@
 {
   "name": "@blossm/get-token",
-  "version": "0.0.417",
+  "version": "0.0.418",
   "description": "Gets a token for a development environment.",
   "main": "index.js",
   "type": "module",
