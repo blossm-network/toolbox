@@ -18,6 +18,7 @@ const rendered = (config, { serviceAccount = runtime, coreIsOwn } = {}) =>
     name: config.name,
     context: config.context,
     callees: directCallees(config, { coreIsOwn }),
+    keys: config.keys,
     cloudRun: { serviceAccount },
     serviceName: "own-service",
     region: "us-east1",
@@ -232,32 +233,23 @@ describe("Caller bindings", () => {
       { ring: "jwt", name: "access", use: "sign" },
       { ring: "jwt", name: "access", use: "verify", location: "us-east1" },
     ];
-    const granted = (keys) =>
-      keyBindings({ keys, member: runtime, project: "blossm-dev" }).map(
-        ({ args }) =>
-          [
-            args[3],
-            ...["location", "keyring", "member", "role"].map(
-              (flag) =>
-                args.find((a) => a.startsWith(`--${flag}=`)).split("=")[1],
-            ),
-          ].join(" "),
-      );
-    assert.deepEqual(granted(keys), [
-      `access global jwt serviceAccount:${runtime} roles/cloudkms.signer`,
-      `access global jwt serviceAccount:${runtime} roles/cloudkms.viewer`,
-      `access us-east1 jwt serviceAccount:${runtime} roles/cloudkms.publicKeyViewer`,
-    ]);
-    // Granted ahead of the deploy, not with the access to other services.
     assert.deepEqual(
       rendered({ procedure: "fact", name: "public-key", keys }),
-      [invoker("own-service", runtime)],
+      [
+        invoker("own-service", runtime),
+        `kms keys global/jwt/access ${runtime} cloudkms.signer`,
+        `kms keys global/jwt/access ${runtime} cloudkms.viewer`,
+        `kms keys us-east1/jwt/access ${runtime} cloudkms.publicKeyViewer`,
+      ],
     );
     for (const key of [
       { ring: "jwt", name: "access", use: "admin" },
       { name: "access", use: "sign" },
     ])
-      assert.throws(() => granted([key]), /keys needs/);
+      assert.throws(
+        () => rendered({ procedure: "fact", keys: [key] }),
+        /keys needs/,
+      );
   });
 
   it("grants only the check-in without a configured runtime identity", () => {
@@ -322,6 +314,22 @@ describe("Caller bindings", () => {
         ]),
       ),
       [],
+    );
+    // The runtime identity's grants ride along with its other bindings.
+    assert.equal(
+      callerBindings({
+        procedure: "command",
+        keys: [secret],
+        buckets: {
+          secretBucket: "secrets",
+          secretBucketKeyRing: "secrets-bucket",
+        },
+        cloudRun: { serviceAccount: runtime },
+        serviceName: "own-service",
+        region: "us-east1",
+        project: "blossm-dev",
+      }).filter(({ entrypoint }) => entrypoint == "bash").length,
+      1,
     );
   });
 

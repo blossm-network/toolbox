@@ -622,18 +622,22 @@ before the first command gateway is built:
 blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e <environment>
 ```
 
-`src/gateway_keys.js` adds the secret's key (`secrets-bucket/caller-hmac-key`,
-to decrypt) to the keys of every command gateway, so the build grants each
-gateway's identity, and the build's own, leave to decrypt it and to read the
-secrets bucket. No command, store, fact or view is granted either.
+A command gateway reads the secret before it listens, so its build opens by
+granting leave to decrypt the secret's key (`secrets-bucket/caller-hmac-key`)
+and to read the secrets bucket: to the build identity, which starts the
+gateway for the suites, and, when the build deploys, to the gateway's runtime
+identity, ahead of `gcloud run deploy`. `src/gateway_keys.js` names the key,
+so no gateway declares it. No other procedure's build is given these steps.
 
-A gateway reads the secret before it listens, so the grants on a procedure's
-declared keys and on the buckets read with them are the first steps of its
-build, ahead of the suites and of the deploy: to the build's identity always,
-and to the runtime identity when the build deploys. Without a configured
-identity those are the build's own account (`${SERVICE_ACCOUNT_EMAIL}`, which
-Cloud Build substitutes) and the project's default compute account. The
-build's identity has to be allowed to set access on the key and the bucket. A new
+Whoever can read the secret can make a name for any address, so it is granted
+only to identities that are named. A command gateway must have a build
+identity (`buildServiceAccounts.<env>` in `config.yaml`) and a runtime
+identity of its own (`runtimeServiceAccounts.<env>` in its `blossm.yaml`);
+the environment-wide default in `config.yaml` does not count, since other
+services may run as it. Without both the template is refused before a build
+is written, and the secret is never granted to a project default account.
+The build identity has to be allowed to set access on the key and the bucket.
+A new
 version of the wrapping key changes nothing. Replacing the secret's text
 changes every caller's name at once: counts kept against the old names are
 left behind, so replace it only when it has leaked.
