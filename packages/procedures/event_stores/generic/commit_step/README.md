@@ -16,7 +16,8 @@ answers `{ outcome, events }`:
 - A later call with the same events answers `duplicate` with those stored events,
   and writes nothing. So does a call that loses a race to another writer of the
   same step.
-- A later call whose events differ answers 409 and writes nothing. Events are the
+- A later call whose events differ answers 409, with the step's name as
+  `info.step`, and writes nothing. Events are the
   same when their root, action, domain, service, network, version, payload,
   context, groups and any required number are the same. When they were made and
   the transaction that carried them are not compared.

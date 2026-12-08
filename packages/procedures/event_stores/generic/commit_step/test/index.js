@@ -146,7 +146,8 @@ describe("Event store commit step", () => {
     ])
       await assert.rejects(
         f.commit(changed),
-        (error) => error.statusCode === 409,
+        (error) =>
+          error.statusCode === 409 && error.toJSON().info.step === "some-step",
       );
     assert.equal(f.saved.length, 1);
   });
