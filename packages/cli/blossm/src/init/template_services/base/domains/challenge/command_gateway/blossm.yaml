@@ -3,10 +3,6 @@ service: core
 
 # Specifies commands that get forwarded to the core layer network to fulfill.
 commands:
-  - name: issue
-    protection: none
-    service: core
-    network: $core
   - name: answer
     protection: none
     key: challenge
