@@ -179,17 +179,22 @@ export const outcome = (error) => {
   return { unknown: "the read failed for another reason" };
 };
 
-// gcloud is given no input and a minute: a read that stops to ask something
-// (to install a component, say) has no one to answer it, and would otherwise
-// hold the whole report.
+// What gcloud is run with. It is given no input and a minute: a read that
+// stops to ask something (to install a component, say) has no one to answer
+// it, and would otherwise hold the whole report. And it is made to ask: an
+// operator who has turned gcloud's questions off has every one answered with
+// its default, and the default for installing a component is yes. `--quiet`
+// and the value 1 do the same, so neither is used here.
+export const unattended = (env = process.env) => ({
+  maxBuffer: 64 * 1024 * 1024,
+  timeout: 60_000,
+  env: { ...env, CLOUDSDK_CORE_DISABLE_PROMPTS: "0" },
+});
+
 const gcloud = (args) =>
   new Promise((resolve, reject) =>
-    execFile(
-      "gcloud",
-      args,
-      { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 },
-      (error, stdout, stderr) =>
-        error ? reject(Object.assign(error, { stderr })) : resolve(stdout),
+    execFile("gcloud", args, unattended(), (error, stdout, stderr) =>
+      error ? reject(Object.assign(error, { stderr })) : resolve(stdout),
     ).stdin.end(),
   );
 

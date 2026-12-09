@@ -13,7 +13,7 @@ import {
   serviceAgents,
 } from "@blossm/gcp-project-contract";
 
-import reader, { reads } from "../src/project/gcloud.js";
+import reader, { reads, unattended } from "../src/project/gcloud.js";
 import { check, exitCode, report } from "../src/project/check/index.js";
 import { Refusal } from "../src/project/load.js";
 import { expectedKey } from "../src/project/check/rows.js";
@@ -350,6 +350,20 @@ describe("blossm project check", () => {
       assert.equal(result.by["database blossm"].status, "MISSING");
       assert.equal(exitCode(result.rows), 1);
       assert(gone);
+    });
+
+    it("has gcloud ask its questions, so that none is answered with its default", () => {
+      // An operator who turned the questions off would have a missing
+      // component installed by a read.
+      const { env, timeout } = unattended({
+        CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
+        PATH: "/bin",
+      });
+      assert.deepEqual(env, {
+        CLOUDSDK_CORE_DISABLE_PROMPTS: "0",
+        PATH: "/bin",
+      });
+      assert.equal(timeout, 60_000);
     });
 
     it("tells an expired login, a missing gcloud and anything else apart, by kind only", async () => {
