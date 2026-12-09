@@ -1,3 +1,5 @@
+import { pushIdentity } from "@blossm/gcp-project-contract";
+
 import ensureResource from "./ensure_resource.js";
 import subscriptionName from "./subscription_name.js";
 import { delivery, deadLetters } from "../../event_rules.js";
@@ -83,7 +85,7 @@ export default ({
             // Cloud Run takes a token made out to the service's address,
             // whatever path the push goes to.
             `--push-auth-token-audience=${endpoint}`,
-            `--push-auth-service-account=cloud-run-pubsub-invoker@${project}.iam.gserviceaccount.com`,
+            `--push-auth-service-account=${pushIdentity(project)}`,
           ]),
       `--topic-project=${project}`,
       ...policy,

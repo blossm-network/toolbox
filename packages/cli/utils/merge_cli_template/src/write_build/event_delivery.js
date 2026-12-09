@@ -1,3 +1,5 @@
+import { serviceAgents } from "@blossm/gcp-project-contract";
+
 import addPubSubPolicy from "./steps/add_pubsub_policy.js";
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import createPubsubTopic from "./steps/create_pubsub_topic.js";
@@ -9,8 +11,7 @@ import eventRules, { deadLetters } from "../event_rules.js";
 // Pub/Sub's own account in the project the build is submitted to, whose
 // number Cloud Build substitutes. It is what moves a notice to the
 // dead-letter topic and takes it off the subscription that kept failing.
-const pubsubAgent =
-  "service-${PROJECT_NUMBER}@gcp-sa-pubsub.iam.gserviceaccount.com";
+const pubsubAgent = serviceAgents.pubsub.member("${PROJECT_NUMBER}");
 
 // What a procedure that runs on events asks of Pub/Sub: leave for a push to
 // reach it, the project's dead-letter topic and the subscription that holds

@@ -3,6 +3,7 @@ import normalize from "@blossm/normalize-cli";
 import roboSay from "@blossm/robo-say";
 import gcpSecret from "@blossm/gcp-secret";
 import rootDir from "@blossm/cli-root-dir";
+import { secretsRing } from "@blossm/gcp-project-contract";
 import fs from "fs";
 import path from "path";
 
@@ -49,13 +50,13 @@ const create = async (input) => {
 
   await gcpSecret.create(input.name, message, {
     project: envProject({ config: blossmConfig, env }),
-    ring: "secrets-bucket",
-    location: "global",
+    ring: secretsRing.name,
+    location: secretsRing.location,
     bucket: envSecretsBucket({ config: blossmConfig, env }),
   });
-  //eslint-disable-next-line no-console
+
   console.log(
-    roboSay("All done. Your secret has been encrypted and uploaded.")
+    roboSay("All done. Your secret has been encrypted and uploaded."),
   );
 };
 
