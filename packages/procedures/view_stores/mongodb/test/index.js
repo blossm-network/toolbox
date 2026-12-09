@@ -315,6 +315,35 @@ describe("View store", () => {
     expect(deps.db.write).to.have.been.calledOnce;
   });
 
+  it("fails, and says nothing was older, where every try is refused and no kept mark says why", async () => {
+    const store = fakeStore();
+    store.marks.updateOne = fake.rejects(
+      Object.assign(new Error("duplicate"), { code: 11000 }),
+    );
+    // Nothing kept: the mutation is still to be made.
+    store.marks.findOne = fake.resolves(null);
+    const { writeFn, removeFn } = (await started(store)).firstCall.args[0];
+    const query = { "headers.id": "some-id" };
+    for (const mutate of [
+      () => writeFn({ query, data: { "body.a": 1 }, mark }),
+      () => removeFn(query, { mark }),
+    ]) {
+      let actual;
+      try {
+        await mutate();
+      } catch (error) {
+        actual = error;
+      }
+      expect(actual).to.be.an("error");
+      expect(actual.message).to.equal("The row's mark could not be taken.");
+      // Not one the server answers as the sender's: it is sent again.
+      expect(actual.statusCode).to.equal(undefined);
+    }
+    expect(store.marks.updateOne).to.have.callCount(12);
+    expect(deps.db.write).not.to.have.been.called;
+    expect(store.deleteOne).not.to.have.been.called;
+  });
+
   it("lets any other failure of the mark, and of the write, through", async () => {
     const store = fakeStore();
     const failure = Object.assign(new Error("down"), { code: 91 });

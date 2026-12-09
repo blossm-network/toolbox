@@ -13,8 +13,8 @@
 // their own (`first: [count, shape]`).
 //
 // A map can name members that are required, and sets of which exactly one
-// (`oneOf`) or no more than one (`atMostOneOf`) must be there: a suite that reads one of two members would
-// pass the other by.
+// (`oneOf`) must be there: a suite that reads one of two members would pass
+// the other by.
 
 import eventRules from "./event_rules.js";
 import standIn from "./stand_in.js";
@@ -28,10 +28,11 @@ export const list = (item, { min = 0, first = [0] } = {}) => ({
   min,
   first,
 });
-export const map = (
+export const map = (members, { required = [], oneOf = [] } = {}) => ({
   members,
-  { required = [], oneOf = [], atMostOneOf = [] } = {},
-) => ({ members, required, oneOf, atMostOneOf });
+  required,
+  oneOf,
+});
 export const choose = (pick, shapes) => ({ pick, shapes });
 
 // An event written to a store before a step runs.
@@ -366,26 +367,20 @@ export const kinds = {
           {
             event: map({ domain: any, service: any }),
             examples: list(
-              map(
-                {
-                  state: any,
-                  id: any,
-                  action: any,
-                  // Each is run, so none would run nothing.
-                  actions: list(any, { min: 1 }),
-                  replayFlag: any,
-                  readFact: map(
-                    {
-                      calls: list(map({ params: any, returns: any }), {
-                        min: 1,
-                      }),
-                    },
-                    { required: ["calls"] },
-                  ),
-                  result: any,
-                },
-                { atMostOneOf: [["action", "actions"]] },
-              ),
+              map({
+                state: any,
+                id: any,
+                replayFlag: any,
+                readFact: map(
+                  {
+                    calls: list(map({ params: any, returns: any }), {
+                      min: 1,
+                    }),
+                  },
+                  { required: ["calls"] },
+                ),
+                result: any,
+              }),
               { min: 1 },
             ),
           },
@@ -492,11 +487,6 @@ const INSTEAD = {
   payloads: "the build writes it",
 };
 
-const sets = (shape) => [
-  [shape.oneOf, "one", (found) => found == 1],
-  [shape.atMostOneOf, "no more than one", (found) => found <= 1],
-];
-
 const check = (value, shape, at, kind, what = `a ${kind}'s tests`) => {
   if (shape.any) return;
   if (shape.flag) {
@@ -562,10 +552,9 @@ const check = (value, shape, at, kind, what = `a ${kind}'s tests`) => {
   for (const key of shape.required)
     if (value[key] == null) throw new Error(`${at}.${key} is missing.`);
   // A member written with no value still counts as there.
-  for (const [all, count, allowed] of sets(shape))
-    for (const set of all)
-      if (!allowed(set.filter((key) => key in value).length))
-        throw new Error(`${at} must hold ${count} of ${set.join(" and ")}.`);
+  for (const set of shape.oneOf)
+    if (set.filter((key) => key in value).length != 1)
+      throw new Error(`${at} must hold one of ${set.join(" and ")}.`);
 };
 
 // Throws for the first member of `config.testing` that the build of this

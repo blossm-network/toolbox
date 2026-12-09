@@ -256,9 +256,12 @@ export default async ({
     }
     // Refused by the id: the row has that mark or a greater one, unless
     // what refused it was a document another mutation was making at that
-    // moment. What is kept now says which, and then it is tried again.
+    // moment. What is kept now says which, and then it is tried again. Only
+    // a mark that is kept says the mutation is older: where the tries run
+    // out the mutation was not made, and its sender is to send it again.
     const found = await marks().findOne({ _id: id });
-    if (!deps.accepts(found?.marks?.[mark.key], mark) || !tries) return stale;
+    if (!deps.accepts(found?.marks?.[mark.key], mark)) return stale;
+    if (!tries) throw new Error("The row's mark could not be taken.");
     return marked({ id, mark, stale, fn }, tries - 1);
   };
 
