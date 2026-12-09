@@ -31,13 +31,14 @@ breaks the first two fails at startup; the others fail at the read.
 
 ## Marks
 
-A write or removal that carries a mark (see `@blossm/view-store-mutations`) is taken only when it is no older than what the row last took from the same root.
+Every write and removal carries a mark (see `@blossm/view-store-mutations` for the rule, what a projection has to hold to, and how to operate on what is kept). There is no unmarked path.
 
-- **Kept in `view_marks`,** a collection beside `views`: one document for each row's id, `{ _id, marks: { key: number } }`. It is not part of the row, and a removal leaves it, so reads never see or pass over removed rows and a view's unique indexes are not touched.
-- **Taken in one statement:** an `updateOne` whose filter is the id and "no number for this key higher than mine", with `upsert`. Where the kept number is higher the filter finds nothing, the upsert tries to make a second document with the same `_id`, and MongoDB refuses it: that refusal is the older mutation's answer. What is kept is read once more before saying so, and the mutation is tried again where it would in fact be taken.
-- **In one transaction with the mutation.** Both are kept or neither. Marked mutations of one row wait for each other, and a write the view refuses (a cast, a unique index) keeps no number and is refused as before.
-- **Needs transactions,** so a replica set or a sharded cluster. A marked mutation fails on a standalone server. A mutation without a mark runs as it always did.
-- Nothing removes a document from `view_marks`.
+- **Kept in `view_marks`,** a collection beside `views`: one document for each row's id, `{ _id, marks: { key: { number, generation } } }`. It is not part of the row, and a removal leaves it, so reads never see or pass over removed rows and a view's unique indexes are not touched. Nothing removes a document from `view_marks`.
+- **Made at start.** The store creates `view_marks` explicitly, with majority write concern, before any route is served, and keeps its connection only once that has succeeded. "Already exists" is the one answer it passes over. A transaction that spans shards cannot create a collection, so a mutation's first statement must never have to.
+- **Taken in one statement:** an `updateOne` whose filter is the id and "no mark for this key, or a lesser number, or the same number and a lesser generation", with `upsert`. Where the kept mark is the same or greater the filter finds nothing, the upsert tries to make a second document with the same `_id`, and MongoDB refuses it (11000): that refusal, on this statement alone, is the answer for a mutation that is not later. What is kept is read once more before saying so, and the mutation is tried again where it would in fact be taken (two first mutations of one id can collide the same way).
+- **In one transaction with the mutation.** Both are kept or neither. Mutations of one row wait for each other, and a write the view refuses (a cast, a unique index) keeps no mark and is refused as before.
+- **Needs transactions,** so a replica set or a sharded cluster. Every mutation fails on a standalone server.
+- **A replay's generation** is counted in one document of `view_marks`, `{ _id: { replay: "generation" }, generation }`, whose `_id` no row's id can be. One `findOneAndUpdate` with `$inc` and majority write concern adds to it and answers the new count, outside any mutation's transaction, so replays started at once get different generations.
+- **Resetting:** dropping `views` alone is repaired by a replay. After event streams are reset to lower numbers, drop `views` and `view_marks`, with everything that writes to them stopped and drained. Dropping `view_marks` also starts the count of replays again, which is safe only because the marks went with it.
 
-The integration suite (`BLOSSM_TEST_MONGODB_URI`) runs the marks tests both stores share, `../test/marks.js`, with 40 rounds of each race of marked mutations sent at once.
-
+The integration suite (`BLOSSM_TEST_MONGODB_URI`, a replica set) runs the marks tests both stores share, `../test/marks.js`, with 40 rounds of each race of mutations sent at once, and starts the store on a database whose `view_marks` was dropped. Sharded clusters are not tested here.

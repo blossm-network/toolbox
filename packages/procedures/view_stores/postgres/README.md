@@ -60,7 +60,7 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 
 ## Writes
 
-`write({ store, query, data, arrayFilters })` changes one row, named by `headers.id` in the query, and returns the row after the change. Where no row meets the query it makes one, unless the query has a condition on the body or the update uses a positional operator: then it returns null and writes nothing. That rule is `plan` in `@blossm/view-store-mutations`, shared with the MongoDB view store.
+`write({ store, query, data, arrayFilters, mark })` changes one row, named by `headers.id` in the query, and returns the row after the change. Where no row meets the query it makes one, unless the query has a condition on the body or the update uses a positional operator: then it returns null and writes nothing. That rule is `plan` in `@blossm/view-store-mutations`, shared with the MongoDB view store.
 
 - **Casting and validation** are Mongoose's, on a model with no connection, with the options the MongoDB view store writes with. A value is cast to its field's type, a field the schema does not declare is dropped, what is set is validated, and a new row takes the schema's defaults. An update that does not fit is refused.
 - **Every update operator** MongoDB applies to a document is applied to the row: `$set $unset $inc $mul $min $max $rename $currentDate $bit $push $addToSet $pull $pullAll $pop`, with `$each`, `$sort`, `$slice` and `$position`.
@@ -71,12 +71,13 @@ The operators are applied by this package, to plain paths: the positional operat
 
 ### Marks
 
-`write` and `remove` take a `mark`, `{ key, number }`, as `@blossm/view-store-mutations` hands it: what the mutation was worked out from. The rule, and what a caller sees, are in that package's README.
+`write` and `remove` take a `mark`, `{ key, number, generation }`, as `@blossm/view-store-mutations` hands it. Every mutation has one: there is no unmarked path. The rule, what a projection has to hold to, and how to operate on what is kept are in that package's README.
 
-- **Kept in `view_marks`,** a table beside `views` with one row for each id and a JSON object of the highest number taken from each key. It is not part of a row's document, and a removal leaves it, so nothing a read does has to pass over removed rows.
-- **Taken in one statement:** `INSERT ... ON CONFLICT (id) DO UPDATE ... WHERE` the kept number is missing or no higher, `RETURNING id`. No row back means the mutation is older, and nothing else is done.
-- **In the transaction of the mutation.** The statement runs before the row is read, and holds its row in `view_marks` until the transaction ends. Marked mutations of one id are therefore one after another, and a mutation that fails takes its number back with it. A marked removal runs in a transaction for this.
-- Nothing removes a row from `view_marks`.
+- **Kept in `view_marks`,** a table beside `views` with one row for each id and a JSON object of the greatest mark taken from each key, `{ key: [number, generation] }`. It is not part of a row's document, and a removal leaves it, so nothing a read does has to pass over removed rows. Nothing removes a row from `view_marks`.
+- **Taken in one statement:** `INSERT ... ON CONFLICT (id) DO UPDATE ... WHERE` no mark is kept for the key, or `(kept number, kept generation) < (number, generation)`, `RETURNING id`. PostgreSQL compares the pair left to right, so the number decides before the generation, and an equal pair is not less. No row back means the mutation is not later, and nothing else is done.
+- **In the transaction of the mutation.** The statement runs before the row is read, and holds its row in `view_marks` until the transaction ends. Mutations of one id are therefore one after another, and a mutation that fails takes its mark back with it. A removal runs in a READ COMMITTED transaction for this, and names its row by id.
+- **`generation({ store })`** gives a replay its generation: `nextval` of the sequence `replay_generation`, made beside `views` and `view_marks` in the store's one serialized initializer. A sequence never gives a number twice and is not rolled back, so replays started at once get different generations.
+- **Resetting:** dropping the view's schema drops rows, marks and the sequence together. Dropping `views` alone is repaired by a replay. After event streams are reset to lower numbers, drop the schema, with everything that writes to it stopped and drained.
 
 ### Where writes differ from MongoDB
 
@@ -173,4 +174,4 @@ A write that would give a second row the value is refused with a 409, and nothin
 
 ## Tests
 
-`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...`, `bvu_...`, `bvv_...` and `bvm_...` and drops them. The marks suite is the one both stores run (`../test/marks.js`), with 200 rounds of each race of marked mutations sent at once. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
+`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...`, `bvu_...`, `bvv_...` and `bvm_...` and drops them. The marks suite is the one both stores run (`../test/marks.js`), with 200 rounds of each race of mutations sent at once. The other suites send each mutation as the first mark of a source of its own, which a row always takes. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.

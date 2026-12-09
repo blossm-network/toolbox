@@ -555,4 +555,28 @@ describe("View delete RPC composition", () => {
       ["del", "row", {}],
     ]);
   });
+
+  it("asks the view store for a replay's generation, by its own route and as itself", async () => {
+    const withFake = fake.resolves({ body: { generation: 8 } });
+    const inFake = fake.returns({ with: withFake });
+    const postFake = fake.returns({ in: inFake });
+    const rpcFake = fake.returns({ post: postFake });
+    replace(deps, "rpc", rpcFake);
+    const internalTokenFn = "some-internal-token-fn";
+    const { body } = await viewStore({ name: "example", context: "tenant" })
+      .set({ token: { internalFn: internalTokenFn } })
+      .replayGeneration();
+    expect(body).to.deep.equal({ generation: 8 });
+    expect(rpcFake.firstCall.args[0].operationNameComponents).to.deep.equal([
+      "example",
+      "tenant",
+      "view-store",
+    ]);
+    expect(postFake).to.have.been.calledOnceWithExactly({});
+    expect(inFake).to.have.been.calledOnceWithExactly({});
+    expect(withFake).to.have.been.calledOnceWithExactly({
+      path: "/replay-generation",
+      internalTokenFn,
+    });
+  });
 });

@@ -68,6 +68,7 @@ describe("PostgreSQL view store server, on PostgreSQL", () => {
           ),
           $setOnInsert: { "headers.created": "2026-12-06T00:00:00.000Z" },
         },
+        mark: { key: randomUUID(), number: 0, generation: 0 },
       });
     await put("a", { name: "Running shoes", email: "a@x.org", count: 1 });
     await put("b", { name: "Walking boots", email: "b@x.org", count: 2 });
@@ -96,9 +97,16 @@ describe("PostgreSQL view store server, on PostgreSQL", () => {
       fn: (row) => streamed.push(row.headers.id),
     });
     assert.deepEqual(streamed, ["a", "b"]);
-    assert.deepEqual(await given.removeFn({ "headers.id": "a" }), {
-      deletedCount: 1,
-    });
+    assert.deepEqual(
+      await given.removeFn(
+        { "headers.id": "a" },
+        { mark: { key: randomUUID(), number: 0, generation: 0 } },
+      ),
+      { deletedCount: 1 },
+    );
+    // A replay's generation, from the sequence the store made.
+    assert.equal(await given.generationFn(), 1);
+    assert.equal(await given.generationFn(), 2);
     assert.equal(await given.countFn({ query: {} }), 1);
   });
 });

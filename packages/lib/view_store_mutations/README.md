@@ -1,10 +1,10 @@
 # View-store mutations
 
-Internal view write and removal operations shared by HTTP and transaction adapters. Callers own authentication, authorization and input validation. Writes retain the existing behavior of mapping a supplied context without requiring one; removal requires the configured context and an ID or nonempty query.
+Internal view write and removal operations shared by HTTP and transaction adapters. Callers own authentication, authorization and input validation. Writes retain the existing behavior of mapping a supplied context without requiring one; removal requires the configured context and the row's ID. Every write and removal requires a mark, below.
 
-`write({ writeFn, formatFn, updateFn, updateKeys })({ id, body })` maps the update, raw body conditions, context, groups and trace into persistence arguments. `writeFn({ query, data, arrayFilters })` returns the persisted view or no result. The operation returns `{ view, keys? }`, or `undefined` when nothing matched. `formatFn` receives `{ body, id, created, modified }`; optional `updateFn` transforms the submitted update before mapping.
+`write({ writeFn, formatFn, updateFn, updateKeys })({ id, body })` maps the update, raw body conditions, context, groups and trace into persistence arguments. `writeFn({ query, data, arrayFilters, mark })` returns the persisted view or no result. The operation returns `{ view, keys? }`, or `undefined` when nothing matched. `formatFn` receives `{ body, id, created, modified }`; optional `updateFn` transforms the submitted update before mapping.
 
-`remove({ removeFn })({ id, query, context })` calls `removeFn(query)` with the mapped selector and returns `{ deletedCount }` from persistence.
+`remove({ removeFn })({ id, query, context, mark })` calls `removeFn(query, { mark })` with the mapped selector and returns `{ deletedCount }` from persistence. A removal names its row: `id` is required, and a `query` beside it is a condition on that row. Removal by query alone is refused with 400.
 
 Mongo connection, transaction/session, index and conditional upsert policy stay in the persistence adapter. This library does not send HTTP responses: PUT maps no result to 204 and a result to 200, while DELETE sends its count with 200. Persistence and application callback errors propagate unchanged.
 
@@ -12,17 +12,48 @@ Mongo connection, transaction/session, index and conditional upsert policy stay 
 
 ## Marks
 
-A mutation can say what it was worked out from: `mark: { network, service, domain, root, number }`, one root's events as far as the event numbered `number`. A projection sends one with every write and removal, for the aggregate it played.
+Every write and every removal says what it was worked out from: `mark: { network, service, domain, root, number, generation }`.
 
-A store keeps, for each row, the highest number it has taken from each root, and keeps it after the row is removed. `accepts(stored, number)` is the rule every store follows: a mutation is taken when the row has no number from that root, or one no higher. So:
+- `network`, `service`, `domain` and `root` name the **source**: the one root whose aggregate was played.
+- `number` is that aggregate's `lastEventNumber` when it was read.
+- `generation` is `0` for a play that an event's notice started. A replay asks the target view store for one generation before it reads any root (`POST /replay-generation`), a whole number above zero and higher than any that store gave before, and every play the replay queues carries it. No clock is read.
 
-- **A lower number changes nothing.** It is an older reading of the root that arrived late: a slow play, or a write a replay queued. A write is answered as one whose query no row met (`undefined`, HTTP 204), a removal with `deletedCount: 0`.
-- **The same number is taken again.** What is worked out from the same events is the same, a replay has to be able to write a row again, and one play may write one row more than once.
-- **A removal is kept whether or not the row is there,** so a write worked out before the removal makes no row when it arrives after it. A write with a higher number makes the row again, as a new row.
-- **The number is taken with the mutation or not at all.** A write that is refused keeps no number. A write whose query no row met does: the root was read as far as that number.
-- **Each root is ordered by its own numbers.** A row fed by several roots is not put in one order across them.
+A mutation without a valid mark is refused with 400 before the store is touched. No store has an unmarked path.
 
-`write` hands `writeFn` the mark as `{ key, number }`, where `key` is `markKey` of the root, and `remove` calls `removeFn(query, { mark })`. A marked removal names its row by id. A mark that is not one is refused with 400.
+### The rule
 
-**Limits.** A mutation with no mark is not ordered and changes no kept number. A projection handler has to go by the root's state for this to order its writes: what it works out from the action it is given, from a fact it reads, or from another root it replays into the write is not covered by the played root's number. What a store keeps of a removed row is never taken away, so it grows by one small record for each row ever written or removed.
+For each row id and each source, a store keeps the greatest mark it has taken. `accepts(stored, sent)` is the one rule every store follows: a mutation is taken when the row has no mark from that source, or
 
+```
+sent.number > stored.number ||
+(sent.number == stored.number && sent.generation > stored.generation)
+```
+
+Strictly greater, the number first. The mark and the mutation are kept together or not at all. The mark stays when the row is removed, and nothing removes a mark in normal operation.
+
+What that settles:
+
+- **An earlier event changes nothing.** It is an older reading of the root that arrived late: a slow play, or a write a replay queued. A write is answered as one whose query no row met (`undefined`, HTTP 204), a removal with `deletedCount: 0`.
+- **The same mark is not taken twice.** A notice delivered twice writes once. A write and a removal worked out from the same events by two different revisions of a handler can't undo each other: the first one taken stays.
+- **A replay outdoes what the same events wrote before,** by its generation, so it can put back a row that is missing or replace what an older handler wrote. An old revision's write that was already queued at that event can't undo the replay.
+- **Two replays settle on the later one,** whichever's tasks arrive first, and whatever the clocks of the machines that started them say.
+- **A later event outdoes any replay of an earlier one,** also when the replay's task arrives last.
+- **A removal is kept whether or not the row is there,** so a write worked out before the removal makes no row when it arrives after it. A later mark makes the row again, as a new row.
+- **A mutation whose query the row did not meet still takes its mark:** the root was read as far as that event. A mutation that is refused (a cast, a unique index) takes none.
+- **Each source is ordered by itself.** A row fed by several roots has no order across them.
+
+`write` hands `writeFn` the mark as `{ key, number, generation }`, where `key` is `markKey` of the source, and `remove` hands it to `removeFn` as `{ mark }`.
+
+### What a projection has to hold to
+
+- **One root, and its state alone.** For each source and each row id, the whole mutation, removal included, is to be a function of the source root's state and of handler code that does not change under it. Notices may arrive in any order: each play reads the whole aggregate. Two plays that read the same events have to work out the same mutation, because only one of them is taken. A handler that goes by the action it was played for cannot hold to this, and generated handlers are not given the action.
+- **An id for every operation, and one operation for each id in a play.** An operation named by a query alone is refused: which rows a query finds depends on what the store holds when it is asked, and a row a later play no longer finds gets no later mark. Two operations for one id in one play carry one mark, so one would be dropped: they are refused, and are not merged.
+- **Facts and other roots are not ordered.** A mutation carries the played root's mark and no other. Where a handler reads a fact, or replays another root into its result, two results at the same mark of the played root may differ, and whichever is taken first stays until a replay with a later generation works it out again. For a row that is always right, copy what it depends on into the owning root's state, or let the other root write the fields it owns under its own mark. Roots may each write fields of their own on one row, as long as none removes and remakes the row: there is still no order across them and no one composed row is promised.
+- **Roll out, drain, then replay.** The number is compared before the generation. An old revision of a handler that is still running, sees the root move on and writes at the next event outdoes a new revision's replay of the event before: it is newer state, by older code. An old revision that starts a replay after the new one gets the later generation. So after a handler changes, let the new revision take all traffic and the old one's queued work drain, and only then replay, on the active revision.
+
+### Operating on what is kept
+
+- **Rows lost, marks kept:** start a replay. Its generation is later than every mark, so each row is written again.
+- **Event streams reset to lower numbers:** stop and drain everything that writes to the view store, and drop the marks with the rows (the whole view schema in PostgreSQL, both collections in MongoDB). With the marks left in place the reset history is refused, as it is meant to be: its numbers are lower.
+- **Marks dropped while old tasks are still queued:** those tasks write again. Drain first.
+- **Growth:** one small record for each row id ever written or removed, holding one mark for each source that fed it. A removed row's record stays.

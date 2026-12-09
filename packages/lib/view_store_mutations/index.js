@@ -71,48 +71,74 @@ export const formatView = ({ formatFn, updateKeys }, newView) => {
   };
 };
 
-// A mark says what a mutation was worked out from: one root's events, up to
-// a number. A store keeps the highest number it has taken from each root
-// for each row, and for each row that was removed, and takes a mutation
-// only when `accepts` says so. A mutation without a mark is not ordered.
+// A mark says what a mutation was worked out from: one root's events as far
+// as `number`, by the play of `generation`. A play that an event's notice
+// starts has generation 0. A replay asks the view store for one generation,
+// higher than any it gave before, and every play it queues carries it.
 //
-// The name a row keeps a root's number under. It holds no character a
+// A store keeps, for each row and each root, the greatest mark it has
+// taken, and keeps it after the row is removed. It takes a mutation only
+// when `accepts` says so, and the mark and the mutation are kept together
+// or not at all. Every write and every removal has a mark.
+//
+// The name a row keeps a root's mark under. It holds no character a
 // field's name or a path can't.
 export const markKey = ({ network, service, domain, root }) =>
   Buffer.from(JSON.stringify([network, service, domain, root])).toString(
     "base64url",
   );
 
-// Whether a mutation marked `number` is taken by a row that has `stored`
-// from the same root. The same number is taken again: what was worked out
-// from the same events is worked out the same, and a replay must be able to
-// write a row again. A lower number is an older reading that arrived late.
-export const accepts = (stored, number) => stored == null || stored <= number;
+// Whether a mutation with the mark `sent` is taken by a row that has
+// `stored` from the same root: only when `sent` is greater, the number
+// compared first and then the generation. The same mark is not taken again,
+// so what one reading of a root wrote is not undone by another reading of
+// the same events. A replay writes a row again by its higher generation,
+// and a later event outdoes any replay of an earlier one.
+export const accepts = (stored, sent) =>
+  stored == null ||
+  sent.number > stored.number ||
+  (sent.number == stored.number && sent.generation > stored.generation);
 
-// A mark as sent, to the key and number a store keeps.
+// A whole number of zero or more, as a body or a query string carries it.
+const whole = (value) =>
+  typeof value == "number"
+    ? Number.isSafeInteger(value) && value >= 0
+      ? value
+      : undefined
+    : typeof value == "string" && /^\d+$/.test(value)
+      ? whole(Number(value))
+      : undefined;
+
+// A generation as sent, or nothing where it is not one.
+export const generation = whole;
+
+// A mark as sent, to what a store keeps: the key, the number and the
+// generation. A mutation without one is refused.
 export const mark = (sent) => {
-  if (sent == null) return;
-  const number =
-    typeof sent.number == "string" ? Number(sent.number) : sent.number;
+  const parsed = sent != null &&
+    typeof sent == "object" && {
+      number: whole(sent.number),
+      generation: whole(sent.generation),
+    };
   if (
-    typeof sent != "object" ||
+    !parsed ||
+    parsed.number == undefined ||
+    parsed.generation == undefined ||
     !["network", "service", "domain", "root"].every(
       (part) => typeof sent[part] == "string" && sent[part].length,
-    ) ||
-    !Number.isSafeInteger(number) ||
-    number < 0 ||
-    (typeof sent.number == "string" && !/^\d+$/.test(sent.number))
+    )
   )
     throw deps.badRequestError.message(
-      "A mark names a root and the number of its last event.",
+      "A mutation is marked with its root, the number of the root's last event and its generation.",
     );
-  return { key: markKey(sent), number };
+  return { key: markKey(sent), ...parsed };
 };
 
 // Internal callers own authorization; writes map a supplied context without requiring one.
 export const write =
   ({ writeFn, formatFn, updateFn = defaultFn, updateKeys }) =>
   async ({ id, body }) => {
+    const taken = mark(body.mark);
     const customUpdate = updateFn(body.update);
 
     const context = body.context &&
@@ -173,7 +199,7 @@ export const write =
       ...(body.arrayFilters && {
         arrayFilters: deps.viewQuery.arrayFilters(body.arrayFilters),
       }),
-      ...(body.mark && { mark: mark(body.mark) }),
+      mark: taken,
     });
 
     if (!newView) return;
@@ -184,11 +210,10 @@ export const write =
 export const remove =
   ({ removeFn }) =>
   async ({ id, query, context: requestContext, mark: sent }) => {
-    if (!id && Object.keys(query || {}).length === 0)
-      throw deps.badRequestError.message("Missing query.");
-    // A mark is kept for a row, so a marked removal names its row.
-    if (sent && !id)
-      throw deps.badRequestError.message("A marked removal names a row.");
+    // A mark is kept for a row, so a removal names its row. A query beside
+    // the id is a condition on that row.
+    if (!id) throw deps.badRequestError.message("A removal names a row.");
+    const taken = mark(sent);
 
     const context =
       process.env.CONTEXT &&
@@ -205,7 +230,7 @@ export const remove =
     const { deletedCount } = await removeFn(
       {
         ...formattedQueryBody,
-        ...(id && { "headers.id": id }),
+        "headers.id": id,
         ...(context && {
           "headers.context": {
             root: context.root,
@@ -215,7 +240,7 @@ export const remove =
           },
         }),
       },
-      ...(sent ? [{ mark: mark(sent) }] : []),
+      { mark: taken },
     );
 
     return { deletedCount };

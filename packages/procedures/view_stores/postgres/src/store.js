@@ -46,6 +46,7 @@ export default async ({
       );
   }
   const marks = `${deps.db.schema(namespace)}.view_marks`;
+  const generations = `${deps.db.schema(namespace)}.replay_generation`;
   // The text of a list of JSON values, one piece to a line.
   const strings = `${deps.db.schema(namespace)}.view_strings`;
   const search = declared({ indexes, strings });
@@ -108,14 +109,18 @@ export default async ({
           AND doc #>> '{headers,id}' = id
         )
       )`);
-      // What each row took last from each root that feeds it, kept apart
-      // from the rows so that it outlasts a row's removal: an older reading
-      // that arrives after a removal is known as older, and makes no row.
-      // Nothing takes a row out of here.
+      // The greatest mark each row took from each root that feeds it, as
+      // `{ key: [number, generation] }`, kept apart from the rows so that
+      // it outlasts a row's removal: an older reading that arrives after a
+      // removal is known as older, and makes no row. Nothing takes a row
+      // out of here.
       await query(`CREATE TABLE IF NOT EXISTS ${marks} (
         id text PRIMARY KEY,
         marks jsonb NOT NULL
       )`);
+      // What a replay is given before it reads any root: a number above
+      // zero, higher each time, whoever asks.
+      await query(`CREATE SEQUENCE IF NOT EXISTS ${generations}`);
       // Every read made for a context is scoped by it.
       await query(
         `CREATE INDEX IF NOT EXISTS views_context ON ${table} ((doc #> '{headers,context}'))`,
@@ -192,6 +197,7 @@ export default async ({
     database,
     table,
     marks,
+    generations,
     schema: rows,
     search,
     trigram,

@@ -6,8 +6,8 @@ import {
   connect,
   store as createStore,
   find,
-  write,
-  remove,
+  write as marked,
+  remove as removing,
 } from "../../index.js";
 
 if (!process.env.TEST_POSTGRES_URL)
@@ -33,6 +33,13 @@ const refused = (promise, pattern = /./) =>
     promise,
     (error) => error.statusCode == 400 && pattern.test(error.message),
   );
+
+// Every mutation has a mark. These tests are of the rest of a mutation, so
+// each is sent as the first reading of a root of its own, which a row always
+// takes: test/integration/marks.js is of the marks.
+const mark = () => ({ key: randomUUID(), number: 0, generation: 0 });
+const write = (args) => marked({ ...args, mark: mark() });
+const remove = (args) => removing({ ...args, mark: mark() });
 
 describe("PostgreSQL view store writes, on PostgreSQL", () => {
   let database, views;
@@ -371,6 +378,8 @@ describe("PostgreSQL view store writes, on PostgreSQL", () => {
     let removed;
     const removing = createTransaction({
       database,
+      // As the removal's own transaction is, which this one holds open.
+      isolation: "READ COMMITTED",
       fn: async () => {
         await remove({ store: views, query: { "headers.id": row } });
         removed();

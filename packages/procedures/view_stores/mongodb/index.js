@@ -6,10 +6,15 @@ let _viewStore;
 
 const typeKey = "$type";
 
-// What MongoDB says when a write would give two documents one id.
+// What MongoDB says when a write would give two documents one id, and
+// when a collection that is to be made is already there.
 const duplicateKey = 11000;
-// A marked mutation that an older reading made.
+const namespaceExists = 48;
+// A mutation that an older reading made.
 class Stale extends Error {}
+// The document, among the marks, that counts the replays. A row's marks are
+// under its id, a string, so no row's can be under this.
+const replays = { replay: "generation" };
 
 export function __resetStoresForTest() {
   _viewStore = undefined;
@@ -23,7 +28,7 @@ const viewStore = async ({ schema, indexes, secretFn }) => {
 
   const formattedSchema = deps.formatSchema(schema, typeKey);
 
-  _viewStore = await deps.db.store({
+  const store = await deps.db.store({
     name: "views",
     schema: deps.viewRow({
       body: formattedSchema,
@@ -46,6 +51,19 @@ const viewStore = async ({ schema, indexes, secretFn }) => {
       autoIndex: true,
     },
   });
+  // The marks' collection is made here, before any route is served: a
+  // transaction that spans shards can't make one, and a mutation's first
+  // statement would otherwise have to. The store is kept only once it is
+  // there, so a start that failed is tried whole again.
+  try {
+    await store.db.createCollection("view_marks", {
+      writeConcern: { w: "majority" },
+    });
+  } catch (error) {
+    // Another instance made it first.
+    if (error.code != namespaceExists) throw error;
+  }
+  _viewStore = store;
   return _viewStore;
 };
 
@@ -181,31 +199,47 @@ export default async ({
     });
   };
 
-  // What each row took last from each root that feeds it, kept apart from
+  // The greatest mark each row took from each root that feeds it, as
+  // `{ _id: id, marks: { key: { number, generation } } }`, kept apart from
   // the rows so that it outlasts a row's removal: an older reading that
   // arrives after a removal is known as older, and makes no row. Nothing
   // takes a document out of here.
   const marks = () => store.db.collection("view_marks");
 
-  // A marked mutation and the taking of its mark, in one transaction: both
-  // are kept or neither is. Answers `stale` where the row has a higher
-  // number from the mark's root.
+  // A mutation and the taking of its mark, in one transaction: both are
+  // kept or neither is. Answers `stale` where the row has, from the mark's
+  // root, that mark or a greater one.
   const marked = async ({ id, mark, stale, fn }, tries = 5) => {
+    const kept = `marks.${mark.key}`;
     const session = await store.startSession();
     try {
       let result;
       await session.withTransaction(async () => {
-        // In one statement the number is kept where the row has none from
-        // that root or one no higher (`accepts`, in
-        // @blossm/view-store-mutations). Where it has a higher one the
-        // statement finds no document to change, tries to make one, and is
-        // refused by the id the two would share. The document stays locked
-        // until the transaction ends, so marked mutations of one row are
-        // one after another.
+        // In one statement the mark is kept where the row has none from
+        // that root or a lesser one, the number compared before the
+        // generation (`accepts`, in @blossm/view-store-mutations). Where
+        // it has that mark or a greater one the statement finds no document
+        // to change, tries to make one, and is refused by the id the two
+        // would share. The document stays locked until the transaction
+        // ends, so mutations of one row are one after another.
         try {
           await marks().updateOne(
-            { _id: id, [`marks.${mark.key}`]: { $not: { $gt: mark.number } } },
-            { $set: { [`marks.${mark.key}`]: mark.number } },
+            {
+              _id: id,
+              $or: [
+                { [kept]: { $exists: false } },
+                { [`${kept}.number`]: { $lt: mark.number } },
+                {
+                  [`${kept}.number`]: mark.number,
+                  [`${kept}.generation`]: { $lt: mark.generation },
+                },
+              ],
+            },
+            {
+              $set: {
+                [kept]: { number: mark.number, generation: mark.generation },
+              },
+            },
             { upsert: true, session },
           );
         } catch (error) {
@@ -220,65 +254,85 @@ export default async ({
     } finally {
       await session.endSession();
     }
-    // Refused by the id: the row has a higher number, unless what refused
-    // it was a document another mutation was making at that moment. What is
-    // kept now says which, and then it is tried again.
-    const kept = await marks().findOne({ _id: id });
-    if (!deps.accepts(kept?.marks?.[mark.key], mark.number) || !tries)
-      return stale;
+    // Refused by the id: the row has that mark or a greater one, unless
+    // what refused it was a document another mutation was making at that
+    // moment. What is kept now says which, and then it is tried again.
+    const found = await marks().findOne({ _id: id });
+    if (!deps.accepts(found?.marks?.[mark.key], mark) || !tries) return stale;
     return marked({ id, mark, stale, fn }, tries - 1);
   };
 
+  // An older reading writes nothing, and is answered as a write whose
+  // query no row met.
   const writeFn = async ({ query, data, arrayFilters, mark }) => {
     const { update, upsert } = deps.writePlan({ query, data });
 
-    const write = (session) =>
-      deps.db.write({
-        store,
-        query,
-        update,
-        options: {
-          lean: true,
-          omitUndefined: true,
-          upsert,
-          returnDocument: "after",
-          runValidators: true,
-          setDefaultsOnInsert: true,
-          ...(arrayFilters && { arrayFilters }),
-          ...(session && { session }),
-        },
-      });
-
-    // An older reading writes nothing, and is answered as a write whose
-    // query no row met.
-    return mark
-      ? marked({ id: query["headers.id"], mark, stale: null, fn: write })
-      : write();
-  };
-
-  // A marked removal is of the row it names, and is kept whether or not
-  // the row is there: what an older reading writes afterwards makes no row.
-  const removeFn = (query, { mark } = {}) =>
-    mark
-      ? marked({
-          id: query["headers.id"],
-          mark,
-          stale: { deletedCount: 0 },
-          fn: async (session) => {
-            const { deletedCount } = await store.deleteOne(query, { session });
-            return { deletedCount };
-          },
-        })
-      : deps.db.remove({
+    return marked({
+      id: query["headers.id"],
+      mark,
+      stale: null,
+      fn: (session) =>
+        deps.db.write({
           store,
           query,
-        });
+          update,
+          options: {
+            lean: true,
+            omitUndefined: true,
+            upsert,
+            returnDocument: "after",
+            runValidators: true,
+            setDefaultsOnInsert: true,
+            ...(arrayFilters && { arrayFilters }),
+            session,
+          },
+        }),
+    });
+  };
+
+  // The row a removal names, where it meets the removal's query. The mark
+  // is kept whether or not the row is there: what an older reading writes
+  // afterwards makes no row.
+  const removeFn = (query, { mark }) =>
+    marked({
+      id: query["headers.id"],
+      mark,
+      stale: { deletedCount: 0 },
+      fn: async (session) => {
+        const { deletedCount } = await store.deleteOne(query, { session });
+        return { deletedCount };
+      },
+    });
+
+  // A replay's generation: a whole number above zero, higher than any this
+  // store gave before. One document among the marks counts them, added to
+  // in one statement and kept by a majority before it is answered, so two
+  // asked at once get two numbers and no clock is read.
+  const generationFn = async (tries = 5) => {
+    try {
+      const counted = await marks().findOneAndUpdate(
+        { _id: replays },
+        { $inc: { generation: 1 } },
+        {
+          upsert: true,
+          returnDocument: "after",
+          writeConcern: { w: "majority" },
+        },
+      );
+      return counted.generation;
+    } catch (error) {
+      // Two asked for the first one at once, and one made the document.
+      if (error.code != duplicateKey || !tries) throw error;
+      return generationFn(tries - 1);
+    }
+  };
 
   deps.viewStore({
     streamFn,
     findFn,
     writeFn,
     removeFn,
+    generationFn: () => generationFn(),
     countFn,
     groupsLookupFn,
     ...(queryFn && { queryFn }),

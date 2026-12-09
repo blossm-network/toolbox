@@ -21,7 +21,8 @@
     "@blossm/view-store-delete": "^0.0.80",
     "@blossm/view-store-get": "^0.0.197",
     "@blossm/view-store-id-stream": "^0.0.8",
-    "@blossm/view-store-put": "^0.0.114"
+    "@blossm/view-store-put": "^0.0.114",
+    "@blossm/view-store-replay-generation": "^0.0.0"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

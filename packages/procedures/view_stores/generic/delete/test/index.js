@@ -14,7 +14,7 @@ describe("View store DELETE HTTP adapter", () => {
     expect(Object.keys(api)).to.deep.equal(["default"]);
   });
 
-  it("forwards options, ID, query and context and sends even a zero deletion result", async () => {
+  it("forwards options, ID, query, context and mark and sends even a zero deletion result", async () => {
     const result = { deletedCount: 0 };
     const operation = fake.resolves(result);
     const factory = fake.returns(operation);
@@ -22,9 +22,10 @@ describe("View store DELETE HTTP adapter", () => {
     const options = { removeFn() {} };
     const query = { active: true };
     const context = { tenant: { root: "A" } };
+    const mark = { root: "A", number: "3", generation: "0" };
     const res = { status: fake(() => res), send: fake() };
     await api.default(options)(
-      { params: { id: "view" }, query: { query, context } },
+      { params: { id: "view" }, query: { query, context, mark } },
       res,
     );
     expect(factory).to.have.been.calledWithExactly(options);
@@ -32,23 +33,10 @@ describe("View store DELETE HTTP adapter", () => {
       id: "view",
       query,
       context,
+      mark,
     });
     expect(res.status).to.have.been.calledWithExactly(200);
     expect(res.send).to.have.been.calledWithExactly(result);
-  });
-
-  it("forwards a mark sent in the query", async () => {
-    const operation = fake.resolves({ deletedCount: 1 });
-    replace(deps, "remove", fake.returns(operation));
-    const mark = { root: "A", number: "3" };
-    const res = { status: fake(() => res), send: fake() };
-    await api.default({})({ params: { id: "view" }, query: { mark } }, res);
-    expect(operation).to.have.been.calledWithExactly({
-      id: "view",
-      query: undefined,
-      context: undefined,
-      mark,
-    });
   });
 
   it("propagates the shared operation failure without sending success", async () => {
@@ -72,13 +60,24 @@ describe("View store DELETE HTTP adapter", () => {
       const context = {
         tenant: { root: "A", service: "core", network: "local" },
       };
+      const mark = {
+        network: "local",
+        service: "core",
+        domain: "thing",
+        root: "A",
+        number: "4",
+        generation: "0",
+      };
       const removeFn = fake.resolves({ deletedCount: 1 });
       const res = { status: fake(() => res), send: fake() };
       await api.default({ removeFn })(
-        { params: { id: "view" }, query: { query: { active: true }, context } },
+        {
+          params: { id: "view" },
+          query: { query: { active: true }, context, mark },
+        },
         res,
       );
-      expect(removeFn).to.have.been.calledWithExactly({
+      expect(removeFn.firstCall.args[0]).to.deep.equal({
         "headers.id": "view",
         "body.active": true,
         "headers.context": {
@@ -88,6 +87,11 @@ describe("View store DELETE HTTP adapter", () => {
           network: "local",
         },
       });
+      // As a query string carries it, to what a store keeps.
+      expect(removeFn.firstCall.args[1].mark).to.include({
+        number: 4,
+        generation: 0,
+      });
       expect(res.status).to.have.been.calledWithExactly(200);
       expect(res.send).to.have.been.calledWithExactly({ deletedCount: 1 });
     } finally {
@@ -95,4 +99,40 @@ describe("View store DELETE HTTP adapter", () => {
       else process.env.CONTEXT = previous;
     }
   });
+
+  for (const [what, query] of [
+    ["has no mark", { query: { active: true } }],
+    ["names no row", { query: { active: true }, mark: true }],
+  ])
+    it(`answers 400, and removes nothing, when a removal ${what}`, async () => {
+      const removeFn = fake.resolves({ deletedCount: 1 });
+      const res = { status: fake(() => res), send: fake() };
+      let status;
+      try {
+        await api.default({ removeFn })(
+          {
+            params: query.mark ? {} : { id: "view" },
+            query: {
+              ...query,
+              ...(query.mark && {
+                mark: {
+                  network: "local",
+                  service: "core",
+                  domain: "thing",
+                  root: "A",
+                  number: "4",
+                  generation: "0",
+                },
+              }),
+            },
+          },
+          res,
+        );
+      } catch (error) {
+        status = error.statusCode;
+      }
+      expect(status).to.equal(400);
+      expect(removeFn).not.to.have.been.called;
+      expect(res.send).not.to.have.been.called;
+    });
 });
