@@ -18,6 +18,7 @@ import scheduleJob from "./steps/schedule_job.js";
 import writeEnv from "./steps/write_env.js";
 import createQueue from "./steps/create_queue.js";
 import updateQueue from "./steps/update_queue.js";
+import { jobQueueName } from "@blossm/task-queue";
 
 export default ({
   cloudRun,
@@ -61,6 +62,7 @@ export default ({
   checkInPath,
   checkInSchedule,
 }) => {
+  const queue = jobQueueName({ name, domain, service });
   return [
     yarnInstall,
     buildImage({
@@ -140,18 +142,14 @@ export default ({
           }),
           createQueue({
             region,
-            name: `job${service ? `-${service}` : ""}${
-              domain ? `-${domain}` : ""
-            }-${name}`,
+            name: queue,
             project,
             maxDispatchPerSecond: 100,
             maxConcurrentDispatches: 100,
           }),
           updateQueue({
             region,
-            name: `job${service ? `-${service}` : ""}${
-              domain ? `-${domain}` : ""
-            }-${name}`,
+            name: queue,
             project,
             maxDispatchPerSecond: 100,
             maxConcurrentDispatches: 100,
@@ -168,9 +166,7 @@ export default ({
           // }),
           scheduleJob({
             cloudRun,
-            name: `job${service ? `-${service}` : ""}${
-              domain ? `-${domain}` : ""
-            }-${name}-check-in`,
+            name: `${queue}-check-in`,
             schedule: checkInSchedule,
             serviceName,
             region,

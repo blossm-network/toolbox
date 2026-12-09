@@ -5,6 +5,7 @@ import rootDir from "@blossm/cli-root-dir";
 import path from "path";
 import yaml from "yaml";
 import gcpQueue from "@blossm/gcp-queue";
+import { jobQueueName } from "@blossm/task-queue";
 
 const envProject = ({ env, config }) => {
   switch (env) {
@@ -41,9 +42,7 @@ const queueName = ({ config, data }) => {
     case "command":
       return `command-${config.service}-${config.domain}-${config.name}`;
     case "job":
-      return `job-${config.service ? `-${config.service}` : ""}${
-        config.domain ? `-${config.domain}` : ""
-      }-${config.name}`;
+      return jobQueueName(config);
     case "projection":
       return `projection${config.context ? `-${config.context}` : ""}-${
         config.name

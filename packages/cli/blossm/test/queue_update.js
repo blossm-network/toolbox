@@ -2,6 +2,11 @@ import assert from "assert";
 import path from "path";
 import { load } from "./load.js";
 import queueSettings from "../../utils/merge_cli_template/src/write_build/steps/queue_settings.js";
+import jobBuild from "../../utils/merge_cli_template/src/write_build/job.js";
+import jobRpc from "../../../rpc/job/index.js";
+import rpcDeps from "../../../rpc/job/deps.js";
+import { jobQueueName } from "../../../lib/task_queue/index.js";
+import yaml from "yaml";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
 
@@ -59,7 +64,7 @@ describe("Generated build steps", () => {
       const generator = await load(
         `${buildDir}/${procedure}.js`,
         Object.fromEntries(
-          names.map((name) => [
+          [...names, "jobQueueName"].map((name) => [
             name,
             name === "yarnInstall"
               ? {}
@@ -79,6 +84,87 @@ describe("Generated build steps", () => {
       assert(queueOptions.length, procedure);
       for (const options of queueOptions)
         assert.strictEqual(options.project, "target-project", procedure);
+    }
+  });
+
+  // A task waits where its deployment put the queue only if all three agree
+  // on the name, so each is asked and none is trusted to be the others.
+  it("names a job's queue the same in its deployment, its rpc and the CLI", async () => {
+    for (const config of [
+      { name: "sweep", domain: "scene", service: "core" },
+      { name: "sweep", service: "core" },
+      { name: "sweep", domain: "scene" },
+      { name: "sweep" },
+    ]) {
+      const deployed = jobBuild({ ...config, strict: true })
+        .flat()
+        .filter(
+          (step) =>
+            step.args?.includes("queues") && step.entrypoint == "gcloud",
+        )
+        .map((step) => step.args[step.args.indexOf("update") + 1]);
+      assert.strictEqual(deployed.length, 1);
+
+      let addressed;
+      const original = rpcDeps.rpc;
+      rpcDeps.rpc = () => ({
+        post: () => ({ in: () => ({ with: () => ({}) }) }),
+      });
+      try {
+        jobRpc(config)
+          .set({
+            enqueue: {
+              fn: ({ queue }) => {
+                addressed = queue;
+              },
+            },
+          })
+          .trigger({});
+      } finally {
+        rpcDeps.rpc = original;
+      }
+
+      // `blossm job execute`, with only what it reads and sends stood in.
+      let executed;
+      const execute = await load("utils/execute_cli_template/index.js", {
+        normalize: async () => ({ env: "development", region: "us-east1" }),
+        roboSay: (value) => value,
+        fs: {
+          readFileSync: () => yaml.stringify({ ...config, procedure: "job" }),
+        },
+        rootDir: {
+          config: () => ({
+            vendors: {
+              cloud: {
+                gcp: {
+                  projects: { development: "project" },
+                  computeUrlIds: { development: "id" },
+                  runtimeServiceAccounts: { development: "own@project" },
+                },
+              },
+            },
+          }),
+        },
+        path,
+        yaml,
+        gcpQueue: {
+          enqueue: ({ queue }) => {
+            executed = queue;
+            return async () => {};
+          },
+        },
+        jobQueueName,
+        console: { log: () => {} },
+      });
+      await execute({ domain: "job" })([], () => ({
+        operationName: "name",
+        operationHash: "hash",
+      }));
+
+      assert.strictEqual(addressed, deployed[0]);
+      assert.strictEqual(executed, deployed[0]);
+      assert.strictEqual(deployed[0], jobQueueName(config));
+      assert(!deployed[0].includes("--"), deployed[0]);
     }
   });
 });
