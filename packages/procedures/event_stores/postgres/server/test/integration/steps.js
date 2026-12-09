@@ -88,6 +88,16 @@ describe("Postgres event store steps and events run from them", function () {
       sort: { "headers.created": 1 },
       limit: 1000,
     });
+  const numbered = (length) => Array.from({ length }, (_, index) => index);
+  const numbersOf = async (root) =>
+    (
+      await find({
+        store: stores.eventStore,
+        query: { "headers.root": root },
+        sort: { "headers.number": 1 },
+        limit: null,
+      })
+    ).map(({ headers }) => headers.number);
   const status = async (fn) => {
     try {
       await fn();
@@ -500,37 +510,28 @@ describe("Postgres event store steps and events run from them", function () {
     );
   });
 
-  // 32 writers each ask for a number and, when refused it, ask for the next.
-  // `retried` is what a writer treats as "try again": a 412 moves it to the
-  // next number, anything else it retries at the same number.
-  const climb = async (retried) => {
+  it("lands 32 concurrent writers on 0 to 31 when each retries a refusal at the next number, refused by nothing but a 412", async () => {
     const refusals = [];
     const landed = await Promise.all(
       Array.from({ length: 32 }, async () => {
-        let number = 0;
         // Bounded, so a store that never lets a writer land fails the test.
-        for (let attempt = 0; attempt < 200; attempt++)
+        for (let number = 0; number < 32; number++)
           try {
             await post([{ event: event("climbed"), number }]);
             return number;
           } catch (error) {
-            if (!retried(error)) throw error;
-            if (error.statusCode != 412) continue;
+            // Only the store's own refusal is retried; anything else fails.
+            if (error.statusCode != 412) throw error;
             refusals.push(error.publicInfo);
-            number++;
           }
         assert.fail("A writer never landed.");
       }),
     );
-    const expected = Array.from({ length: 32 }, (_, index) => index);
     assert.deepEqual(
       landed.toSorted((a, b) => a - b),
-      expected,
+      numbered(32),
     );
-    assert.deepEqual(
-      (await rows()).map(({ headers }) => headers.number).sort((a, b) => a - b),
-      expected,
-    );
+    assert.deepEqual(await numbersOf("climbed"), numbered(32));
     assert.deepEqual(
       (await find({ store: stores.countsStore })).map(({ value }) => value),
       [32],
@@ -539,23 +540,97 @@ describe("Postgres event store steps and events run from them", function () {
     // names the number the store would have given instead.
     assert.ok(refusals.length >= 31);
     for (const { expected, actual } of refusals) assert.ok(actual > expected);
-  };
+  });
 
-  it("lands 32 concurrent writers on 0 to 31 when each retries a refusal at the next number", () =>
-    // A writer here also repeats a serialization failure the store let
-    // through (see the skipped test below). It wrote nothing, or the numbers
-    // would not come out exact.
-    climb(({ statusCode, code }) => statusCode == 412 || code == "40001"));
+  it("lands 32 concurrent unnumbered posts to one root on 0 to 31", async () => {
+    await Promise.all(
+      Array.from({ length: 32 }, () => post([{ event: event("queued") }])),
+    );
+    assert.deepEqual(await numbersOf("queued"), numbered(32));
+    assert.deepEqual(
+      (await find({ store: stores.countsStore })).map(({ value }) => value),
+      [32],
+    );
+  });
 
-  // DEFECT, kept as its proof: under this contention the store's bounded
-  // retry of a serialization failure (five attempts) runs out, and the raw
-  // PostgreSQL error 40001, "could not serialize access due to concurrent
-  // update", reaches the caller of POST / with no status code (over HTTP, a
-  // 500), where only a 412 should. Nothing is written by the failed request.
-  // Measured on PostgreSQL 17: 17 of 960 writers over 30 rounds, and 8 of 12
-  // runs of this test fail.
-  it.skip("refuses a number already taken with nothing but a 412, however many writers contend", () =>
-    climb(({ statusCode }) => statusCode == 412));
+  it("saves every one of many concurrent two-root posts whole, whichever root each names first", async () => {
+    const rounds = 20;
+    const writers = 16;
+    for (let round = 0; round < rounds; round++) {
+      // Any deadlock, serialization failure or timeout rejects here.
+      const results = await Promise.all(
+        Array.from({ length: writers }, (_, writer) =>
+          post(
+            (writer % 2 ? ["a", "b", "a"] : ["b", "a", "b"]).map((root) => ({
+              event: event(root),
+            })),
+            { returnEvents: true },
+          ),
+        ),
+      );
+      const stored = new Set((await rows()).map(({ hash }) => hash));
+      for (const { outcomes, events } of results) {
+        assert.deepEqual(outcomes, [COMMITTED, COMMITTED, COMMITTED]);
+        assert.ok(events.every(({ hash }) => stored.has(hash)));
+      }
+    }
+    // Three events a post, three of every two posts to each root.
+    const each = (rounds * writers * 3) / 2;
+    assert.deepEqual(await numbersOf("a"), numbered(each));
+    assert.deepEqual(await numbersOf("b"), numbered(each));
+    assert.deepEqual(
+      Object.fromEntries(
+        (await find({ store: stores.countsStore })).map(({ root, value }) => [
+          root,
+          value,
+        ]),
+      ),
+      { a: each, b: each },
+    );
+  });
+
+  it("appends and commits steps at read committed, and creates blocks at repeatable read", async () => {
+    // The isolation in effect in each transaction a route begins.
+    const levels = [];
+    const clients = new Set();
+    const watch = (client) => {
+      if (clients.has(client)) return;
+      clients.add(client);
+      const query = client.query.bind(client);
+      client.query = async (...args) => {
+        const result = await query(...args);
+        if (/^BEGIN/.test(args[0]))
+          levels.push(
+            (await query("SHOW transaction_isolation")).rows[0]
+              .transaction_isolation,
+          );
+        return result;
+      };
+    };
+    database.on("acquire", watch);
+    const begun = async (fn) => {
+      levels.length = 0;
+      await fn();
+      return [...levels];
+    };
+    try {
+      assert.deepEqual(await begun(() => post([{ event: event("level") }])), [
+        "read committed",
+      ]);
+      assert.deepEqual(await begun(() => commit([{ event: event("level") }])), [
+        "read committed",
+      ]);
+      const block = await begun(() => call("POST /create-block"));
+      assert.ok(block.length);
+      assert.deepEqual(
+        block,
+        block.map(() => "repeatable read"),
+      );
+    } finally {
+      database.removeListener("acquire", watch);
+      for (const client of clients) delete client.query;
+    }
+  });
 
   it("answers the stored events to a retry after the first answer was lost", async () => {
     const eventData = () => [{ event: event("lost"), number: 0 }];

@@ -52,6 +52,12 @@ export default async ({
       countFn: deps.count({ countsStore }),
       idempotencyConflictCheckFn: deps.idempotencyConflictCheck({ eventStore }),
       createTransactionFn: deps.createTransaction({ database }),
+      // Appends queue on a root's count row and must then read the count its
+      // holder committed. Block creation keeps one repeatable snapshot.
+      createWriteTransactionFn: deps.createTransaction({
+        database,
+        isolation: "READ COMMITTED",
+      }),
       saveSnapshotFn: assertStateFn
         ? async (options) => {
             await assertStateFn(options.snapshot.state);

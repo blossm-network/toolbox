@@ -440,18 +440,12 @@ describe("Generated PostgreSQL event-store service", function () {
   it("serves a burst of 64 mixed reads and writes through its pool of two", async () => {
     const shared = crypto.randomUUID();
     assert.equal((await append(event(shared, { device: "a" }))).status, 204);
-    // 32 appends, four of them to the root being read and the rest to roots
-    // of their own, between 16 aggregate and 16 count reads of that root. A
-    // request that never answers fails on its own timeout.
-    // Four, because the store gives up on a writer that loses its root to
-    // another five times running: five writers of one root cannot reach that.
-    const roots = Array.from({ length: 32 }, (_, index) =>
-      index < 4 ? shared : crypto.randomUUID(),
-    );
+    // 32 appends to one root, between 16 aggregate and 16 count reads of it.
+    // A request that never answers fails on its own timeout.
     const responses = await Promise.all(
       Array.from({ length: 64 }, (_, index) =>
         index % 2 == 0
-          ? append(event(roots[index >> 1], { device: "a" }))
+          ? append(event(shared, { device: "a" }))
           : request(index % 4 == 1 ? `/${shared}` : `/count/${shared}`),
       ),
     );
@@ -459,12 +453,10 @@ describe("Generated PostgreSQL event-store service", function () {
       responses.map((response) => response.status),
       responses.map((_, index) => (index % 2 == 0 ? 204 : 200)),
     );
-    // Nothing was lost: every append is stored once, numbered without a gap.
-    for (const eventRoot of roots.slice(4))
-      assert.equal(await count("events", eventRoot), 1);
-    assert.deepEqual(await numbers(shared), [0, 1, 2, 3, 4]);
+    // Nothing was lost: with the first, 33 events numbered without a gap.
+    assert.deepEqual(await numbers(shared), [...Array(33).keys()]);
     assert.deepEqual(await (await request(`/count/${shared}`)).json(), {
-      count: 5,
+      count: 33,
     });
     // Idle clients stay in the pool, so this is the peak the burst reached,
     // and none is left inside a transaction or a query.

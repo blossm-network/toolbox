@@ -140,9 +140,12 @@ owns connection pools, transactions and bounded cursors.
   number is zero. Failed expected-number checks and inserts restore counters.
 - Unique constraints enforce event hashes, nonces, idempotency keys and
   root/number pairs, snapshot nonces/root-number pairs, and block numbers.
-- Transactions use repeatable-read, including implicit reads made by the generic
-  block builder. Serialization/deadlock failures retry with bounded backoff;
-  uncertain commit failures are surfaced without replaying the callback.
+- Block creation runs in a repeatable-read transaction, including implicit
+  reads made by the generic block builder. Event appends and step commits run
+  at read committed: writers of one root wait for its count row and then add
+  to the committed count, so a contended append is not refused with `40001`.
+  Serialization/deadlock failures retry with bounded backoff; uncertain commit
+  failures are surfaced without replaying the callback.
 - Snapshot/block binary fields round-trip as Buffers through `bytea`. Other
   normalized document values are JSONB, stored as received from the generic
   procedures.
