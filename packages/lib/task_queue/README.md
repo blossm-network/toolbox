@@ -12,7 +12,8 @@ that is already there.
 
 `terminalRetryCount` is what Cloud Tasks sends as `X-CloudTasks-TaskRetryCount`
 with a task's last attempt: one less than `maxAttempts`, since it counts from
-zero. A service that fails that attempt logs `cloud_task_terminal_failure`.
+zero. A service that fails that attempt writes a `cloud_task_terminal_failure`
+log entry.
 
 `jobQueueName({ name, domain, service })` is the name of a job's queue, for
 the deployment that creates it and for whatever adds a task to it.

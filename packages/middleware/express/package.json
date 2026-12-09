@@ -15,7 +15,6 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/logger": "^0.0.14",
     "@blossm/task-queue": "^0.0.1",
     "body-parser": "^2.4.0",
     "cookie-parser": "^1.4.7"

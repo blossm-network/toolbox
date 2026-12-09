@@ -596,7 +596,11 @@ Each deployment creates the queues its procedure answers and gives every one the
 | Backoff | 10 seconds, doubling 8 times, then once an hour | A task that always fails is not a hot loop, and has about 8 days of attempts. Cloud Tasks may slow a busy queue further, and deletes any task that is 31 days old. |
 | Logging | Every attempt (`1.0`) | Cloud Tasks' own logs show an attempt that never reached the service. |
 
-Cloud Tasks has no dead letters: a task whose 200th attempt fails is deleted. The service that fails it logs one error named `cloud_task_terminal_failure`, with the queue, the task, its retry and execution counts, the previous response and reason, the status it answered with, the method and the path. It holds no body, query string, token or header. Count that log line, and alert on it, to know that work was lost. The log makes the loss visible and does not make the work recoverable: what the task carried is gone, and whether it can be done again depends on the procedure. Work whose loss could leave someone with access they should no longer have must not rest on a queue alone. Public gateways do not write this line, because anyone can send them the headers it is read from.
+Cloud Tasks has no dead letters: a task whose 200th attempt fails is deleted. The service that fails it writes one structured log entry whose message is `cloud_task_terminal_failure`, with the queue, the task, its retry and execution counts, the previous response and reason, the status it answered with, the method and the pattern of the route, such as `/:id`. It holds no body, query string, token, header or address. It is one entry with the same fields in every environment, so one filter on `jsonPayload.message` counts it. Count it, and alert on it, to know that work was lost. The entry makes the loss visible and does not make the work recoverable: what the task carried is gone, and whether it can be done again depends on the procedure. Work whose loss could leave someone with access they should no longer have must not rest on a queue alone.
+
+Treat the entry as a hint, never as proof. The Cloud Tasks headers it is read from are informational, and anything allowed to invoke the service can send them. Public gateways never write it, because anyone can call them. Before acting on an entry, find Cloud Tasks' own `AttemptResponse` log for the same queue and task, and do not send work again or acknowledge anything on the entry alone.
+
+A queue made by hand with `blossm queue create` gets the same policy.
 
 #### Event subscriptions
 

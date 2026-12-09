@@ -3,7 +3,6 @@ import { once } from "node:events";
 import { gzipSync } from "node:zlib";
 import createServer from "../index.js";
 import deps from "../deps.js";
-import middlewareDeps from "@blossm/express-middleware/deps.js";
 
 describe("HTTP dependency compatibility", function () {
   this.timeout(10000);
@@ -69,31 +68,40 @@ describe("HTTP dependency compatibility", function () {
   });
 
   // The request middleware and the error middleware as a service composes
-  // them: whichever way a task's last attempt fails, it is logged once.
-  it("logs a task's last attempt once when it fails, however it fails", async () => {
-    const logged = [];
-    const logger = middlewareDeps.logger;
-    middlewareDeps.logger = { error: (...args) => logged.push(args) };
+  // them: whichever way a task's last attempt fails, one line is written.
+  it("writes one line for a task's last attempt when it fails, however it fails, and never the address it was sent to", async () => {
+    const written = [];
+    const write = process.stdout.write;
+    process.stdout.write = function (chunk, ...rest) {
+      if (`${chunk}`.startsWith('{"severity"')) return written.push(`${chunk}`);
+      return write.call(this, chunk, ...rest);
+    };
     let app;
+    const handler = (req, res) => {
+      if (req.body.fail == "throw") throw new Error("secret-message");
+      res.sendStatus(req.body.fail ? 503 : 204);
+    };
     createServer({
       prehook: (value) => {
         app = value;
       },
-    }).post(
-      (req, res) => {
-        if (req.body.fail == "throw") throw new Error("secret-message");
-        res.sendStatus(req.body.fail ? 503 : 204);
-      },
-      { path: "/run" },
-    );
+    })
+      .post(handler, { path: "/run" })
+      // A queued view store update: its address holds the view's id.
+      .put(handler);
+    // No service mounts a router. One that did, here at a prefix that is
+    // itself data, must not have that prefix or its id written either.
+    const router = deps.express.Router();
+    router.put("/:id", deps.asyncHandler(handler));
+    app.use("/tenants/:tenant", router);
     app.use(deps.errorMiddleware);
     const listener = app.listen(0, "127.0.0.1");
     try {
       await once(listener, "listening");
       const origin = `http://127.0.0.1:${listener.address().port}`;
-      const send = (retryCount, body, raw) =>
-        fetch(origin + "/run?key=secret-query", {
-          method: "POST",
+      const send = (method, path, retryCount, body, raw) =>
+        fetch(`${origin}${path}?key=secret-query`, {
+          method,
           headers: {
             "content-type": "application/json",
             authorization: "Bearer secret-token",
@@ -104,35 +112,41 @@ describe("HTTP dependency compatibility", function () {
           },
           body: raw ?? JSON.stringify({ ...body, password: "secret-body" }),
         }).then((response) => response.status);
+      const nested = "/tenants/secret-tenant/secret-id";
 
-      // Thrown into the error middleware, answered directly, refused before
-      // its route as malformed, and not routed at all.
-      assert.equal(await send("199", { fail: "throw" }), 500);
-      assert.equal(await send("199", { fail: "answer" }), 503);
-      assert.equal(await send("199", {}, "{"), 400);
+      const cases = [
+        // Thrown into the error middleware, and answered by the route.
+        ["POST", "/run", { fail: "throw" }, undefined, 500, "/run"],
+        ["POST", "/run", { fail: "answer" }, undefined, 503, "/run"],
+        // The same on a route whose address holds an id.
+        ["PUT", "/secret-id", { fail: "throw" }, undefined, 500, "/:id"],
+        ["PUT", "/secret-id", { fail: "answer" }, undefined, 503, "/:id"],
+        // Refused as malformed before any route, and taken by no route.
+        ["PUT", "/secret-id", {}, "{", 400, "(no route)"],
+        ["POST", "/nowhere/secret-id", {}, undefined, 404, "(no route)"],
+        // Inside a mounted router, whichever way it fails.
+        ["PUT", nested, { fail: "throw" }, undefined, 500, "(no route)"],
+        ["PUT", nested, { fail: "answer" }, undefined, 503, "(no route)"],
+      ];
+      for (const [method, path, body, raw, status] of cases)
+        assert.equal(await send(method, path, "199", body, raw), status, path);
       // An earlier attempt that fails, and the last one succeeding.
-      assert.equal(await send("198", { fail: "throw" }), 500);
-      assert.equal(await send("199", {}), 204);
+      assert.equal(
+        await send("PUT", "/secret-id", "198", { fail: "throw" }),
+        500,
+      );
+      assert.equal(await send("PUT", "/secret-id", "199", {}), 204);
 
       assert.deepEqual(
-        logged.map(([message, { statusCode, queue, task, path }]) => [
-          message,
-          statusCode,
-          queue,
-          task,
-          path,
-        ]),
-        [500, 503, 400].map((statusCode) => [
-          "cloud_task_terminal_failure",
-          statusCode,
-          "job-sweep",
-          "task-1",
-          "/run",
-        ]),
+        written,
+        cases.map(
+          ([method, , , , statusCode, route]) =>
+            `{"severity":"ERROR","message":"cloud_task_terminal_failure","queue":"job-sweep","task":"task-1","retryCount":199,"executionCount":"3","statusCode":${statusCode},"method":"${method}","route":"${route}"}\n`,
+        ),
       );
-      assert(!JSON.stringify(logged).includes("secret"));
+      assert(!written.join("").includes("secret"));
     } finally {
-      middlewareDeps.logger = logger;
+      process.stdout.write = write;
       listener.closeAllConnections();
       await new Promise((resolve, reject) =>
         listener.close((error) => (error ? reject(error) : resolve())),
