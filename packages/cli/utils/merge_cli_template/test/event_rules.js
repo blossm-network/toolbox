@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import eventRules, {
   checkCommandEvents,
-  commandDelivery,
+  delivery,
   eventStores,
 } from "../src/event_rules.js";
 
@@ -148,7 +148,7 @@ describe("The events a procedure runs on", () => {
   });
 
   it("are refused for a command given longer than Pub/Sub waits for a push", () => {
-    assert.equal(commandDelivery.ackDeadline, 600);
+    assert.equal(delivery.ackDeadline, 600);
     for (const timeout of [600, "600", "600s", "10m", "9m59s", "0h10m", 1])
       check({ events }, { timeout });
     for (const timeout of [

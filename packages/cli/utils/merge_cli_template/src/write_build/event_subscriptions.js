@@ -3,10 +3,9 @@ import createPubsubSubscription from "./steps/create_pubsub_subscription.js";
 
 // One push subscription per event a procedure runs on, each to the topic its
 // event store publishes that action to. `subscriber` is what names the
-// procedure and its service. `pathFn` gives the path a rule is pushed to, and
-// `policy` what differs from a projection's delivery; without them these are
-// a projection's subscriptions.
-export default ({ events, subscriber, pathFn, policy }) =>
+// procedure and its service. `pathFn` gives the path a rule is pushed to;
+// without it a rule is pushed to the service's root, as a projection's is.
+export default ({ events, subscriber, pathFn }) =>
   eventRules(events).map((rule) =>
     createPubsubSubscription({
       ...subscriber,
@@ -14,6 +13,5 @@ export default ({ events, subscriber, pathFn, policy }) =>
       storeService: rule.service,
       storeAction: rule.action,
       ...(pathFn && { path: pathFn(rule) }),
-      ...policy,
     }),
   );

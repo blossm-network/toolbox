@@ -1,16 +1,18 @@
 import ensureResource from "./ensure_resource.js";
 import subscriptionName from "./subscription_name.js";
+import { delivery, deadLetters } from "../../event_rules.js";
 
 // A subscription that pushes one action's events to a service, or, given
 // `pull`, one that holds a topic's messages until they are pulled.
 //
-// What follows `region` is stated only where delivery differs from a
-// projection's: a `path` under the service, a longer `ackDeadline`, the
-// seconds to wait before a failed push is sent again (`retry`), and where a
-// message goes after too many attempts (`deadLetter`).
+// Every push is delivered the one way `delivery` states: a `path` under the
+// service is all that differs between procedures. A notice that keeps
+// failing is moved to the project's dead-letter topic.
 //
-// A subscription of this name that is already there is reused only if it is
-// on the same topic and, for a push, pushes to the same place.
+// A subscription of this name that is already there is kept only if it is
+// on the same topic and, for a push, pushes to the same place. Its delivery
+// is then set to what is stated here, so a redeploy brings an older
+// subscription up to date.
 export default ({
   name,
   context,
@@ -26,9 +28,6 @@ export default ({
   project,
   region,
   path = "",
-  ackDeadline = 60,
-  retry,
-  deadLetter,
   pull,
 }) => {
   const topic = pull?.topic ?? `${storeAction}.${storeDomain}.${storeService}`;
@@ -42,6 +41,24 @@ export default ({
       topic,
     });
   const endpoint = `https://${serviceName}-${computeUrlId}.${region}.run.app`;
+  // What a redeploy sets again on a subscription that is already there.
+  const policy = [
+    "--expiration-period=never",
+    // Dead letters are kept the longest Pub/Sub keeps a message nobody has
+    // acknowledged. A push is kept for Pub/Sub's own default, stated so that
+    // it is the same on every subscription.
+    `--message-retention-duration=${pull ? "31d" : "7d"}`,
+    `--ack-deadline=${delivery.ackDeadline}`,
+    ...(pull
+      ? []
+      : [
+          `--min-retry-delay=${delivery.retry.min}s`,
+          `--max-retry-delay=${delivery.retry.max}s`,
+          `--dead-letter-topic=${deadLetters}`,
+          `--dead-letter-topic-project=${project}`,
+          `--max-delivery-attempts=${delivery.maxDeliveryAttempts}`,
+        ]),
+  ];
   return ensureResource({
     describe: [
       "pubsub",
@@ -69,20 +86,7 @@ export default ({
             `--push-auth-service-account=cloud-run-pubsub-invoker@${project}.iam.gserviceaccount.com`,
           ]),
       `--topic-project=${project}`,
-      "--expiration-period=never",
-      // The longest Pub/Sub keeps a message nobody has acknowledged.
-      ...(pull ? ["--message-retention-duration=31d"] : []),
-      `--ack-deadline=${ackDeadline}`,
-      ...(retry
-        ? [`--min-retry-delay=${retry.min}s`, `--max-retry-delay=${retry.max}s`]
-        : []),
-      ...(deadLetter
-        ? [
-            `--dead-letter-topic=${deadLetter.topic}`,
-            `--dead-letter-topic-project=${project}`,
-            `--max-delivery-attempts=${deadLetter.maxDeliveryAttempts}`,
-          ]
-        : []),
+      ...policy,
       `--project=${project}`,
       ...(pull
         ? []
@@ -100,6 +104,15 @@ export default ({
               .map(([key, value]) => `${key}=${value}`)
               .join(",")}`,
           ]),
+      "--quiet",
+    ],
+    update: [
+      "pubsub",
+      "subscriptions",
+      "update",
+      subscription,
+      ...policy,
+      `--project=${project}`,
       "--quiet",
     ],
     expected: `projects/${project}/topics/${topic}${
