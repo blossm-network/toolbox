@@ -15,7 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/rpc": "^0.0.272"
+    "@blossm/rpc": "^0.0.272",
+    "@blossm/task-queue": "^0.0.1"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

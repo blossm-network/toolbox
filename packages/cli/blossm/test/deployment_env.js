@@ -18,21 +18,21 @@ describe("Deployment and local environment boundaries", () => {
     it(`keeps ${procedure} development overrides local in every environment`, async () => {
       const source = fs.readFileSync(
         new URL(`../../${buildDir}/${procedure}.js`, import.meta.url),
-        "utf8"
+        "utf8",
       );
       const names = [...source.matchAll(/^import (\w+) from/gm)].map(
-        (match) => match[1]
+        (match) => match[1],
       );
       const generator = await load(
         `${buildDir}/${procedure}.js`,
         Object.fromEntries(
-          names.map((name) => [
+          [...names, "jobQueueName"].map((name) => [
             name,
             name === "yarnInstall"
               ? {}
               : (options) => ({ step: name, options }),
-          ])
-        )
+          ]),
+        ),
       );
       for (const env of ["production", "sandbox", "staging", "development"]) {
         const envVars = { ENDPOINT: `${env}-endpoint`, LIVE: "yes" };
@@ -54,8 +54,14 @@ describe("Deployment and local environment boundaries", () => {
             assert.strictEqual(deployed.LIVE, "yes");
             assert(!Object.hasOwn(deployed, "TEST_ONLY"));
             const [prepare, deploy] = deployRun(deployment.options);
-            assert(deploy.args.includes("--env-vars-file=.blossm-cloud-run-env.json"));
-            const variables = JSON.parse(Buffer.from(prepare.args.at(-1), "base64").toString());
+            assert(
+              deploy.args.includes(
+                "--env-vars-file=.blossm-cloud-run-env.json",
+              ),
+            );
+            const variables = JSON.parse(
+              Buffer.from(prepare.args.at(-1), "base64").toString(),
+            );
             assert.strictEqual(variables.ENDPOINT, envVars.ENDPOINT);
             assert(!Object.hasOwn(variables, "TEST_ONLY"));
           }
