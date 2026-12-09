@@ -13,9 +13,9 @@ import state from "./state.js";
 // the core reads the origin out of the token it has verified, so the key's
 // root is in no address, and it answers only `{ valid }`.
 //
-// Nothing but `valid: true` lets a request through. An answer that is not
-// one, and a failure to ask, are thrown as they are, so the request is
-// refused without the caller's session being taken for a bad one.
+// Nothing but `valid: true` lets a request through, and only `valid: false`
+// says the key is bad. Any other answer, and a failure to ask, refuse the
+// request without the caller's session being taken for a bad one.
 export default async ({ origin, token: { internalFn, externalFn } }) => {
   if (
     !process.env.CORE_NETWORK ||
@@ -23,7 +23,7 @@ export default async ({ origin, token: { internalFn, externalFn } }) => {
   )
     return state({ root: origin.root, token: internalFn });
 
-  const { body } =
+  const { statusCode, body } =
     (await fact({
       name: "valid",
       domain: "key",
@@ -33,8 +33,17 @@ export default async ({ origin, token: { internalFn, externalFn } }) => {
       .set({ token: { externalFn } })
       .read()) || {};
 
-  if (body?.valid === true) return;
-  if (body?.valid === false)
+  // The answer agreed with the core, and no other: a 200 whose body holds
+  // `valid`, a boolean, and nothing else.
+  const agreed =
+    statusCode === 200 &&
+    body !== null &&
+    typeof body == "object" &&
+    !Array.isArray(body) &&
+    Object.keys(body).length == 1 &&
+    typeof body.valid == "boolean";
+  if (!agreed)
+    throw internalServer.message("The key's validity could not be read.");
+  if (!body.valid)
     throw invalidCredentials.message("This token's key is no longer valid.");
-  throw internalServer.message("The key's validity could not be read.");
 };
