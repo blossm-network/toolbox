@@ -63,6 +63,8 @@ export default ({
     GCP_COMPUTE_URL_ID: computeUrlId,
     // How many addresses Google appends to X-Forwarded-For before a public
     // request arrives: the caller's, then the load balancer's when there is one.
+    // Only a public service has it, which is how the request middleware
+    // knows not to trust the Cloud Tasks headers of what it is sent.
     ...(allowUnauthenticated && { CLIENT_ADDRESS_HOPS: loadBalancer ? 2 : 1 }),
     ...env,
   };

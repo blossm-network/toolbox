@@ -12,6 +12,7 @@ import viewStore from "../src/write_build/view_store.js";
 
 const built = {
   strict: true,
+  procedure: "some-procedure",
   name: "read",
   domain: "session",
   service: "core",
@@ -124,6 +125,25 @@ describe("Task queues", function () {
       );
     });
   }
+
+  // A service believes the Cloud Tasks headers of a failed last attempt
+  // only because it takes no request without an invoker's identity.
+  it("keeps every service that answers a queue private", () => {
+    for (const build of [eventStore, viewStore, projection, command, job]) {
+      const steps = build(built).flat();
+      const at = steps.findIndex(
+        (step) => step.args?.[0] == "run" && step.args[1] == "deploy",
+      );
+      assert(steps[at].args.includes("--invoker-iam-check"));
+      assert(steps[at].args.includes("--no-allow-unauthenticated"));
+      // The variables it is deployed with are written by the step before.
+      const variables = JSON.parse(
+        Buffer.from(steps[at - 1].args.at(-1), "base64").toString(),
+      );
+      assert.equal(variables.PROCEDURE, built.procedure);
+      assert(!Object.hasOwn(variables, "CLIENT_ADDRESS_HOPS"));
+    }
+  });
 
   it("leaves no queue of any build without the policy", () => {
     const names = [eventStore, viewStore, projection, command, job].flatMap(
