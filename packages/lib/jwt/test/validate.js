@@ -252,6 +252,41 @@ describe("Signed token time claims", () => {
       );
     });
   }
+  // A token that is signed but does not say who it is for is a bad token,
+  // refused like any other, and not a fault in checking it.
+  for (const aud of [undefined, null, 1, true, ["some-aud"], { a: 1 }])
+    it(`refuses a signed token whose audience is ${JSON.stringify(aud)}`, async () => {
+      await assert.rejects(
+        validate({
+          token: tokenFor({
+            aud,
+            exp: new Date(Date.now() + 60000).toISOString(),
+          }),
+          verifyFn,
+          audience,
+          algorithm,
+        }),
+        {
+          statusCode: 401,
+          message: "The token is intended for a different audience.",
+        },
+      );
+    });
+  for (const payload of ["null", '"claims"', "1", "[]", "not json"])
+    it(`refuses a signed token whose claims are ${payload}`, async () => {
+      const header = Buffer.from(
+        JSON.stringify({ alg: algorithm, kid: keyId }),
+      ).toString("base64url");
+      await assert.rejects(
+        validate({
+          token: `${header}.${Buffer.from(payload).toString("base64url")}.c2ln`,
+          verifyFn: () => true,
+          audience,
+          algorithm,
+        }),
+        { statusCode: 401 },
+      );
+    });
   it("rejects malformed nbf instead of ignoring it", async () => {
     await assert.rejects(
       validate({

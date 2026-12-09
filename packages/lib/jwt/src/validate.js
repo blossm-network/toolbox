@@ -41,6 +41,11 @@ export default async ({
     throw invalidFormat();
   }
 
+  // What a token holds is the token's own: claims that are not an object,
+  // like the missing or mistyped claims below, are refused as a bad token.
+  if (!claims || typeof claims != "object" || Array.isArray(claims))
+    throw invalidFormat();
+
   if (headers?.alg != algorithm)
     throw deps.invalidCredentialsError.message("The token algorithm is wrong.");
 
@@ -56,7 +61,10 @@ export default async ({
   if (!isVerified)
     throw deps.invalidCredentialsError.message("The signature is wrong.");
 
-  if (!claims.aud.split(",").includes(audience))
+  if (
+    typeof claims.aud != "string" ||
+    !claims.aud.split(",").includes(audience)
+  )
     throw deps.invalidCredentialsError.message(
       "The token is intended for a different audience.",
     );

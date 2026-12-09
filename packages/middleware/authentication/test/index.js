@@ -614,7 +614,11 @@ describe("Optional context authentication", () => {
     // The verifier's answer for a token: `key` is how the public key
     // request goes, and `verified` whether the signature then holds.
     let keyRequest;
-    const run = async ({ bearer, verified = true } = {}) => {
+    const run = async ({
+      bearer,
+      verified = true,
+      protection = "context",
+    } = {}) => {
       replace(verifierDeps, "get", async () => keyRequest());
       replace(verifierDeps, "createPublicKey", () => ({
         asymmetricKeyType: "ml-dsa-65",
@@ -629,7 +633,7 @@ describe("Optional context authentication", () => {
         verifyFn: verifier({ url: "https://key.url", cacheMilliseconds: 0 }),
         audience: "here.network",
         algorithm: "ML-DSA-65",
-        protection: "context",
+        protection,
       })(req, null, next);
       expect(next).to.have.been.calledOnce;
       return { req, error: next.firstCall.args[0] };
@@ -671,6 +675,33 @@ describe("Optional context authentication", () => {
         "for another audience",
         () => ({ bearer: signed({ claims: { aud: "there.network" } }) }),
       ],
+      // Signed, but not saying who it is for.
+      [
+        "without an audience",
+        () => ({ bearer: signed({ claims: { aud: undefined } }) }),
+      ],
+      [
+        "with an audience that is not text",
+        () => ({ bearer: signed({ claims: { aud: ["here.network"] } }) }),
+      ],
+      [
+        "with claims that are not an object",
+        () => ({
+          bearer: [
+            part({ alg: "ML-DSA-65", kid: "1" }),
+            part(null),
+            "c2ln",
+          ].join("."),
+        }),
+      ],
+      [
+        "without an expiry",
+        () => ({ bearer: signed({ claims: { exp: undefined } }) }),
+      ],
+      [
+        "with a start that is not a time",
+        () => ({ bearer: signed({ claims: { nbf: 1 } }) }),
+      ],
       [
         "signed by a key version that is not there",
         () => {
@@ -683,6 +714,25 @@ describe("Optional context authentication", () => {
         const { req, error } = await run(given());
         expect(error).to.equal(undefined);
         expect(req.context).to.equal(undefined);
+      });
+
+    it("takes a signed token with no context as a caller with none", async () => {
+      const { req, error } = await run({
+        bearer: signed({ claims: { context: undefined } }),
+      });
+      expect(error).to.equal(undefined);
+      expect(req.context).to.equal(undefined);
+    });
+
+    // The same tokens on a route that must have a caller: refused, as bad
+    // credentials and not as a fault here.
+    for (const [token, claims, protection] of [
+      ["without an audience", { aud: undefined }, "strict"],
+      ["without a context", { context: undefined }, { domain: [] }],
+    ])
+      it(`answers 401 for a signed token ${token} where a caller is required`, async () => {
+        const { error } = await run({ bearer: signed({ claims }), protection });
+        expect(error.statusCode).to.equal(401);
       });
 
     for (const [failure, request] of [
