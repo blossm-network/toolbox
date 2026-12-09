@@ -15,6 +15,7 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
+    "@blossm/task-queue": "^0.0.1",
     "@google-cloud/tasks": "^7.3.1"
   },
   "devDependencies": {

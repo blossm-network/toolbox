@@ -56,6 +56,14 @@ describe("Queue", () => {
       parent: locationParent,
       queue: {
         name: queueParent,
+        retryConfig: {
+          maxAttempts: 200,
+          maxRetryDuration: { seconds: 0 },
+          minBackoff: { seconds: 10 },
+          maxBackoff: { seconds: 3600 },
+          maxDoublings: 8,
+        },
+        stackdriverLoggingConfig: { samplingRatio: 1 },
       },
     });
     expect(result).to.equal(queueResponse);

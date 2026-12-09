@@ -1,3 +1,5 @@
+import { policy } from "@blossm/task-queue";
+
 import deps from "./deps.js";
 
 let client;
@@ -11,6 +13,9 @@ const own = () =>
     throw error;
   }));
 
+// A duration the policy writes as gcloud takes it, `10s`, as the API does.
+const seconds = (duration) => ({ seconds: parseInt(duration) });
+
 const create = async ({ project, location, name }) => {
   const parent = getClient().locationPath(project, location);
 
@@ -18,6 +23,18 @@ const create = async ({ project, location, name }) => {
     parent,
     queue: {
       name: getClient().queuePath(project, location, name),
+      // The policy every queue of a deployment has, so that a queue made by
+      // hand is not left with whatever Cloud Tasks would assign.
+      retryConfig: {
+        maxAttempts: policy.maxAttempts,
+        maxRetryDuration: seconds(policy.maxRetryDuration),
+        minBackoff: seconds(policy.minBackoff),
+        maxBackoff: seconds(policy.maxBackoff),
+        maxDoublings: policy.maxDoublings,
+      },
+      stackdriverLoggingConfig: {
+        samplingRatio: Number(policy.logSamplingRatio),
+      },
     },
   });
   return response;
