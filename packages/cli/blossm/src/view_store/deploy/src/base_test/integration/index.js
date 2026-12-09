@@ -26,6 +26,20 @@ const groupRoot = "some-group-root";
 const groupService = "some-group-service";
 const groupNetwork = "some-group-network";
 
+// Every write and removal is marked. The store keeps a row's marks for
+// good and these rows have the same ids in every run, so each run marks
+// as a root of its own, and each mutation with the next number.
+const markRoot = uuid();
+let markNumber = 0;
+const mark = () => ({
+  network: "some-mark-network",
+  service: "some-mark-service",
+  domain: "some-mark-domain",
+  root: markRoot,
+  number: markNumber++,
+  generation: 0,
+});
+
 //TODO test idStream
 //TODO test text query
 describe("View store base integration tests", () => {
@@ -75,6 +89,7 @@ describe("View store base integration tests", () => {
 
     const response0 = await request.put(`${url}/${id}`, {
       body: {
+        mark: mark(),
         update: examples[0].update,
         context: {
           ...(process.env.CONTEXT && {
@@ -167,6 +182,7 @@ describe("View store base integration tests", () => {
       moreIds.push(moreId);
       const moreResponse0 = await request.put(`${url}/${moreId}`, {
         body: {
+          mark: mark(),
           update: example.update,
           context: {
             ...(process.env.CONTEXT && {
@@ -235,6 +251,7 @@ describe("View store base integration tests", () => {
 
     const response2 = await request.put(`${url}/${id}`, {
       body: {
+        mark: mark(),
         update: examples[1].update,
         context: {
           ...(process.env.CONTEXT && {
@@ -300,6 +317,7 @@ describe("View store base integration tests", () => {
 
     const response9 = await request.del(`${url}/${id}`, {
       query: {
+        mark: mark(),
         context: {
           ...(process.env.CONTEXT && {
             [process.env.CONTEXT]: {
@@ -329,7 +347,7 @@ describe("View store base integration tests", () => {
     });
     const remove = async (rowId, root) => {
       const response = await request.del(`${url}/${rowId}`, {
-        query: { context: scoped(root) },
+        query: { context: scoped(root), mark: mark() },
       });
       expect(response.statusCode).to.equal(200);
     };
@@ -353,6 +371,7 @@ describe("View store base integration tests", () => {
           rowIds.push(rowId);
           const response = await request.put(`${url}/${rowId}`, {
             body: {
+              mark: mark(),
               update: example.update,
               context: scoped(root),
               ...(config.group && {
@@ -546,6 +565,7 @@ describe("View store base integration tests", () => {
       const id = "some-id";
       const response = await request.put(`${url}/${id}`, {
         body: {
+          mark: mark(),
           update: { id, [property]: badValue },
           context: {
             ...(process.env.CONTEXT && {
