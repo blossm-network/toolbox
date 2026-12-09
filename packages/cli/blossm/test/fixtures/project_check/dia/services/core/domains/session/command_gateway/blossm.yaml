@@ -1,0 +1,12 @@
+# A stand-in for Dia's session command gateway: its shape, cut down to what
+# `blossm project check` reads, with made-up names.
+domain: session
+service: core
+commands:
+  - name: start
+    protection: context
+  - name: save
+    privileges: none
+runtimeServiceAccounts:
+  development: blossm-session-gateway@example-network-development.iam.gserviceaccount.com
+procedure: command-gateway

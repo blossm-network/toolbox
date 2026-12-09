@@ -1,0 +1,71 @@
+# A stand-in for the config.yaml of Dia, an application built on Blossm, as
+# `blossm project check` reads it: every key, the structure and the kinds of
+# value are Dia's, for a core network with one environment on PostgreSQL, a
+# named build identity, Artifact Registry and no VPC connector. The project,
+# its number, the domain and every name made from them are made up.
+network: example.network
+blockSchedule: "0 5 * * *"
+environmentPrefixes:
+  development: "development."
+  staging: "staging."
+  production: ""
+vendors:
+  cloud:
+    gcp:
+      projects:
+        development: example-network-development
+      computeUrlIds:
+        development: 123456789012
+      dnsZone: example-development
+      registries:
+        development: us-east1-docker.pkg.dev/example-network-development/blossm
+      buildServiceAccounts:
+        development: blossm-build@example-network-development.iam.gserviceaccount.com
+      runtimeServiceAccounts:
+        development: blossm-session@example-network-development.iam.gserviceaccount.com
+      vpcConnectors:
+        development: null
+      ingress:
+        development: all
+      maxInstances:
+        development: 1
+      minInstances:
+        development: 0
+      cpu:
+        development: 1
+      secretsBuckets:
+        development: example-network-development-secrets
+      rolesBuckets:
+        development: example-network-development-roles
+      defaults:
+        region: us-east1
+        timeout: 120s
+        memory: 512Mi
+  eventStore:
+    postgres:
+      connections:
+        development:
+          database: blossm
+          user: blossm_runtime
+          max: 2
+          cloudSqlInstance: example-network-development:us-east1:blossm-pg
+          passwordSecret:
+            name: blossm-postgres-password
+            version: "1"
+  viewStore:
+    postgres:
+      connections:
+        development:
+          database: blossm_views
+          user: blossm_views_runtime
+          max: 2
+          cloudSqlInstance: example-network-development:us-east1:blossm-pg
+          passwordSecret:
+            name: blossm-views-postgres-password
+            version: "1"
+defaults:
+  eventStore: postgres
+  viewStore: postgres
+  cloud: gcp
+
+defaultEnv: development

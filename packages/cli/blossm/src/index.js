@@ -7,6 +7,7 @@ import chalk from "chalk";
 
 import init from "./init/index.js";
 import secret from "./secret/index.js";
+import project from "./project/index.js";
 import queue from "./queue/index.js";
 import command from "./command/index.js";
 import projection from "./projection/index.js";
@@ -25,6 +26,7 @@ const { red } = chalk;
 const domains = [
   "init",
   "secret",
+  "project",
   "queue",
   "command",
   "roles",
@@ -92,6 +94,8 @@ const forward = (input) => {
       return init(input.args);
     case "secret":
       return secret(input.args);
+    case "project":
+      return project(input.args);
     case "queue":
       return queue(input.args);
     case "command":
@@ -120,14 +124,13 @@ const forward = (input) => {
       try {
         return tryShortcuts(input);
       } catch (e) {
-        //eslint-disable-next-line no-console
         console.error(
           roboSay(
             `This domain isn't recognized. Choose from one of these [${domains.join(
-              ", "
-            )}], or from one of these shortcuts [deploy, test]`
+              ", ",
+            )}], or from one of these shortcuts [deploy, test]`,
           ),
-          red.bold("error")
+          red.bold("error"),
         );
         throw e;
       }

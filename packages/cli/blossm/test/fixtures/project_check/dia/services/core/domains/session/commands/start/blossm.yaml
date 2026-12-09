@@ -1,0 +1,12 @@
+# A stand-in for Dia's session start command: its shape, cut down to what
+# `blossm project check` reads, with made-up names.
+name: start
+domain: session
+service: core
+runtimeServiceAccounts:
+  development: blossm-session-start@example-network-development.iam.gserviceaccount.com
+keys:
+  - ring: jwt
+    name: access
+    use: sign
+procedure: command

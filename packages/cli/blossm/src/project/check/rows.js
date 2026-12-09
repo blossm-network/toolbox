@@ -1,0 +1,768 @@
+import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
+import {
+  apis,
+  capabilities,
+  grants,
+  names,
+  pushIdentity,
+  secretsRing,
+  serviceAgents,
+} from "@blossm/gcp-project-contract";
+import {
+  buildServiceAccount,
+  cloudRun,
+  postgresConnection,
+  registry,
+  storeKey,
+  storeKind,
+} from "@blossm/merge-cli-template/src/deployment_config.js";
+import gatewayKeys from "@blossm/merge-cli-template/src/gateway_keys.js";
+import signingKey from "@blossm/merge-cli-template/src/write_build/steps/create_asymmetric_sign_key.js";
+import encryptionKey from "@blossm/merge-cli-template/src/write_build/steps/create_symmetric_encrypt_key.js";
+
+// Whether a project is ready for one procedure's first deployment, as one
+// row per thing the deployment relies on. Every row is decided from
+// config.yaml, the procedure's blossm.yaml and reads of the project's
+// metadata. Nothing is changed, no secret is read, and no row repeats a
+// policy: it says which roles are missing and no more.
+//
+//   READY     the expected state is there
+//   MISSING   a read, or config.yaml itself, shows it is not there
+//   DRIFT     it is there, with a setting that conflicts
+//   UNKNOWN   a read was refused or incomplete, so nothing is proved
+//   EXTERNAL  it is a person's to do or confirm, where no read reaches
+export const statuses = ["READY", "MISSING", "DRIFT", "UNKNOWN", "EXTERNAL"];
+
+const gateways = ["command-gateway", "fact-gateway", "view-gateway"];
+
+// What a key made by a deployment's own steps is described as: the purpose
+// and algorithm those steps ask for, in the words `describe` answers with.
+const purposes = {
+  "asymmetric-signing": "ASYMMETRIC_SIGN",
+  encryption: "ENCRYPT_DECRYPT",
+};
+const keySteps = {
+  sign: signingKey,
+  verify: signingKey,
+  encrypt: encryptionKey,
+  decrypt: encryptionKey,
+};
+export const expectedKey = (use) => {
+  const { args } = keySteps[use]({});
+  const flag = (name) =>
+    args
+      .find((arg) => `${arg}`.startsWith(`--${name}=`))
+      ?.slice(name.length + 3);
+  return {
+    purpose: purposes[flag("purpose")],
+    algorithm: flag("default-algorithm")?.toUpperCase().replaceAll("-", "_"),
+  };
+};
+
+// Whether a policy gives a member a role outright. A binding with a
+// condition is not that.
+const holds = (policy, member, role) =>
+  (policy?.bindings ?? []).some(
+    (binding) =>
+      binding.role == role &&
+      !binding.condition &&
+      (binding.members ?? []).includes(member),
+  );
+const lacking = (policy, member, roles) =>
+  roles.filter((role) => !holds(policy, member, role));
+
+// An Artifact Registry path as its parts.
+const repositoryOf = (value) => {
+  const [, location, project, repository] =
+    /^([a-z0-9-]+)-docker\.pkg\.dev\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(
+      value ?? "",
+    ) ?? [];
+  return location && { location, project, repository };
+};
+
+// A bucket as `describe` gives it, in either of the two shapes gcloud has.
+const bucketSettings = (bucket) => ({
+  location: `${bucket.location ?? ""}`.toLowerCase(),
+  uniform:
+    bucket.uniform_bucket_level_access ??
+    bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled,
+  prevention:
+    bucket.public_access_prevention ??
+    bucket.iamConfiguration?.publicAccessPrevention,
+});
+
+export default async ({
+  config,
+  procedure,
+  project,
+  region,
+  env,
+  account,
+  read,
+  shown,
+}) => {
+  const gcp = config.vendors.cloud.gcp;
+  const kind = procedure.procedure;
+  const rows = [];
+  const say = (capability, what, status, detail = "") =>
+    rows.push({
+      status,
+      capability,
+      owner: capabilities[capability],
+      what,
+      detail,
+    });
+  const absent = (capability, what, path) =>
+    say(capability, what, "MISSING", `config.yaml names none: ${path}`);
+  // A row decided by one read. `decide` gets what was read and answers a
+  // status and a detail, or nothing for READY.
+  const tell = async (capability, what, args, decide, of = project) => {
+    const answer = await read(args, of);
+    if (answer.unknown)
+      return say(
+        capability,
+        what,
+        "UNKNOWN",
+        /another reason/.test(answer.unknown)
+          ? `${answer.unknown}: run \`${shown(args, of)}\` to see why`
+          : answer.unknown,
+      );
+    if (answer.missing) return say(capability, what, "MISSING", "not there");
+    const [status = "READY", detail] = decide?.(answer.value) ?? [];
+    say(capability, what, status, detail);
+  };
+  const granted = (capability, what, args, member, roles, of) =>
+    tell(
+      capability,
+      what,
+      args,
+      (policy) => {
+        const missing = lacking(policy, member, roles);
+        if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+      },
+      of,
+    );
+
+  // The project itself.
+  const described = await read(["projects", "describe", project]);
+  const number = described.value?.projectNumber;
+  await tell(
+    "project",
+    `project ${project}`,
+    ["projects", "describe", project],
+    (found) => {
+      if (found.lifecycleState != "ACTIVE")
+        return ["DRIFT", "it is not ACTIVE"];
+      if (`${gcp.computeUrlIds?.[env]}` != `${found.projectNumber}`)
+        return [
+          "DRIFT",
+          `its number is not config.yaml's computeUrlIds.${env}`,
+        ];
+    },
+  );
+  await tell(
+    "project",
+    "billing",
+    ["billing", "projects", "describe", project],
+    (found) => (found.billingEnabled ? [] : ["MISSING", "billing is off"]),
+  );
+
+  // What a deployment of this procedure runs as and with.
+  const run = cloudRun({ env, config, procedure });
+  const connector = run.vpcConnector;
+  const stated =
+    gcp.vpcConnectors != null && Object.hasOwn(gcp.vpcConnectors, env);
+
+  const needed = [
+    ...apis.baseline,
+    ...(connector || run.vpcNetwork ? apis.vpc : []),
+    ...(run.loadBalancer ? apis.loadBalancer : []),
+  ];
+  await tell("apis", "APIs", ["services", "list", "--enabled"], (services) => {
+    const enabled = services.map((service) => service.config?.name);
+    const off = [...new Set(needed)].filter((api) => !enabled.includes(api));
+    if (off.length) return ["MISSING", `not enabled: ${off.join(", ")}`];
+  });
+
+  const projectPolicy = ["projects", "get-iam-policy", project];
+  if (number)
+    await tell(
+      "serviceAgents",
+      "Google's service agents",
+      projectPolicy,
+      (policy) => {
+        const without = Object.entries(serviceAgents)
+          .filter(
+            ([, { member, role }]) =>
+              !holds(policy, `serviceAccount:${member(number)}`, role),
+          )
+          .map(([name]) => name);
+        if (without.length)
+          return ["MISSING", `without its default role: ${without.join(", ")}`];
+      },
+    );
+  else
+    say(
+      "serviceAgents",
+      "Google's service agents",
+      "UNKNOWN",
+      "the project's number could not be read",
+    );
+
+  // The registry images are pushed to.
+  const repository = repositoryOf(registry({ env, config }));
+  if (!registry({ env, config }))
+    absent("registry", "registry", `vendors.cloud.gcp.registries.${env}`);
+  else if (!repository || repository.project != project)
+    say(
+      "registry",
+      "registry",
+      "DRIFT",
+      "config.yaml's registry is not an Artifact Registry repository of this project",
+    );
+  else
+    await tell(
+      "registry",
+      `registry ${repository.repository}`,
+      [
+        "artifacts",
+        "repositories",
+        "describe",
+        repository.repository,
+        `--location=${repository.location}`,
+      ],
+      (found) => (found.format == "DOCKER" ? [] : ["DRIFT", "not Docker"]),
+    );
+
+  // The build identity and everything it holds.
+  const build = buildServiceAccount({ env, config });
+  const builder = `serviceAccount:${build}`;
+  if (!build)
+    absent(
+      "buildIdentity",
+      "build identity",
+      `vendors.cloud.gcp.buildServiceAccounts.${env}`,
+    );
+  else if (!build.endsWith(`@${project}.iam.gserviceaccount.com`))
+    say("buildIdentity", "build identity", "DRIFT", "of another project");
+  else {
+    await tell(
+      "buildIdentity",
+      "build identity",
+      ["iam", "service-accounts", "describe", build],
+      (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
+    );
+    await tell(
+      "buildProjectRoles",
+      "build identity's project roles",
+      projectPolicy,
+      (policy) => {
+        const broad = grants.operator.never.filter((role) =>
+          holds(policy, builder, role),
+        );
+        if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
+        const missing = lacking(policy, builder, grants.build.project);
+        if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+      },
+    );
+    if (repository?.project == project)
+      await granted(
+        "buildRegistryWrite",
+        "build identity writes to the registry",
+        [
+          "artifacts",
+          "repositories",
+          "get-iam-policy",
+          repository.repository,
+          `--location=${repository.location}`,
+        ],
+        builder,
+        grants.build.repository,
+      );
+  }
+
+  // The three buckets.
+  const private_ = (location) => (bucket) => {
+    const settings = bucketSettings(bucket);
+    const wrong = [
+      settings.location != location && `not in ${location}`,
+      settings.uniform !== true && "access is not uniform",
+      settings.prevention != "enforced" && "public access is not prevented",
+    ].filter(Boolean);
+    if (wrong.length) return ["DRIFT", wrong.join(", ")];
+  };
+  const bucket = async ({ capability, what, name, path, role, grant }) => {
+    if (!name) return absent(capability, what, path);
+    const url = `gs://${name}`;
+    await tell(
+      capability,
+      `${what} ${name}`,
+      ["storage", "buckets", "describe", url],
+      private_(region),
+    );
+    if (build)
+      await granted(
+        grant,
+        `build identity on the ${what}`,
+        ["storage", "buckets", "get-iam-policy", url],
+        builder,
+        role,
+      );
+  };
+  await bucket({
+    capability: "sourceBucket",
+    what: "source bucket",
+    name: names.sourceBucket(project),
+    role: grants.build.sourceBucket,
+    grant: "buildSourceRead",
+  });
+  await bucket({
+    capability: "secretsBucket",
+    what: "secrets bucket",
+    name: gcp.secretsBuckets?.[env],
+    path: `vendors.cloud.gcp.secretsBuckets.${env}`,
+    role: grants.build.secretsBucket,
+    grant: "buildBucketAdmin",
+  });
+  await bucket({
+    capability: "rolesBucket",
+    what: "roles bucket",
+    name: gcp.rolesBuckets?.[env],
+    path: `vendors.cloud.gcp.rolesBuckets.${env}`,
+    role: grants.build.rolesBucket,
+    grant: "buildBucketAdmin",
+  });
+  await tell("secretsRing", `key ring ${secretsRing.name}`, [
+    "kms",
+    "keyrings",
+    "describe",
+    secretsRing.name,
+    `--location=${secretsRing.location}`,
+  ]);
+
+  // Pub/Sub's push identity.
+  const push = pushIdentity(project);
+  await tell(
+    "pushIdentity",
+    "push identity",
+    ["iam", "service-accounts", "describe", push],
+    (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
+  );
+  if (build)
+    await granted(
+      "buildActsAsPush",
+      "build identity acts as the push identity",
+      ["iam", "service-accounts", "get-iam-policy", push],
+      builder,
+      grants.build.pushIdentity,
+    );
+
+  // The procedure's own runtime identity. Its deployment creates it.
+  if (!procedure.runtimeServiceAccounts?.[env])
+    say(
+      "runtimeIdentity",
+      "runtime identity",
+      "MISSING",
+      `its blossm.yaml names none: runtimeServiceAccounts.${env}`,
+    );
+  else
+    say(
+      "runtimeIdentity",
+      "runtime identity",
+      "READY",
+      "named, and made by its first deployment",
+    );
+
+  // PostgreSQL, for a store kept in it.
+  const store = storeKey(kind);
+  if (store && storeKind(config, kind) == "postgres") {
+    const { database, user, cloudSqlInstance, passwordSecret } =
+      postgresConnection({ env, config, store });
+    const [sqlProject, sqlRegion, instance] = cloudSqlInstance.split(":");
+    const [secret, version] = passwordSecret.split(":");
+    if (sqlProject != project)
+      say("sqlInstance", "Cloud SQL instance", "DRIFT", "of another project");
+    else {
+      await tell(
+        "sqlInstance",
+        `Cloud SQL instance ${instance}`,
+        ["sql", "instances", "describe", instance],
+        (found) => {
+          const wrong = [
+            found.connectionName != cloudSqlInstance &&
+              "not the connection config.yaml names",
+            found.region != sqlRegion && `not in ${sqlRegion}`,
+            !`${found.databaseVersion}`.startsWith("POSTGRES_") &&
+              "not PostgreSQL",
+            found.settings?.connectorEnforcement != "REQUIRED" &&
+              "connections outside a connector are allowed",
+            found.settings?.ipConfiguration?.sslMode != "ENCRYPTED_ONLY" &&
+              "unencrypted connections are allowed",
+          ].filter(Boolean);
+          if (wrong.length) return ["DRIFT", wrong.join(", ")];
+          if (found.state != "RUNNABLE") return ["MISSING", "not running"];
+        },
+      );
+      await tell("sqlDatabases", `database ${database}`, [
+        "sql",
+        "databases",
+        "describe",
+        database,
+        `--instance=${instance}`,
+      ]);
+      await tell(
+        "sqlRoles",
+        `database login ${user}`,
+        ["sql", "users", "list", `--instance=${instance}`],
+        (users) =>
+          users.some(({ name }) => name == user)
+            ? [
+                "EXTERNAL",
+                "there. Its attributes and grants are only seen in SQL: confirm it is a plain login with CONNECT and CREATE on its database",
+              ]
+            : ["MISSING", "not there"],
+      );
+    }
+    await tell(
+      "passwordSecrets",
+      `password secret ${secret}`,
+      ["secrets", "describe", secret],
+      (found) => {
+        const locations = (found.replication?.userManaged?.replicas ?? []).map(
+          ({ location }) => location,
+        );
+        if (locations.length != 1 || locations[0] != region)
+          return ["DRIFT", `not kept in ${region} alone`];
+      },
+    );
+    // Its state says it can be bound. What it holds is never read.
+    await tell(
+      "passwordSecrets",
+      `password secret ${secret}, version ${version}`,
+      ["secrets", "versions", "describe", version, `--secret=${secret}`],
+      (found) => (found.state == "ENABLED" ? [] : ["DRIFT", "not enabled"]),
+    );
+    if (build) {
+      await granted(
+        "buildSecretAdmin",
+        "build identity grants the password secret",
+        ["secrets", "get-iam-policy", secret],
+        builder,
+        grants.build.passwordSecret,
+      );
+      const { role, condition } = grants.build.projectIam;
+      await tell(
+        "buildGrantsSqlClient",
+        "build identity grants the Cloud SQL client role",
+        projectPolicy,
+        (policy) => {
+          const bindings = (policy.bindings ?? []).filter(
+            (binding) =>
+              binding.role == role && (binding.members ?? []).includes(builder),
+          );
+          if (!bindings.length) return ["MISSING", `lacks ${role}`];
+          if (
+            bindings.some(
+              (binding) =>
+                binding.condition?.expression != condition.expression,
+            )
+          )
+            return [
+              "DRIFT",
+              `holds ${role} without the ${condition.title} condition`,
+            ];
+        },
+      );
+    }
+  }
+
+  // How the service reaches a private network.
+  if (!stated)
+    absent(
+      "vpcConnector",
+      "VPC connector",
+      `vendors.cloud.gcp.vpcConnectors.${env}, which is null for none`,
+    );
+  else if (connector == null)
+    say("vpcConnector", "VPC connector", "READY", "none, as config.yaml says");
+  else
+    await tell(
+      "vpcConnector",
+      `VPC connector ${connector}`,
+      [
+        "compute",
+        "networks",
+        "vpc-access",
+        "connectors",
+        "describe",
+        connector.split("/").pop(),
+        `--region=${region}`,
+      ],
+      (found) => (found.state == "READY" ? [] : ["DRIFT", "not ready"]),
+    );
+  if (run.vpcNetwork)
+    await tell(
+      "vpcNetwork",
+      `subnet ${run.vpcNetwork.subnet}`,
+      [
+        "compute",
+        "networks",
+        "subnets",
+        "describe",
+        run.vpcNetwork.subnet,
+        `--region=${region}`,
+      ],
+      (found) =>
+        `${found.network}`.split("/").pop() == run.vpcNetwork.network
+          ? []
+          : ["DRIFT", `not of the network ${run.vpcNetwork.network}`],
+    );
+
+  // The keys the procedure declares, and the secret a command gateway reads.
+  const keys = [
+    ...(procedure.keys ?? []),
+    ...(build && procedure.runtimeServiceAccounts?.[env]
+      ? gatewayKeys({
+          procedure: kind,
+          env,
+          runtimeServiceAccounts: procedure.runtimeServiceAccounts,
+          buildServiceAccount: build,
+          secretBucketKeyRing: secretsRing.name,
+          secretBucketKeyLocation: secretsRing.location,
+        })
+      : []),
+  ];
+  const seen = new Set();
+  for (const { ring, name, location = "global", use } of keys) {
+    const expected = expectedKey(use);
+    const id = `${location}/${ring}/${name}/${expected.purpose}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const stored = ring == secretsRing.name;
+    await tell(
+      stored ? "secretKeys" : "applicationKeys",
+      stored ? `stored secret ${name}` : `key ${ring}/${name}`,
+      [
+        "kms",
+        "keys",
+        "describe",
+        name,
+        `--keyring=${ring}`,
+        `--location=${location}`,
+      ],
+      (found) => {
+        if (found.purpose != expected.purpose)
+          return ["DRIFT", `its purpose is not ${expected.purpose}`];
+        if (
+          expected.algorithm &&
+          found.versionTemplate?.algorithm != expected.algorithm
+        )
+          return ["DRIFT", `its algorithm is not ${expected.algorithm}`];
+      },
+    );
+  }
+
+  // What only a gateway needs: a name the world can reach it by.
+  if (gateways.includes(kind)) {
+    const domain = `${environmentPrefix(env, config)}${config.network}`;
+    const zone = gcp.dnsZone;
+    if (!zone) absent("dnsZone", "DNS zone", "vendors.cloud.gcp.dnsZone");
+    else {
+      await tell(
+        "dnsZone",
+        `DNS zone ${zone}`,
+        ["dns", "managed-zones", "describe", zone],
+        (found) => {
+          const wrong = [
+            found.dnsName != `${domain}.` && `not the zone of ${domain}`,
+            found.visibility != "public" && "not public",
+            found.dnssecConfig?.state != "on" && "DNSSEC is not on",
+          ].filter(Boolean);
+          if (wrong.length) return ["DRIFT", wrong.join(", ")];
+        },
+      );
+      if (build)
+        await granted(
+          "buildZoneAdmin",
+          "build identity administers the zone",
+          ["dns", "managed-zones", "get-iam-policy", zone],
+          builder,
+          grants.build.zone,
+        );
+    }
+    say(
+      "dnsDelegation",
+      "DNS delegation",
+      "EXTERNAL",
+      `the parent of ${domain} must hold the zone's NS and DS records`,
+    );
+    if (run.loadBalancer) {
+      const { urlMap, certificateMap, securityPolicy } = run.loadBalancer;
+      await tell("loadBalancer", `url map ${urlMap}`, [
+        "compute",
+        "url-maps",
+        "describe",
+        urlMap,
+        "--global",
+      ]);
+      await tell("loadBalancer", `security policy ${securityPolicy}`, [
+        "compute",
+        "security-policies",
+        "describe",
+        securityPolicy,
+      ]);
+      await tell("loadBalancer", `certificate map ${certificateMap}`, [
+        "certificate-manager",
+        "maps",
+        "describe",
+        certificateMap,
+      ]);
+      if (build)
+        await granted(
+          "buildLoadBalancerRoles",
+          "build identity adds to the load balancer",
+          projectPolicy,
+          builder,
+          grants.build.loadBalancer,
+        );
+    } else
+      await tell(
+        "domainVerification",
+        "domain verification",
+        ["domains", "list-user-verified"],
+        (domains) =>
+          domains.some(({ id }) => domain == id || domain.endsWith(`.${id}`))
+            ? [
+                "EXTERNAL",
+                "verified for this account. The build identity must be an owner of the property too, which only Search Console shows",
+              ]
+            : ["MISSING", `${domain} is not verified for this account`],
+      );
+    await tell(
+      "organizationPolicy",
+      "organization policy",
+      [
+        "resource-manager",
+        "org-policies",
+        "describe",
+        "run.managed.requireInvokerIam",
+        "--effective",
+      ],
+      (found) =>
+        found.booleanPolicy?.enforced
+          ? [
+              "EXTERNAL",
+              "run.managed.requireInvokerIam is enforced, which forbids a public gateway: the organization must except this project",
+            ]
+          : [],
+    );
+  }
+
+  // Counted against a regional quota no command here may ask to raise.
+  const cpu = run.cpu ?? 1;
+  say(
+    "quota",
+    "Cloud Run CPU quota",
+    "EXTERNAL",
+    run.maxInstances
+      ? `this service counts ${cpu * run.maxInstances} CPU in ${region}: confirm the headroom`
+      : `config.yaml sets no maxInstances.${env}, so the count has no bound: confirm the headroom`,
+  );
+
+  // The person deploying.
+  const operator = `user:${account}`;
+  if (!account)
+    say(
+      "operatorRoles",
+      "operator's roles",
+      "UNKNOWN",
+      "name the account that deploys with --account to check them",
+    );
+  else {
+    await tell(
+      "operatorRoles",
+      "operator's project roles",
+      projectPolicy,
+      (policy) => {
+        const broad = grants.operator.never.filter((role) =>
+          holds(policy, operator, role),
+        );
+        if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
+        const missing = lacking(policy, operator, grants.operator.project);
+        if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+      },
+    );
+    if (build?.endsWith(`@${project}.iam.gserviceaccount.com`)) {
+      // Held on the build identity, or on the whole project.
+      const [role] = grants.operator.buildIdentity;
+      const onProject = await read(projectPolicy);
+      await tell(
+        "operatorRoles",
+        "operator acts as the build identity",
+        ["iam", "service-accounts", "get-iam-policy", build],
+        (policy) => {
+          if (holds(policy, operator, role)) return;
+          if (!onProject.value)
+            return ["UNKNOWN", "the project's policy could not be read"];
+          if (!holds(onProject.value, operator, role))
+            return ["MISSING", `lacks ${role}`];
+        },
+      );
+    }
+    await granted(
+      "operatorRoles",
+      "operator uploads a build's source",
+      [
+        "storage",
+        "buckets",
+        "get-iam-policy",
+        `gs://${names.sourceBucket(project)}`,
+      ],
+      operator,
+      grants.operator.sourceBucket,
+    );
+  }
+
+  // A network that is not the core leans on one that is.
+  const core = config.core?.network;
+  if (core && core != config.network) {
+    const coreRegistry = config.core.registries?.[env];
+    const coreRepository = repositoryOf(coreRegistry);
+    if (!coreRegistry)
+      absent("coreRegistryRead", "core registry", `core.registries.${env}`);
+    else if (!coreRepository)
+      say(
+        "coreRegistryRead",
+        "core registry",
+        "DRIFT",
+        "config.yaml's core registry is not an Artifact Registry repository",
+      );
+    else if (build)
+      await granted(
+        "coreRegistryRead",
+        "build identity reads the core registry",
+        [
+          "artifacts",
+          "repositories",
+          "get-iam-policy",
+          coreRepository.repository,
+          `--location=${coreRepository.location}`,
+        ],
+        builder,
+        grants.build.coreRepository,
+        coreRepository.project,
+      );
+    const key = config.dependencies?.[core]?.keys?.[env];
+    if (!key?.root || !key?.secretName)
+      absent("nodeKey", "core node key", `dependencies.${core}.keys.${env}`);
+    else
+      say(
+        "nodeKey",
+        "core node key",
+        "EXTERNAL",
+        `named. That the core registered it, and that ${key.secretName} is stored, is not read`,
+      );
+  }
+
+  return rows;
+};

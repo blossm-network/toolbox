@@ -354,6 +354,24 @@ blossm replay
 
 Make sure you've setup your CLI (previous section) before taking this on.
 
+To see whether a project is ready for a procedure's first deployment, run this from your workspace:
+
+```
+blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
+```
+
+It reads the project your **config.yaml** names for the environment and changes nothing. It reads no secret, and refuses a project that **config.yaml** does not name. It prints one row per thing the deployment relies on:
+
+| Status | Meaning |
+| --- | --- |
+| `READY` | The expected state is there. |
+| `MISSING` | A read, or **config.yaml** itself, shows it is not there. |
+| `DRIFT` | It is there, with a setting that conflicts. |
+| `UNKNOWN` | A read was refused or incomplete, so nothing is proved. |
+| `EXTERNAL` | It is yours to do or confirm, where no read reaches. |
+
+It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing, 3 when only `EXTERNAL` rows are left, and 64 when it refused to read at all. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
+
 1. [Compute](#compute)
 2. [Databases](#databases)
 

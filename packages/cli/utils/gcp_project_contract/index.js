@@ -21,12 +21,16 @@ export const pushIdentity = (project) =>
 
 // The accounts Google makes when an API is enabled, by the project's number,
 // and the role each is given then. Nothing here grants or replaces them.
+const agent = (domain, role) => ({
+  member: (projectNumber) =>
+    `service-${projectNumber}@${domain}.iam.gserviceaccount.com`,
+  role: `roles/${role}.serviceAgent`,
+});
 export const serviceAgents = {
-  pubsub: {
-    member: (projectNumber) =>
-      `service-${projectNumber}@gcp-sa-pubsub.iam.gserviceaccount.com`,
-    role: "roles/pubsub.serviceAgent",
-  },
+  run: agent("serverless-robot-prod", "run"),
+  tasks: agent("gcp-sa-cloudtasks", "cloudtasks"),
+  scheduler: agent("gcp-sa-cloudscheduler", "cloudscheduler"),
+  pubsub: agent("gcp-sa-pubsub", "pubsub"),
 };
 
 // The key ring that holds one key per secret `blossm secret create` stores.
