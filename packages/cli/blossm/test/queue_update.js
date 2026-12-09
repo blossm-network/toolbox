@@ -1,12 +1,15 @@
 import assert from "assert";
 import path from "path";
 import { load } from "./load.js";
+import queueSettings from "../../utils/merge_cli_template/src/write_build/steps/queue_settings.js";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
 
 describe("Generated build steps", () => {
   it("updates queues in the selected project with exactly the configured limit", async () => {
-    const updateQueue = await load(`${buildDir}/steps/update_queue.js`);
+    const updateQueue = await load(`${buildDir}/steps/update_queue.js`, {
+      queueSettings,
+    });
     for (const limit of [1, 100]) {
       const step = updateQueue({
         name: "queue",
@@ -23,9 +26,9 @@ describe("Generated build steps", () => {
       ]);
       assert.deepStrictEqual(
         step.args.filter((arg) =>
-          arg.startsWith("--max-concurrent-dispatches=")
+          arg.startsWith("--max-concurrent-dispatches="),
         ),
-        [`--max-concurrent-dispatches=${limit}`]
+        [`--max-concurrent-dispatches=${limit}`],
       );
       assert(step.args.includes("--project=target-project"));
       assert(!step.args.some((arg) => arg.includes("exit 0")));
@@ -44,13 +47,13 @@ describe("Generated build steps", () => {
         fs.readFileSync(
           new URL(
             `../../utils/merge_cli_template/src/write_build/${procedure}.js`,
-            import.meta.url
+            import.meta.url,
           ),
-          "utf8"
-        )
+          "utf8",
+        ),
       );
       const names = [...source.matchAll(/^import (\w+) from/gm)].map(
-        (match) => match[1]
+        (match) => match[1],
       );
       const queueOptions = [];
       const generator = await load(
@@ -64,8 +67,8 @@ describe("Generated build steps", () => {
                   if (name === "updateQueue") queueOptions.push(options);
                   return {};
                 },
-          ])
-        )
+          ]),
+        ),
       );
       generator({
         strict: true,
@@ -78,6 +81,4 @@ describe("Generated build steps", () => {
         assert.strictEqual(options.project, "target-project", procedure);
     }
   });
-
-
 });

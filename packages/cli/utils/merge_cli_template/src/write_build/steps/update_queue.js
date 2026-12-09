@@ -1,3 +1,5 @@
+import queueSettings from "./queue_settings.js";
+
 export default ({
   name,
   project,
@@ -13,8 +15,7 @@ export default ({
     "update",
     name,
     `--location=${region}`,
-    `--max-dispatches-per-second=${maxDispatchPerSecond}`,
-    `--max-concurrent-dispatches=${maxConcurrentDispatches}`,
+    ...queueSettings({ maxDispatchPerSecond, maxConcurrentDispatches }),
     `--project=${project}`,
     "--quiet",
   ],

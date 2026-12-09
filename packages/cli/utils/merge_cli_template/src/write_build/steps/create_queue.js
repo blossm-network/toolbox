@@ -1,4 +1,5 @@
 import ensureResource from "./ensure_resource.js";
+import queueSettings from "./queue_settings.js";
 
 export default ({
   name,
@@ -23,9 +24,7 @@ export default ({
       name,
       `--location=${region}`,
       `--project=${project}`,
-      "--log-sampling-ratio=0.1",
-      `--max-dispatches-per-second=${maxDispatchPerSecond}`,
-      `--max-concurrent-dispatches=${maxConcurrentDispatches}`,
+      ...queueSettings({ maxDispatchPerSecond, maxConcurrentDispatches }),
       "--quiet",
     ],
   });

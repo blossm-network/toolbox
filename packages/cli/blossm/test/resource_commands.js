@@ -4,6 +4,7 @@ import fs from "fs";
 import os from "os";
 import { spawnSync } from "child_process";
 import { load } from "./load.js";
+import queueSettings from "../../utils/merge_cli_template/src/write_build/steps/queue_settings.js";
 import {
   delivery,
   deadLetters,
@@ -67,6 +68,7 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
               `${buildDir}/steps/subscription_name.js`,
             ),
             ensureResource,
+            queueSettings,
             delivery,
             deadLetters,
           });
