@@ -26,7 +26,7 @@ Authorization: Bearer <the token the request itself came with>
 - The core's route takes the caller's token as an access token (`protection: context` or stricter). The token's audience already holds the core, as it does for the session and scene checks.
 - `200 {"valid": true}` lets the request through, and nothing else does.
 - `200 {"valid": false}` is the one answer for a key that is revoked, unknown or otherwise no longer good. The request is refused with a 401.
-- Any other 200 body is refused with a 500, and any error status or failure to reach the core is refused with that error. Neither is a 401, so a fault in between does not end the caller's session.
+- The answer is taken only as agreed: status 200 exactly, and a body that holds `valid`, a boolean, and no other key. Any other successful answer, such as a 201 or a body with more in it, is refused with a 500, and any error status or failure to reach the core is refused with that error. Neither is a 401, so a fault in between does not end the caller's session.
 
 A gateway outside the core never reads `key.state` for an origin: it has no way to.
 

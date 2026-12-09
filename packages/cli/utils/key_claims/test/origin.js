@@ -99,7 +99,11 @@ describe("The key a session comes from", () => {
         { valid: 1 },
         { valid: null },
         { ok: true },
+        // The agreed answer and more is not the agreed answer.
+        { valid: true, extra: 1 },
+        { valid: false, extra: 1 },
         [],
+        [true],
         "true",
         "not json",
         "",
@@ -110,6 +114,20 @@ describe("The key a session comes from", () => {
       // Nor an answer with no body at all.
       const { error } = await check(() => ({ statusCode: 204 }));
       assert.equal(error.statusCode, 500);
+    });
+
+    it("takes the agreed body only with a 200", async () => {
+      // Neither answer means anything under another successful status: a
+      // true does not let the request through, and a false does not end the
+      // session.
+      for (const statusCode of [201, 202, 203, 206])
+        for (const valid of [true, false]) {
+          const { error } = await check(() => ({
+            statusCode,
+            body: JSON.stringify({ valid }),
+          }));
+          assert.equal(error?.statusCode, 500, `${statusCode} ${valid}`);
+        }
     });
 
     it("refuses when the core cannot be asked", async () => {
