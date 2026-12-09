@@ -3,7 +3,7 @@ import { load } from "./load.js";
 import authorization from "../../../middleware/authorization/index.js";
 
 describe("Generated view gateway revocation", () => {
-  it("uses the session, scene and key checks", async () => {
+  it("uses the session, scene, key and origin key checks", async () => {
     const terminatedSessionCheck = async () => {
       throw new Error("terminated session");
     };
@@ -12,6 +12,9 @@ describe("Generated view gateway revocation", () => {
     };
     const revokedKeyCheck = async () => {
       throw new Error("revoked key");
+    };
+    const originKeyCheck = async () => {
+      throw new Error("origin key refused");
     };
     const gateway = await load("blossm/src/view_gateway/deploy/src/index.js", {
       gateway: (options) => options,
@@ -24,6 +27,7 @@ describe("Generated view gateway revocation", () => {
       terminatedSessionCheck,
       deletedSceneCheck,
       revokedKeyCheck,
+      originKeyCheck,
     });
     assert.strictEqual(
       gateway.terminatedSessionCheckFn,
@@ -39,6 +43,8 @@ describe("Generated view gateway revocation", () => {
       ["session", "terminated session"],
       ["scene", "deleted scene"],
       ["key", "revoked key"],
+      // The key a session comes from, asked about by a check of its own.
+      ["origin", "origin key refused"],
     ]) {
       const error = await new Promise((resolve) =>
         authorization(gateway)(

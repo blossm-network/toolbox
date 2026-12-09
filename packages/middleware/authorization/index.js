@@ -7,6 +7,7 @@ export default ({
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
   revokedKeyCheckFn,
+  originKeyCheckFn,
   internalTokenFn,
   permissions,
   context,
@@ -102,6 +103,19 @@ export default ({
             revokedKeyCheckFn({
               key: req.context.key,
               token: { internalFn: internalTokenFn },
+            }),
+          ]
+        : []),
+      // If the session comes from a key, check that key is still good. It
+      // is asked the way this network can ask: see the function given.
+      ...(req.context && req.context.origin
+        ? [
+            originKeyCheckFn({
+              origin: req.context.origin,
+              token: {
+                internalFn: internalTokenFn,
+                externalFn: externalTokenFn,
+              },
             }),
           ]
         : []),

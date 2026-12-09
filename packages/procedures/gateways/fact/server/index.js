@@ -9,6 +9,7 @@ export default async ({
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
   revokedKeyCheckFn,
+  originKeyCheckFn,
   verifyFn,
   services,
   internalTokenFn,
@@ -71,6 +72,7 @@ export default async ({
                   terminatedSessionCheckFn,
                   deletedSceneCheckFn,
                   revokedKeyCheckFn,
+                  originKeyCheckFn,
                   internalTokenFn,
                   context,
                   // What the scene has to be of, where the route's fact is.

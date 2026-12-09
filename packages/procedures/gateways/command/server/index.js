@@ -15,6 +15,7 @@ export default async ({
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
   revokedKeyCheckFn,
+  originKeyCheckFn,
   verifyFn,
   keyClaimsFn,
   redirect,
@@ -120,6 +121,7 @@ export default async ({
                   terminatedSessionCheckFn,
                   deletedSceneCheckFn,
                   revokedKeyCheckFn,
+                  originKeyCheckFn,
                   internalTokenFn,
                   context,
                   // What the scene has to be of, where the route's command is.
