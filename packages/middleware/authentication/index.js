@@ -41,6 +41,18 @@ const carried = (req, { cookieKey }) => {
   return { jwt, basic: tokens.basic };
 };
 
+// For a route a gateway only passes on to another network, kept by a key
+// only that network has: the token is carried on as it came. Nothing here
+// checks it, and nothing here is told what it says, so the request has no
+// context and no claims. The network the route leaves for is the one that
+// checks the token.
+export const carry =
+  ({ cookieKey } = {}) =>
+  (req, _, next) => {
+    carried(req, { cookieKey });
+    next();
+  };
+
 export default ({
   verifyFn,
   keyClaimsFn,

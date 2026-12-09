@@ -922,4 +922,312 @@ describe("Command gateway", () => {
       expect(error?.message).to.equal("some-download-error");
     });
   });
+  // Everything real but the verifier and the other end: the gateway's own
+  // authentication, its forwarding handler, the command rpc and the request
+  // it makes. `fetch` stands in for whatever answers the request.
+  describe("with a token only another network's key can check", () => {
+    const core = "core.network";
+    let networkBefore;
+    before(() => {
+      networkBefore = process.env.NETWORK;
+      process.env.NETWORK = network;
+    });
+    after(() => {
+      process.env.NETWORK = networkBefore;
+    });
+    const part = (value) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const future = new Date(Date.now() + 60000).toISOString();
+    const signed = (claims) =>
+      [
+        part({ alg: algorithm, kid: "1" }),
+        part({ exp: future, ...claims }),
+        part("signature"),
+      ].join(".");
+    const challengeContext = {
+      challenge: {
+        root: "some-challenge-root",
+        service: "core",
+        network: core,
+      },
+    };
+    // As the core signs a challenge: for itself, with a key only it has.
+    const challenge = signed({ aud: core, context: challengeContext });
+    // What Cloud KMS answers an identity with no role on the key.
+    const denied = () =>
+      Object.assign(new Error("7 PERMISSION_DENIED"), { code: 7 });
+    const answer = {
+      name: "answer",
+      protection: "none",
+      key: "challenge",
+      service: "core",
+    };
+
+    const start = async ({ command, verifier }) => {
+      const posts = [];
+      const server = {
+        post: (handler, options) => {
+          posts.push({ handler, options });
+          return server;
+        },
+        listen: fake(),
+      };
+      replace(deps, "server", fake.returns(server));
+      replace(deps, "corsMiddleware", fake());
+      const verifyFn = fake.returns(verifier);
+      const fetched = fake(
+        async () =>
+          new Response(JSON.stringify({ some: "response" }), {
+            status: 202,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+      replace(globalThis, "fetch", fetched);
+      await gateway({
+        secretFn,
+        commands: [command],
+        domain: "challenge",
+        audience: network,
+        algorithm,
+        verifyFn,
+        internalTokenFn: async () => ({
+          token: "some-internal-token",
+          type: "Bearer",
+        }),
+        nodeExternalTokenFn: async () => ({
+          token: "some-node-token",
+          type: "Bearer",
+        }),
+      });
+      return { post: posts[0], verifyFn, fetched };
+    };
+    // The route's middleware in turn, then its handler, as the server runs
+    // them. The first error ends the request.
+    const call = async ({ handler, options }, carried) => {
+      const req = {
+        headers: {},
+        body: {
+          payload: { code: "123456" },
+          headers: { issued: new Date().toISOString() },
+        },
+        ...carried,
+      };
+      const send = fake();
+      const res = { status: fake.returns({ send }), set: fake() };
+      try {
+        for (const middleware of options.preMiddleware)
+          await new Promise((resolve, reject) =>
+            middleware(req, res, (error) =>
+              error ? reject(error) : resolve(),
+            ),
+          );
+        await handler(req, res);
+      } catch (error) {
+        return { req, error };
+      }
+      return { req, status: res.status.firstCall?.args[0] };
+    };
+    const sent = (fetched) => {
+      expect(fetched).to.have.been.calledOnce;
+      const [url, { headers, body }] = fetched.firstCall.args;
+      return {
+        url: `${url}`,
+        authorization: new Headers(headers).get("authorization"),
+        body: JSON.parse(body),
+      };
+    };
+
+    for (const protection of ["none", "context"])
+      for (const [how, carried] of [
+        ["bearer", { headers: { authorization: `Bearer ${challenge}` } }],
+        ["cookie", { cookies: { challenge } }],
+      ])
+        it(`passes a ${how} on to the other network unread, on a route with protection ${protection}`, async () => {
+          const verifier = fake.rejects(denied());
+          const { post, verifyFn, fetched } = await start({
+            command: { ...answer, protection, network: core },
+            verifier,
+          });
+          const { req, error, status } = await call(post, carried);
+          expect(error).to.equal(undefined);
+          expect(status).to.equal(202);
+          // Nothing here checks the token, and nothing here is told what
+          // it says.
+          expect(verifier).to.not.have.been.called;
+          expect(verifyFn).to.not.have.been.called;
+          expect(req).to.not.have.property("context");
+          expect(req).to.not.have.property("claims");
+          expect(req).to.not.have.property("vouchedBy");
+          // The token as it came, and the cookie to remove if the other
+          // network refuses it.
+          expect(req.token).to.equal(challenge);
+          expect(req.tokenCookie).to.equal("challenge");
+          const { url, authorization, body } = sent(fetched);
+          expect(url).to.equal(`https://c.challenge.core.${core}/answer`);
+          expect(authorization).to.equal(`Bearer ${challenge}`);
+          expect(body).to.have.all.keys("payload", "headers", "tx");
+        });
+    it("sends the node's own token when the request carries none", async () => {
+      const verifier = fake.rejects(denied());
+      const { post, fetched } = await start({
+        command: { ...answer, network: core },
+        verifier,
+      });
+      const { req, status } = await call(post);
+      expect(status).to.equal(202);
+      expect(verifier).to.not.have.been.called;
+      expect(req).to.not.have.property("token");
+      expect(req).to.not.have.property("context");
+      expect(sent(fetched).authorization).to.equal("Bearer some-node-token");
+    });
+    // The core's own gateway: `$core` there is the gateway's own network.
+    for (const [where, route] of [
+      ["names the gateway's own network", { network }],
+      ["names no network", {}],
+    ])
+      describe(`on a route that ${where}`, () => {
+        // Signed for this network, as its own key signs.
+        const ownContext = {
+          challenge: { root: "some-challenge-root", service: "core", network },
+        };
+        const own = signed({ aud: network, context: ownContext });
+        const carried = { headers: { authorization: `Bearer ${own}` } };
+        it("checks the token here and tells the command what it says", async () => {
+          const verifier = fake.resolves(true);
+          const { post, verifyFn, fetched } = await start({
+            command: { ...answer, ...route },
+            verifier,
+          });
+          const { req, status } = await call(post, carried);
+          expect(status).to.equal(202);
+          expect(verifyFn).to.have.been.calledOnceWithExactly({
+            key: "challenge",
+          });
+          expect(verifier).to.have.been.calledOnce;
+          expect(req.context).to.deep.equal(ownContext);
+          expect(req.claims).to.include({ aud: network, exp: future });
+          const { url, body } = sent(fetched);
+          expect(url).to.not.include("/answer");
+          expect(body.context).to.deep.equal(ownContext);
+          expect(body.token).to.equal(own);
+        });
+        it("goes on with no caller when the token is not this network's", async () => {
+          const verifier = fake.resolves(false);
+          const { post, fetched } = await start({
+            command: { ...answer, ...route },
+            verifier,
+          });
+          const { req, status } = await call(post, carried);
+          expect(status).to.equal(202);
+          expect(verifier).to.have.been.calledOnce;
+          expect(req).to.not.have.property("context");
+          expect(sent(fetched).body).to.not.have.property("context");
+        });
+        it("fails when the token could not be checked", async () => {
+          const verifier = fake.rejects(denied());
+          const { post, fetched } = await start({
+            command: { ...answer, ...route },
+            verifier,
+          });
+          const { error } = await call(post, carried);
+          expect(error?.code).to.equal(7);
+          expect(verifier).to.have.been.calledOnce;
+          expect(fetched).to.not.have.been.called;
+        });
+      });
+    it("still checks an access token on a route it passes on", async () => {
+      const context = { session: { root: "some-session-root" } };
+      const access = signed({ aud: network, context });
+      const verifier = fake.resolves(true);
+      const { post, verifyFn, fetched } = await start({
+        command: {
+          name: "start",
+          protection: "context",
+          service: "core",
+          network: core,
+        },
+        verifier,
+      });
+      const { req, status } = await call(post, {
+        headers: { authorization: `Bearer ${access}` },
+      });
+      expect(status).to.equal(202);
+      expect(verifyFn).to.have.been.calledOnceWithExactly({ key: "access" });
+      expect(verifier).to.have.been.calledOnce;
+      expect(req.context).to.deep.equal(context);
+      expect(sent(fetched).authorization).to.equal(`Bearer ${access}`);
+    });
+    it("fails an access token it could not check on a route it passes on", async () => {
+      const verifier = fake.rejects(denied());
+      const { post, fetched } = await start({
+        command: {
+          name: "start",
+          protection: "context",
+          service: "core",
+          network: core,
+        },
+        verifier,
+      });
+      const { error } = await call(post, {
+        headers: {
+          authorization: `Bearer ${signed({ aud: network, context: {} })}`,
+        },
+      });
+      expect(error?.code).to.equal(7);
+      expect(fetched).to.not.have.been.called;
+    });
+    // A route that must know its caller is never passed on unchecked,
+    // whatever key it names.
+    for (const [kind, protection] of [
+      ["strict", "strict"],
+      ["limited to a context", { challenge: [challengeContext.challenge] }],
+    ])
+      it(`never passes on a route that is ${kind} without checking`, async () => {
+        for (const verifier of [fake.resolves(false), fake.rejects(denied())]) {
+          const { post, verifyFn, fetched } = await start({
+            command: { ...answer, protection, network: core },
+            verifier,
+          });
+          const { req, error } = await call(post, {
+            headers: { authorization: `Bearer ${challenge}` },
+          });
+          expect(verifyFn).to.have.been.calledOnceWithExactly({
+            key: "challenge",
+          });
+          expect(verifier).to.have.been.calledOnce;
+          expect(error.statusCode ?? error.code).to.be.oneOf([401, 7]);
+          expect(req).to.not.have.property("context");
+          expect(fetched).to.not.have.been.called;
+          restore();
+        }
+      });
+    it("checks the token on a route with a network that the gateway serves itself", async () => {
+      const verifier = fake.resolves(false);
+      const posts = [];
+      const server = {
+        post: (handler, options) => {
+          posts.push({ handler, options });
+          return server;
+        },
+        listen: fake(),
+      };
+      replace(deps, "server", fake.returns(server));
+      replace(deps, "corsMiddleware", fake());
+      const serving = fake();
+      await gateway({
+        secretFn,
+        commands: [{ ...answer, network: core, local: true }],
+        services: { answer: () => serving },
+        audience: network,
+        algorithm,
+        verifyFn: () => verifier,
+      });
+      const { error } = await call(posts[0], {
+        headers: { authorization: `Bearer ${challenge}` },
+      });
+      expect(error).to.equal(undefined);
+      expect(verifier).to.have.been.calledOnce;
+      expect(serving).to.have.been.calledOnce;
+    });
+  });
 });
