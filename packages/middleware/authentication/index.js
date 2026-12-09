@@ -89,7 +89,15 @@ export default ({
           audience,
           algorithm,
         });
-        if (!by?.connection || !by.key || by.network != claims.context?.network)
+        // The vouch must name a network, and the user's token the same one:
+        // two tokens that name none do not agree.
+        if (
+          !by?.connection ||
+          !by.key ||
+          typeof by.network != "string" ||
+          !by.network ||
+          by.network != claims.context?.network
+        )
           throw refused;
         // For the authorization middleware to check the key is still good.
         req.vouchedBy = by;

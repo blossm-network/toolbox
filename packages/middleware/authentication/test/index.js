@@ -540,10 +540,14 @@ describe("Optional context authentication", () => {
       key: { root: "k" },
       connection: { root: "c" },
     };
-    const run = async ({ by = node, header = "some-network-token" } = {}) => {
+    const run = async ({
+      by = node,
+      header = "some-network-token",
+      caller = user,
+    } = {}) => {
       replace(deps, "tokensFromReq", fake.returns({ bearer: jwt }));
       const authenticateFake = fake(async ({ jwt: token }) => ({
-        context: token == jwt ? user : by,
+        context: token == jwt ? caller : by,
       }));
       replace(deps, "authenticate", authenticateFake);
       const req = { headers: header ? { [deps.networkHeader]: header } : {} };
@@ -582,6 +586,18 @@ describe("Optional context authentication", () => {
       expect(
         (await run({ by: { ...node, network: "elsewhere.test" } })).statusCode,
       ).to.equal(403);
+    });
+    it("refuses when neither token names a network", async () => {
+      // Two tokens that name no network do not name the same one.
+      const { network: _, ...unnamed } = node;
+      for (const caller of [undefined, {}, { session: { root: "s" } }])
+        for (const by of [unnamed, { ...unnamed, network: "" }]) {
+          const { req, statusCode } = await run({ by, caller });
+          expect(statusCode).to.equal(403);
+          expect(req.vouchedBy).to.equal(undefined);
+        }
+      // Nor does a vouch with no context at all pass.
+      expect((await run({ by: null })).statusCode).to.equal(403);
     });
     it("refuses a token that isn't a node's connection", async () => {
       // A second user's token, or a key's own sign-in.
