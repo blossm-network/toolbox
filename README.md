@@ -480,7 +480,7 @@ Lets specific Blossm processes manipulate specific parts of your compute infrast
       * **Cloud Run Admin** - allows the build process to deploy services.
       * **Cloud Tasks Queue Admin** - to create queues.
       * **DNS Administrator** - to configure domains. This role can be granted on the environment's DNS zone alone instead of the whole project: a build only reads and adds records in that zone.
-      * **Pub/Sub Admin** - to create topics and subscriptions, and to let Pub/Sub's own account use the dead-letter topic and the subscriptions of commands that run on events.
+      * **Pub/Sub Admin** - to create topics and subscriptions, and to let Pub/Sub's own account use the dead-letter topic and the subscriptions of projections and of commands that run on events.
       * **Cloud Scheduler Admin** - to create and modify jobs.
       * **Cloud KMS CryptoKey Signer/Verifier** - to sign and verify messages. Used in integration tests.
       * **Cloud KMS CryptoKey Encrypter/Decrypter** - to encrypt and decrypt messages. Used in integration tests.
@@ -587,6 +587,17 @@ Configure the task queues that Blossm uses to manage load and asychronisity.
  
 2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
 
+Each deployment creates the queues its procedure answers and gives every one the same retry policy, which `@blossm/task-queue` owns. A deployment also sets the policy again on a queue that is already there.
+
+| Setting | Every queue | Why |
+| --- | --- | --- |
+| Attempts | 200 | A task that can never succeed ends, and its end can be counted. |
+| Task age | No limit (`0s`) | Only the attempts end a task, so a long outage does not delete it early. |
+| Backoff | 10 seconds, doubling 8 times, then once an hour | A task that always fails is not a hot loop, and has about 8 days of attempts. Cloud Tasks may slow a busy queue further, and deletes any task that is 31 days old. |
+| Logging | Every attempt (`1.0`) | Cloud Tasks' own logs show an attempt that never reached the service. |
+
+Cloud Tasks has no dead letters: a task whose 200th attempt fails is deleted. The service that fails it logs one error named `cloud_task_terminal_failure`, with the queue, the task, its retry and execution counts, the previous response and reason, the status it answered with, the method and the path. It holds no body, query string, token or header. Count that log line, and alert on it, to know that work was lost. The log makes the loss visible and does not make the work recoverable: what the task carried is gone, and whether it can be done again depends on the procedure. Work whose loss could leave someone with access they should no longer have must not rest on a queue alone. Public gateways do not write this line, because anyone can send them the headers it is read from.
+
 #### Event subscriptions
 
 An event store publishes a notice of each event it saves to the Pub/Sub topic `<action>.<domain>.<service>`. A procedure that declares `events` in its **blossm.yaml** gets one push subscription per action when it is deployed:
@@ -616,21 +627,24 @@ Once per project, before the first of either is deployed:
       --project=<PROJECT_ID>
     ```
 
-A projection's subscription waits 60 seconds for a push and has no dead-letter topic. A command's differs, because its work must not be lost and may take longer:
+A projection's and a command's subscriptions are delivered the same way. A projection is pushed at its service's address, a command at a route of its own:
 
-| Setting | A command's subscription |
+| Setting | Every push subscription |
 | --- | --- |
-| Route | `/_events/<action>.<domain>.<service>` on the command's own service |
-| Acknowledgement deadline | 600 seconds, the longest Pub/Sub allows. The command's `timeout` may not be longer, and its build is refused if it is. |
+| Route | For a command, `/_events/<action>.<domain>.<service>` on its own service. For a projection, the service's address. |
+| Acknowledgement deadline | 600 seconds, the longest Pub/Sub allows. A command's `timeout` may not be longer, and its build is refused if it is. |
 | Retry | After 10 seconds at first, 600 at most. |
 | Dead letters | After about 20 failed attempts the notice is moved to the topic `event-dead-letters`. Pub/Sub counts attempts as best it can, so it may be a few fewer or more. |
+| Retention | 7 days. |
 | Expiry | Never. |
+
+A redeploy sets all of these again on a subscription that is already there, so one made by an earlier version is brought up to date. It never moves a subscription to another topic or address: the build stops instead.
 
 A command's events must come from PostgreSQL event stores in the same workspace.
 
 ##### Dead letters
 
-Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a command that runs on events. A notice lands there when a command could not finish its work in about 20 attempts. The dead letter is kept for 31 days, the longest Pub/Sub keeps a message, and then dropped, so look and send again within that time. Nothing alerts you that one has arrived yet; that comes with a later change. The event itself stays in its store whatever happens, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
+Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a projection or of a command that runs on events. A notice lands there when a command or a projection could not finish its work in about 20 attempts. The dead letter is kept for 31 days, the longest Pub/Sub keeps a message, and then dropped, so look and send again within that time. Nothing alerts you that one has arrived yet; that comes with a later change. The event itself stays in its store whatever happens, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
 
 The account you run these steps as needs two roles on the project, which an account that only deploys does not have: `roles/pubsub.subscriber` to pull and acknowledge a dead letter, and `roles/pubsub.publisher` to send its notice again. Without them the commands below answer `IAM_PERMISSION_DENIED`. Grant them for the length of the recovery and take them away after:
 
@@ -650,7 +664,7 @@ gcloud pubsub subscriptions pull event-dead-letters \
   --project=<PROJECT_ID> --limit=10 --format=json > dead-letters.json
 ```
 
-Each entry has an `ackId` and a `message`. `message.data` is the notice as it was first published, encoded in base64, and `message.attributes.CloudPubSubDeadLetterSourceSubscription` names the subscription of the command that failed. To read the first notice:
+Each entry has an `ackId` and a `message`. `message.data` is the notice as it was first published, encoded in base64, and `message.attributes.CloudPubSubDeadLetterSourceSubscription` names the subscription of the command or projection that failed. To read the first notice:
 
 ```
 jq -r '.[0].message.data' dead-letters.json | base64 --decode > notice.json
@@ -668,6 +682,8 @@ gcloud pubsub topics publish \
 ```
 
 Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after about another 20 attempts.
+
+A projection's dead letter can also be put right without its notice: fix the cause, replay the projection, wait for its queues to empty, check the view, and then acknowledge the dead letter. A replay rebuilds the view. It does not send again what the projection pushed to connected clients.
 
 Email addresses, codes, tokens and other personal or secret values never go into a log line, a label, a notice or the event that records a command's completion. A command that needs such a value reads it from the stored event, encrypted there if it is secret, and refers to the event by its hash everywhere else.
 

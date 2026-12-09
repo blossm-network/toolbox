@@ -198,38 +198,39 @@ A projection or a command that declares `events` is pushed a notice of each
 such event. `src/event_rules.js` owns what the block comes to: one rule per
 action, with the id `<action>.<domain>.<service>`, which is also the name of
 the topic the event store publishes that action to. Nothing else names a rule.
-`src/write_build/event_subscriptions.js` makes the subscriptions for both
-kinds from those rules, with `steps/create_pubsub_subscription.js`.
+`src/write_build/event_delivery.js` makes everything below for both kinds from
+those rules, with `event_subscriptions.js` and
+`steps/create_pubsub_subscription.js`.
 
-| Grant                     | To                                              | On                                  | For                    |
-| ------------------------- | ----------------------------------------------- | ----------------------------------- | ---------------------- |
-| `roles/run.invoker`       | `cloud-run-pubsub-invoker@<project>`            | the procedure's own service         | projection and command |
-| `roles/pubsub.publisher`  | `service-<number>@gcp-sa-pubsub`, Pub/Sub's own | the topic `event-dead-letters`      | command                |
-| `roles/pubsub.subscriber` | the same account                                | each of the command's subscriptions | command                |
+| Grant                     | To                                              | On                                    | For                    |
+| ------------------------- | ----------------------------------------------- | ------------------------------------- | ---------------------- |
+| `roles/run.invoker`       | `cloud-run-pubsub-invoker@<project>`            | the procedure's own service           | projection and command |
+| `roles/pubsub.publisher`  | `service-<number>@gcp-sa-pubsub`, Pub/Sub's own | the topic `event-dead-letters`        | projection and command |
+| `roles/pubsub.subscriber` | the same account                                | each of the procedure's subscriptions | projection and command |
 
 The push identity gets nothing but the leave to call the service. Pub/Sub's
 own account needs the other two to move a notice that keeps failing to the
 dead letters and take it off the subscription.
 
-A projection's subscriptions are as they have always been: pushed to the
-service's address, a 60-second acknowledgement deadline, no retry policy and
-no dead letters. `test/event_subscriptions.js` holds every argument of them.
-
-A command's subscriptions push to `/_events/<rule id>` on the command's
-service, with the id encoded as one path segment. They wait 600 seconds for an
-answer, try again after 10 to 600 seconds, move a notice to the project's one
-`event-dead-letters` topic after about 20 attempts, which Pub/Sub counts as
-best it can, and never expire. The same build creates the dead-letter topic
-and its one pull subscription if the project has neither. That subscription
-keeps a dead letter for 31 days, the longest Pub/Sub allows.
+Both kinds are delivered the one way `delivery` in `src/event_rules.js`
+states, and `test/event_subscriptions.js` holds every argument. A subscription
+waits 600 seconds for an answer, tries again after 10 to 600 seconds, moves a
+notice to the project's one `event-dead-letters` topic after about 20
+attempts, which Pub/Sub counts as best it can, keeps an unacknowledged notice
+for 7 days and never expires. A projection is pushed at its service's address
+and a command at `/_events/<rule id>` on its own, with the id encoded as one
+path segment. Either build creates the dead-letter topic and its one pull
+subscription if the project has neither, so a workspace with no command that
+runs on events has them too. That subscription keeps a dead letter for 31
+days, the longest Pub/Sub allows.
 
 A subscription of the same name that is already there, a projection's, a
-command's or the dead letters', is reused only if it is on the same topic and,
+command's or the dead letters', is kept only if it is on the same topic and,
 for a push, pushes to the same place. Otherwise the build stops instead of
-replacing it. A subscription that matches is reused as it is: a later change
-to its acknowledgement deadline, retry, dead-letter policy, expiry, push
-identity or labels is not applied on redeploy. Delete the subscription and
-redeploy, or update it by hand. A command without `events` gets none
+replacing it. One that matches is updated to the acknowledgement deadline,
+retry, dead-letter policy, retention and expiry stated above, so a redeploy
+brings a subscription made by an earlier version up to date. Its push
+identity and labels are not changed. A procedure without `events` gets none
 of this.
 
 A command's `events` are checked before its build writes anything. The build
@@ -314,6 +315,23 @@ a deployer who may create service accounts and set their policy, for example
 identity's policy (`iam.serviceAccounts.getIamPolicy`): an identity that
 already exists, and already may act as itself if it queues tasks, is left
 unchanged.
+
+### Task queues
+
+Each build creates the queues its procedure answers and then updates them, so
+a queue that is already there is set the same way as a new one. Its rate and
+concurrency are its own. Its retry and logging policy is the one
+`@blossm/task-queue` states for every queue, written by
+`steps/queue_settings.js`: 200 attempts, no limit on a task's age, a backoff
+of 10 seconds that doubles 8 times and then stays at an hour, and every
+attempt logged. That is about 8 days of attempts for a task that always
+fails, without a hot loop. `test/queues.js` holds every argument for each of
+the seven queues.
+
+Cloud Tasks keeps no dead letters. A task whose 200th attempt fails is
+deleted, and the service that failed it logs `cloud_task_terminal_failure`
+once; see `@blossm/express-middleware`. The log makes the loss visible. It
+does not make the work recoverable.
 
 ## Event-store deployment IAM
 
