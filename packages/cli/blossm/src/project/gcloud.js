@@ -6,36 +6,135 @@ import { execFile } from "node:child_process";
 // config.yaml does not name is refused before it is run.
 
 // The reads, by the words each begins with. `named` says the project is the
-// command's own argument, and `global` that it has none.
+// command's own argument, and `global` that it has none. `billed` says the
+// read is charged to the project: left alone, gcloud charges a Resource
+// Manager read to a project of its own that everyone shares, whose limit
+// others use up.
+//
+// `role` is the narrowest predefined role that only reads and holds
+// `permission`, which is what the read needs. A read that is refused names
+// it, so every read has one. Each was confirmed against Google's role
+// reference on 2026-12-09. No role of Cloud Storage's own that only reads
+// holds `storage.buckets.getIamPolicy`, so that read names the Security
+// Reviewer. Which domains an account has verified is the account's own to
+// see, and no role gives it.
+//
+// Google documents `gcloud quotas info list`. The gcloud this was run
+// with on 2026-12-09 has it only as `gcloud beta quotas info list`, so
+// that is what is run.
+const read = (role, permission, how = {}) => ({ role, permission, ...how });
+const charged = "roles/serviceusage.serviceUsageConsumer";
 export const reads = {
-  "projects describe": { named: true },
-  "projects get-iam-policy": { named: true },
-  "billing projects describe": { named: true },
-  "services list": {},
-  "artifacts repositories describe": {},
-  "artifacts repositories get-iam-policy": {},
-  "storage buckets describe": {},
-  "storage buckets get-iam-policy": {},
-  "iam service-accounts describe": {},
-  "iam service-accounts get-iam-policy": {},
-  "kms keyrings describe": {},
-  "kms keyrings get-iam-policy": {},
-  "kms keys describe": {},
-  "sql instances describe": {},
-  "sql databases describe": {},
-  "secrets describe": {},
-  "secrets versions describe": {},
-  "secrets get-iam-policy": {},
-  "dns managed-zones describe": {},
-  "dns managed-zones get-iam-policy": {},
-  "compute networks vpc-access connectors describe": {},
-  "compute networks subnets describe": {},
-  "compute url-maps describe": {},
-  "compute security-policies describe": {},
-  "certificate-manager maps describe": {},
-  "resource-manager org-policies describe": {},
-  "quotas info list": {},
-  "domains list-user-verified": { global: true },
+  "projects describe": read("roles/browser", "resourcemanager.projects.get", {
+    named: true,
+    billed: true,
+  }),
+  "projects get-iam-policy": read(
+    "roles/browser",
+    "resourcemanager.projects.getIamPolicy",
+    { named: true, billed: true },
+  ),
+  "billing projects describe": read(
+    "roles/browser",
+    "resourcemanager.projects.get",
+    { named: true },
+  ),
+  "services list": read(
+    "roles/serviceusage.serviceUsageViewer",
+    "serviceusage.services.list",
+  ),
+  "artifacts repositories describe": read(
+    "roles/artifactregistry.reader",
+    "artifactregistry.repositories.get",
+  ),
+  "artifacts repositories get-iam-policy": read(
+    "roles/artifactregistry.viewer",
+    "artifactregistry.repositories.getIamPolicy",
+  ),
+  "storage buckets describe": read(
+    "roles/storage.bucketViewer",
+    "storage.buckets.get",
+  ),
+  "storage buckets get-iam-policy": read(
+    "roles/iam.securityReviewer",
+    "storage.buckets.getIamPolicy",
+  ),
+  "iam service-accounts describe": read(
+    "roles/iam.serviceAccountViewer",
+    "iam.serviceAccounts.get",
+  ),
+  "iam service-accounts get-iam-policy": read(
+    "roles/iam.serviceAccountViewer",
+    "iam.serviceAccounts.getIamPolicy",
+  ),
+  "kms keyrings describe": read(
+    "roles/cloudkms.viewer",
+    "cloudkms.keyRings.get",
+  ),
+  "kms keyrings get-iam-policy": read(
+    "roles/cloudkms.viewer",
+    "cloudkms.keyRings.getIamPolicy",
+  ),
+  "kms keys describe": read("roles/cloudkms.viewer", "cloudkms.cryptoKeys.get"),
+  "sql instances describe": read(
+    "roles/cloudsql.viewer",
+    "cloudsql.instances.get",
+  ),
+  "sql databases describe": read(
+    "roles/cloudsql.viewer",
+    "cloudsql.databases.get",
+  ),
+  "secrets describe": read(
+    "roles/secretmanager.viewer",
+    "secretmanager.secrets.get",
+  ),
+  "secrets versions describe": read(
+    "roles/secretmanager.viewer",
+    "secretmanager.versions.get",
+  ),
+  "secrets get-iam-policy": read(
+    "roles/secretmanager.viewer",
+    "secretmanager.secrets.getIamPolicy",
+  ),
+  "dns managed-zones describe": read(
+    "roles/dns.reader",
+    "dns.managedZones.get",
+  ),
+  "dns managed-zones get-iam-policy": read(
+    "roles/dns.viewer",
+    "dns.managedZones.getIamPolicy",
+  ),
+  "compute networks vpc-access connectors describe": read(
+    "roles/vpcaccess.viewer",
+    "vpcaccess.connectors.get",
+  ),
+  "compute networks subnets describe": read(
+    "roles/compute.networkViewer",
+    "compute.subnetworks.get",
+  ),
+  "compute url-maps describe": read(
+    "roles/compute.networkViewer",
+    "compute.urlMaps.get",
+  ),
+  "compute security-policies describe": read(
+    "roles/compute.viewer",
+    "compute.securityPolicies.get",
+  ),
+  "certificate-manager maps describe": read(
+    "roles/certificatemanager.viewer",
+    "certificatemanager.certmaps.get",
+  ),
+  "resource-manager org-policies describe": read(
+    "roles/orgpolicy.policyViewer",
+    "orgpolicy.policy.get",
+    { billed: true },
+  ),
+  "beta quotas info list": read(
+    "roles/cloudquotas.viewer",
+    "cloudquotas.quotas.get",
+    { billed: true },
+  ),
+  "domains list-user-verified": read(null, null, { global: true }),
 };
 
 const LOGIN = "the login has expired or is missing: run `gcloud auth login`";
@@ -43,17 +142,26 @@ const LOGIN = "the login has expired or is missing: run `gcloud auth login`";
 // Why a read gave no answer. What gcloud printed is looked at for the kind
 // of failure and never repeated: it can hold the address of the account
 // signed in. Only a plain "not there" counts as absence. A refusal can read
-// the same as one, so a refusal is never taken for one.
+// the same as one, so a refusal is never taken for one. A limit on how
+// often may be asked is told first: its words are of a quota, and it is
+// neither a refusal nor anything about the project's own quotas.
 export const outcome = (error) => {
   const stderr = typeof error?.stderr == "string" ? error.stderr : "";
   if (error?.code === "ENOENT")
     return { unknown: "gcloud is not installed, or is not on the PATH" };
+  if (/RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED|quota exceeded/i.test(stderr))
+    return { unknown: "rate limited: run it again in a minute" };
+  if (/invalid choice|alternate release tracks/i.test(stderr))
+    return { unknown: "this gcloud has no such command: update gcloud" };
   if (
     /PERMISSION_DENIED|permission|forbidden|not authorized|access denied|\b403\b|SERVICE_DISABLED|is disabled|has not been used/i.test(
       stderr,
     )
   )
-    return { unknown: "permission denied, or the API is not enabled" };
+    return {
+      unknown: "permission denied, or the API is not enabled",
+      denied: true,
+    };
   if (
     /reauthenticat|gcloud auth login|credentialed accounts|active account/i.test(
       stderr,
@@ -79,7 +187,7 @@ const gcloud = (args) =>
 // A reader for the projects named. `read(args, project)` answers
 // `{ value }` with what the command printed as JSON, `{ missing: true }` when
 // the thing is plainly not there, or `{ unknown }` with why nothing could be
-// told. The same read is run once. `issued` holds every command run, as its
+// told, and with the `roles` that would let it be read where it was refused. The same read is run once. `issued` holds every command run, as its
 // arguments, and `shown` gives one as a line for a person to run.
 export default ({ projects, account, run = gcloud }) => {
   const issued = [];
@@ -92,27 +200,28 @@ export default ({ projects, account, run = gcloud }) => {
     if (!key) throw new Error(`\`gcloud ${words}\` is not a read.`);
     if (!projects.includes(project))
       throw new Error(`config.yaml does not name the project ${project}.`);
-    const { named, global } = reads[key];
+    const { named, global, billed } = reads[key];
     if (
       (named && args[key.split(" ").length] !== project) ||
-      args.some(
-        (arg) =>
-          /^--(billing-)?project\b/.test(arg) &&
-          arg != `--billing-project=${project}`,
-      )
+      args.some((arg) => /^--(billing-)?project\b/.test(arg))
     )
       throw new Error(`\`gcloud ${words}\` is of another project.`);
-    return [
-      ...args,
-      ...(named || global ? [] : [`--project=${project}`]),
-      "--format=json",
-    ];
+    return {
+      key,
+      full: [
+        ...args,
+        ...(named || global ? [] : [`--project=${project}`]),
+        ...(billed ? [`--billing-project=${project}`] : []),
+        "--format=json",
+      ],
+    };
   };
   const shown = (args, project = projects[0]) =>
-    `gcloud ${command(args, project).join(" ")}`;
+    `gcloud ${command(args, project).full.join(" ")}`;
   const read = (args, project = projects[0]) => {
-    const full = command(args, project);
+    const { key: path, full } = command(args, project);
     const key = full.join(" ");
+    const { role, billed } = reads[path];
     if (!answers.has(key)) {
       issued.push(full);
       answers.set(
@@ -125,7 +234,12 @@ export default ({ projects, account, run = gcloud }) => {
               return { unknown: "the answer was incomplete" };
             }
           },
-          outcome,
+          (error) => {
+            const { denied, ...told } = outcome(error);
+            return denied && role
+              ? { ...told, roles: [role, ...(billed ? [charged] : [])] }
+              : told;
+          },
         ),
       );
     }

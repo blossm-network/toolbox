@@ -372,7 +372,11 @@ It reads the project your **config.yaml** names for the environment and changes 
 
 It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, and 70 when it stopped on a fault of its own and proved nothing.
 
-Some rows stay `EXTERNAL` however ready the project is: which billing account pays, and what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. The read gives the limit and not what is already in use. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
+Some rows stay `EXTERNAL` however ready the project is: which billing account pays, and what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
+
+The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on the project with the others, and the account that deploys needs `roles/cloudquotas.viewer` on it. It reads the limit with `gcloud beta quotas info list`, so install the beta commands first. Reads of the project itself and of its organization policy are charged to the project, which takes `roles/serviceusage.serviceUsageConsumer`.
+
+A row whose read was refused names the role that would let it be read, and the last line lists every such role. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
 
 1. [Compute](#compute)
 2. [Databases](#databases)

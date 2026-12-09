@@ -35,9 +35,11 @@ const PUSH = `cloud-run-pubsub-invoker@${P}.iam.gserviceaccount.com`;
 const OPERATOR = "operator@example.com";
 const builder = `serviceAccount:${BUILD}`;
 const BILLING = "0A1B2C-3D4E5F-6A7B8C";
-const QUOTA = `quotas info list --service=run.googleapis.com --billing-project=${P} --project=${P}`;
+const QUOTA = `beta quotas info list --service=run.googleapis.com --project=${P} --billing-project=${P}`;
 const RING = `kms keyrings get-iam-policy secrets-bucket --location=global --project=${P}`;
-const POLICY = `projects get-iam-policy ${P}`;
+const DESCRIBE = `projects describe ${P} --billing-project=${P}`;
+const POLICY = `projects get-iam-policy ${P} --billing-project=${P}`;
+const ORG = `resource-manager org-policies describe run.managed.requireInvokerIam --effective --project=${P} --billing-project=${P}`;
 // The region's CPU limit as the quota read gives it, in thousandths.
 const quota = (value, region = R) => [
   { metric: "run.googleapis.com/memory_allocation", dimensionsInfos: [] },
@@ -67,7 +69,7 @@ const account = { email: "some-account", disabled: false };
 // A project that holds everything Dia's session event store asks for, as
 // the exact reads the check makes of it and what each answers.
 const ready = () => ({
-  [`projects describe ${P}`]: {
+  [DESCRIBE]: {
     projectId: P,
     projectNumber: N,
     lifecycleState: "ACTIVE",
@@ -79,7 +81,7 @@ const ready = () => ({
   [`services list --enabled --project=${P}`]: apis.baseline.map((name) => ({
     config: { name },
   })),
-  [`projects get-iam-policy ${P}`]: policy(
+  [POLICY]: policy(
     Object.values(serviceAgents).map(({ member, role }) =>
       bind(`serviceAccount:${member(N)}`, [role]),
     ),
@@ -167,8 +169,7 @@ const gateway = () => ({
   [`dns managed-zones get-iam-policy example-development --project=${P}`]:
     policy(bind(builder, grants.build.zone)),
   "domains list-user-verified": [{ id: "example.network" }],
-  [`resource-manager org-policies describe run.managed.requireInvokerIam --effective --project=${P}`]:
-    { constraint: "constraints/run.managed.requireInvokerIam" },
+  [ORG]: { constraint: "constraints/run.managed.requireInvokerIam" },
 });
 
 // What gcloud prints when it fails, with what must never be repeated.
@@ -268,7 +269,7 @@ describe("blossm project check", () => {
           "READY",
         "build identity grants the Cloud SQL client role": "READY",
         "VPC connector": "READY",
-        "Cloud Run CPU quota": "READY",
+        "Cloud Run CPU quota": "EXTERNAL",
         "operator's project roles": "READY",
         "operator acts as the build identity": "READY",
         "operator uploads a build's source": "READY",
@@ -280,12 +281,13 @@ describe("blossm project check", () => {
         result.text,
         /\nPROJECT READY; EXTERNAL CONFIRMATIONS REMAIN$/,
       );
-      // The only things left to a person: who pays, and the SQL login.
+      // The only things left to a person: who pays, the SQL login, and
+      // whether what is already in use leaves room under the CPU limit.
       assert.deepEqual(
         result.rows
           .filter(({ status }) => status == "EXTERNAL")
           .map(({ capability }) => capability),
-        ["billingAccount", "sqlRoles"],
+        ["billingAccount", "sqlRoles", "quota"],
       );
       // Which account pays is never said, and the login is never listed.
       assert(!(result.text + JSON.stringify(result.rows)).includes(BILLING));
@@ -444,11 +446,28 @@ describe("blossm project check", () => {
         "--project=another-project",
       ])
         assert.throws(
-          () => read(["quotas", "info", "list", flag]),
+          () => read(["beta", "quotas", "info", "list", flag]),
           /another project/,
         );
       assert.deepEqual(ran, []);
-      // Every read is one that changes nothing.
+      // Every read is one that changes nothing, and names the permission it
+      // needs with a role that holds it. Only the account's own verified
+      // domains have none.
+      for (const [command, { role, permission, global }] of Object.entries(
+        reads,
+      )) {
+        if (global) continue;
+        assert.match(role ?? "", /^roles\/[a-zA-Z]+\.?[a-zA-Z]*$/, command);
+        assert.match(
+          permission ?? "",
+          /^[a-z]+\.[a-zA-Z]+\.[a-zA-Z]+$/,
+          command,
+        );
+      }
+      assert.deepEqual(
+        Object.keys(reads).filter((command) => reads[command].global),
+        ["domains list-user-verified"],
+      );
       for (const command of Object.keys(reads))
         assert.match(
           command,
@@ -495,13 +514,13 @@ describe("blossm project check", () => {
         /DNSSEC is not on/,
       );
       await drift(
-        `projects describe ${P}`,
+        DESCRIBE,
         (found) => ({ ...found, projectNumber: "1" }),
         `project ${P}`,
         /computeUrlIds/,
       );
       await drift(
-        `projects get-iam-policy ${P}`,
+        POLICY,
         (found) => ({
           bindings: [...found.bindings, ...bind(builder, ["roles/editor"])],
         }),
@@ -509,7 +528,7 @@ describe("blossm project check", () => {
         /holds roles\/editor/,
       );
       await drift(
-        `projects get-iam-policy ${P}`,
+        POLICY,
         (found) => ({
           bindings: [
             ...found.bindings,
@@ -546,7 +565,7 @@ describe("blossm project check", () => {
           "connections outside a connector are allowed, unencrypted connections are allowed",
         ],
       );
-      const broad = await result(`projects get-iam-policy ${P}`, (found) => {
+      const broad = await result(POLICY, (found) => {
         for (const binding of found.bindings) delete binding.condition;
         return found;
       });
@@ -566,7 +585,7 @@ describe("blossm project check", () => {
 
     it("names the roles that are missing, and no others", async () => {
       const answers = ready();
-      const line = `projects get-iam-policy ${P}`;
+      const line = POLICY;
       answers[line] = {
         bindings: answers[line].bindings.filter(
           ({ role }) =>
@@ -623,7 +642,7 @@ describe("blossm project check", () => {
       // All three services count against the region's CPU.
       assert.match(
         result.by["Cloud Run CPU quota"].detail,
-        /^3 services count 3000 thousandths of a CPU in us-east1, within the limit of 20000$/,
+        /^3 services count 3000 thousandths of a CPU in us-east1, of a limit of 20000: confirm that what is already in use leaves room$/,
       );
       assert.equal(exitCode(result.rows), 3);
     });
@@ -633,9 +652,7 @@ describe("blossm project check", () => {
         `kms keys describe caller-hmac-key --keyring=secrets-bucket --location=global --project=${P}`
       ];
       answers["domains list-user-verified"] = [{ id: "example.com" }];
-      answers[
-        `resource-manager org-policies describe run.managed.requireInvokerIam --effective --project=${P}`
-      ] = { booleanPolicy: { enforced: true } };
+      answers[ORG] = { booleanPolicy: { enforced: true } };
       const { by } = await checked(`${session}/command_gateway`, { answers });
       assert.equal(by["stored secret caller-hmac-key"].status, "MISSING");
       assert.equal(by["domain verification"].status, "MISSING");
@@ -964,6 +981,123 @@ describe("blossm project check", () => {
     });
   });
 
+  describe("why a read gave no answer", () => {
+    const told = (line, stderr, target = `${session}/event_store`) =>
+      checked(target, {
+        answers: { ...gateway(), [line]: failure(stderr) },
+      });
+    it("is a limit on asking, and nothing else, when the words are of a quota", async () => {
+      // As Resource Manager says it of the project gcloud charges by default.
+      const limited =
+        "RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Read requests' and limit 'Read requests per minute' of service 'cloudresourcemanager.googleapis.com' for consumer 'project_number:1'. reason: RATE_LIMIT_EXCEEDED. Permission to retry is not denied";
+      const { by, rows, text } = await told(DESCRIBE, limited);
+      assert.deepEqual(
+        [by[`project ${P}`].status, by[`project ${P}`].detail],
+        ["UNKNOWN", "rate limited: run it again in a minute"],
+      );
+      assert(!rows.some(({ status }) => status == "MISSING"));
+      assert(!text.includes("To read what was refused"));
+      for (const stderr of ["RATE_LIMIT_EXCEEDED", "Quota exceeded for it"])
+        assert.equal(
+          (await told(POLICY, stderr)).by["build identity's project roles"]
+            .detail,
+          "rate limited: run it again in a minute",
+        );
+    });
+
+    it("charges Resource Manager's reads, and the quota's, to the project itself", async () => {
+      const { issued } = await checked(`${session}/command_gateway`, {
+        answers: gateway(),
+      });
+      const lines = issued.map((args) => args.join(" "));
+      const charged = lines.filter((line) =>
+        line.includes("--billing-project"),
+      );
+      assert.deepEqual(charged.sort(), [
+        `${QUOTA} --format=json`,
+        `${DESCRIBE} --format=json`,
+        `${POLICY} --format=json`,
+        `${ORG} --format=json`,
+      ]);
+      // What a row tells a person to run is what was run.
+      const { by } = await told(DESCRIBE, "INTERNAL: something else");
+      assert.match(
+        by[`project ${P}`].detail,
+        /run `gcloud projects describe example-network-development --billing-project=example-network-development --format=json` to see why$/,
+      );
+    });
+
+    it("is a gcloud without the command, said as that", async () => {
+      const { by } = await told(
+        QUOTA,
+        "Invalid choice: 'quotas'. This command is available in one or more alternate release tracks. Try: gcloud beta quotas",
+      );
+      assert.deepEqual(
+        [by["Cloud Run CPU quota"].status, by["Cloud Run CPU quota"].detail],
+        ["UNKNOWN", "this gcloud has no such command: update gcloud"],
+      );
+      assert.equal(reads["quotas info list"], undefined);
+    });
+
+    it("names, for a read that was refused, the role that would let it be made", async () => {
+      const answers = gateway();
+      const refuse = [
+        `artifacts repositories get-iam-policy blossm --location=${R} --project=${P}`,
+        `storage buckets get-iam-policy gs://${P}-secrets --project=${P}`,
+        `sql instances describe blossm-pg --project=${P}`,
+        POLICY,
+        "domains list-user-verified",
+      ];
+      for (const line of refuse) answers[line] = denied;
+      const { by, text } = await checked(`${session}/command_gateway`, {
+        answers,
+      });
+      for (const [what, detail] of [
+        [
+          "build identity writes to the registry",
+          "roles/artifactregistry.viewer would let it be read",
+        ],
+        [
+          "build identity on the secrets bucket",
+          "roles/iam.securityReviewer would let it be read",
+        ],
+        [
+          "Cloud SQL instance blossm-pg",
+          "roles/cloudsql.viewer would let it be read",
+        ],
+        // Charged to the project, which takes leave of its own.
+        [
+          "build identity's project roles",
+          "roles/browser and roles/serviceusage.serviceUsageConsumer would let it be read",
+        ],
+      ])
+        assert.equal(
+          by[what].detail,
+          `permission denied, or the API is not enabled: ${detail}`,
+          what,
+        );
+      // No role lets another account's verified domains be seen.
+      assert.equal(
+        by["domain verification"].detail,
+        "permission denied, or the API is not enabled",
+      );
+      assert.match(
+        text,
+        /\nNOT PROVEN\nTo read what was refused: roles\/browser, roles\/serviceusage\.serviceUsageConsumer, roles\/artifactregistry\.viewer, roles\/iam\.securityReviewer, roles\/cloudsql\.viewer$/,
+      );
+      // Nothing is listed when nothing was refused.
+      const whole = await checked(`${session}/command_gateway`, {
+        answers: gateway(),
+      });
+      assert(!whole.text.includes("To read what was refused"));
+    });
+
+    it("asks for the Cloud Quotas API and for leave to read it", () => {
+      assert(apis.baseline.includes("cloudquotas.googleapis.com"));
+      assert(grants.operator.project.includes("roles/cloudquotas.viewer"));
+    });
+  });
+
   describe("the region's CPU quota", () => {
     const quotaOf = (answer, target = `${session}/event_store`, cwd = dia) =>
       checked(target, {
@@ -973,10 +1107,10 @@ describe("blossm project check", () => {
         by["Cloud Run CPU quota"].status,
         by["Cloud Run CPU quota"].detail,
       ]);
-    it("is READY within the limit, and MISSING over it, by what the read says", async () => {
+    it("is MISSING over the limit, and a person's to confirm within it, since the read gives no use", async () => {
       assert.deepEqual(await quotaOf(quota("1000")), [
-        "READY",
-        "1 service counts 1000 thousandths of a CPU in us-east1, within the limit of 1000",
+        "EXTERNAL",
+        "1 service counts 1000 thousandths of a CPU in us-east1, of a limit of 1000: confirm that what is already in use leaves room",
       ]);
       assert.deepEqual(await quotaOf(quota("999")), [
         "MISSING",
@@ -989,14 +1123,22 @@ describe("blossm project check", () => {
       });
       const gatewayOf = (value) =>
         quotaOf(quota(value), `${session}/command_gateway`, cwd);
-      assert.equal((await gatewayOf("24000"))[0], "READY");
+      assert.equal((await gatewayOf("24000"))[0], "EXTERNAL");
       assert.match(
         (await gatewayOf("23999"))[1],
         /^3 services count 24000 thousandths/,
       );
       // No limit at all, and either shape the list is printed in.
       assert.equal((await quotaOf(quota("-1")))[0], "READY");
-      assert.equal((await quotaOf({ quotaInfos: quota("1000") }))[0], "READY");
+      assert.equal(
+        (await quotaOf({ quotaInfos: quota("1000") }))[0],
+        "EXTERNAL",
+      );
+      const [{ dimensionsInfos, ...rest }] = quota("1000").slice(1);
+      assert.equal(
+        (await quotaOf([{ ...rest, dimensionsInfo: dimensionsInfos }]))[0],
+        "EXTERNAL",
+      );
     });
     it("is UNKNOWN when the read is refused or names no limit for the region", async () => {
       assert.equal((await quotaOf(denied))[0], "UNKNOWN");
@@ -1161,7 +1303,11 @@ describe("blossm project check", () => {
       result.stdout,
       /^UNKNOWN +project example-network-development +permission denied/,
     );
-    assert.match(result.stdout, /\nNOT PROVEN\n$/);
+    // The verdict, then what would let the refused reads be made.
+    assert.match(
+      result.stdout,
+      /\nNOT PROVEN\nTo read what was refused: roles\/browser, roles\/serviceusage\.serviceUsageConsumer, roles\/serviceusage\.serviceUsageViewer, [a-zA-Z/., ]+\n$/,
+    );
     assert(!(result.stdout + result.stderr).includes("ya29"));
     const lines = fs.readFileSync(asked, "utf8").trim().split("\n");
     assert(lines.length > 15);

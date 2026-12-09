@@ -103,7 +103,7 @@ export default async ({
   const gcp = config.vendors.cloud.gcp;
   const rows = [];
   // Two procedures that rely on one thing share its row.
-  const say = (capability, what, status, detail = "") =>
+  const say = (capability, what, status, detail = "", roles) =>
     rows.some((row) => row.capability == capability && row.what == what) ||
     rows.push({
       status,
@@ -111,6 +111,8 @@ export default async ({
       owner: capabilities[capability],
       what,
       detail,
+      // What would let a refused read be made.
+      ...(roles && { roles }),
     });
   const absent = (capability, what, path) =>
     say(capability, what, "MISSING", `config.yaml names none: ${path}`);
@@ -125,7 +127,10 @@ export default async ({
         "UNKNOWN",
         /another reason/.test(answer.unknown)
           ? `${answer.unknown}: run \`${shown(args, of)}\` to see why`
-          : answer.unknown,
+          : answer.roles
+            ? `${answer.unknown}: ${answer.roles.join(" and ")} would let it be read`
+            : answer.unknown,
+        answer.roles,
       );
     if (answer.missing) return say(capability, what, "MISSING", "not there");
     const [status = "READY", detail] = decide?.(answer.value) ?? [];
@@ -688,8 +693,8 @@ export default async ({
   }
 
   // Every service counts its most instances against the region's CPU. The
-  // read gives the limit and not what is in use, so the limit is what the
-  // count is held against.
+  // read gives the limit and not what is in use: a count over the limit is
+  // proved too much, and one within it is left for a person to confirm.
   const bounded = procedures.every(({ run }) => run.maxInstances);
   const asked = Math.ceil(
     procedures.reduce(
@@ -708,13 +713,7 @@ export default async ({
     await tell(
       "quota",
       "Cloud Run CPU quota",
-      [
-        "quotas",
-        "info",
-        "list",
-        "--service=run.googleapis.com",
-        `--billing-project=${project}`,
-      ],
+      ["beta", "quotas", "info", "list", "--service=run.googleapis.com"],
       (found) => {
         const quota = (found.quotaInfos ?? found).find?.(
           ({ metric }) => metric == cpuQuota,
@@ -727,9 +726,14 @@ export default async ({
         if (limit == undefined || !Number.isFinite(Number(limit)))
           return ["UNKNOWN", `the read names no CPU limit for ${region}`];
         const of = `${procedures.length} ${procedures.length == 1 ? "service counts" : "services count"} ${asked} thousandths of a CPU in ${region}`;
-        // A limit of -1 is none.
-        return Number(limit) < 0 || asked <= Number(limit)
-          ? ["READY", `${of}, within the limit of ${limit}`]
+        // A limit of -1 is none. A limit that covers the count proves no
+        // room: what is already in use is not read.
+        if (Number(limit) < 0) return ["READY", `${of}, which has no limit`];
+        return asked <= Number(limit)
+          ? [
+              "EXTERNAL",
+              `${of}, of a limit of ${limit}: confirm that what is already in use leaves room`,
+            ]
           : [
               "MISSING",
               `${of}, over the limit of ${limit}: lower maxInstances.${env} or ask Google to raise the quota`,
