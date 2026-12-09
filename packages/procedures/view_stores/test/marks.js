@@ -302,11 +302,36 @@ export default ({ store, context, rounds = 50 }) => {
     assert.deepEqual(await read(id), { title: `here ${id}` });
   });
 
-  it("keeps no mark of a write that was refused", async () => {
+  it("keeps no mark of a write refused for what it holds", async () => {
     const id = randomUUID();
     await assert.rejects(put(id, { value: "not a number" }, [9, 0]));
     assert.deepEqual(await put(id, { title: `valid ${id}` }, [1, 0]), {
       title: `valid ${id}`,
+    });
+  });
+
+  // The mark is taken first and the row written after: a title another row
+  // has alone fails the write once the mark is the row's. With the write the
+  // mark goes too, or the same mark sent again would be answered as older
+  // and the write lost.
+  it("keeps no mark of a write that fails after its mark was taken, for a row's first mark and for a later one", async () => {
+    const other = randomUUID();
+    const taken = `one alone ${other}`;
+    await put(other, { title: taken }, [1, 0]);
+
+    const first = randomUUID();
+    await assert.rejects(put(first, { title: taken }, [9, 0]));
+    assert.equal(await read(first), undefined);
+    assert.deepEqual(await put(first, { title: `own ${first}` }, [9, 0]), {
+      title: `own ${first}`,
+    });
+
+    const later = randomUUID();
+    await put(later, { title: `here ${later}` }, [3, 0]);
+    await assert.rejects(put(later, { title: taken }, [9, 0]));
+    assert.deepEqual(await read(later), { title: `here ${later}` });
+    assert.deepEqual(await put(later, { title: `own ${later}` }, [9, 0]), {
+      title: `own ${later}`,
     });
   });
 

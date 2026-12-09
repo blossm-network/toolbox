@@ -711,8 +711,9 @@ answers none of them. A `code` other than 204 is held once and nothing more is
 done.
 
 Where a suite reads one of two members, the contract takes only one: a
-projection step's `result` holds `value` or `values`, never both or neither,
-and a handler example holds `action` or `actions`. A view store example may
+projection step's `result` holds `value` or `values`, never both or neither.
+A handler example names no `action`: a handler is not given the action that
+was played, so the member is refused. A view store example may
 hold a `query` from the third on; the first two are read by their id. A fact
 or view composite step is held to its `code`, or to 200 when it states none,
 whether or not it states a `response`. A projection's `value` is checked
@@ -721,7 +722,7 @@ whenever it is written, a false one too.
 A list of cases must hold at least one, and written empty or blank it is
 refused, since it would run nothing: `steps`, `normalize`, `validate.ok` and
 `validate.bad`, `handlers` and a handler's `examples`, a projection example's
-`actions` and `readFact.calls`, `sorts`, a dependency's `mocks` and a mock's
+`readFact.calls`, `sorts`, a dependency's `mocks` and a mock's
 `calls`. An event store's and a view store's `examples` hold two or more. A
 list may be empty where that says something: `dependencies` (none), `pre`
 (nothing written first), a projection result's `values` (the view must then be

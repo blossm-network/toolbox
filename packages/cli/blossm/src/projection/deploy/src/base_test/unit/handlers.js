@@ -16,7 +16,7 @@ describe("Projection handlers tests", () => {
     for (const handler of config.testing.handlers) {
       for (const example of handler.examples) {
         // A handler is given the root's state and never the action that
-        // was played, so an example runs once whatever actions it names.
+        // was played, so an example names none and runs once.
         let readFactFnFake;
         if (example.readFact) {
           readFactFnFake = stub();

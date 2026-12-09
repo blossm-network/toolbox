@@ -157,15 +157,25 @@ describe("What a testing block may hold", () => {
     );
     // A falsy or blank value is still the one that is written.
     for (const value of [false, 0, null]) checkTesting(step({ value }));
-    refuses(
-      {
-        procedure: "projection",
-        testing: {
-          handlers: [{ examples: [{ action: "a", actions: ["a", "b"] }] }],
+    // A handler is not given the action that was played, so an example that
+    // names one would test something else.
+    for (const member of ["action", "actions"])
+      refuses(
+        {
+          procedure: "projection",
+          testing: {
+            handlers: [
+              {
+                event: { domain: "d", service: "s" },
+                examples: [{ [member]: ["a"] }],
+              },
+            ],
+          },
         },
-      },
-      "testing.handlers[0].examples[0] must hold no more than one of action and actions.",
-    );
+        new RegExp(
+          `^testing\\.handlers\\[0\\]\\.examples\\[0\\]\\.${member} is not a known member of a projection's tests`,
+        ),
+      );
   });
 
   it("refuses a list of cases that holds none, written empty or blank", () => {
@@ -206,11 +216,6 @@ describe("What a testing block may hold", () => {
         [{ steps: none }, "steps", "projection"],
         [{ handlers: none }, "handlers", "projection"],
         [handler(none).testing, "handlers[0].examples", "projection"],
-        [
-          handler([{ actions: none }]).testing,
-          "handlers[0].examples[0].actions",
-          "projection",
-        ],
         [
           handler([{ readFact: { calls: none } }]).testing,
           "handlers[0].examples[0].readFact.calls",
@@ -954,7 +959,6 @@ describe("What a testing block may hold", () => {
                 {
                   state: {},
                   id: "i",
-                  actions: ["a"],
                   readFact: { calls: [{ params: {}, returns: {} }] },
                   result: {},
                 },

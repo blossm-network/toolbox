@@ -34,7 +34,10 @@ describe("PostgreSQL view store marked mutations, on PostgreSQL", () => {
       database,
       namespace: `${run}_a`,
       schema: { title: String, value: Number },
-      indexes: [[{ "body.title": "text" }]],
+      indexes: [
+        [{ "body.title": "text" }],
+        [{ "body.title": 1 }, { unique: true, sparse: true }],
+      ],
     });
   });
   after(async () => {
@@ -115,7 +118,10 @@ describe("PostgreSQL view store marked mutations, on PostgreSQL", () => {
       database,
       namespace: `${run}_a`,
       schema: { title: String, value: Number },
-      indexes: [[{ "body.title": "text" }]],
+      indexes: [
+        [{ "body.title": "text" }],
+        [{ "body.title": 1 }, { unique: true, sparse: true }],
+      ],
     });
     assert.equal(
       await write({
