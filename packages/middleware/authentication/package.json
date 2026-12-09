@@ -1,6 +1,6 @@
 {
   "name": "@blossm/authentication-middleware",
-  "version": "0.0.156",
+  "version": "0.0.157",
   "description": "Authentication middleware for the network.",
   "main": "index.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/authenticate": "^0.0.101",
+    "@blossm/authenticate": "^0.0.102",
     "@blossm/errors": "^0.0.41",
     "@blossm/forwarded-token": "^0.0.3",
     "@blossm/gcp-kms": "^0.0.45",

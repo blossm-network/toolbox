@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store",
   "description": "An event store server.",
-  "version": "0.0.332",
+  "version": "0.0.333",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -25,7 +25,7 @@
     "@blossm/event-store-post": "^0.0.162",
     "@blossm/event-store-root-stream": "^0.0.14",
     "@blossm/logger": "^0.0.14",
-    "@blossm/server": "^0.0.50"
+    "@blossm/server": "^0.0.51"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",
