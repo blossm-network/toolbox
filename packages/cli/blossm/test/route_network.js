@@ -15,6 +15,7 @@ describe("Generated gateway route networks", () => {
       if (saved[key] == undefined) delete process.env[key];
       else process.env[key] = saved[key];
   });
+  const originKeyCheck = () => {};
   for (const [procedure, key] of [
     ["command_gateway", "commands"],
     ["fact_gateway", "facts"],
@@ -44,7 +45,7 @@ describe("Generated gateway route networks", () => {
           terminatedSessionCheck: () => {},
           deletedSceneCheck: () => {},
           revokedKeyCheck: () => {},
-          originKeyCheck: () => {},
+          originKeyCheck,
         },
       );
       assert.deepStrictEqual(gateway[key], [
@@ -53,5 +54,7 @@ describe("Generated gateway route networks", () => {
         { name: "other", network: "development.other.network" },
         { name: "own" },
       ]);
+      // Every kind of gateway is given the check of a session's origin key.
+      assert.strictEqual(gateway.originKeyCheckFn, originKeyCheck);
     });
 });
