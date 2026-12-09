@@ -704,6 +704,14 @@ forwarded route and sends it to the core gateway's host and path. It shows
 nothing of the core's own route, the node's credentials or the core's
 authorization. A route to any other network has no stand-in.
 
+A forwarded route kept by another key than the access key, with protection
+`none` or `context`, is given no check of its token by the forwarding
+gateway: the token is signed by a key only the core has, so the gateway
+sends it on as it came and the core's gateway checks it. The forwarding
+gateway needs no key of that name. `@blossm/command-gateway` states the rule
+for every key and protection. The suite sends such a route no token, so it
+shows nothing of this; `@blossm/command-gateway`'s own tests do.
+
 ## What `testing` may hold
 
 `src/testing_contract.js` owns what a procedure's `testing` block may hold, by

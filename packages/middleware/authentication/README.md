@@ -1,3 +1,5 @@
 Authentication middleware for the network.
 
 A route with `protection: context` takes a caller or none. It goes on with no caller only when the credentials are refused, which is every 401: no token, a malformed, forged or expired one, one for another audience, one signed by a key version that is not there, or a Basic key or secret that is not right. A failure to check them, such as a public key request that answers 503 or cannot be made, is passed to the error handler and answered as a 5xx. A procedure behind such a route is never told "no caller" because of an outage.
+
+The named export `carry({ cookieKey })` is for a route a gateway only passes on to another network, kept by a key only that network has. It keeps the request's token on `req.token` as it came, the bearer or else the cookie, and the cookie's name on `req.tokenCookie`. It checks nothing and reads nothing from the token: it calls no verifier, takes no Basic credentials, and sets no `req.context`, `req.claims` or `req.vouchedBy`. The network the route leaves for is the one that checks the token. A gateway decides which routes these are; `@blossm/command-gateway` states its rule.

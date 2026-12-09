@@ -7,7 +7,7 @@ import verifierDeps from "@blossm/verify-access-token/deps.js";
 import { publicError } from "@blossm/errors";
 
 import deps from "../deps.js";
-import authenticationMiddleware from "../index.js";
+import authenticationMiddleware, { carry } from "../index.js";
 
 chai.use(sinonChai);
 
@@ -468,6 +468,40 @@ describe("Authentication middleware", () => {
 
     await authenticationMiddleware(verifyFn)(req, null, nextFake);
     expect(nextFake).to.have.been.calledWith(error);
+  });
+});
+
+describe("Carrying a token on", () => {
+  afterEach(() => {
+    restore();
+  });
+  it("keeps the token as it came and checks nothing", async () => {
+    const authenticateFake = fake();
+    replace(deps, "authenticate", authenticateFake);
+    for (const [carried, token] of [
+      [{ headers: { authorization: "Bearer some-bearer" } }, "some-bearer"],
+      [{ headers: {}, cookies: { "some-key": "some-cookie" } }, "some-cookie"],
+      [
+        {
+          headers: { authorization: "Bearer some-bearer" },
+          cookies: { "some-key": "some-cookie" },
+        },
+        "some-bearer",
+      ],
+      [{ headers: { authorization: "Basic some-basic" } }, undefined],
+      [{ headers: {} }, undefined],
+    ]) {
+      const req = { ...carried };
+      const next = fake();
+      carry({ cookieKey: "some-key" })(req, null, next);
+      expect(next).to.have.been.calledOnceWithExactly();
+      expect(req).to.deep.equal({
+        ...carried,
+        ...(token && { token }),
+        tokenCookie: "some-key",
+      });
+    }
+    expect(authenticateFake).to.not.have.been.called;
   });
 });
 

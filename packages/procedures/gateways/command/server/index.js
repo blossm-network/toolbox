@@ -87,8 +87,24 @@ export default async ({
         `The vouched route "${name}" must be strictly protected.`,
       );
 
+    const served = local && services && services[name];
+    // A route with another network's name on it is only passed on to that
+    // network's gateway: the test the command rpc makes. The token of such
+    // a route, when a key other than the access key keeps it, is signed by
+    // a key only that network has and for that network alone, so it can't
+    // be checked here and isn't: it is carried on as it came, and that
+    // network checks it. An access token is checked here whatever the
+    // route, and a route that must know its caller is never passed on
+    // unchecked.
+    const carried =
+      !served &&
+      network &&
+      network != process.env.NETWORK &&
+      key != "access" &&
+      (protection == "none" || protection == "context");
+
     server = server.post(
-      local && services && services[name]
+      served
         ? services[name]({ internalTokenFn })
         : deps.post({
             name,
@@ -104,16 +120,18 @@ export default async ({
         path: `/${name}`,
         preMiddleware: [
           nameCaller,
-          deps.authentication({
-            verifyFn: verifyFn({ key }),
-            cookieKey: key,
-            keyClaimsFn,
-            audience,
-            algorithm,
-            protection,
-            allowBasic: basic,
-            ...(vouched && { vouched }),
-          }),
+          carried
+            ? deps.carryToken({ cookieKey: key })
+            : deps.authentication({
+                verifyFn: verifyFn({ key }),
+                cookieKey: key,
+                keyClaimsFn,
+                audience,
+                algorithm,
+                protection,
+                allowBasic: basic,
+                ...(vouched && { vouched }),
+              }),
           ...(protection == "strict"
             ? [
                 deps.authorization({
