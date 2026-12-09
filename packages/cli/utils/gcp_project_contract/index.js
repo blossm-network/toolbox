@@ -55,6 +55,8 @@ export const apis = {
     "artifactregistry",
     "cloudbuild",
     "cloudkms",
+    // Read by `blossm project check` for the region's CPU limit.
+    "cloudquotas",
     "cloudresourcemanager",
     "cloudscheduler",
     "cloudtasks",
@@ -122,6 +124,8 @@ export const grants = {
       "roles/serviceusage.serviceUsageConsumer",
       "roles/logging.viewer",
       "roles/iam.serviceAccountAdmin",
+      // Reads the region's CPU limit, for `blossm project check`.
+      "roles/cloudquotas.viewer",
     ],
     buildIdentity: ["roles/iam.serviceAccountUser"],
     sourceBucket: ["roles/storage.objectAdmin"],

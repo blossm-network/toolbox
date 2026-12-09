@@ -38,12 +38,16 @@ const verdict = (found, satellite) => {
 export const report = (found, { satellite } = {}) => {
   const width = (key) => Math.max(...found.map((row) => row[key].length));
   const [status, what] = [width("status"), width("what")];
+  const needed = [...new Set(found.flatMap(({ roles }) => roles ?? []))];
   return [
     ...found.map((row) =>
       `${row.status.padEnd(status)}  ${row.what.padEnd(what)}  ${row.detail}`.trimEnd(),
     ),
     "",
     verdict(found, satellite),
+    ...(needed.length
+      ? [`To read what was refused: ${needed.join(", ")}`]
+      : []),
   ].join("\n");
 };
 
