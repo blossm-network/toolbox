@@ -21,7 +21,14 @@ describe("Postgres event store server", () => {
     const operationNames = Object.keys(deps).filter(
       (name) => !["db", "stores", "eventStore"].includes(name),
     );
-    for (const name of operationNames) replace(deps, name, fake.returns(name));
+    for (const name of operationNames)
+      replace(
+        deps,
+        name,
+        name == "createTransaction"
+          ? fake(({ isolation }) => isolation ?? name)
+          : fake.returns(name),
+      );
     replace(deps, "eventStore", fake.resolves("server"));
 
     const options = {
@@ -56,7 +63,11 @@ describe("Postgres event store server", () => {
         batchSize: options.publicationBatchSize,
       },
     ]);
-    expect(deps.createTransaction.firstCall.args).to.deep.equal([{ database }]);
+    // Block creation's transaction, then the one appends and steps run in.
+    expect(deps.createTransaction.args).to.deep.equal([
+      [{ database }],
+      [{ database, isolation: "READ COMMITTED" }],
+    ]);
     for (const name of ["findSnapshots", "findOneSnapshot", "saveSnapshot"])
       expect(deps[name].firstCall.args).to.deep.equal([
         { snapshotStore: "snapshots" },
@@ -72,6 +83,7 @@ describe("Postgres event store server", () => {
     const composition = deps.eventStore.firstCall.args[0];
     for (const name of operationNames)
       expect(composition[`${name}Fn`]).to.equal(name);
+    expect(composition.createWriteTransactionFn).to.equal("READ COMMITTED");
     for (const name of [
       "handlers",
       "encryptFn",

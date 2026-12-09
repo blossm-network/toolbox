@@ -8,6 +8,9 @@ export default async ({
   publishPendingFn,
   rootStreamFn,
   createTransactionFn,
+  // The transaction that appends events, for an adapter whose appends need
+  // another kind than its block creation. Block creation keeps the one above.
+  createWriteTransactionFn = createTransactionFn,
   idempotencyConflictCheckFn,
   saveSnapshotFn,
   countFn,
@@ -114,7 +117,7 @@ export default async ({
       steps
         ? deps.commitStep({
             findEventsFn,
-            createTransactionFn,
+            createTransactionFn: createWriteTransactionFn,
             saveEventsFn,
             reserveRootCountsFn,
             normalizeTransactionFn,
@@ -131,7 +134,7 @@ export default async ({
         saveEventsFn,
         reserveRootCountsFn,
         publishPendingFn: recoverPublications,
-        createTransactionFn,
+        createTransactionFn: createWriteTransactionFn,
         idempotencyConflictCheckFn,
         ...(steps && { findEventsFn }),
         findOneSnapshotFn,

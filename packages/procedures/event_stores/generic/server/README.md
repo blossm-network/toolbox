@@ -31,7 +31,9 @@ this recovery attempt. Explicit local mode skips startup publication as before.
 The server supplies the same best-effort recovery function to startup, POST and
 block routes. Once an event/block transaction commits, a failed publication
 attempt is logged and cannot change its successful response. Transaction
-failures still propagate. Raw adapter dispatchers continue rejecting failures
+failures still propagate. An adapter may pass `createWriteTransactionFn` for
+POST and step commits; without it they use `createTransactionFn`, as block
+creation always does. Raw adapter dispatchers continue rejecting failures
 so callers inspecting delivery directly can observe them. Published notices
 include the stable event `hash` for subscriber deduplication across redelivery.
 

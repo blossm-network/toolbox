@@ -258,4 +258,30 @@ describe("Event store", () => {
     });
     expect(recover).to.be.a("function");
   });
+  it("gives appends and step commits the write transaction, and block creation the other", async () => {
+    const eventStore = (await import("../index.js")).default;
+    const server = { get: () => server, post: () => server, listen: () => {} };
+    replace(deps, "server", () => server);
+    for (const name of ["post", "commitStep", "createBlock"])
+      replace(
+        deps,
+        name,
+        fake.returns(() => {}),
+      );
+    const createWriteTransactionFn = "some-create-write-transaction-fn";
+    await eventStore({
+      normalizeTransactionFn,
+      publishPendingFn,
+      createTransactionFn,
+      createWriteTransactionFn,
+      steps: true,
+    });
+    for (const name of ["post", "commitStep"])
+      expect(deps[name].firstCall.args[0].createTransactionFn).to.equal(
+        createWriteTransactionFn,
+      );
+    expect(deps.createBlock.firstCall.args[0].createTransactionFn).to.equal(
+      createTransactionFn,
+    );
+  });
 });

@@ -18,4 +18,20 @@ describe("Postgres event store create transaction", () => {
     });
     expect(fn.called).to.equal(false);
   });
+
+  it("asks for the given isolation", async () => {
+    const fn = fake();
+    const createTransaction = fake.resolves("result");
+    replace(deps, "db", { createTransaction });
+    expect(
+      await operation({ database: "database", isolation: "READ COMMITTED" })(
+        fn,
+      ),
+    ).to.equal("result");
+    expect(createTransaction.firstCall.args[0]).to.deep.equal({
+      database: "database",
+      fn,
+      isolation: "READ COMMITTED",
+    });
+  });
 });
