@@ -551,8 +551,8 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
         // A route to another network's core leaves through that core's
         // gateway. One stand-in per gateway answers every route sent to it
         // with what the suite expects of the route: a route kept by another
-        // key than the access key is called once and must come back 401, and
-        // any other must not fail.
+        // key than the access key must come back 401, and any other must not
+        // fail.
         ...(coreIsOwn
           ? []
           : Object.entries(
