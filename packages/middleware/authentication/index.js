@@ -20,6 +20,13 @@ const atHome = (context) =>
       )
     : context;
 
+// Whether an error says the credentials themselves are no good. Every such
+// refusal is thrown as a 401: no token, a malformed, forged or expired one,
+// one for another audience, one signed by a key version that is not there,
+// or a Basic key or secret that is not right. Anything else, such as a
+// public key that could not be fetched, is a failure to check.
+const credentialsRefused = (err) => err?.statusCode == 401;
+
 export default ({
   verifyFn,
   keyClaimsFn,
@@ -97,8 +104,11 @@ export default ({
         jti: claims.jti,
       };
     } catch (err) {
-      // A vouched route never runs without its checks.
-      if (shouldThrow || vouched) throw err;
+      // A vouched route never runs without its checks. A route that takes
+      // a caller or none goes on without one only when the credentials were
+      // refused, and not when they could not be checked: an outage read as
+      // "no caller" would be answered downstream as if the caller had none.
+      if (shouldThrow || vouched || !credentialsRefused(err)) throw err;
     }
 
     next();
