@@ -59,7 +59,8 @@ export default ({
 
       if (typeof protection == "object") {
         for (const key in protection) {
-          if (claims.context[key] == undefined)
+          // A token with no context has none of what the route asks for.
+          if (claims.context?.[key] == undefined)
             throw deps.unauthorizedError.message("This route is protected.");
           if (
             !protection[key].some(
@@ -88,7 +89,7 @@ export default ({
           audience,
           algorithm,
         });
-        if (!by.connection || !by.key || by.network != claims.context.network)
+        if (!by?.connection || !by.key || by.network != claims.context?.network)
           throw refused;
         // For the authorization middleware to check the key is still good.
         req.vouchedBy = by;
