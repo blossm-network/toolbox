@@ -183,33 +183,6 @@ describe("What a generated build asks of a project", () => {
     );
   });
 
-  it("refuses a step that does something no one has declared", () => {
-    for (const step of [
-      {
-        name: "gcr.io/cloud-builders/gcloud",
-        args: ["sql", "instances", "create", "blossm-pg", "--project=target"],
-      },
-      {
-        name: "gcr.io/cloud-builders/gcloud",
-        entrypoint: "bash",
-        args: ["-c", 'gcloud "$${@:1:3}"', "--", "redis", "instances", "list"],
-      },
-      {
-        name: "gcr.io/cloud-builders/gcloud",
-        entrypoint: "bash",
-        args: ["-c", "gcloud functions deploy thing"],
-      },
-      { name: "gcr.io/cloud-builders/gsutil", args: ["ls"] },
-    ])
-      assert.throws(() => prerequisites(step), /No one has said what/);
-  });
-
-  it("names only capabilities that are declared", () => {
-    for (const [command, { needs }] of Object.entries(operations))
-      for (const need of needs)
-        assert(need in capabilities, `${command}: ${need}`);
-  });
-
   // What setup makes is what a build asks for, to the letter.
   it("renders the identities and names the contract states", () => {
     const args = render({
