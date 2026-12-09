@@ -11,6 +11,19 @@ export default ({
     redirect,
   } = {}) =>
   async (req, res) => {
+    // The node's own token, for a request that came with no user's. A node
+    // with no key for the other network must not call it under no identity,
+    // so the request fails here, before anything is sent. A local build has
+    // no keys, and what it reaches is a stand-in.
+    const nodeToken = async (network) => {
+      const token = await nodeExternalTokenFn({ network });
+      if (token) return token;
+      if (process.env.NODE_ENV == "local") return {};
+      throw deps.internalServerError.message(
+        `Missing node key configuration for network "${network}".`,
+      );
+    };
+
     await deps.validate(req.body);
     const { payload, headers, root } = req.body;
 
@@ -32,7 +45,7 @@ export default ({
             externalFn: ({ network } = {}) =>
               req.token
                 ? { token: req.token, type: "Bearer" }
-                : nodeExternalTokenFn({ network }),
+                : nodeToken(network),
             // A route here that passes a user's command on to another
             // network sends this network's own token beside the user's.
             vouchFn: ({ network } = {}) =>

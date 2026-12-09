@@ -123,19 +123,17 @@ describe("Command gateway post", () => {
       token: {
         internalFn: internalTokenFn,
         vouchFn: match.func,
-        externalFn: match((fn) => {
-          const result = fn({
-            network: externalTokenNetwork,
-            key: externalTokenKey,
-          });
-          return (
-            result == nodeExternalTokenResult &&
-            nodeExternalTokenFnFake.calledWith({
-              network: externalTokenNetwork,
-            })
-          );
-        }),
+        externalFn: match.func,
       },
+    });
+    expect(
+      await setFake.firstCall.args[0].token.externalFn({
+        network: externalTokenNetwork,
+        key: externalTokenKey,
+      }),
+    ).to.equal(nodeExternalTokenResult);
+    expect(nodeExternalTokenFnFake).to.have.been.calledWith({
+      network: externalTokenNetwork,
     });
     expect(issueFake).to.have.been.calledWith(payload, {
       tx: {
@@ -394,21 +392,19 @@ describe("Command gateway post", () => {
       token: {
         internalFn: internalTokenFn,
         vouchFn: match.func,
-        externalFn: match((fn) => {
-          const result = fn({
-            network: externalTokenNetwork,
-            key: externalTokenKey,
-          });
-          return (
-            result == nodeExternalTokenResult &&
-            nodeExternalTokenFnFake.calledWith({
-              network: externalTokenNetwork,
-            })
-          );
-        }),
+        externalFn: match.func,
       },
       context,
       claims,
+    });
+    expect(
+      await setFake.firstCall.args[0].token.externalFn({
+        network: externalTokenNetwork,
+        key: externalTokenKey,
+      }),
+    ).to.equal(nodeExternalTokenResult);
+    expect(nodeExternalTokenFnFake).to.have.been.calledWith({
+      network: externalTokenNetwork,
     });
     expect(issueFake).to.have.been.calledWith(payload, {
       tx: {
@@ -675,5 +671,61 @@ describe("Command gateway post", () => {
     });
     expect(unnamed).to.have.all.keys("path");
     expect(JSON.stringify(unnamed)).to.not.include("203.0.113.5");
+  });
+  // The real command RPC, to the transport: only the HTTP send is replaced.
+  describe("a route passed on to another network", () => {
+    const network = "some-other-network";
+    let send;
+    // The transport reads responses on real timers.
+    beforeEach(() => clock.restore());
+    const forward = async ({ nodeToken, userToken } = {}) => {
+      replace(deps, "validate", fake());
+      send = fake(async () => new Response("{}", { status: 202 }));
+      replace(globalThis, "fetch", send);
+      const res = { status: fake.returns({ send: fake() }) };
+      await post({
+        name,
+        domain,
+        service: "some-service",
+        network,
+        nodeExternalTokenFn: fake.resolves(nodeToken),
+      })({ body, headers: {}, ...(userToken && { token: userToken }) }, res);
+      return res.status.firstCall.args[0];
+    };
+    const sent = () => new Headers(send.firstCall.args[1].headers);
+
+    it("fails before anything is sent when the node has no key for the network", async () => {
+      let error;
+      try {
+        await forward({ nodeToken: null });
+      } catch (e) {
+        error = e;
+      }
+      expect(error.statusCode).to.equal(500);
+      expect(error.message).to.equal(
+        `Missing node key configuration for network "${network}".`,
+      );
+      expect(send).to.not.have.been.called;
+    });
+    it("is sent with no token in a local build, where the node has no keys", async () => {
+      process.env.NODE_ENV = "local";
+      expect(await forward({ nodeToken: null })).to.equal(202);
+      expect(send).to.have.been.calledOnce;
+      expect(`${send.firstCall.args[0]}`).to.equal(
+        `http://c.${domain}.some-service.${network}/${name}`,
+      );
+      expect(sent().has("authorization")).to.be.false;
+    });
+    it("is sent with the node's token when it has one", async () => {
+      await forward({ nodeToken: { token: "node-token", type: "Bearer" } });
+      expect(sent().get("authorization")).to.equal("Bearer node-token");
+    });
+    it("is sent with a user's token alone when the node cannot vouch", async () => {
+      expect(
+        await forward({ nodeToken: null, userToken: "user-token" }),
+      ).to.equal(202);
+      expect(sent().get("authorization")).to.equal("Bearer user-token");
+      expect(sent().has("blossm-network-token")).to.be.false;
+    });
   });
 });
