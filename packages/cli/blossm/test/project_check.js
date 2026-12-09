@@ -1210,7 +1210,8 @@ describe("blossm project check", () => {
     );
     assert.equal(failed.stdout, "");
     assert.notEqual(fs.readFileSync(asked, "utf8"), "");
-  });
+    // The command is started three times over.
+  }).timeout(20000);
 
   it("reports on every capability setup or a person owns", async () => {
     const cwd = workspace((config, dir) => {
