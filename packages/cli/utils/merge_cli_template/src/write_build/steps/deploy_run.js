@@ -45,6 +45,9 @@ export default ({
     NODE_ENV: nodeEnv,
     NETWORK: `${envUriSpecifier}${network}`,
     CORE_NETWORK: coreNetwork,
+    // What a gateway puts before another network a route names. Left out
+    // when empty, as it is in a local build.
+    ...(envUriSpecifier && { ENVIRONMENT_PREFIX: envUriSpecifier }),
     HOST: host,
     PROCEDURE: procedure,
     OPERATION_HASH: operationHash,

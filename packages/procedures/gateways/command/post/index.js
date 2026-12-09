@@ -24,11 +24,7 @@ export default ({
           name,
           domain,
           ...(service && { service }),
-          ...(network && {
-            network: `${
-              process.env.NODE_ENV == "production" ? "" : "snd."
-            }${network}`,
-          }),
+          ...(network && { network }),
         })
         .set({
           token: {

@@ -10,6 +10,7 @@ import permissionsLookup from "@blossm/permissions-lookup";
 import nodeExternalToken from "@blossm/node-external-token";
 import gcpStorage from "@blossm/gcp-storage";
 
+import routeNetwork from "./route_network.js";
 import config from "./config.json" with { type: "json" };
 
 const services = await optionalImport(
@@ -19,10 +20,7 @@ const services = await optionalImport(
 export default gateway({
   facts: config.facts.map((fact) => ({
     ...fact,
-    ...(fact.network && {
-      network:
-        fact.network == "$core" ? process.env.CORE_NETWORK : fact.network,
-    }),
+    ...(fact.network && { network: routeNetwork(fact.network) }),
   })),
   allow: config.allow,
   audience: process.env.NETWORK,

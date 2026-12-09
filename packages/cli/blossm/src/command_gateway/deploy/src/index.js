@@ -12,6 +12,7 @@ import nodeExternalToken from "@blossm/node-external-token";
 import gcpStorage from "@blossm/gcp-storage";
 import gcpSecret from "@blossm/gcp-secret";
 
+import routeNetwork from "./route_network.js";
 import config from "./config.json" with { type: "json" };
 
 const services = await optionalImport(
@@ -21,10 +22,7 @@ const services = await optionalImport(
 export default gateway({
   commands: config.commands.map((command) => ({
     ...command,
-    ...(command.network && {
-      network:
-        command.network == "$core" ? process.env.CORE_NETWORK : command.network,
-    }),
+    ...(command.network && { network: routeNetwork(command.network) }),
   })),
   allow: config.allow,
   audience: process.env.NETWORK,

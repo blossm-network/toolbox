@@ -9,15 +9,13 @@ import permissionsLookup from "@blossm/permissions-lookup";
 import nodeExternalToken from "@blossm/node-external-token";
 import gcpStorage from "@blossm/gcp-storage";
 
+import routeNetwork from "./route_network.js";
 import config from "./config.json" with { type: "json" };
 
 export default gateway({
   views: config.views.map((view) => ({
     ...view,
-    ...(view.network && {
-      network:
-        view.network == "$core" ? process.env.CORE_NETWORK : view.network,
-    }),
+    ...(view.network && { network: routeNetwork(view.network) }),
   })),
   allow: config.allow,
   audience: process.env.NETWORK,

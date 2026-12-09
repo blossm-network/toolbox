@@ -258,7 +258,7 @@ describe("Command gateway post", () => {
     });
     expect(statusFake).to.have.been.calledWith(statusCode);
   });
-  it("should call with the correct params on a different network in a non prod env", async () => {
+  it("should call with the correct params on a different network, named as given", async () => {
     const validateFake = fake();
     replace(deps, "validate", validateFake);
     const issueFake = fake.returns({
@@ -298,6 +298,7 @@ describe("Command gateway post", () => {
     const service = "some-random-service";
     const nodeExternalTokenResult = "some-node-external-token-result";
     const nodeExternalTokenFnFake = fake.returns(nodeExternalTokenResult);
+    // The entrypoint resolved the name. No environment changes it here.
     process.env.NODE_ENV = "something-else";
     await post({
       name,
@@ -313,7 +314,7 @@ describe("Command gateway post", () => {
       name,
       domain,
       service,
-      network: `snd.${network}`,
+      network,
     });
     expect(setFake).to.have.been.calledWith({
       token: {
