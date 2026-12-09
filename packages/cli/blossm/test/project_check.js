@@ -1080,7 +1080,7 @@ describe("blossm project check", () => {
       );
       assert.match(
         text,
-        /\nNOT PROVEN\nTo read what was refused: roles\/browser, roles\/serviceusage\.serviceUsageConsumer, roles\/artifactregistry\.viewer, roles\/iam\.securityReviewer, roles\/cloudsql\.viewer$/,
+        /\nNOT PROVEN\nTo read what was refused: roles\/browser, roles\/serviceusage\.serviceUsageConsumer, roles\/artifactregistry\.viewer, roles\/iam\.securityReviewer, roles\/run\.viewer, roles\/cloudsql\.viewer$/,
       );
       // Nothing is listed when nothing was refused.
       const whole = await checked(`${session}/command_gateway`, {
