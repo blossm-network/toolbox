@@ -1,7 +1,7 @@
 {
   "name": "@blossm/postgres-event-store-save-events",
   "description": "A postgres event store save events function.",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@blossm/postgres-database": "^0.0.3",
-    "@blossm/postgres-event-store-create-transaction": "^0.0.3",
+    "@blossm/postgres-event-store-create-transaction": "^0.0.4",
     "@blossm/postgres-event-store-publish-pending": "^0.0.3",
     "@blossm/postgres-event-store-reserve-root-counts": "^0.0.3",
     "chai": "^6.3.0",

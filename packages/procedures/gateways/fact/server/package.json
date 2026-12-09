@@ -1,7 +1,7 @@
 {
   "name": "@blossm/fact-gateway",
   "description": "A gateway server that manages fact access.",
-  "version": "0.0.351",
+  "version": "0.0.352",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -18,7 +18,7 @@
     "@blossm/authentication-middleware": "^0.0.156",
     "@blossm/authorization-middleware": "^0.0.153",
     "@blossm/cors-middleware": "^0.0.59",
-    "@blossm/fact-gateway-get": "^0.0.232",
+    "@blossm/fact-gateway-get": "^0.0.233",
     "@blossm/server": "^0.0.50"
   },
   "devDependencies": {

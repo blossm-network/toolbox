@@ -1,7 +1,7 @@
 {
   "name": "@blossm/postgres-event-store-create-transaction",
   "description": "A postgres event store create transaction function.",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
