@@ -278,12 +278,15 @@ globalThis.fetch = (url, options) =>
       }
     });
 
-    it("starts from the generated environment and makes its own table", async () => {
+    it("starts from the generated environment and makes its own tables", async () => {
       const { rows } = await database.query(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = $1",
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name",
         [namespace],
       );
-      assert.deepEqual(rows, [{ table_name: "views" }]);
+      assert.deepEqual(rows, [
+        { table_name: "view_marks" },
+        { table_name: "views" },
+      ]);
     });
 
     it("passes the base integration suite its build runs before deploying", async () => {
