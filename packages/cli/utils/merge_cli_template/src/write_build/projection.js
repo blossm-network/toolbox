@@ -11,8 +11,7 @@ import scheduleJob from "./steps/schedule_job.js";
 import dockerPush from "./steps/docker_push.js";
 import deployRun from "./steps/deploy_run.js";
 // import startDnsTransaction from "./steps/start_dns_transaction.js";
-import addPubSubPolicy from "./steps/add_pubsub_policy.js";
-import eventSubscriptions from "./event_subscriptions.js";
+import eventDelivery from "./event_delivery.js";
 // import addDnsTransaction from "./steps/add_dns_transaction.js";
 // import executeDnsTransaction from "./steps/execute_dns_transaction.js";
 // import abortDnsTransaction from "./steps/abort_dns_transaction.js";
@@ -176,12 +175,7 @@ export default ({
           //   project,
           //   region,
           // }),
-          addPubSubPolicy({
-            region,
-            serviceName,
-            project,
-          }),
-          eventSubscriptions({
+          eventDelivery({
             events,
             subscriber: {
               name,

@@ -22,19 +22,20 @@ export const eventStores = (events = []) =>
     procedure: "event-store",
   }));
 
-// How Pub/Sub delivers to a command, in seconds and attempts. A push may run
-// for as long as the acknowledgement deadline, the longest Pub/Sub allows,
-// so a command that runs on events may not be given longer than that. A
-// notice that keeps failing is sent again after 10 seconds at first and 600
-// at most, and after 20 attempts is moved to the project's dead-letter topic.
-export const commandDelivery = {
+// How Pub/Sub delivers an event's notice to a command or a projection, in
+// seconds and attempts. A push may run for as long as the acknowledgement
+// deadline, the longest Pub/Sub allows, so a command that runs on events may
+// not be given longer than that. A notice that keeps failing is sent again
+// after 10 seconds at first and 600 at most, and after 20 attempts is moved
+// to the project's dead-letter topic.
+export const delivery = {
   ackDeadline: 600,
   retry: { min: 10, max: 600 },
   maxDeliveryAttempts: 20,
 };
 
 // The one topic and pull subscription per project that hold the notices no
-// command could finish. Both have this name.
+// procedure could finish. Both have this name.
 export const deadLetters = "event-dead-letters";
 
 // A Cloud Run timeout as seconds: a number, or hours, minutes and seconds
@@ -111,8 +112,8 @@ export const checkCommandEvents = ({
     throw new Error(
       "A command runs on events only when the event stores are PostgreSQL: set defaults.eventStore to postgres in config.yaml.",
     );
-  if (!(seconds(timeout) <= commandDelivery.ackDeadline))
+  if (!(seconds(timeout) <= delivery.ackDeadline))
     throw new Error(
-      `A command that runs on events is given at most ${commandDelivery.ackDeadline} seconds, the longest Pub/Sub waits for a push: its timeout is ${timeout}.`,
+      `A command that runs on events is given at most ${delivery.ackDeadline} seconds, the longest Pub/Sub waits for a push: its timeout is ${timeout}.`,
     );
 };

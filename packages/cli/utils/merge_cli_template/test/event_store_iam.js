@@ -324,24 +324,21 @@ exit 0
       assert(yaml.parse(rendered).steps.length, procedure);
       assert(!rendered.includes("kms"), procedure);
       // With no runtime identity configured, a private procedure holds only
-      // its own invoker grant, beside a projection's push-invoker one.
+      // its own invoker grant. A projection that runs on no events is pushed
+      // nothing, so it has no push-invoker grant either.
       const grants = yaml
         .parse(rendered)
         .steps.filter((step) => step.args.includes("add-iam-policy-binding"))
         .map(({ args }) => args.find((arg) => arg.startsWith("--member=")));
       const gateway = procedure.endsWith("-gateway");
       assert.deepEqual(
-        grants.filter((member) => !member.includes("pubsub-invoker@")),
+        grants,
         gateway
           ? []
           : [
               "--member=serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com",
             ],
         procedure,
-      );
-      assert.equal(
-        grants.length,
-        gateway ? 0 : procedure == "projection" ? 2 : 1,
       );
     }
   });

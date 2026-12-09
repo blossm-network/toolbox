@@ -4,6 +4,10 @@ import fs from "fs";
 import os from "os";
 import { spawnSync } from "child_process";
 import { load } from "./load.js";
+import {
+  delivery,
+  deadLetters,
+} from "../../utils/merge_cli_template/src/event_rules.js";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
 
@@ -17,6 +21,11 @@ describe("Generated build steps", () => {
     "create_pubsub_subscription",
     "schedule_job",
   ]) {
+    // What is there already is written again where its settings are stated:
+    // a Scheduler job's target, a subscription's delivery.
+    const updates = ["schedule_job", "create_pubsub_subscription"].includes(
+      filename,
+    );
     for (const [describeStatus, writeStatus, expectedStatus, described] of [
       [0, 0, 0],
       // A subscription already there on another topic is not reused.
@@ -26,7 +35,7 @@ describe("Generated build steps", () => {
       [1, 0, 0],
       [1, 7, 7],
       [1, 2, 2],
-      [0, 7, filename === "schedule_job" ? 7 : 0],
+      [0, 7, updates ? 7 : 0],
     ]) {
       it(`${filename}: describe=${describeStatus}, write=${writeStatus}, expected=${expectedStatus}${described ? ", another target" : ""}`, async function () {
         this.timeout(10000);
@@ -58,6 +67,8 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
               `${buildDir}/steps/subscription_name.js`,
             ),
             ensureResource,
+            delivery,
+            deadLetters,
           });
           const step = generate({
             name: "literal $(touch marker)",
@@ -132,7 +143,7 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
           assert(calls[0].includes("describe"), filename);
           assert.strictEqual(
             calls.length,
-            describeStatus === 0 && filename !== "schedule_job" ? 1 : 2,
+            describeStatus === 0 && !(updates && !described) ? 1 : 2,
             filename,
           );
           if (calls.length === 2)
