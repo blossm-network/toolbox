@@ -2,6 +2,10 @@ import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { restore, fake, replace } from "sinon";
 
+import verifier from "@blossm/verify-access-token";
+import verifierDeps from "@blossm/verify-access-token/deps.js";
+import { publicError } from "@blossm/errors";
+
 import deps from "../deps.js";
 import authenticationMiddleware from "../index.js";
 
@@ -312,7 +316,7 @@ describe("Authentication middleware", () => {
     replace(deps, "tokensFromReq", tokensFromReqFake);
 
     const errorMessage = "some-error-message";
-    const error = new Error(errorMessage);
+    const error = Object.assign(new Error(errorMessage), { statusCode: 401 });
     const authenticateFake = fake.rejects(error);
     replace(deps, "authenticate", authenticateFake);
 
@@ -338,7 +342,7 @@ describe("Authentication middleware", () => {
       algorithm,
     });
     expect(req.token).to.equal(jwt);
-    expect(nextFake).to.have.been.calledOnce;
+    expect(nextFake).to.have.been.calledOnceWithExactly();
   });
   it("should throw correctly with wrong protection", async () => {
     const iss = "some-iss";
@@ -591,5 +595,119 @@ describe("Optional context authentication", () => {
     await authenticationMiddleware({ protection: "context" })(req, null, next);
     expect(next).to.have.been.calledOnceWithExactly();
     expect(req.context).to.equal(undefined);
+  });
+
+  // A route that takes a caller or none, with everything real but the
+  // request for the public key: the token's checks, and the verifier that
+  // fetches the key version a token names.
+  describe("with optional credentials", () => {
+    const part = (value) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const future = new Date(Date.now() + 60000).toISOString();
+    const signed = ({ header = {}, claims = {} } = {}) =>
+      [
+        part({ alg: "ML-DSA-65", kid: "1", ...header }),
+        part({ aud: "here.network", exp: future, context: {}, ...claims }),
+        part("signature"),
+      ].join(".");
+
+    // The verifier's answer for a token: `key` is how the public key
+    // request goes, and `verified` whether the signature then holds.
+    let keyRequest;
+    const run = async ({ bearer, verified = true } = {}) => {
+      replace(verifierDeps, "get", async () => keyRequest());
+      replace(verifierDeps, "createPublicKey", () => ({
+        asymmetricKeyType: "ml-dsa-65",
+      }));
+      replace(verifierDeps, "verify", () => verified);
+      const next = fake();
+      const req = {
+        headers: { ...(bearer && { authorization: `Bearer ${bearer}` }) },
+      };
+      await authenticationMiddleware({
+        // Never cached, so every request asks for the key.
+        verifyFn: verifier({ url: "https://key.url", cacheMilliseconds: 0 }),
+        audience: "here.network",
+        algorithm: "ML-DSA-65",
+        protection: "context",
+      })(req, null, next);
+      expect(next).to.have.been.calledOnce;
+      return { req, error: next.firstCall.args[0] };
+    };
+    const found = async () => ({
+      statusCode: 200,
+      body: JSON.stringify({ key: "some-key" }),
+    });
+    beforeEach(() => {
+      keyRequest = found;
+    });
+    afterEach(restore);
+
+    it("takes a good token's context", async () => {
+      const { req, error } = await run({
+        bearer: signed({ claims: { context: { session: "some-session" } } }),
+      });
+      expect(error).to.equal(undefined);
+      expect(req.context).to.deep.equal({ session: "some-session" });
+    });
+
+    for (const [credentials, given] of [
+      ["absent", () => ({})],
+      ["malformed", () => ({ bearer: "not-a-token" })],
+      [
+        "signed with another algorithm",
+        () => ({ bearer: signed({ header: { alg: "HS256" } }) }),
+      ],
+      ["forged", () => ({ bearer: signed(), verified: false })],
+      [
+        "expired",
+        () => ({
+          bearer: signed({
+            claims: { exp: new Date(Date.now() - 1000).toISOString() },
+          }),
+        }),
+      ],
+      [
+        "for another audience",
+        () => ({ bearer: signed({ claims: { aud: "there.network" } }) }),
+      ],
+      [
+        "signed by a key version that is not there",
+        () => {
+          keyRequest = async () => ({ statusCode: 404 });
+          return { bearer: signed() };
+        },
+      ],
+    ])
+      it(`goes on with no caller when the credentials are ${credentials}`, async () => {
+        const { req, error } = await run(given());
+        expect(error).to.equal(undefined);
+        expect(req.context).to.equal(undefined);
+      });
+
+    for (const [failure, request] of [
+      ["answers 503", async () => ({ statusCode: 503 })],
+      ["answers 500", async () => ({ statusCode: 500 })],
+      [
+        "cannot be reached",
+        async () => {
+          throw Object.assign(new Error("connect ECONNREFUSED"), {
+            code: "ECONNREFUSED",
+          });
+        },
+      ],
+      [
+        "answers what is not a key",
+        async () => ({ statusCode: 200, body: "" }),
+      ],
+    ])
+      it(`does not go on when the public key request ${failure}`, async () => {
+        keyRequest = request;
+        const { req, error } = await run({ bearer: signed() });
+        expect(error).to.be.an.instanceOf(Error);
+        // Not a refusal of the credentials: the error handler answers 500.
+        expect(publicError(error).statusCode).to.equal(500);
+        expect(req.context).to.equal(undefined);
+      });
   });
 });

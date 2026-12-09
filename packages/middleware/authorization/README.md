@@ -24,6 +24,7 @@ Authorization: Bearer <the token the request itself came with>
 
 - No root, no query and no body. The core reads `context.origin` out of the token it has verified, so the key's root is in no address.
 - The core's route takes the caller's token as an access token (`protection: context` or stricter). The token's audience already holds the core, as it does for the session and scene checks.
+- A core that cannot check the token answers with an error, never `valid: false`. The authentication middleware sees to this for a `protection: context` route: only refused credentials go on as no caller.
 - `200 {"valid": true}` lets the request through, and nothing else does.
 - `200 {"valid": false}` is the one answer for a key that is revoked, unknown or otherwise no longer good. The request is refused with a 401.
 - The answer is taken only as agreed: status 200 exactly, and a body that holds `valid`, a boolean, and no other key. Any other successful answer, such as a 201 or a body with more in it, is refused with a 500, and any error status or failure to reach the core is refused with that error. Neither is a 401, so a fault in between does not end the caller's session.
