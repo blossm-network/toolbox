@@ -670,6 +670,17 @@ logic and its store. A command without an example is sent an empty payload.
 The suite requires a response that is not 401 and is below 500, not a success:
 a command that needs earlier state answers a valid payload with a 4xx.
 
+A route with `network: $core`, in a network that is not its own core, leaves
+through the core's command gateway. The build adds one stand-in per such
+gateway, at `c.<domain>.<service>.<local core network>`, answering every
+route sent there: 401 for a route kept by another key than the access key,
+which the suite calls once and requires 401 of, and 202 for any other. No
+`blossm.yaml` states it, and it is no part of what the deployed gateway is
+granted to call. A passing suite shows that the gateway starts, serves each
+forwarded route and sends it to the core gateway's host and path. It shows
+nothing of the core's own route, the node's credentials or the core's
+authorization. A route to any other network has no stand-in.
+
 ## What `testing` may hold
 
 `src/testing_contract.js` owns what a procedure's `testing` block may hold, by

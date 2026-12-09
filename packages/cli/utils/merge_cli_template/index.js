@@ -548,6 +548,27 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
             service: config.service,
             procedure: "command",
           })),
+        // A route to another network's core leaves through that core's
+        // gateway. One stand-in per gateway answers every route sent to it
+        // with what the suite expects of the route: a route kept by another
+        // key than the access key is called once and must come back 401, and
+        // any other must not fail.
+        ...(coreIsOwn
+          ? []
+          : Object.entries(
+              Object.groupBy(
+                config.commands.filter((c) => c.network == "$core" && !c.local),
+                (c) => c.service || config.service,
+              ),
+            ).map(([service, commands]) => ({
+              procedure: "command-gateway",
+              domain: config.domain,
+              service,
+              mocks: commands.map((c) => ({
+                command: c.name,
+                code: c.key && c.key != "access" ? 401 : 202,
+              })),
+            }))),
       ];
       return dependencies;
       // ...(!config.testing || config.testing.store !== false
