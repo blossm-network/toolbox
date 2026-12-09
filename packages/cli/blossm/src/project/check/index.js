@@ -1,6 +1,6 @@
 import normalize from "@blossm/normalize-cli";
 
-import load from "../load.js";
+import load, { Refusal } from "../load.js";
 import reader from "../gcloud.js";
 import rows from "./rows.js";
 
@@ -13,6 +13,7 @@ import rows from "./rows.js";
 //   2   nothing is, but a read proved nothing (UNKNOWN)
 //   3   only a person's part is left (EXTERNAL)
 //   64  the check was refused, and nothing was read
+//   70  the check stopped on a fault of its own, and proved nothing
 export const exitCode = (found) => {
   const has = (...statuses) =>
     found.some(({ status }) => statuses.includes(status));
@@ -28,8 +29,10 @@ const verdict = (found, satellite) => {
   if (code == 2) return "NOT PROVEN";
   // A local deployment never exercises the core, so a network that leans
   // on one is never called attached here.
-  const ready = code == 3 ? "READY BUT FOR THE EXTERNAL ROWS" : "READY";
-  return satellite ? `PROJECT ${ready}, CORE ATTACHMENT UNPROVEN` : ready;
+  const ready =
+    code == 3 ? "PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN" : "READY";
+  if (!satellite) return ready;
+  return `${code == 3 ? ready : "PROJECT READY"}, CORE ATTACHMENT UNPROVEN`;
 };
 
 export const report = (found, { satellite } = {}) => {
@@ -45,7 +48,8 @@ export const report = (found, { satellite } = {}) => {
 };
 
 // The check itself, apart from the command line: `run` stands in for
-// gcloud in tests.
+// gcloud in tests. Everything that can be refused is, by `load`, before
+// there is anything to read with.
 export const check = async ({ target, env, project, account, cwd, run }) => {
   const loaded = load({ target, env, project, cwd });
   const { config } = loaded;
@@ -92,8 +96,16 @@ export default async (args) => {
     console.log(report(found, { satellite }));
     process.exitCode = exitCode(found);
   } catch (error) {
-    // Nothing gcloud printed can be in this: a read's failure is a row.
-    console.error(`Refused: ${error?.message}`);
-    process.exitCode = 64;
+    if (error instanceof Refusal) {
+      console.error(`Refused: ${error.message}`);
+      process.exitCode = 64;
+      return;
+    }
+    // Reads may have been made by now. Only the kind of fault is said:
+    // nothing read, and nothing a fault's own words might carry.
+    console.error(
+      `Failed: the check stopped on a fault of its own (${error?.name ?? "Error"}), and proved nothing.`,
+    );
+    process.exitCode = 70;
   }
 };

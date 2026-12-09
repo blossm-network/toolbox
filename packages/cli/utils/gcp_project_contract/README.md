@@ -7,10 +7,13 @@ Everything here is said once and read by the builds a deployment generates, by `
 - `apis`: the APIs a project has enabled.
 - `grants`: the roles the build identity and the person deploying hold, each on the narrowest resource that takes it.
 - `capabilities`: for each thing a deployment relies on, whether `bootstrap` (project setup), `deploy` (a procedure's own deployment) or `external` (a person) sees to it.
-- `operations`, `prerequisites`: what each command of a generated build asks of the project.
+- `operations`, `prerequisites`: what each command of a generated build, and each flag it is given, asks of the project.
+- `agentsOf`: the service agents a procedure's own deployment relies on.
 
 A deployment's own narrower rules stay where they are: its names, its key steps, its event rules and the grants it makes to a procedure's runtime identity.
 
 ## Adding a step to a generated build
 
-A step that runs a command `operations` does not cover has no owner for what it needs. `prerequisites` refuses it, and the test `merge_cli_template/test/project_contract.js` fails. Add the command to `operations` with the APIs it calls and the capabilities it needs. A capability that is new goes in `capabilities` under whoever sees to it.
+A step that runs a command `operations` does not cover, or gives a covered command a flag its entry does not name, has no owner for what it needs. `prerequisites` refuses it, and the test `merge_cli_template/test/project_contract.js` fails. Add the command or the flag to `operations`: the APIs it calls, the capabilities it needs however it is run, and under `asks` what a flag brings with it. A capability that is new goes in `capabilities` under whoever sees to it.
+
+The same test holds, written out by hand, what a build of each kind of procedure relies on. A step that comes to rely on something more fails it until the expectation there says so too.

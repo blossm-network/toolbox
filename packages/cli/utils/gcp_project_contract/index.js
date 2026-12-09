@@ -88,8 +88,10 @@ export const grants = {
   build: {
     project: [
       "roles/logging.logWriter",
+      // Sets who may call a service, which run.developer may not.
       "roles/run.admin",
-      "roles/cloudtasks.admin",
+      // Queues and their policies, and nothing of the tasks in them.
+      "roles/cloudtasks.queueAdmin",
       "roles/pubsub.admin",
       "roles/cloudscheduler.admin",
       "roles/cloudkms.admin",
@@ -156,7 +158,10 @@ export const capabilities = Object.fromEntries([
     "buildGrantsSqlClient",
     "buildLoadBalancerRoles",
     "operatorRoles",
-    "serviceAgents",
+    "runAgent",
+    "tasksAgent",
+    "schedulerAgent",
+    "pubsubAgent",
     "sqlInstance",
     "sqlDatabases",
     "sqlRoles",
@@ -194,11 +199,71 @@ export const capabilities = Object.fromEntries([
   ]),
 ]);
 
-// What each thing a generated build does asks of the project, by the tool
-// and the command it runs. A command is found under the longest entry that
-// begins it, so `run services` covers every command on a service.
-// `apis` names the APIs it calls and `needs` the capabilities above.
-const operation = (apiNames, needs) => ({ apis: apiNames.map(api), needs });
+// What each command a generated build runs asks of the project, by the tool
+// and the whole of the command: `gcloud run deploy`, not `gcloud run`.
+//   apis   the APIs it calls
+//   needs  the capabilities above it relies on, however it is run
+//   asks   what it relies on only when given a flag, by flag
+//   flags  the other flags it may be given, which ask nothing more
+// A command, or a flag of one, that is not here has no one seeing to what it
+// needs: `prerequisites` refuses it.
+const operation = (apiNames, needs, flags = [], asks = {}) => ({
+  apis: apiNames.map(api),
+  needs,
+  flags,
+  asks,
+});
+// Flags that say where, as whom or how, and ask nothing of the project.
+const plain = [
+  "--project",
+  "--quiet",
+  "--format",
+  "--location",
+  "--region",
+  "--platform",
+  "--global",
+  "--condition",
+  "--member",
+  "--role",
+];
+const registry = ["registry", "buildRegistryWrite"];
+const kms = (...needs) => ["buildProjectRoles", ...needs];
+const queues = ["buildProjectRoles", "queues"];
+const queuePolicy = [
+  "--max-dispatches-per-second",
+  "--max-concurrent-dispatches",
+  "--max-attempts",
+  "--max-retry-duration",
+  "--min-backoff",
+  "--max-backoff",
+  "--max-doublings",
+  "--log-sampling-ratio",
+];
+const subscriptions = ["buildProjectRoles", "topics", "subscriptions"];
+const subscriptionPolicy = [
+  "--expiration-period",
+  "--message-retention-duration",
+  "--ack-deadline",
+  "--min-retry-delay",
+  "--max-retry-delay",
+  "--dead-letter-topic-project",
+  "--max-delivery-attempts",
+];
+// Pub/Sub's own account moves a notice to the dead-letter topic.
+const deadLetters = { "--dead-letter-topic": ["pubsubAgent"] };
+const jobs = ["buildProjectRoles", "schedulerAgent", "schedulerJobs"];
+const job = [
+  jobs,
+  ["--schedule", "--uri", "--http-method", "--oidc-token-audience"],
+  { "--oidc-service-account-email": ["runtimeIdentity"] },
+];
+const mapping = ["buildProjectRoles", "domainVerification", "domainMapping"];
+const records = ["buildZoneAdmin", "dnsZone", "dnsDelegation", "dnsRecords"];
+const balancer = [
+  "buildLoadBalancerRoles",
+  "loadBalancer",
+  "loadBalancerEntries",
+];
 export const operations = {
   // Nothing of the project: these run inside the build's own workspace.
   yarn: operation([], []),
@@ -206,99 +271,221 @@ export const operations = {
   "docker build": operation([], []),
   "docker compose": operation(
     ["artifactregistry"],
-    ["registry", "buildRegistryWrite", "coreRegistryRead"],
+    [...registry, "coreRegistryRead"],
   ),
-  "docker push": operation(
-    ["artifactregistry"],
-    ["registry", "buildRegistryWrite"],
-  ),
-  "gcloud kms keyrings": operation(
+  "docker push": operation(["artifactregistry"], registry),
+
+  "gcloud kms keyrings describe": operation(["cloudkms"], kms()),
+  "gcloud kms keyrings create": operation(["cloudkms"], kms("blockKeys")),
+  "gcloud kms keys describe": operation(["cloudkms"], kms(), ["--keyring"]),
+  "gcloud kms keys create": operation(["cloudkms"], kms("blockKeys"), [
+    "--keyring",
+    "--purpose",
+    "--default-algorithm",
+    "--rotation-period",
+    "--next-rotation-time",
+  ]),
+  // On a key the procedure declares, a stored secret's or a block's.
+  "gcloud kms keys add-iam-policy-binding": operation(
     ["cloudkms"],
-    ["buildProjectRoles", "blockKeys"],
+    kms("applicationKeys", "secretKeys", "blockKeys"),
+    ["--keyring"],
   ),
-  "gcloud kms keys": operation(
-    ["cloudkms"],
-    ["buildProjectRoles", "blockKeys", "applicationKeys", "secretKeys"],
-  ),
-  "gcloud tasks queues": operation(
+
+  "gcloud tasks queues describe": operation(["cloudtasks"], queues),
+  "gcloud tasks queues create": operation(
     ["cloudtasks"],
-    ["buildProjectRoles", "serviceAgents", "queues"],
+    [...queues, "tasksAgent"],
+    queuePolicy,
   ),
-  "gcloud pubsub topics": operation(
+  "gcloud tasks queues update": operation(["cloudtasks"], queues, queuePolicy),
+  "gcloud tasks queues add-iam-policy-binding": operation(
+    ["cloudtasks"],
+    queues,
+  ),
+
+  "gcloud pubsub topics describe": operation(
     ["pubsub"],
     ["buildProjectRoles", "topics"],
   ),
-  "gcloud pubsub subscriptions": operation(
+  "gcloud pubsub topics create": operation(
     ["pubsub"],
+    ["buildProjectRoles", "topics"],
+  ),
+  "gcloud pubsub topics add-iam-policy-binding": operation(
+    ["pubsub"],
+    ["buildProjectRoles", "topics"],
+  ),
+  "gcloud pubsub subscriptions describe": operation(["pubsub"], subscriptions),
+  "gcloud pubsub subscriptions create": operation(
+    ["pubsub"],
+    subscriptions,
     [
-      "buildProjectRoles",
-      "serviceAgents",
-      "pushIdentity",
-      "buildActsAsPush",
-      "topics",
-      "subscriptions",
+      "--topic",
+      "--topic-project",
+      "--push-endpoint",
+      "--push-auth-token-audience",
+      "--labels",
+      ...subscriptionPolicy,
     ],
+    {
+      "--push-auth-service-account": ["pushIdentity", "buildActsAsPush"],
+      ...deadLetters,
+    },
   ),
-  "gcloud scheduler jobs": operation(
-    ["cloudscheduler"],
-    ["buildProjectRoles", "serviceAgents", "runtimeIdentity", "schedulerJobs"],
+  "gcloud pubsub subscriptions update": operation(
+    ["pubsub"],
+    subscriptions,
+    subscriptionPolicy,
+    deadLetters,
   ),
+  "gcloud pubsub subscriptions add-iam-policy-binding": operation(
+    ["pubsub"],
+    subscriptions,
+  ),
+
+  "gcloud scheduler jobs describe": operation(["cloudscheduler"], jobs),
+  "gcloud scheduler jobs create http": operation(["cloudscheduler"], ...job),
+  "gcloud scheduler jobs update http": operation(["cloudscheduler"], ...job),
+
   "gcloud run deploy": operation(
     ["run"],
+    ["buildProjectRoles", "runAgent", "quota", "service"],
     [
-      "buildProjectRoles",
-      "serviceAgents",
-      "registry",
-      "runtimeIdentity",
-      "buildActsAsRuntime",
-      "vpcConnector",
-      "vpcNetwork",
-      "organizationPolicy",
-      "quota",
-      "service",
+      "--memory",
+      "--timeout",
+      "--ingress",
+      "--concurrency",
+      "--max-instances",
+      "--cpu",
+      "--env-vars-file",
+      "--labels",
+      "--clear-vpc-connector",
+      "--clear-network",
+      "--subnet",
+      "--vpc-egress",
+      "--no-allow-unauthenticated",
+      "--invoker-iam-check",
     ],
+    {
+      "--image": ["registry"],
+      "--service-account": ["runtimeIdentity", "buildActsAsRuntime"],
+      "--add-cloudsql-instances": ["sqlInstance", "sqlDatabases", "sqlRoles"],
+      "--set-secrets": ["passwordSecrets"],
+      "--vpc-connector": ["vpcConnector"],
+      "--network": ["vpcNetwork"],
+      // Anyone may call the service, which an organization can forbid.
+      "--no-invoker-iam-check": ["organizationPolicy"],
+    },
   ),
-  "gcloud run services": operation(["run"], ["buildProjectRoles", "service"]),
-  "gcloud beta run services": operation(
+  "gcloud run services add-iam-policy-binding": operation(
+    ["run"],
+    ["buildProjectRoles", "service"],
+  ),
+  // To the push identity, so Pub/Sub may call the service.
+  "gcloud beta run services add-iam-policy-binding": operation(
     ["run"],
     ["buildProjectRoles", "service", "pushIdentity"],
   ),
-  "gcloud beta run domain-mappings": operation(
-    ["run"],
-    ["buildProjectRoles", "domainVerification", "domainMapping"],
-  ),
+  "gcloud beta run domain-mappings describe": operation(["run"], mapping, [
+    "--domain",
+  ]),
+  "gcloud beta run domain-mappings create": operation(["run"], mapping, [
+    "--domain",
+    "--service",
+  ]),
+
+  // The two grants a store on PostgreSQL gives its own runtime identity.
   "gcloud projects add-iam-policy-binding": operation(
     ["cloudresourcemanager", "sqladmin"],
-    ["buildGrantsSqlClient", "sqlInstance", "sqlDatabases", "sqlRoles"],
+    ["buildGrantsSqlClient"],
   ),
   "gcloud secrets add-iam-policy-binding": operation(
     ["secretmanager"],
     ["buildSecretAdmin", "passwordSecrets"],
   ),
-  "gcloud storage": operation(
+
+  "gcloud storage buckets add-iam-policy-binding": operation(
     ["storage"],
-    ["buildBucketAdmin", "secretsBucket", "rolesBucket", "roleFiles"],
+    ["buildBucketAdmin", "secretsBucket", "rolesBucket"],
   ),
-  "gcloud dns record-sets": operation(
-    ["dns"],
-    ["buildZoneAdmin", "dnsZone", "dnsDelegation", "dnsRecords"],
+  "gcloud storage cp": operation(
+    ["storage"],
+    ["buildBucketAdmin", "rolesBucket", "roleFiles"],
   ),
-  "gcloud compute": operation(
+
+  "gcloud dns record-sets describe": operation(["dns"], records, [
+    "--zone",
+    "--type",
+  ]),
+  "gcloud dns record-sets create": operation(["dns"], records, [
+    "--zone",
+    "--type",
+    "--ttl",
+    "--rrdatas",
+  ]),
+
+  "gcloud compute network-endpoint-groups describe": operation(
     ["compute"],
-    ["buildLoadBalancerRoles", "loadBalancer", "loadBalancerEntries"],
+    balancer,
   ),
-  "gcloud certificate-manager": operation(
+  "gcloud compute network-endpoint-groups create": operation(
+    ["compute"],
+    balancer,
+    ["--network-endpoint-type", "--cloud-run-service"],
+  ),
+  "gcloud compute backend-services describe": operation(["compute"], balancer),
+  "gcloud compute backend-services create": operation(["compute"], balancer, [
+    "--load-balancing-scheme",
+  ]),
+  "gcloud compute backend-services add-backend": operation(
+    ["compute"],
+    balancer,
+    ["--network-endpoint-group", "--network-endpoint-group-region"],
+  ),
+  "gcloud compute backend-services update": operation(["compute"], balancer, [
+    "--security-policy",
+  ]),
+  "gcloud compute url-maps describe": operation(["compute"], balancer),
+  "gcloud compute url-maps add-path-matcher": operation(["compute"], balancer, [
+    "--path-matcher-name",
+    "--default-service",
+    "--new-hosts",
+  ]),
+  "gcloud certificate-manager certificates describe": operation(
     ["certificatemanager"],
-    ["buildLoadBalancerRoles", "loadBalancer", "loadBalancerEntries"],
+    balancer,
+  ),
+  "gcloud certificate-manager certificates create": operation(
+    ["certificatemanager"],
+    balancer,
+    ["--domains"],
+  ),
+  "gcloud certificate-manager maps entries describe": operation(
+    ["certificatemanager"],
+    balancer,
+    ["--map"],
+  ),
+  "gcloud certificate-manager maps entries create": operation(
+    ["certificatemanager"],
+    balancer,
+    ["--map", "--certificates", "--hostname"],
   ),
 };
 
-// The words a command begins with, before its first flag.
-const words = (args) => {
-  const index = args.findIndex(
-    (arg) => typeof arg != "string" || arg.startsWith("-"),
-  );
-  return (index == -1 ? args : args.slice(0, index)).join(" ");
+// The words a command begins with, before its first flag, and the names of
+// the flags it is given.
+const command = (tool, args) => {
+  const strings = args.filter((arg) => typeof arg == "string");
+  const index = strings.findIndex((arg) => arg.startsWith("-"));
+  return {
+    words: [tool, ...(index == -1 ? strings : strings.slice(0, index))].join(
+      " ",
+    ),
+    flags: strings
+      .filter((arg) => arg.startsWith("--"))
+      .map((arg) => arg.split("=")[0]),
+  };
 };
 
 // Every command one step of a generated build runs. A gcloud step either
@@ -307,39 +494,69 @@ const words = (args) => {
 export const stepCommands = ({ name = "", entrypoint, args = [] }) => {
   const image = name.split(/[:@]/)[0];
   if (image == "gcr.io/cloud-builders/gcloud") {
-    if (!entrypoint || entrypoint == "gcloud") return [`gcloud ${words(args)}`];
+    if (!entrypoint || entrypoint == "gcloud") return [command("gcloud", args)];
     const [, script = "", , ...rest] = args;
     return [
       ...script.matchAll(
         /gcloud\s+(?:"\$+\{@:(\d+):(\d+)\}"|("\$+@")|([^\n]*))/g,
       ),
-    ]
-      .map(([, start, length, all, inline]) =>
+    ].map(([, start, length, all, inline]) =>
+      command(
+        "gcloud",
         start
-          ? words(rest.slice(start - 1, start - 1 + Number(length)))
+          ? rest.slice(start - 1, start - 1 + Number(length))
           : all
-            ? words(rest)
-            : words(inline.trim().split(/\s+/)),
-      )
-      .map((command) => `gcloud ${command}`);
+            ? rest
+            : inline.trim().split(/\s+/),
+      ),
+    );
   }
   if (image == "gcr.io/cloud-builders/docker" || image == "docker")
-    return [`docker ${args[0]}`];
-  if (entrypoint == "yarn" || entrypoint == "node") return [entrypoint];
+    return [command("docker", args.slice(0, 1))];
+  if (entrypoint == "yarn" || entrypoint == "node")
+    return [command(entrypoint, [])];
   throw new Error(`No one has said what a ${name} step asks of a project.`);
 };
 
-// What a step of a generated build asks of the project. A step that does
-// something no entry above covers has no owner for what it needs, and is
-// refused: say what the new command needs, and who sees to it.
+// What a step of a generated build asks of the project. A step that runs a
+// command no entry above covers, or gives one a flag its entry does not
+// name, has no owner for what it needs and is refused: say what the new
+// command or flag needs, and who sees to it.
 export const prerequisites = (step) =>
-  stepCommands(step).map((command) => {
+  stepCommands(step).map(({ words, flags }) => {
     const key = Object.keys(operations)
-      .filter((key) => command == key || command.startsWith(`${key} `))
+      .filter((key) => words == key || words.startsWith(`${key} `))
       .sort((a, b) => b.length - a.length)[0];
     if (!key)
       throw new Error(
-        `No one has said what \`${command}\` asks of a project: add it to the operations of @blossm/gcp-project-contract.`,
+        `No one has said what \`${words}\` asks of a project: add it to the operations of @blossm/gcp-project-contract.`,
       );
-    return { command: key, ...operations[key] };
+    const { apis: called, needs, flags: known, asks } = operations[key];
+    const unknown = flags.filter(
+      (flag) => !plain.includes(flag) && !known.includes(flag) && !asks[flag],
+    );
+    if (unknown.length)
+      throw new Error(
+        `No one has said what \`${key} ${unknown.join(" ")}\` asks of a project: add the flag to the operations of @blossm/gcp-project-contract.`,
+      );
+    return {
+      command: key,
+      apis: called,
+      needs: [
+        ...new Set([...needs, ...flags.flatMap((flag) => asks[flag] ?? [])]),
+      ],
+    };
   });
+
+// The service agents a procedure's own deployment relies on. Every one
+// deploys a service and schedules a check-in. One with a queue has Cloud
+// Tasks call it, and one pushed events has Pub/Sub move what it refuses to
+// the dead-letter topic.
+const queued = ["event-store", "view-store", "command", "projection", "job"];
+const pushed = ["command", "projection"];
+export const agentsOf = ({ procedure, events }) => [
+  "run",
+  "scheduler",
+  ...(queued.includes(procedure) ? ["tasks"] : []),
+  ...(pushed.includes(procedure) && events?.length ? ["pubsub"] : []),
+];

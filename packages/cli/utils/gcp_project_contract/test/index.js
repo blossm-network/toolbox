@@ -11,8 +11,8 @@ describe("The project contract", () => {
   });
 
   it("names only capabilities that are declared", () => {
-    for (const [command, { needs }] of Object.entries(operations))
-      for (const need of needs)
+    for (const [command, { needs, asks }] of Object.entries(operations))
+      for (const need of [...needs, ...Object.values(asks).flat()])
         assert(need in capabilities, `${command}: ${need}`);
   });
 
@@ -37,6 +37,18 @@ describe("The project contract", () => {
       assert.throws(() => prerequisites(step), /No one has said what/);
   });
 
+  it("refuses a flag no one has declared, and counts what a declared one asks", () => {
+    const deploy = (...flags) =>
+      prerequisites({ name, args: ["run", "deploy", "service", ...flags] })[0]
+        .needs;
+    assert.throws(
+      () => deploy("--add-volume=name=data"),
+      /No one has said what `gcloud run deploy --add-volume` asks/,
+    );
+    assert(!deploy("--region=r").includes("vpcConnector"));
+    assert(deploy("--vpc-connector=c").includes("vpcConnector"));
+  });
+
   it("finds each command a step runs, however the step runs it", () => {
     const commands = (step) =>
       prerequisites(step).map(({ command }) => command);
@@ -57,7 +69,7 @@ describe("The project contract", () => {
           ...["kms", "keys", "create", "key"],
         ],
       }),
-      ["gcloud pubsub topics", "gcloud kms keys"],
+      ["gcloud pubsub topics describe", "gcloud kms keys create"],
     );
     // One given all of its arguments, and one that names its command itself.
     assert.deepEqual(
@@ -66,15 +78,18 @@ describe("The project contract", () => {
         entrypoint: "bash",
         args: ["-c", 'gcloud "$$@" && exit 0', "--", "storage", "cp", "a", "b"],
       }),
-      ["gcloud storage"],
+      ["gcloud storage cp"],
     );
     assert.deepEqual(
       commands({
         name,
         entrypoint: "bash",
-        args: ["-c", "gcloud dns record-sets list --zone=zone"],
+        args: [
+          "-c",
+          "gcloud dns record-sets describe name --zone=zone --type=A",
+        ],
       }),
-      ["gcloud dns record-sets"],
+      ["gcloud dns record-sets describe"],
     );
     assert.deepEqual(
       commands({ name: "node:24@sha256:abc", entrypoint: "yarn", args: [] }),
