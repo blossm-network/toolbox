@@ -139,6 +139,14 @@ describe("Generated PostgreSQL event-store service", function () {
       ).rows[0].count,
     );
 
+  const numbers = async (eventRoot) =>
+    (
+      await database.query(
+        `SELECT number::integer FROM "${namespace}"."events" WHERE root = $1 ORDER BY number`,
+        [eventRoot],
+      )
+    ).rows.map(({ number }) => number);
+
   before(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-pg-service-"));
     database = connect({
@@ -429,24 +437,77 @@ describe("Generated PostgreSQL event-store service", function () {
       );
   });
 
-  it("serves concurrent appends within the generated pool size", async () => {
-    const roots = Array.from({ length: 12 }, () => crypto.randomUUID());
+  it("serves a burst of 64 mixed reads and writes through its pool of two", async () => {
+    const shared = crypto.randomUUID();
+    assert.equal((await append(event(shared, { device: "a" }))).status, 204);
+    // 32 appends, four of them to the root being read and the rest to roots
+    // of their own, between 16 aggregate and 16 count reads of that root. A
+    // request that never answers fails on its own timeout.
+    // Four, because the store gives up on a writer that loses its root to
+    // another five times running: five writers of one root cannot reach that.
+    const roots = Array.from({ length: 32 }, (_, index) =>
+      index < 4 ? shared : crypto.randomUUID(),
+    );
     const responses = await Promise.all(
-      roots.map((eventRoot) => append(event(eventRoot, { device: "a" }))),
+      Array.from({ length: 64 }, (_, index) =>
+        index % 2 == 0
+          ? append(event(roots[index >> 1], { device: "a" }))
+          : request(index % 4 == 1 ? `/${shared}` : `/count/${shared}`),
+      ),
     );
     assert.deepEqual(
       responses.map((response) => response.status),
-      roots.map(() => 204),
+      responses.map((_, index) => (index % 2 == 0 ? 204 : 200)),
     );
-    for (const eventRoot of roots)
+    // Nothing was lost: every append is stored once, numbered without a gap.
+    for (const eventRoot of roots.slice(4))
       assert.equal(await count("events", eventRoot), 1);
-    // Idle clients stay in the pool, so this is the peak the burst reached.
+    assert.deepEqual(await numbers(shared), [0, 1, 2, 3, 4]);
+    assert.deepEqual(await (await request(`/count/${shared}`)).json(), {
+      count: 5,
+    });
+    // Idle clients stay in the pool, so this is the peak the burst reached,
+    // and none is left inside a transaction or a query.
     const { rows } = await database.query(
-      "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1",
+      "SELECT state FROM pg_stat_activity WHERE application_name = $1",
       [applicationName],
     );
-    const connections = Number(rows[0].count);
-    assert(connections >= 1 && connections <= 2, `${connections} connections`);
+    assert(rows.length >= 1 && rows.length <= 2, `${rows.length} connections`);
+    assert.deepEqual(
+      rows.map(({ state }) => state),
+      rows.map(() => "idle"),
+    );
+  });
+
+  it("lets one of 32 concurrent appends take a number and answers the rest 412", async () => {
+    const eventRoot = crypto.randomUUID();
+    const responses = await Promise.all(
+      Array.from({ length: 32 }, () =>
+        append({ ...event(eventRoot, { device: "a" }), number: 0 }),
+      ),
+    );
+    assert.deepEqual(responses.map((response) => response.status).sort(), [
+      204,
+      ...Array(31).fill(412),
+    ]);
+    assert.deepEqual(await numbers(eventRoot), [0]);
+    assert.equal(await count("counts", eventRoot), 1);
+  });
+
+  it("answers a repeated append as a duplicate and stores it once", async () => {
+    const eventRoot = crypto.randomUUID();
+    const body = {
+      eventData: [{ ...event(eventRoot, { device: "a" }), number: 0 }],
+      returnOutcomes: true,
+    };
+    const outcomes = [];
+    for (let attempt = 0; attempt < 2; attempt++)
+      outcomes.push(await (await request("/", { body })).json());
+    assert.deepEqual(outcomes, [
+      { outcomes: ["committed"] },
+      { outcomes: ["duplicate"] },
+    ]);
+    assert.deepEqual(await numbers(eventRoot), [0]);
   });
 
   it("keeps the local bypass: no outbox, no cloud client, no cloud call", async () => {
