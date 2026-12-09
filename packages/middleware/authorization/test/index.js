@@ -385,6 +385,74 @@ describe("Authorization middleware", () => {
     expect(revokedKeyCheckFake).to.not.have.been.called;
     expect(nextFake).to.have.been.calledWith();
   });
+  it("should check the key a session comes from, with both ways to ask", async () => {
+    const origin = { root: "some-origin-root" };
+    const req = { path: "some-path", context: { session, origin }, token };
+
+    replace(deps, "authorize", fake());
+
+    const originKeyCheckFake = fake();
+    const nextFake = fake();
+
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: fake(),
+      originKeyCheckFn: originKeyCheckFake,
+      internalTokenFn,
+      permissions: "none",
+    })(req, null, nextFake);
+
+    expect(originKeyCheckFake).to.have.been.calledOnceWith({
+      origin,
+      token: {
+        internalFn: internalTokenFn,
+        externalFn: match((fn) => {
+          // The caller's own token, for a network that must ask another.
+          expect(fn()).to.deep.equal({ token, type: "Bearer" });
+          return true;
+        }),
+      },
+    });
+    expect(nextFake).to.have.been.calledOnceWithExactly();
+  });
+  it("should throw if the key a session comes from is refused, with no privileges needed", async () => {
+    const origin = { root: "some-origin-root" };
+    const req = { path: "some-path", context: { session, origin }, token };
+
+    replace(deps, "authorize", fake());
+
+    const error = new Error();
+    const nextFake = fake();
+
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: fake(),
+      originKeyCheckFn: fake.rejects(error),
+      internalTokenFn,
+      permissions: "none",
+    })(req, null, nextFake);
+
+    expect(nextFake).to.have.been.calledOnceWithExactly(error);
+  });
+  it("should ask about no origin key for a session that has none", async () => {
+    const req = { path: "some-path", context: { session }, token };
+
+    replace(deps, "authorize", fake());
+
+    const originKeyCheckFake = fake();
+    const nextFake = fake();
+
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: fake(),
+      originKeyCheckFn: originKeyCheckFake,
+      internalTokenFn,
+      permissions: "none",
+    })(req, null, nextFake);
+
+    expect(originKeyCheckFake).to.not.have.been.called;
+    expect(nextFake).to.have.been.calledOnceWithExactly();
+  });
   describe("a route weighed in a group", () => {
     const group = { root: "some-group", service: "core", network: envNetwork };
     const subject = { domain: "node", service: "system", network: envNetwork };

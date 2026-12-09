@@ -13,6 +13,7 @@ const permissionsLookupFn = "some-permissions-fn";
 const terminatedSessionCheckFn = "some-terminated-session-check-fn";
 const deletedSceneCheckFn = "some-deleted-scene-check-fn";
 const revokedKeyCheckFn = "some-revoked-key-check-fn";
+const originKeyCheckFn = "some-origin-key-check-fn";
 const domain = "some-domain";
 const service = "some-service";
 const network = "some-network";
@@ -73,6 +74,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -136,6 +138,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: privileges.map((privilege) => {
@@ -191,6 +194,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -235,6 +239,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: privileges.map((privilege) => {
@@ -300,6 +305,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -365,6 +371,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       permissions: "none",
       context,
@@ -414,6 +421,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -490,6 +498,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -606,6 +615,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: privileges.map((privilege) => {
@@ -662,6 +672,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -696,6 +707,7 @@ describe("Fact gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: privileges.map((privilege) => {
@@ -715,6 +727,7 @@ describe("Fact gateway", () => {
         terminatedSessionCheckFn,
         deletedSceneCheckFn,
         revokedKeyCheckFn,
+        originKeyCheckFn,
         internalTokenFn,
         nodeExternalTokenFn,
         algorithm,

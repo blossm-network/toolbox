@@ -44,6 +44,7 @@ describe("Generated gateway route networks", () => {
           terminatedSessionCheck: () => {},
           deletedSceneCheck: () => {},
           revokedKeyCheck: () => {},
+          originKeyCheck: () => {},
         },
       );
       assert.deepStrictEqual(gateway[key], [

@@ -5,6 +5,7 @@ import verify from "@blossm/verify-access-token";
 import gcpToken from "@blossm/gcp-token";
 import keyClaims from "@blossm/key-claims";
 import revokedKeyCheck from "@blossm/key-claims/revoked.js";
+import originKeyCheck from "@blossm/key-claims/origin.js";
 import terminatedSessionCheck from "@blossm/terminated-session-check";
 import deletedSceneCheck from "@blossm/deleted-scene-check";
 import permissionsLookup from "@blossm/permissions-lookup";
@@ -39,6 +40,7 @@ export default gateway({
   terminatedSessionCheckFn: terminatedSessionCheck,
   deletedSceneCheckFn: deletedSceneCheck,
   revokedKeyCheckFn: revokedKeyCheck,
+  originKeyCheckFn: originKeyCheck,
   ...(services && { services }),
   // Reads the secret a gateway names its callers with.
   secretFn: gcpSecret.get,

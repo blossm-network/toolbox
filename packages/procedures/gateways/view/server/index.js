@@ -8,6 +8,7 @@ export default async ({
   terminatedSessionCheckFn,
   deletedSceneCheckFn,
   revokedKeyCheckFn,
+  originKeyCheckFn,
   verifyFn,
   internalTokenFn,
   nodeExternalTokenFn,
@@ -43,6 +44,7 @@ export default async ({
             terminatedSessionCheckFn,
             deletedSceneCheckFn,
             revokedKeyCheckFn,
+            originKeyCheckFn,
             internalTokenFn,
             context,
             permissions:
@@ -96,6 +98,7 @@ export default async ({
                   terminatedSessionCheckFn,
                   deletedSceneCheckFn,
                   revokedKeyCheckFn,
+                  originKeyCheckFn,
                   internalTokenFn,
                   //Authenticate based on this procedures context.
                   context,

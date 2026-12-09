@@ -13,6 +13,7 @@ const permissionsLookupFn = "some-permissions-fn";
 const terminatedSessionCheckFn = "some-terminated-session-check-fn";
 const deletedSceneCheckFn = "some-deleted-scene-check-fn";
 const revokedKeyCheckFn = "some-revoked-key-check-fn";
+const originKeyCheckFn = "some-origin-key-check-fn";
 const context = "some-context";
 const network = "some-network";
 const algorithm = "some-algorithm";
@@ -87,6 +88,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       internalTokenFn,
       nodeExternalTokenFn,
@@ -135,6 +137,7 @@ describe("View gateway", () => {
               terminatedSessionCheckFn,
               deletedSceneCheckFn,
               revokedKeyCheckFn,
+              originKeyCheckFn,
               internalTokenFn,
               context,
               permissions: [
@@ -171,6 +174,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: [
@@ -240,6 +244,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -287,6 +292,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: [
@@ -348,6 +354,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -396,6 +403,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       permissions: "none",
       context,
@@ -458,6 +466,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -498,6 +507,7 @@ describe("View gateway", () => {
               terminatedSessionCheckFn,
               deletedSceneCheckFn,
               revokedKeyCheckFn,
+              originKeyCheckFn,
               internalTokenFn,
               context,
               permissions: [
@@ -583,6 +593,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       verifyFn: verifyFnFake,
       algorithm,
       internalTokenFn,
@@ -650,6 +661,7 @@ describe("View gateway", () => {
       terminatedSessionCheckFn,
       deletedSceneCheckFn,
       revokedKeyCheckFn,
+      originKeyCheckFn,
       internalTokenFn,
       context,
       permissions: [
@@ -673,6 +685,7 @@ describe("View gateway", () => {
         terminatedSessionCheckFn,
         deletedSceneCheckFn,
         revokedKeyCheckFn,
+        originKeyCheckFn,
         algorithm,
       });
       //shouldn't get called
