@@ -7,6 +7,7 @@ import jobRpc from "../../../rpc/job/index.js";
 import rpcDeps from "../../../rpc/job/deps.js";
 import { jobQueueName } from "../../../lib/task_queue/index.js";
 import yaml from "yaml";
+import gcpQueue from "@blossm/gcp-queue";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
 
@@ -166,5 +167,55 @@ describe("Generated build steps", () => {
       assert.strictEqual(deployed[0], jobQueueName(config));
       assert(!deployed[0].includes("--"), deployed[0]);
     }
+  });
+
+  // `blossm queue create`, down to the request Cloud Tasks is sent: a queue
+  // made by hand has the policy a deployment's queues have.
+  it("creates a queue by hand with the one retry and logging policy", async () => {
+    const sent = [];
+    const createQueue = gcpQueue.__client.createQueue;
+    gcpQueue.__client.createQueue = async (request) => {
+      sent.push(request);
+      return [request.queue];
+    };
+    try {
+      const create = await load("blossm/src/queue/create/index.js", {
+        inquirer: { prompt: async () => ({}) },
+        normalize: async () => ({
+          env: "development",
+          region: "us-east1",
+          name: "by-hand",
+        }),
+        roboSay: (value) => value,
+        gcpQueue,
+        rootDir: {
+          config: () => ({
+            vendors: {
+              cloud: { gcp: { projects: { development: "project" } } },
+            },
+          }),
+        },
+        console: { log: () => {} },
+      });
+      await create([]);
+    } finally {
+      gcpQueue.__client.createQueue = createQueue;
+    }
+    assert.deepStrictEqual(sent, [
+      {
+        parent: "projects/project/locations/us-east1",
+        queue: {
+          name: "projects/project/locations/us-east1/queues/by-hand",
+          retryConfig: {
+            maxAttempts: 200,
+            maxRetryDuration: { seconds: 0 },
+            minBackoff: { seconds: 10 },
+            maxBackoff: { seconds: 3600 },
+            maxDoublings: 8,
+          },
+          stackdriverLoggingConfig: { samplingRatio: 1 },
+        },
+      },
+    ]);
   });
 });
