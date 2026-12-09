@@ -27,6 +27,20 @@ const atHome = (context) =>
 // public key that could not be fetched, is a failure to check.
 const credentialsRefused = (err) => err?.statusCode == 401;
 
+// The token a request carries, kept on the request as it came, before
+// anything is known of it: the bearer, or else the cookie the route reads.
+const carried = (req, { cookieKey }) => {
+  const tokens = deps.tokensFromReq(req, { cookieKey });
+  const jwt = tokens.bearer || tokens.cookie;
+
+  if (jwt) req.token = jwt;
+  // The cookie this route reads its token from, for the error middleware
+  // to remove if the request turns out to be unauthorized.
+  if (cookieKey) req.tokenCookie = cookieKey;
+
+  return { jwt, basic: tokens.basic };
+};
+
 export default ({
   verifyFn,
   keyClaimsFn,
@@ -38,19 +52,13 @@ export default ({
   vouched = false,
 }) =>
   asyncHandler(async (req, _, next) => {
-    const tokens = deps.tokensFromReq(req, { cookieKey });
-    const jwt = tokens.bearer || tokens.cookie;
-
-    if (jwt) req.token = jwt;
-    // The cookie this route reads its token from, for the error middleware
-    // to remove if the request turns out to be unauthorized.
-    if (cookieKey) req.tokenCookie = cookieKey;
+    const { jwt, basic } = carried(req, { cookieKey });
 
     const shouldThrow = protection == "strict" || typeof protection == "object";
     try {
       const claims = await deps.authenticate({
         ...(jwt && { jwt }),
-        ...(!jwt && allowBasic && { basic: tokens.basic }),
+        ...(!jwt && allowBasic && { basic }),
         verifyFn,
         keyClaimsFn,
         audience,
