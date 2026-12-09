@@ -362,6 +362,10 @@ describe("blossm project check", () => {
           /not installed/,
         ],
         [
+          Object.assign(new Error("killed"), { killed: true }),
+          /no answer in a minute/,
+        ],
+        [
           failure("INTERNAL: something else"),
           /another reason: run `gcloud billing projects describe example-network-development --format=json` to see why/,
         ],

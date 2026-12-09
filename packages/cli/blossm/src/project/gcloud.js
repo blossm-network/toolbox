@@ -149,6 +149,7 @@ export const outcome = (error) => {
   const stderr = typeof error?.stderr == "string" ? error.stderr : "";
   if (error?.code === "ENOENT")
     return { unknown: "gcloud is not installed, or is not on the PATH" };
+  if (error?.killed) return { unknown: "gcloud gave no answer in a minute" };
   if (/RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED|quota exceeded/i.test(stderr))
     return { unknown: "rate limited: run it again in a minute" };
   if (/invalid choice|alternate release tracks/i.test(stderr))
@@ -173,15 +174,18 @@ export const outcome = (error) => {
   return { unknown: "the read failed for another reason" };
 };
 
+// gcloud is given no input and a minute: a read that stops to ask something
+// (to install a component, say) has no one to answer it, and would otherwise
+// hold the whole report.
 const gcloud = (args) =>
   new Promise((resolve, reject) =>
     execFile(
       "gcloud",
       args,
-      { maxBuffer: 64 * 1024 * 1024 },
+      { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 },
       (error, stdout, stderr) =>
         error ? reject(Object.assign(error, { stderr })) : resolve(stdout),
-    ),
+    ).stdin.end(),
   );
 
 // A reader for the projects named. `read(args, project)` answers
