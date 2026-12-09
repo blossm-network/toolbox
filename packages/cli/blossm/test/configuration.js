@@ -73,8 +73,9 @@ describe("Starter configuration contracts", () => {
       assert.equal(config.service, "core");
       assert.deepEqual(
         config.commands.map(({ name }) => name),
+        // The core has no route that issues a challenge: `session.save` does.
         domain === "challenge"
-          ? ["issue", "answer"]
+          ? ["answer"]
           : ["start", "save", "change-scene", "terminate"],
       );
       for (const command of config.commands) {
@@ -83,7 +84,7 @@ describe("Starter configuration contracts", () => {
         assert.equal(command.protection, "none");
       }
       if (domain === "challenge")
-        assert.equal(config.commands[1].key, "challenge");
+        assert.equal(config.commands[0].key, "challenge");
     });
   }
 });
