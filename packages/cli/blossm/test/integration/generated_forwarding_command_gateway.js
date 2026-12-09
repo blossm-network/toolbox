@@ -253,6 +253,9 @@ globalThis.fetch = async (url, options) => {
         compose.services.main.environment.CORE_NETWORK,
         "local.core.network",
       );
+      // What lets the gateway send a route on with no node key: the build
+      // has none, and the generated environment says it is one.
+      assert.equal(compose.services.main.environment.NODE_ENV, "local");
       assert.deepEqual(
         JSON.parse(compose.services[host].environment.MOCKS),
         Object.entries(answers).map(([name, code]) => ({

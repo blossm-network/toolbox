@@ -110,7 +110,10 @@ describe("A command gateway's routes to another network's core", () => {
         mocks: [post("start", 202)],
       },
     ]);
-    // A network that is its own core calls the command, not a gateway.
+    // A network that is its own core has no gateway of another's to stand
+    // in for. Nothing is added for its `$core` route at all, neither here nor
+    // among what the deployed gateway may call, so such a route does not yet
+    // pass its suite.
     assert.deepEqual(written(structuredClone(config), own), [
       { name: "own", domain: "session", service: "core", procedure: "command" },
     ]);

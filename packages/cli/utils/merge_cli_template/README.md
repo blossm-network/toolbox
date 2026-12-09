@@ -674,7 +674,11 @@ A route with `network: $core`, in a network that is not its own core, leaves
 through the core's command gateway. The build adds one stand-in per such
 gateway, at `c.<domain>.<service>.<local core network>`, answering every
 route sent there: 401 for a route kept by another key than the access key,
-which the suite calls once and requires 401 of, and 202 for any other. No
+and 202 for any other. The suite requires 401 of the first kind. Without
+token protection, as the stock `challenge.answer` is, it calls the route once
+and the stand-in's 401 is what comes back. With it, the suite makes its three
+attempts and the gateway itself refuses each, so the stand-in is not
+reached. No
 `blossm.yaml` states it, and it is no part of what the deployed gateway is
 granted to call. A passing suite shows that the gateway starts, serves each
 forwarded route and sends it to the core gateway's host and path. It shows
