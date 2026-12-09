@@ -1,6 +1,6 @@
 {
   "name": "@blossm/gcp-project-contract",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "What a Google Cloud project holds before a Blossm procedure can be deployed to it, and who owns each part.",
   "main": "index.js",
   "type": "module",
