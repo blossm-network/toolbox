@@ -62,13 +62,10 @@ const common = ({
               ...(id && { id }),
             });
           } else {
-            // A node with no key for the other network has no token for it.
-            // The call is sent without one, for that network to answer.
-            const { token: _token, type: _type } =
-              (await deps.networkToken({
-                tokenFn: externalTokenFn,
-                network,
-              })) || {};
+            const { token: _token, type: _type } = await deps.networkToken({
+              tokenFn: externalTokenFn,
+              network,
+            });
 
             token = _token;
             type = _type;

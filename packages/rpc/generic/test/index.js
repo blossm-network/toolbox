@@ -319,20 +319,6 @@ describe("Operation", () => {
     });
     expect(result).to.deep.equal({ statusCode });
   });
-  it("should call post on another network without a token when there is none for it", async () => {
-    const post = fake.returns(response);
-    replace(deps, "post", post);
-    replace(deps, "networkToken", fake.resolves(null));
-    replace(deps, "networkUrl", fake.returns(url));
-
-    const result = await operation({ region, operationNameComponents })
-      .post(data)
-      .in({ context, network: "some-other-network", host: "some-other-host" })
-      .with({ externalTokenFn: tokenFn });
-
-    expect(post).to.have.been.calledOnceWith(url, { body: data });
-    expect(result).to.deep.equal({ statusCode });
-  });
   it("should send this network's token beside a user's to another network, and never inside the network", async () => {
     const post = fake.returns(response);
     replace(deps, "post", post);
