@@ -2,7 +2,7 @@ import deps from "./deps.js";
 import translate from "./src/query.js";
 import store from "./src/store.js";
 import search from "./src/search.js";
-import change from "./src/write.js";
+import change, { taken } from "./src/write.js";
 
 export { store };
 
@@ -110,25 +110,38 @@ export const stream = async ({ store, query, text, sort, parallel, fn }) => {
 };
 
 // At most one row, the first by id, as MongoDB's deleteOne removes one.
-export const remove = ({ store, query }) =>
-  run(async () => {
-    const { where, values } = translate(store);
-    const { rowCount } = await deps.db.query({
-      database: store.database,
-      text: `DELETE FROM ${store.table} WHERE id = (
+// A marked removal is of the row it names, and is kept whether or not the
+// row is there: what an older reading writes afterwards makes no row.
+export const remove = ({ store, query, mark }) =>
+  run(() => {
+    const gone = async () => {
+      const { where, values } = translate(store);
+      const { rowCount } = await deps.db.query({
+        database: store.database,
+        text: `DELETE FROM ${store.table} WHERE id = (
         SELECT id FROM ${store.table} WHERE ${where(query)}
         ORDER BY id LIMIT 1 FOR UPDATE
       )`,
-      values,
+        values,
+      });
+      return { deletedCount: rowCount };
+    };
+    if (!mark) return gone();
+    return deps.db.createTransaction({
+      database: store.database,
+      isolation: "READ COMMITTED",
+      fn: async () =>
+        (await taken({ store, id: query["headers.id"], mark }))
+          ? gone()
+          : { deletedCount: 0 },
     });
-    return { deletedCount: rowCount };
   });
 
 // Returns the row after the write, or null where no row met the query and
 // the write may not make one. A write that waited too long is the server's
 // to retry, not the asker's mistake.
-export const write = ({ store, query, data, arrayFilters }) =>
-  run(() => change({ store, query, data, arrayFilters }));
+export const write = ({ store, query, data, arrayFilters, mark }) =>
+  run(() => change({ store, query, data, arrayFilters, mark }));
 
 // A view store server on PostgreSQL: the store made for what the view
 // declares, behind the routes every view store has (@blossm/view-store).
@@ -162,8 +175,8 @@ export default async ({
     countFn: ({ query, text }) => count({ store: views, query, text }),
     streamFn: ({ query, text, sort, parallel, fn }) =>
       stream({ store: views, query, text, sort, parallel, fn }),
-    writeFn: ({ query, data, arrayFilters }) =>
-      write({ store: views, query, data, arrayFilters }),
-    removeFn: (query) => remove({ store: views, query }),
+    writeFn: ({ query, data, arrayFilters, mark }) =>
+      write({ store: views, query, data, arrayFilters, mark }),
+    removeFn: (query, { mark } = {}) => remove({ store: views, query, mark }),
   });
 };

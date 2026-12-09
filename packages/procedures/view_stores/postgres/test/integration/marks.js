@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { query as sql } from "@blossm/postgres-database";
+
+import {
+  connect,
+  store as createStore,
+  find,
+  count,
+  stream,
+  write,
+  remove,
+} from "../../index.js";
+import marks from "../../../test/marks.js";
+
+if (!process.env.TEST_POSTGRES_URL)
+  throw new Error(
+    "Set TEST_POSTGRES_URL to a disposable PostgreSQL test database.",
+  );
+
+// Every schema this suite creates contains this marker, and only those drop.
+const run = `bvm_${randomUUID().slice(0, 8)}`;
+
+describe("PostgreSQL view store marked mutations, on PostgreSQL", () => {
+  let database, views;
+
+  before(async () => {
+    database = connect({
+      connectionString: process.env.TEST_POSTGRES_URL,
+      max: 8,
+    });
+    views = await createStore({
+      database,
+      namespace: `${run}_a`,
+      schema: { title: String, value: Number },
+      indexes: [[{ "body.title": "text" }]],
+    });
+  });
+  after(async () => {
+    const { rows } = await sql({
+      database,
+      text: "SELECT nspname FROM pg_namespace WHERE nspname LIKE $1",
+      values: [`${run}%`],
+    });
+    for (const { nspname } of rows)
+      await sql({ database, text: `DROP SCHEMA "${nspname}" CASCADE` });
+    await database.end();
+  });
+
+  // As the server hands them to the shared routes.
+  marks({
+    rounds: 200,
+    store: () => ({
+      writeFn: ({ query, data, arrayFilters, mark }) =>
+        write({ store: views, query, data, arrayFilters, mark }),
+      removeFn: (query, { mark } = {}) => remove({ store: views, query, mark }),
+      findFn: ({ query, text }) => find({ store: views, query, text }),
+      countFn: ({ query, text }) => count({ store: views, query, text }),
+      streamFn: ({ query, fn }) => stream({ store: views, query, fn }),
+    }),
+  });
+
+  it("keeps what a row took in a table of its own, and keeps it when the row goes", async () => {
+    const id = randomUUID();
+    const mark = { key: "some-key", number: 3 };
+    await write({
+      store: views,
+      query: { "headers.id": id },
+      data: { "headers.id": id, "body.title": "kept" },
+      mark,
+    });
+    const kept = async () =>
+      (
+        await sql({
+          database,
+          text: `SELECT marks FROM ${views.marks} WHERE id = $1`,
+          values: [id],
+        })
+      ).rows[0]?.marks;
+    assert.deepEqual(await kept(), { "some-key": 3 });
+    // The row itself says nothing of it.
+    const [row] = await find({ store: views, query: { "headers.id": id } });
+    assert.equal(JSON.stringify(row).includes("some-key"), false);
+    await remove({
+      store: views,
+      query: { "headers.id": id },
+      mark: { key: "other-key", number: 0 },
+    });
+    assert.deepEqual(
+      await find({ store: views, query: { "headers.id": id } }),
+      [],
+    );
+    assert.deepEqual(await kept(), { "some-key": 3, "other-key": 0 });
+  });
+
+  it("makes its table of marks again without losing what it kept", async () => {
+    const id = randomUUID();
+    await write({
+      store: views,
+      query: { "headers.id": id },
+      data: { "headers.id": id, "body.title": "kept" },
+      mark: { key: "k", number: 8 },
+    });
+    const again = await createStore({
+      database,
+      namespace: `${run}_a`,
+      schema: { title: String, value: Number },
+      indexes: [[{ "body.title": "text" }]],
+    });
+    assert.equal(
+      await write({
+        store: again,
+        query: { "headers.id": id },
+        data: { "headers.id": id, "body.title": "older" },
+        mark: { key: "k", number: 7 },
+      }),
+      null,
+    );
+  });
+});

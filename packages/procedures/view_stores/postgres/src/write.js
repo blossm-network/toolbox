@@ -213,11 +213,30 @@ const change = (doc, modifier, arrayFilters = []) => {
   apply(doc, plain, { now: deps.dateString() });
 };
 
+// Takes a mark for a row, in one statement: the number is kept where the
+// row has none from that root or one no higher (`accepts`, in
+// @blossm/view-store-mutations), and the answer says whether it was. The
+// row in `marks` stays locked until the transaction ends, so marked
+// mutations of one row are one after another, and what an older reading
+// would write is not written.
+export const taken = async ({ store, id, mark }) => {
+  const { rows } = await deps.db.query({
+    database: store.database,
+    text: `INSERT INTO ${store.marks} AS kept (id, marks)
+      VALUES ($1, jsonb_build_object($2::text, $3::bigint))
+      ON CONFLICT (id) DO UPDATE SET marks = kept.marks || EXCLUDED.marks
+      WHERE coalesce((kept.marks ->> $2)::numeric <= $3::bigint, true)
+      RETURNING id`,
+    values: [id, mark.key, mark.number],
+  });
+  return rows.length == 1;
+};
+
 // One row, named by its id, read and written under a lock on that id. A row
 // lock cannot cover a row that is not there yet, and a snapshot taken before
 // waiting for the lock would miss what its holder wrote, so the transaction
 // reads what is committed at each statement.
-export default async ({ store, query, data, arrayFilters }) => {
+export default async ({ store, query, data, arrayFilters, mark }) => {
   const id = query["headers.id"];
   if (typeof id != "string" || !id.length)
     refuse("A write names the row by its id.");
@@ -244,6 +263,9 @@ export default async ({ store, query, data, arrayFilters }) => {
       await run("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         `${store.table}:${id}`,
       ]);
+      // An older reading writes nothing, and is answered as a write whose
+      // query no row met.
+      if (mark && !(await taken({ store, id, mark }))) return null;
       // By the query as the update cast it, and held: a removal does not
       // take the lock on the id, and waits for the row instead.
       const { where, values } = translate(store);

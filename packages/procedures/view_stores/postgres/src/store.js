@@ -45,6 +45,7 @@ export default async ({
         "An index's unique and sparse are true or false, and its partialFilterExpression a query.",
       );
   }
+  const marks = `${deps.db.schema(namespace)}.view_marks`;
   // The text of a list of JSON values, one piece to a line.
   const strings = `${deps.db.schema(namespace)}.view_strings`;
   const search = declared({ indexes, strings });
@@ -106,6 +107,14 @@ export default async ({
           jsonb_typeof(doc #> '{headers,id}') IS NOT DISTINCT FROM 'string'
           AND doc #>> '{headers,id}' = id
         )
+      )`);
+      // What each row took last from each root that feeds it, kept apart
+      // from the rows so that it outlasts a row's removal: an older reading
+      // that arrives after a removal is known as older, and makes no row.
+      // Nothing takes a row out of here.
+      await query(`CREATE TABLE IF NOT EXISTS ${marks} (
+        id text PRIMARY KEY,
+        marks jsonb NOT NULL
       )`);
       // Every read made for a context is scoped by it.
       await query(
@@ -182,6 +191,7 @@ export default async ({
   return {
     database,
     table,
+    marks,
     schema: rows,
     search,
     trigram,

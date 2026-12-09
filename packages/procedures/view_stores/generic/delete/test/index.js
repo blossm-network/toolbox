@@ -37,6 +37,20 @@ describe("View store DELETE HTTP adapter", () => {
     expect(res.send).to.have.been.calledWithExactly(result);
   });
 
+  it("forwards a mark sent in the query", async () => {
+    const operation = fake.resolves({ deletedCount: 1 });
+    replace(deps, "remove", fake.returns(operation));
+    const mark = { root: "A", number: "3" };
+    const res = { status: fake(() => res), send: fake() };
+    await api.default({})({ params: { id: "view" }, query: { mark } }, res);
+    expect(operation).to.have.been.calledWithExactly({
+      id: "view",
+      query: undefined,
+      context: undefined,
+      mark,
+    });
+  });
+
   it("propagates the shared operation failure without sending success", async () => {
     const failure = new Error("delete failed");
     replace(deps, "remove", fake.returns(fake.rejects(failure)));

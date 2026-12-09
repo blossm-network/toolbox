@@ -71,6 +71,44 @@ export const formatView = ({ formatFn, updateKeys }, newView) => {
   };
 };
 
+// A mark says what a mutation was worked out from: one root's events, up to
+// a number. A store keeps the highest number it has taken from each root
+// for each row, and for each row that was removed, and takes a mutation
+// only when `accepts` says so. A mutation without a mark is not ordered.
+//
+// The name a row keeps a root's number under. It holds no character a
+// field's name or a path can't.
+export const markKey = ({ network, service, domain, root }) =>
+  Buffer.from(JSON.stringify([network, service, domain, root])).toString(
+    "base64url",
+  );
+
+// Whether a mutation marked `number` is taken by a row that has `stored`
+// from the same root. The same number is taken again: what was worked out
+// from the same events is worked out the same, and a replay must be able to
+// write a row again. A lower number is an older reading that arrived late.
+export const accepts = (stored, number) => stored == null || stored <= number;
+
+// A mark as sent, to the key and number a store keeps.
+export const mark = (sent) => {
+  if (sent == null) return;
+  const number =
+    typeof sent.number == "string" ? Number(sent.number) : sent.number;
+  if (
+    typeof sent != "object" ||
+    !["network", "service", "domain", "root"].every(
+      (part) => typeof sent[part] == "string" && sent[part].length,
+    ) ||
+    !Number.isSafeInteger(number) ||
+    number < 0 ||
+    (typeof sent.number == "string" && !/^\d+$/.test(sent.number))
+  )
+    throw deps.badRequestError.message(
+      "A mark names a root and the number of its last event.",
+    );
+  return { key: markKey(sent), number };
+};
+
 // Internal callers own authorization; writes map a supplied context without requiring one.
 export const write =
   ({ writeFn, formatFn, updateFn = defaultFn, updateKeys }) =>
@@ -135,6 +173,7 @@ export const write =
       ...(body.arrayFilters && {
         arrayFilters: deps.viewQuery.arrayFilters(body.arrayFilters),
       }),
+      ...(body.mark && { mark: mark(body.mark) }),
     });
 
     if (!newView) return;
@@ -144,9 +183,12 @@ export const write =
 
 export const remove =
   ({ removeFn }) =>
-  async ({ id, query, context: requestContext }) => {
+  async ({ id, query, context: requestContext, mark: sent }) => {
     if (!id && Object.keys(query || {}).length === 0)
       throw deps.badRequestError.message("Missing query.");
+    // A mark is kept for a row, so a marked removal names its row.
+    if (sent && !id)
+      throw deps.badRequestError.message("A marked removal names a row.");
 
     const context =
       process.env.CONTEXT &&
@@ -160,18 +202,21 @@ export const remove =
       deps.viewQuery.query(query),
     );
 
-    const { deletedCount } = await removeFn({
-      ...formattedQueryBody,
-      ...(id && { "headers.id": id }),
-      ...(context && {
-        "headers.context": {
-          root: context.root,
-          domain: process.env.CONTEXT,
-          service: context.service,
-          network: context.network,
-        },
-      }),
-    });
+    const { deletedCount } = await removeFn(
+      {
+        ...formattedQueryBody,
+        ...(id && { "headers.id": id }),
+        ...(context && {
+          "headers.context": {
+            root: context.root,
+            domain: process.env.CONTEXT,
+            service: context.service,
+            network: context.network,
+          },
+        }),
+      },
+      ...(sent ? [{ mark: mark(sent) }] : []),
+    );
 
     return { deletedCount };
   };
