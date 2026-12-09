@@ -1,0 +1,13 @@
+# A stand-in for Dia's session event store: its shape, cut down to what
+# `blossm project check` reads, with made-up names.
+domain: session
+service: core
+isPublic: false
+actions:
+  - start
+  - upgrade
+  - change-scene
+  - terminate
+procedure: event-store
+runtimeServiceAccounts:
+  development: blossm-session@example-network-development.iam.gserviceaccount.com

@@ -1,0 +1,99 @@
+import normalize from "@blossm/normalize-cli";
+
+import load from "../load.js";
+import reader from "../gcloud.js";
+import rows from "./rows.js";
+
+// `blossm project check -e <env> --for <procedure>`: says whether the
+// project config.yaml names is ready for that procedure's first deployment.
+// It only reads. The answer is the table and the exit code:
+//
+//   0   every row is READY
+//   1   something is MISSING or in DRIFT
+//   2   nothing is, but a read proved nothing (UNKNOWN)
+//   3   only a person's part is left (EXTERNAL)
+//   64  the check was refused, and nothing was read
+export const exitCode = (found) => {
+  const has = (...statuses) =>
+    found.some(({ status }) => statuses.includes(status));
+  if (has("MISSING", "DRIFT")) return 1;
+  if (has("UNKNOWN")) return 2;
+  if (has("EXTERNAL")) return 3;
+  return 0;
+};
+
+const verdict = (found, satellite) => {
+  const code = exitCode(found);
+  if (code == 1) return "NOT READY";
+  if (code == 2) return "NOT PROVEN";
+  // A local deployment never exercises the core, so a network that leans
+  // on one is never called attached here.
+  const ready = code == 3 ? "READY BUT FOR THE EXTERNAL ROWS" : "READY";
+  return satellite ? `PROJECT ${ready}, CORE ATTACHMENT UNPROVEN` : ready;
+};
+
+export const report = (found, { satellite } = {}) => {
+  const width = (key) => Math.max(...found.map((row) => row[key].length));
+  const [status, what] = [width("status"), width("what")];
+  return [
+    ...found.map((row) =>
+      `${row.status.padEnd(status)}  ${row.what.padEnd(what)}  ${row.detail}`.trimEnd(),
+    ),
+    "",
+    verdict(found, satellite),
+  ].join("\n");
+};
+
+// The check itself, apart from the command line: `run` stands in for
+// gcloud in tests.
+export const check = async ({ target, env, project, account, cwd, run }) => {
+  const loaded = load({ target, env, project, cwd });
+  const { config } = loaded;
+  const satellite =
+    !!config.core?.network && config.core.network != config.network;
+  // The one other project a read may be of: the core's registry.
+  const coreProject = /^[a-z0-9-]+-docker\.pkg\.dev\/([a-z0-9-]+)\//.exec(
+    (satellite && config.core.registries?.[env]) || "",
+  )?.[1];
+  const gcloud = reader({
+    projects: [loaded.project, ...(coreProject ? [coreProject] : [])],
+    account,
+    ...(run && { run }),
+  });
+  const found = await rows({ ...loaded, account, ...gcloud });
+  return { rows: found, satellite, issued: gcloud.issued };
+};
+
+export default async (args) => {
+  const input = await normalize({
+    entrypointType: "path",
+    entrypointDefault: ".",
+    args,
+    flags: [
+      {
+        name: "env",
+        short: "e",
+        type: String,
+        choices: ["production", "sandbox", "staging", "development"],
+        required: true,
+      },
+      { name: "for", short: "f", type: String },
+      { name: "project", short: "p", type: String },
+      { name: "account", short: "a", type: String },
+    ],
+  });
+  try {
+    const { rows: found, satellite } = await check({
+      target: input.for,
+      env: input.env,
+      project: input.project,
+      account: input.account,
+    });
+    console.log(report(found, { satellite }));
+    process.exitCode = exitCode(found);
+  } catch (error) {
+    // Nothing gcloud printed can be in this: a read's failure is a row.
+    console.error(`Refused: ${error?.message}`);
+    process.exitCode = 64;
+  }
+};

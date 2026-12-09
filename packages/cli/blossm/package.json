@@ -37,6 +37,7 @@
     "@blossm/gcp-storage": "^0.0.17",
     "@blossm/hmac": "^0.0.3",
     "@blossm/init-cli-template": "^0.0.41",
+    "@blossm/merge-cli-template": "^0.0.677",
     "@blossm/normalize-cli": "^0.0.23",
     "@blossm/operation-hash": "^0.0.18",
     "@blossm/operation-short-name": "^0.0.2",
