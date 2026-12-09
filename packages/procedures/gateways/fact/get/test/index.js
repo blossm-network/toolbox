@@ -145,12 +145,12 @@ describe("Fact gateway get", () => {
         }),
       },
     });
-    expect(streamFake).to.have.been.calledWith(
+    (expect(streamFake).to.have.been.calledWith(
       match((fn) => {
         const data = "some-data";
         fn(data);
         return writeFake.calledWith(data);
-      })
+      }),
     ),
       {
         query,
@@ -161,7 +161,7 @@ describe("Fact gateway get", () => {
           fn({ statusCode, headers });
           return writeHeadFake.calledWith(statusCode, headers);
         }),
-      };
+      });
     expect(endFake).to.have.been.calledOnceWith();
   });
   it("should call with the correct params when headers are passed back and token, claims, context in req, raw, service and network passed in", async () => {
@@ -233,7 +233,7 @@ describe("Fact gateway get", () => {
     expect(statusFake).to.have.been.calledWith(200);
     expect(sendFake).to.have.been.calledOnceWith(results);
   });
-  it("should call with the correct params with node env not prod and network", async () => {
+  it("should call with the correct params on a different network, named as given", async () => {
     const readFake = fake.returns({ body: results });
     const setFake = fake.returns({
       read: readFake,
@@ -259,6 +259,7 @@ describe("Fact gateway get", () => {
     const nodeExternalTokenResult = "some-node-external-token-result";
     const nodeExternalTokenFnFake = fake.returns(nodeExternalTokenResult);
     const network = "some-network";
+    // The entrypoint resolved the name. No environment changes it here.
     process.env.NODE_ENV = "bogus";
     await get({
       name,
@@ -271,7 +272,7 @@ describe("Fact gateway get", () => {
     expect(factFake).to.have.been.calledWith({
       name,
       domain,
-      network: `snd.${network}`,
+      network,
     });
     expect(setFake).to.have.been.calledWith({
       token: {

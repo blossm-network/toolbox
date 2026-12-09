@@ -18,10 +18,12 @@ describe("Generated optional hook imports", () => {
       path.join(directory, "config.json"),
       JSON.stringify({ commands: [], facts: [], schema: {} }),
     );
-    await fs.copyFile(
-      path.join(cliDir, "utils/merge_cli_template/template/optional_import.js"),
-      path.join(directory, "optional_import.js"),
-    );
+    // The template files a generated entrypoint imports.
+    for (const name of ["optional_import.js", "route_network.js"])
+      await fs.copyFile(
+        path.join(cliDir, "utils/merge_cli_template/template", name),
+        path.join(directory, name),
+      );
   });
   afterEach(async () => {
     await fs.rm(directory, { recursive: true, force: true });

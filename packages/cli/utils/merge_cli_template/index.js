@@ -48,8 +48,11 @@ const envDependencyKeyEnvironmentVariables = ({ env, config }) => {
   if (!config.dependencies) return {};
   let environmentVariables = {};
 
+  // A key names a network by its base name. The call that looks the
+  // credentials up names the same environment of it.
+  const prefix = environmentPrefix(env, config);
   for (const network in config.dependencies) {
-    const baseName = environmentName(network);
+    const baseName = environmentName(`${prefix}${network}`);
     const { root, secretName } = config.dependencies[network].keys[env];
     environmentVariables = {
       ...environmentVariables,
@@ -132,12 +135,14 @@ const envRedisPort = ({ env, config }) => {
   }
 };
 
+// An environment of one network talks to the same environment of another, so
+// the core network takes this environment's prefix whether or not it is this
+// network.
+const envCoreNetwork = ({ env, config }) =>
+  `${environmentPrefix(env, config)}${config.core?.network ?? config.network}`;
+
 const envPublicKeyUrl = ({ env, config }) =>
-  config.core && config.core.network != config.network
-    ? `https://f.${env == "production" ? "" : "snd."}${
-        config.core.network
-      }/public-key`
-    : `https://f.${environmentPrefix(env, config)}${config.network}/public-key`;
+  `https://f.${envCoreNetwork({ env, config })}/public-key`;
 
 const envComputeUrlId = ({ env, config }) => {
   switch (env) {
@@ -725,12 +730,7 @@ const configure = async (workingDir, configFn, env, strict) => {
     const coreNetworkSuffix = blossmConfig.core
       ? blossmConfig.core.network
       : network;
-    const coreNetwork =
-      coreNetworkSuffix == network
-        ? `${envUriSpecifier}${coreNetworkSuffix}`
-        : env == "production"
-          ? coreNetworkSuffix
-          : `snd.${coreNetworkSuffix}`;
+    const coreNetwork = envCoreNetwork({ env, config: blossmConfig });
 
     const dnsZone = config.dnsZone || blossmConfig.vendors.cloud.gcp.dnsZone;
 

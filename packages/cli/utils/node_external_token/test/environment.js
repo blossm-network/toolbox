@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import environmentName from "../environment_name.js";
+import environmentPrefix from "../../cli_root_dir/environment_prefix.js";
 
 const runtimeFile = new URL("../index.js", import.meta.url);
 const generatorFile = new URL(
@@ -49,10 +50,20 @@ describe("Dependency credential environment names", () => {
       source.indexOf("const envDependencyKeyEnvironmentVariables ="),
       source.indexOf("const envBaseContainerRegistry"),
     );
+    // Config names each network by its base name. The environment adds its
+    // prefix, as it does to the network a call names.
+    const called = (network) => `tst.${network}`;
     const env = new Function(
       "environmentName",
+      "environmentPrefix",
       `${generator}; return envDependencyKeyEnvironmentVariables;`,
-    )(environmentName)({ env: "testing", config });
+    )(
+      environmentName,
+      environmentPrefix,
+    )({
+      env: "testing",
+      config: { ...config, environmentPrefixes: { testing: "tst." } },
+    });
     const reads = [];
     const exchanges = [];
     const cache = new Map();
@@ -87,12 +98,12 @@ describe("Dependency credential environment names", () => {
       process: { env },
     });
     for (const network of networks) {
-      assert.deepEqual(await tokenFor({ network }), {
-        token: `${network}-token`,
+      assert.deepEqual(await tokenFor({ network: called(network) }), {
+        token: `${called(network)}-token`,
         type: "Bearer",
       });
       assert.deepEqual(exchanges.at(-1), {
-        network,
+        network: called(network),
         credentials: { root: `${network}-root`, secret: `${network}-secret` },
       });
     }
@@ -101,10 +112,12 @@ describe("Dependency credential environment names", () => {
       networks.map((network) => `${network}-secret`),
     );
     assert.equal(cache.size, networks.length);
-    assert.equal(
-      await tokenFor({ network: "unconfigured.example.network" }),
-      null,
-    );
+    for (const network of [
+      "tst.unconfigured.example.network",
+      // Another environment of a configured network.
+      "example.network",
+    ])
+      assert.equal(await tokenFor({ network }), null);
     assert.equal(
       reads.length,
       networks.length,

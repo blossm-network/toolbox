@@ -3,6 +3,11 @@ network: # your.network
 # Specify which implementation of the Blossm Core network your application will be built around.
 # If instead you're deploying an implementation of a Blossm core layer network,
 # omit the `core` and `dependencies` properties that follow.
+# Name every other network by its base name, here, in `dependencies` and in a
+# gateway route's `network`. An environment of your network talks to the same
+# environment of another network: the name gets the hostname prefix of the
+# environment being deployed (`environmentPrefixes` below), so your prefixes
+# must be the ones the other network uses.
 core:
   network: sustainers.network
   # The core layer network should have public container registeries for pull procedures from
@@ -163,6 +168,7 @@ defaults:
   cache: redis # optional. Remove if not wanted.
 
 # Optional hostname prefix of each environment. These are the defaults.
+# The same prefix is put before the core network and any other network named.
 # environmentPrefixes:
 #   production: ""
 #   sandbox: snd.
