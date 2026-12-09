@@ -2,7 +2,8 @@ import rootDir from "@blossm/cli-root-dir";
 
 import procedureConfigs from "./procedure_configs.js";
 
-const dependencyIsConfig = (dependency, config) => {
+// Whether a procedure configuration is the one a dependency names.
+export const dependencyIsConfig = (dependency, config) => {
   if (config.procedure != dependency.procedure) return false;
   for (const property in dependency) {
     if (config[property] != dependency[property]) return false;
