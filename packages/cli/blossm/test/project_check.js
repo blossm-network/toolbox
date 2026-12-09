@@ -153,6 +153,8 @@ const ready = () => ({
 
 // What a gateway asks for besides, with the command it routes to.
 const ACCESS = `kms keys describe access --keyring=jwt --location=global --project=${P}`;
+// Read for the project given, whatever the command's name suggests.
+const VERIFIED = `domains list-user-verified --project=${P}`;
 const gateway = () => ({
   ...ready(),
   [ACCESS]: {
@@ -168,7 +170,7 @@ const gateway = () => ({
   },
   [`dns managed-zones get-iam-policy example-development --project=${P}`]:
     policy(bind(builder, grants.build.zone)),
-  "domains list-user-verified": [{ id: "example.network" }],
+  [VERIFIED]: [{ id: "example.network" }],
   [ORG]: { constraint: "constraints/run.managed.requireInvokerIam" },
 });
 
@@ -455,12 +457,8 @@ describe("blossm project check", () => {
         );
       assert.deepEqual(ran, []);
       // Every read is one that changes nothing, and names the permission it
-      // needs with a role that holds it. Only the account's own verified
-      // domains have none.
-      for (const [command, { role, permission, global }] of Object.entries(
-        reads,
-      )) {
-        if (global) continue;
+      // needs with a role that holds it.
+      for (const [command, { role, permission }] of Object.entries(reads)) {
         assert.match(role ?? "", /^roles\/[a-zA-Z]+\.?[a-zA-Z]*$/, command);
         assert.match(
           permission ?? "",
@@ -468,10 +466,6 @@ describe("blossm project check", () => {
           command,
         );
       }
-      assert.deepEqual(
-        Object.keys(reads).filter((command) => reads[command].global),
-        ["domains list-user-verified"],
-      );
       for (const command of Object.keys(reads))
         assert.match(
           command,
@@ -655,7 +649,7 @@ describe("blossm project check", () => {
       delete answers[
         `kms keys describe caller-hmac-key --keyring=secrets-bucket --location=global --project=${P}`
       ];
-      answers["domains list-user-verified"] = [{ id: "example.com" }];
+      answers[VERIFIED] = [{ id: "example.com" }];
       answers[ORG] = { booleanPolicy: { enforced: true } };
       const { by } = await checked(`${session}/command_gateway`, { answers });
       assert.equal(by["stored secret caller-hmac-key"].status, "MISSING");
@@ -1050,7 +1044,7 @@ describe("blossm project check", () => {
         `storage buckets get-iam-policy gs://${P}-secrets --project=${P}`,
         `sql instances describe blossm-pg --project=${P}`,
         POLICY,
-        "domains list-user-verified",
+        VERIFIED,
       ];
       for (const line of refuse) answers[line] = denied;
       const { by, text } = await checked(`${session}/command_gateway`, {
@@ -1080,10 +1074,9 @@ describe("blossm project check", () => {
           `permission denied, or the API is not enabled: ${detail}`,
           what,
         );
-      // No role lets another account's verified domains be seen.
       assert.equal(
         by["domain verification"].detail,
-        "permission denied, or the API is not enabled",
+        "permission denied, or the API is not enabled: roles/run.viewer would let it be read",
       );
       assert.match(
         text,

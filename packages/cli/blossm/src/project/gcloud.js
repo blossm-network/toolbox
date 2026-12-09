@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 // config.yaml does not name is refused before it is run.
 
 // The reads, by the words each begins with. `named` says the project is the
-// command's own argument, and `global` that it has none. `billed` says the
+// command's own argument. `billed` says the
 // read is charged to the project: left alone, gcloud charges a Resource
 // Manager read to a project of its own that everyone shares, whose limit
 // others use up.
@@ -134,7 +134,12 @@ export const reads = {
     "cloudquotas.quotas.get",
     { billed: true },
   ),
-  "domains list-user-verified": read(null, null, { global: true }),
+  // Not account-wide, whatever its name: gcloud asks Cloud Run for the
+  // domains verified for the project it is given.
+  "domains list-user-verified": read(
+    "roles/run.viewer",
+    "run.authorizeddomains.list",
+  ),
 };
 
 const LOGIN = "the login has expired or is missing: run `gcloud auth login`";
@@ -204,7 +209,7 @@ export default ({ projects, account, run = gcloud }) => {
     if (!key) throw new Error(`\`gcloud ${words}\` is not a read.`);
     if (!projects.includes(project))
       throw new Error(`config.yaml does not name the project ${project}.`);
-    const { named, global, billed } = reads[key];
+    const { named, billed } = reads[key];
     if (
       (named && args[key.split(" ").length] !== project) ||
       args.some((arg) => /^--(billing-)?project\b/.test(arg))
@@ -214,7 +219,7 @@ export default ({ projects, account, run = gcloud }) => {
       key,
       full: [
         ...args,
-        ...(named || global ? [] : [`--project=${project}`]),
+        ...(named ? [] : [`--project=${project}`]),
         ...(billed ? [`--billing-project=${project}`] : []),
         "--format=json",
       ],
