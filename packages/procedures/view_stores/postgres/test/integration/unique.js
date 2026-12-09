@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { query as sql } from "@blossm/postgres-database";
 
-import { connect, store as createStore, find, write } from "../../index.js";
+import {
+  connect,
+  store as createStore,
+  find,
+  write as marked,
+} from "../../index.js";
 
 if (!process.env.TEST_POSTGRES_URL)
   throw new Error(
@@ -20,6 +25,12 @@ const schema = {
   code: String,
   tags: [String],
 };
+
+// Every mutation has a mark. These tests are of the rest of a mutation, so
+// each is sent as the first reading of a root of its own, which a row always
+// takes: test/integration/marks.js is of the marks.
+const mark = () => ({ key: randomUUID(), number: 0, generation: 0 });
+const write = (args) => marked({ ...args, mark: mark() });
 
 describe("PostgreSQL view store unique indexes, on PostgreSQL", () => {
   let database;

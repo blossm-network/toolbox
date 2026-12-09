@@ -32,7 +32,27 @@ const query2 = { d: 4 };
 const count = "some-count";
 
 const writeResult = "some-write-result";
-const removeResult = "some-remove-result";
+// A store as far as a mutation, and the start, use it: the collection of
+// marks, a session whose transaction runs what it is given, and a removal.
+const fakeStore = () => {
+  const session = { withTransaction: (fn) => fn(), endSession: fake() };
+  const marks = {
+    updateOne: fake.resolves({}),
+    findOne: fake.resolves(null),
+    findOneAndUpdate: fake.resolves({ generation: 3 }),
+  };
+  return {
+    session,
+    marks,
+    db: {
+      createCollection: fake.resolves(),
+      collection: fake.returns(marks),
+    },
+    startSession: fake.resolves(session),
+    deleteOne: fake.resolves({ deletedCount: 2 }),
+  };
+};
+const mark = { key: "some-key", number: 4, generation: 1 };
 const data = { c: 1 };
 const fnFake = fake();
 const parallel = "some-parallel";
@@ -55,7 +75,7 @@ describe("View store", () => {
       cursor: () => ({ eachAsync: async () => {} }),
     });
     const count = fake.resolves(0);
-    replace(deps, "db", { store: fake.returns({}), aggregate, count });
+    replace(deps, "db", { store: fake.returns(fakeStore()), aggregate, count });
     const server = fake();
     replace(deps, "viewStore", server);
     replace(deps, "formatSchema", fake.returns({}));
@@ -82,7 +102,7 @@ describe("View store", () => {
   });
 
   it("should preserve custom index options without duplicating partial-word indexes", async () => {
-    const store = fake.returns({});
+    const store = fake.returns(fakeStore());
     replace(deps, "db", { store });
     replace(deps, "viewStore", fake());
     replace(deps, "formatSchema", fake.returns({}));
@@ -119,7 +139,7 @@ describe("View store", () => {
 
   it("should preserve ID-only creation and disable guarded or positional upserts", async () => {
     const write = fake.resolves(null);
-    replace(deps, "db", { store: fake.returns({}), write });
+    replace(deps, "db", { store: fake.returns(fakeStore()), write });
     const server = fake();
     replace(deps, "viewStore", server);
     replace(deps, "formatSchema", fake.returns({}));
@@ -127,7 +147,8 @@ describe("View store", () => {
       schema: {},
       secretFn: async () => "test-password",
     });
-    const { writeFn } = server.firstCall.args[0];
+    const writeFn = (args) =>
+      server.firstCall.args[0].writeFn({ ...args, mark });
     for (const data of [
       { "body.things.$.name": "value" },
       { $set: { "body.things.$.name": "value" } },
@@ -156,11 +177,193 @@ describe("View store", () => {
     expect(write.lastCall.args[0].options.upsert).to.equal(true);
   });
 
+  const started = async (store) => {
+    replace(deps, "db", {
+      store: fake.returns(store),
+      write: fake.resolves({}),
+    });
+    const server = fake();
+    replace(deps, "viewStore", server);
+    replace(deps, "formatSchema", fake.returns({}));
+    await mongodbViewStore({ schema: {}, secretFn: async () => "password" });
+    return server;
+  };
+
+  it("makes the marks' collection, kept by a majority, before any route is served", async () => {
+    const store = fakeStore();
+    const server = await started(store);
+    expect(store.db.createCollection).to.have.been.calledOnceWithExactly(
+      "view_marks",
+      { writeConcern: { w: "majority" } },
+    );
+    expect(store.db.createCollection).to.have.been.calledBefore(server);
+    // Nothing asked for the collection, or a session, before it was made.
+    expect(store.db.collection).not.to.have.been.called;
+    expect(store.startSession).not.to.have.been.called;
+  });
+
+  it("starts where another instance made the collection first", async () => {
+    const store = fakeStore();
+    store.db.createCollection = fake.rejects(
+      Object.assign(new Error("exists"), { code: 48 }),
+    );
+    expect(await started(store)).to.have.been.calledOnce;
+  });
+
+  it("serves nothing, and keeps no store, when the collection can't be made", async () => {
+    const failure = Object.assign(new Error("no majority"), { code: 64 });
+    const store = fakeStore();
+    store.db.createCollection = fake.rejects(failure);
+    const db = { store: fake.returns(store) };
+    replace(deps, "db", db);
+    const server = fake();
+    replace(deps, "viewStore", server);
+    replace(deps, "formatSchema", fake.returns({}));
+    const start = () =>
+      mongodbViewStore({ schema: {}, secretFn: async () => "password" });
+    let actual;
+    try {
+      await start();
+    } catch (error) {
+      actual = error;
+    }
+    expect(actual).to.equal(failure);
+    expect(server).not.to.have.been.called;
+    // The next start makes the store, and the collection, again.
+    store.db.createCollection = fake.resolves();
+    await start();
+    expect(db.store).to.have.been.calledTwice;
+    expect(store.db.createCollection).to.have.been.calledOnce;
+    expect(server).to.have.been.calledOnce;
+  });
+
+  it("takes a mark where the row has none or a lesser one, in the mutation's transaction", async () => {
+    const store = fakeStore();
+    const { writeFn, removeFn } = (await started(store)).firstCall.args[0];
+    const query = { "headers.id": "some-id" };
+    await writeFn({ query, data: { "body.a": 1 }, mark });
+    const taken = [
+      {
+        _id: "some-id",
+        $or: [
+          { "marks.some-key": { $exists: false } },
+          { "marks.some-key.number": { $lt: 4 } },
+          {
+            "marks.some-key.number": 4,
+            "marks.some-key.generation": { $lt: 1 },
+          },
+        ],
+      },
+      { $set: { "marks.some-key": { number: 4, generation: 1 } } },
+      { upsert: true, session: store.session },
+    ];
+    expect(store.marks.updateOne).to.have.been.calledOnceWithExactly(...taken);
+    expect(store.marks.updateOne).to.have.been.calledBefore(deps.db.write);
+    expect(deps.db.write.firstCall.args[0].options.session).to.equal(
+      store.session,
+    );
+    expect(store.session.endSession).to.have.been.calledOnce;
+
+    await removeFn(query, { mark });
+    expect(store.marks.updateOne.secondCall.args).to.deep.equal(taken);
+    expect(store.marks.updateOne.secondCall).to.have.been.calledBefore(
+      store.deleteOne.firstCall,
+    );
+  });
+
+  it("writes and removes nothing for a mark the row does not take", async () => {
+    const store = fakeStore();
+    // The row has this mark already: no document to change, and the one the
+    // statement would make has the id of the one that is there.
+    store.marks.updateOne = fake.rejects(
+      Object.assign(new Error("duplicate"), { code: 11000 }),
+    );
+    store.marks.findOne = fake.resolves({
+      marks: { "some-key": { number: 4, generation: 1 } },
+    });
+    const { writeFn, removeFn } = (await started(store)).firstCall.args[0];
+    const query = { "headers.id": "some-id" };
+    expect(await writeFn({ query, data: { "body.a": 1 }, mark })).to.equal(
+      null,
+    );
+    expect(await removeFn(query, { mark })).to.deep.equal({ deletedCount: 0 });
+    expect(deps.db.write).not.to.have.been.called;
+    expect(store.deleteOne).not.to.have.been.called;
+    expect(store.marks.updateOne).to.have.been.calledTwice;
+    expect(store.marks.findOne).to.have.been.calledWith({ _id: "some-id" });
+  });
+
+  it("tries again where what refused a mark was another mutation making the row's first", async () => {
+    const store = fakeStore();
+    let calls = 0;
+    store.marks.updateOne = fake(async () => {
+      if (!calls++)
+        throw Object.assign(new Error("duplicate"), { code: 11000 });
+      return {};
+    });
+    // What the other mutation kept is a lesser mark.
+    store.marks.findOne = fake.resolves({
+      marks: { "some-key": { number: 4, generation: 0 } },
+    });
+    const { writeFn } = (await started(store)).firstCall.args[0];
+    await writeFn({
+      query: { "headers.id": "some-id" },
+      data: { "body.a": 1 },
+      mark,
+    });
+    expect(store.marks.updateOne).to.have.been.calledTwice;
+    expect(deps.db.write).to.have.been.calledOnce;
+  });
+
+  it("lets any other failure of the mark, and of the write, through", async () => {
+    const store = fakeStore();
+    const failure = Object.assign(new Error("down"), { code: 91 });
+    store.marks.updateOne = fake.rejects(failure);
+    const { writeFn } = (await started(store)).firstCall.args[0];
+    const write = () =>
+      writeFn({ query: { "headers.id": "some-id" }, data: {}, mark });
+    let actual;
+    try {
+      await write();
+    } catch (error) {
+      actual = error;
+    }
+    expect(actual).to.equal(failure);
+
+    // A value another row alone may have: the write's own refusal.
+    const taken = Object.assign(new Error("taken"), { code: 11000 });
+    store.marks.updateOne = fake.resolves({});
+    deps.db.write = fake.rejects(taken);
+    try {
+      await write();
+    } catch (error) {
+      actual = error;
+    }
+    expect(actual).to.equal(taken);
+    expect(store.marks.findOne).not.to.have.been.called;
+  });
+
+  it("gives a replay the count of replays, added to in one statement and kept by a majority", async () => {
+    const store = fakeStore();
+    const { generationFn } = (await started(store)).firstCall.args[0];
+    expect(await generationFn()).to.equal(3);
+    expect(store.marks.findOneAndUpdate).to.have.been.calledOnceWithExactly(
+      { _id: { replay: "generation" } },
+      { $inc: { generation: 1 } },
+      {
+        upsert: true,
+        returnDocument: "after",
+        writeConcern: { w: "majority" },
+      },
+    );
+    expect(store.startSession).not.to.have.been.called;
+  });
+
   it("should keep a query's own $or beside the search, not under it", async () => {
     const aggregate = fake.returns({
       cursor: () => ({ eachAsync: async () => {} }),
     });
-    replace(deps, "db", { store: fake.returns({}), aggregate });
+    replace(deps, "db", { store: fake.returns(fakeStore()), aggregate });
     const server = fake();
     replace(deps, "viewStore", server);
     replace(deps, "formatSchema", fake.returns({}));
@@ -193,7 +396,7 @@ describe("View store", () => {
   });
 
   it("should call with the correct params", async () => {
-    const store = "some-store";
+    const store = fakeStore();
     const storeFake = fake.returns(store);
 
     const cursorFake = fake.returns({
@@ -212,14 +415,12 @@ describe("View store", () => {
     const findFake = fake.returns(foundObjs);
     const countFake = fake.returns(count);
     const writeFake = fake.returns(writeResult);
-    const removeFake = fake.returns(removeResult);
 
     const db = {
       store: storeFake,
       find: findFake,
       count: countFake,
       write: writeFake,
-      remove: removeFake,
     };
     replace(deps, "db", db);
 
@@ -398,6 +599,7 @@ describe("View store", () => {
 
     const arrayFilters = "some-array-filters";
     const writeFnResult = await viewStoreFake.lastCall.lastArg.writeFn({
+      mark,
       query,
       data,
       arrayFilters,
@@ -415,17 +617,22 @@ describe("View store", () => {
         returnDocument: "after",
         runValidators: true,
         setDefaultsOnInsert: true,
+        session: store.session,
         arrayFilters,
       },
     });
     expect(writeFnResult).to.equal(writeResult);
 
-    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(query);
-    expect(removeFake).to.have.been.calledWith({
-      store,
+    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(
       query,
+      {
+        mark,
+      },
+    );
+    expect(store.deleteOne).to.have.been.calledWith(query, {
+      session: store.session,
     });
-    expect(removeFnResult).to.equal(removeResult);
+    expect(removeFnResult).to.deep.equal({ deletedCount: 2 });
 
     expect(viewStoreFake).to.have.been.calledWith({
       streamFn: match(
@@ -433,8 +640,9 @@ describe("View store", () => {
       ),
       findFn: match((fn) => expect(fn({ query, sort })).to.exist),
       countFn: match((fn) => expect(fn({ query })).to.exist),
-      writeFn: match((fn) => expect(fn({ query, data })).to.exist),
-      removeFn: match((fn) => expect(fn(query)).to.exist),
+      writeFn: match((fn) => expect(fn({ query, data, mark })).to.exist),
+      removeFn: match((fn) => expect(fn(query, { mark })).to.exist),
+      generationFn: match.func,
       groupsLookupFn,
       queryFn,
       formatCsv,
@@ -451,7 +659,7 @@ describe("View store", () => {
     expect(storeFake).to.have.been.calledOnce;
   });
   it("should call with the correct params without domain and in local env, and with text and text index", async () => {
-    const store = "some-store";
+    const store = fakeStore();
     const storeFake = fake.returns(store);
 
     const cursorFake = fake.returns({
@@ -470,14 +678,12 @@ describe("View store", () => {
     const aggregateFake = fake.returns(foundObjs);
     const countFake = fake.returns(count);
     const writeFake = fake.returns(writeResult);
-    const removeFake = fake.returns(removeResult);
 
     const db = {
       store: storeFake,
       aggregate: aggregateFake,
       count: countFake,
       write: writeFake,
-      remove: removeFake,
     };
     replace(deps, "db", db);
 
@@ -731,6 +937,7 @@ describe("View store", () => {
     expect(steamFnResult).to.equal(foundObjs);
 
     const writeFnResult = await viewStoreFake.lastCall.lastArg.writeFn({
+      mark,
       query,
       data,
     });
@@ -747,22 +954,27 @@ describe("View store", () => {
         returnDocument: "after",
         runValidators: true,
         setDefaultsOnInsert: true,
+        session: store.session,
       },
     });
     expect(writeFnResult).to.equal(writeResult);
 
-    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(query);
-    expect(removeFake).to.have.been.calledWith({
-      store,
+    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(
       query,
+      {
+        mark,
+      },
+    );
+    expect(store.deleteOne).to.have.been.calledWith(query, {
+      session: store.session,
     });
-    expect(removeFnResult).to.equal(removeResult);
+    expect(removeFnResult).to.deep.equal({ deletedCount: 2 });
 
     await mongodbViewStore();
     expect(storeFake).to.have.been.calledOnce;
   });
   it("should call with uuid text", async () => {
-    const store = "some-store";
+    const store = fakeStore();
     const storeFake = fake.returns(store);
 
     const cursorFake = fake.returns({
@@ -781,14 +993,12 @@ describe("View store", () => {
     const aggregateFake = fake.returns(foundObjs);
     const countFake = fake.returns(count);
     const writeFake = fake.returns(writeResult);
-    const removeFake = fake.returns(removeResult);
 
     const db = {
       store: storeFake,
       aggregate: aggregateFake,
       count: countFake,
       write: writeFake,
-      remove: removeFake,
     };
     replace(deps, "db", db);
 
@@ -988,6 +1198,7 @@ describe("View store", () => {
     expect(steamFnResult).to.equal(foundObjs);
 
     const writeFnResult = await viewStoreFake.lastCall.lastArg.writeFn({
+      mark,
       query,
       data: {
         ...data,
@@ -1010,22 +1221,27 @@ describe("View store", () => {
         returnDocument: "after",
         runValidators: true,
         setDefaultsOnInsert: true,
+        session: store.session,
       },
     });
     expect(writeFnResult).to.equal(writeResult);
 
-    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(query);
-    expect(removeFake).to.have.been.calledWith({
-      store,
+    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(
       query,
+      {
+        mark,
+      },
+    );
+    expect(store.deleteOne).to.have.been.calledWith(query, {
+      session: store.session,
     });
-    expect(removeFnResult).to.equal(removeResult);
+    expect(removeFnResult).to.deep.equal({ deletedCount: 2 });
 
     await mongodbViewStore();
     expect(storeFake).to.have.been.calledOnce;
   });
   it("should call with the correct params with no root's in nested objs, with sorts", async () => {
-    const store = "some-store";
+    const store = fakeStore();
     const storeFake = fake.returns(store);
 
     const cursorFake = fake.returns({
@@ -1044,14 +1260,12 @@ describe("View store", () => {
     const findFake = fake.returns(foundObjs);
     const countFake = fake.returns(count);
     const writeFake = fake.returns(writeResult);
-    const removeFake = fake.returns(removeResult);
 
     const db = {
       store: storeFake,
       find: findFake,
       count: countFake,
       write: writeFake,
-      remove: removeFake,
     };
     replace(deps, "db", db);
 
@@ -1203,7 +1417,7 @@ describe("View store", () => {
     });
   });
   it("should call with the correct params without fns, one, group, or upsert. With text and select. No env context", async () => {
-    const store = "some-store";
+    const store = fakeStore();
     const storeFake = fake.returns(store);
 
     const cursorFake = fake.returns({
@@ -1222,14 +1436,12 @@ describe("View store", () => {
     const aggregateFake = fake.returns(foundObjs);
     const countFake = fake.returns(count);
     const writeFake = fake.returns(writeResult);
-    const removeFake = fake.returns(removeResult);
 
     const db = {
       store: storeFake,
       aggregate: aggregateFake,
       count: countFake,
       write: writeFake,
-      remove: removeFake,
     };
     replace(deps, "db", db);
 
@@ -1428,6 +1640,7 @@ describe("View store", () => {
     expect(steamFnResult).to.equal(foundObjs);
 
     const writeFnResult = await viewStoreFake.lastCall.lastArg.writeFn({
+      mark,
       query,
       data,
     });
@@ -1444,16 +1657,21 @@ describe("View store", () => {
         returnDocument: "after",
         runValidators: true,
         setDefaultsOnInsert: true,
+        session: store.session,
       },
     });
     expect(writeFnResult).to.equal(writeResult);
 
-    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(query);
-    expect(removeFake).to.have.been.calledWith({
-      store,
+    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(
       query,
+      {
+        mark,
+      },
+    );
+    expect(store.deleteOne).to.have.been.calledWith(query, {
+      session: store.session,
     });
-    expect(removeFnResult).to.equal(removeResult);
+    expect(removeFnResult).to.deep.equal({ deletedCount: 2 });
 
     expect(viewStoreFake).to.have.been.calledWith({
       streamFn: match(
@@ -1462,15 +1680,16 @@ describe("View store", () => {
       ),
       findFn: match((fn) => expect(fn({ query, text, sort })).to.exist),
       countFn: match((fn) => expect(fn({ query, sort })).to.exist),
-      writeFn: match((fn) => expect(fn({ query, data })).to.exist),
-      removeFn: match((fn) => expect(fn(query)).to.exist),
+      writeFn: match((fn) => expect(fn({ query, data, mark })).to.exist),
+      removeFn: match((fn) => expect(fn(query, { mark })).to.exist),
+      generationFn: match.func,
       groupsLookupFn,
     });
     await mongodbViewStore();
     expect(storeFake).to.have.been.calledOnce;
   });
   it("should call with the correct params with mongo style", async () => {
-    const store = "some-store";
+    const store = fakeStore();
     const storeFake = fake.returns(store);
 
     const cursorFake = fake.returns({
@@ -1489,14 +1708,12 @@ describe("View store", () => {
     const findFake = fake.returns(foundObjs);
     const countFake = fake.returns(count);
     const writeFake = fake.returns(writeResult);
-    const removeFake = fake.returns(removeResult);
 
     const db = {
       store: storeFake,
       find: findFake,
       count: countFake,
       write: writeFake,
-      remove: removeFake,
     };
     replace(deps, "db", db);
 
@@ -1643,6 +1860,7 @@ describe("View store", () => {
     const mongoKey = "$some-mongo-key";
     const plainKey = "some-plain-key";
     const writeFnResult = await viewStoreFake.lastCall.lastArg.writeFn({
+      mark,
       query,
       data: {
         [mongoKey]: { a: 3 },
@@ -1667,16 +1885,21 @@ describe("View store", () => {
         returnDocument: "after",
         runValidators: true,
         setDefaultsOnInsert: true,
+        session: store.session,
       },
     });
     expect(writeFnResult).to.equal(writeResult);
 
-    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(query);
-    expect(removeFake).to.have.been.calledWith({
-      store,
+    const removeFnResult = await viewStoreFake.lastCall.lastArg.removeFn(
       query,
+      {
+        mark,
+      },
+    );
+    expect(store.deleteOne).to.have.been.calledWith(query, {
+      session: store.session,
     });
-    expect(removeFnResult).to.equal(removeResult);
+    expect(removeFnResult).to.deep.equal({ deletedCount: 2 });
 
     await mongodbViewStore();
     expect(storeFake).to.have.been.calledOnce;

@@ -19,9 +19,15 @@ describe("View store", () => {
     const viewStore = (await import("../index.js")).default;
 
     const listenFake = fake();
-    const deleteFake = fake.returns({
+    const postFake = fake.returns({
       listen: listenFake,
     });
+    const deleteFake = fake.returns({
+      post: postFake,
+    });
+    const generationResult = "some-generation-result";
+    const generationFake = fake.returns(generationResult);
+    replace(deps, "replayGeneration", generationFake);
     const putFake = fake.returns({
       delete: deleteFake,
     });
@@ -87,6 +93,9 @@ describe("View store", () => {
     });
 
     expect(listenFake).to.have.been.calledOnce;
+    expect(postFake).to.have.been.calledOnceWithExactly(generationResult, {
+      path: "/replay-generation",
+    });
     expect(serverFake).to.have.been.calledOnce;
     expect(getFake).to.have.been.calledWith(viewStoreGetResult, {
       path: "/:id?",
@@ -123,16 +132,22 @@ describe("View store", () => {
       },
       {
         path: "/:id?",
-      }
+      },
     );
   });
   it("should call with the correct params with optionals missing", async () => {
     const viewStore = (await import("../index.js")).default;
 
     const listenFake = fake();
-    const deleteFake = fake.returns({
+    const postFake = fake.returns({
       listen: listenFake,
     });
+    const deleteFake = fake.returns({
+      post: postFake,
+    });
+    const generationResult = "some-generation-result";
+    const generationFake = fake.returns(generationResult);
+    replace(deps, "replayGeneration", generationFake);
     const putFake = fake.returns({
       delete: deleteFake,
     });
@@ -180,6 +195,9 @@ describe("View store", () => {
     });
 
     expect(listenFake).to.have.been.calledOnce;
+    expect(postFake).to.have.been.calledOnceWithExactly(generationResult, {
+      path: "/replay-generation",
+    });
     expect(serverFake).to.have.been.calledOnce;
     expect(getFake).to.have.been.calledWith(viewStoreGetResult, {
       path: "/:id?",

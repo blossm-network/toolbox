@@ -138,6 +138,26 @@ export default ({
         .with({
           ...(internalTokenFn && { internalTokenFn }),
         });
+  // A replay's generation, which the view store allocates: asked once
+  // before a replay reads any root. Answers `{ body: { generation } }`.
+  const replayGeneration =
+    ({ token: { internalFn: internalTokenFn } = {} } = {}) =>
+    () =>
+      deps
+        .rpc({
+          region,
+          operationNameComponents: [
+            name,
+            ...(context ? [context] : []),
+            "view-store",
+          ],
+        })
+        .post({})
+        .in({})
+        .with({
+          path: "/replay-generation",
+          ...(internalTokenFn && { internalTokenFn }),
+        });
   return {
     set: ({ context: contexts, token, currentToken, enqueue }) => {
       return {
@@ -145,11 +165,13 @@ export default ({
         idStream: idStream({ contexts, token, currentToken }),
         update: update({ contexts, token, enqueue }),
         delete: del({ contexts, token }),
+        replayGeneration: replayGeneration({ token }),
       };
     },
     read: read(),
     idStream: idStream(),
     update: update(),
     delete: del(),
+    replayGeneration: replayGeneration(),
   };
 };

@@ -7,6 +7,7 @@ export default async ({
   findFn,
   writeFn,
   removeFn,
+  generationFn,
   queryFn,
   sortFn,
   updateFn,
@@ -40,7 +41,7 @@ export default async ({
       }),
       {
         path: "/:id?",
-      }
+      },
     )
     .put(
       deps.put(
@@ -52,16 +53,20 @@ export default async ({
         },
         {
           path: "/:id",
-        }
-      )
+        },
+      ),
     )
     .delete(
       deps.del(
         { removeFn, groupsLookupFn, ...(group && { group }) },
         {
           path: "/:id?",
-        }
-      )
+        },
+      ),
     )
+    // For the store's own projection, before a replay.
+    .post(deps.replayGeneration({ generationFn }), {
+      path: "/replay-generation",
+    })
     .listen();
 };

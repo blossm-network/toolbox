@@ -213,21 +213,27 @@ const change = (doc, modifier, arrayFilters = []) => {
   apply(doc, plain, { now: deps.dateString() });
 };
 
-// Takes a mark for a row, in one statement: the number is kept where the
-// row has none from that root or one no higher (`accepts`, in
-// @blossm/view-store-mutations), and the answer says whether it was. The
-// row in `marks` stays locked until the transaction ends, so marked
-// mutations of one row are one after another, and what an older reading
-// would write is not written.
+// Takes a mark for a row, in one statement: it is kept where the row has
+// none from that root or a lesser one, the number compared before the
+// generation (`accepts`, in @blossm/view-store-mutations), and the answer
+// says whether it was. The same mark is not taken twice. The row in `marks`
+// stays locked until the transaction ends, so mutations of one row are one
+// after another, and what an older reading would write is not written.
 export const taken = async ({ store, id, mark }) => {
   const { rows } = await deps.db.query({
     database: store.database,
     text: `INSERT INTO ${store.marks} AS kept (id, marks)
-      VALUES ($1, jsonb_build_object($2::text, $3::bigint))
+      VALUES ($1, jsonb_build_object(
+        $2::text, jsonb_build_array($3::bigint, $4::bigint)
+      ))
       ON CONFLICT (id) DO UPDATE SET marks = kept.marks || EXCLUDED.marks
-      WHERE coalesce((kept.marks ->> $2)::numeric <= $3::bigint, true)
+      WHERE NOT kept.marks ? $2
+        OR (
+          (kept.marks -> $2 ->> 0)::numeric,
+          (kept.marks -> $2 ->> 1)::numeric
+        ) < ($3::numeric, $4::numeric)
       RETURNING id`,
-    values: [id, mark.key, mark.number],
+    values: [id, mark.key, mark.number, mark.generation],
   });
   return rows.length == 1;
 };
@@ -265,7 +271,7 @@ export default async ({ store, query, data, arrayFilters, mark }) => {
       ]);
       // An older reading writes nothing, and is answered as a write whose
       // query no row met.
-      if (mark && !(await taken({ store, id, mark }))) return null;
+      if (!(await taken({ store, id, mark }))) return null;
       // By the query as the update cast it, and held: a removal does not
       // take the lock on the id, and waits for the row instead.
       const { where, values } = translate(store);

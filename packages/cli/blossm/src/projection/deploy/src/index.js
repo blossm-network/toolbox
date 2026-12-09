@@ -130,25 +130,31 @@ const pushToChannels = async ({
 };
 
 // What a mutation was worked out from: the aggregate that was played, as
-// far as its last event. The view store keeps the highest number it has
-// taken from each root for each row, and takes nothing lower, so a reading
-// of the root that arrives late changes no row and brings none back.
-// A handler is to go by the root's state: what it works out from the
-// action it is given, a fact it reads or another root it replays is not
-// put in order by this.
-const markOf = (aggregate) =>
-  aggregate.headers.lastEventNumber != undefined && {
-    mark: {
-      network: aggregate.headers.network,
-      service: aggregate.headers.service,
-      domain: aggregate.headers.domain,
-      root: aggregate.headers.root,
-      number: aggregate.headers.lastEventNumber,
-    },
-  };
+// far as its last event, by the play of `generation`: 0 for a play that an
+// event's notice started, or the generation of the replay that queued it.
+// The view store keeps the greatest mark each row has taken from each root,
+// the number compared before the generation, and takes only a greater one.
+// So a reading of the root that arrives late changes no row and brings none
+// back, what a replay writes outdoes what the same events wrote before, and
+// what one reading wrote is not undone by another reading of the same
+// events.
+//
+// The mark is the played root's and orders nothing else. What a handler
+// reads of a fact, or of another root it replays, is not put in order by
+// it: of two results worked out from the same events of the played root,
+// whichever is taken first stays until a later replay works it out again.
+const markOf = ({ aggregate, generation }) => ({
+  network: aggregate.headers.network,
+  service: aggregate.headers.service,
+  domain: aggregate.headers.domain,
+  root: aggregate.headers.root,
+  number: aggregate.headers.lastEventNumber,
+  generation,
+});
 
 const saveId = async ({
   aggregate,
+  generation,
   id,
   query,
   update,
@@ -179,7 +185,7 @@ const saveId = async ({
       ...(query && { query }),
       ...(arrayFilters && { arrayFilters }),
       ...(aggregate.groups && { groups: aggregate.groups }),
-      ...markOf(aggregate),
+      mark: markOf({ aggregate, generation }),
       ...(aggregate.txIds && {
         trace: {
           domain: aggregate.headers.domain,
@@ -208,7 +214,7 @@ const saveId = async ({
   });
 };
 
-const deleteId = ({ aggregate, id, query, push, context }) =>
+const deleteId = ({ aggregate, generation, id, query, push, context }) =>
   viewStore({
     name: config.name,
     context: config.context,
@@ -228,7 +234,7 @@ const deleteId = ({ aggregate, id, query, push, context }) =>
     })
     .delete(id, {
       query,
-      ...markOf(aggregate),
+      mark: markOf({ aggregate, generation }),
     });
 
 const replayIfNeeded = async ({
@@ -330,63 +336,11 @@ const replayIfNeeded = async ({
   return { fullUpdate, fullQuery, id, del };
 };
 
-//Given a query { obj.id: "some-obj-id", obj.subobj.id: "some-subobj-id"}
-//Returns only { obj.id: "some-obj-id" }
-const cleanIdQuery = (query) => {
-  const newQuery = {};
-  for (const key in query) {
-    if (
-      !key.endsWith(".id") ||
-      !Object.keys(query).some(
-        (k) =>
-          k != key &&
-          k.endsWith(".id") &&
-          k.startsWith(`${key.split(".")[0]}.`) &&
-          k.split(".").length < key.split(".").length,
-      )
-    )
-      newQuery[key] = query[key];
-  }
-  return newQuery;
-};
-
-//TODO this should be a package. it's used it lots of places.
-const getValue = (object, key) => {
-  if (object == undefined) return;
-  const keyParts = key.split(".");
-  if (keyParts.length <= 1) return object[keyParts[0]];
-  return object[keyParts[0]] instanceof Array
-    ? object[keyParts[0]].map((element) =>
-        getValue(element, keyParts.slice(1).join(".")),
-      )[0]
-    : object[`${keyParts[0]}.${keyParts[1]}`] instanceof Array
-      ? object[`${keyParts[0]}.${keyParts[1]}`].map((element) =>
-          getValue(element, keyParts.slice(2).join(".")),
-        )[0]
-      : getValue(object[keyParts[0]], keyParts.slice(1).join(".")) ||
-        getValue(
-          object[`${keyParts[0]}.${keyParts[1]}`],
-          keyParts.slice(2).join("."),
-        );
-};
-
-// prevents queries like
-// { some: { id: "some-id"}, some.id: "some-id"}
-// also if an update has some: { id: "some-id"} and the query has some.id as a key, it'll remove it from the query.
-const cleanQuery = (query, update) => {
-  const cleanedQuery = {};
-  for (const key in query) {
-    if (getValue(update, key) != undefined) continue;
-    const split = key.split(".");
-    if (split.length < 2 || query[split[0]] == undefined) {
-      cleanedQuery[key] = query[key];
-    }
-  }
-  return cleanedQuery;
-};
-
 export default projection({
-  mainFn: async ({ aggregate, action, push, aggregateFn, readFactFn }) => {
+  // A handler is given the root's state and not the action that was played:
+  // a row is to be worked out from the state alone, so that every play that
+  // reads the same events works out the same row.
+  mainFn: async ({ aggregate, generation, push, aggregateFn, readFactFn }) => {
     //Must be able to handle this aggregate.
     if (
       !handlers[aggregate.headers.service] ||
@@ -395,7 +349,7 @@ export default projection({
       return;
 
     let {
-      //The query describing which items in the view store will be updated.
+      //A condition the view must meet for the operation to apply to it.
       query,
       //The changes to the body of the view.
       update,
@@ -407,16 +361,16 @@ export default projection({
       context,
       //If arrayFilters should be applied.
       arrayFilters,
-      //If the views matching the query should be deleted.
+      //If the view should be deleted.
       del,
-      //An optional array of operations including `id`'s, `replays`'s, `arrayFilter`'s, query`'s, `del`'s and `update`'s.
-      //To be used instad of `query` and `update.
+      //An optional array of operations, each with an `id` and any of
+      //`query`, `update`, `arrayFilters` and `del`. Each is for a view of
+      //its own.
       ops = [],
     } = await handlers[aggregate.headers.service][aggregate.headers.domain]({
       state: aggregate.state,
       id: aggregate.headers.root,
       readFactFn,
-      ...(action && { action }),
     });
 
     const {
@@ -440,84 +394,56 @@ export default projection({
       del: del || replayDel,
     });
 
+    // Refused before anything is sent to the view store:
+    // - An operation that names no view. Which views a query finds depends
+    //   on what the view store holds when it is asked, and a later play that
+    //   no longer finds a view leaves that view nothing later than this one.
+    //   An operation with an id may have a query, as a condition on its view.
+    // - Two operations for one view. They carry one mark, and a view takes a
+    //   mark once, so one of them would be dropped. Put both in one update.
+    const named = ops.filter(
+      ({ id, query }) => id || Object.keys(query || {}).length,
+    );
+    if (named.some(({ id }) => !id))
+      throw new Error(
+        "A projection names, by its id, the view each of its operations is for.",
+      );
+    const ids = named.map(({ id }) => id);
+    const twice = ids.find((id, index) => ids.indexOf(id) != index);
+    if (twice != undefined)
+      throw new Error(
+        `A projection has one operation for each view, and has more for ${twice}.`,
+      );
+
+    const aggregateContext =
+      process.env.CONTEXT &&
+      (context ||
+        (aggregate.context && aggregate.context[process.env.CONTEXT]));
+
+    if (process.env.CONTEXT && !aggregateContext) return;
+
     await Promise.all(
-      ops.map(async ({ id, query, update, arrayFilters, del }) => {
-        if (!query && !id) return;
-
-        const composedQuery = query && cleanQuery(query, update);
-
-        const composedUpdate = composeUpdate(update, query, matchDelimiter);
-
-        const aggregateContext =
-          process.env.CONTEXT &&
-          (context ||
-            (aggregate.context && aggregate.context[process.env.CONTEXT]));
-
-        if (process.env.CONTEXT && !aggregateContext) return;
-
-        const composedIdQuery = cleanIdQuery(composedQuery);
-
-        if (id) {
-          del
-            ? await deleteId({
-                aggregate,
-                context: aggregateContext,
-                id,
-                query,
-                push,
-              })
-            : await saveId({
-                aggregate,
-                context: aggregateContext,
-                id,
-                query,
-                update: composedUpdate,
-                ...(arrayFilters && { arrayFilters }),
-                push,
-              });
-        } else if (Object.keys(composedIdQuery).length > 0) {
-          await viewStore({
-            name: config.name,
-            context: config.context,
-          })
-            .set({
-              token: { internalFn: gcpToken },
-              ...(aggregateContext && {
-                context: {
-                  [process.env.CONTEXT]: {
-                    root: aggregateContext.root,
-                    service: aggregateContext.service,
-                    network: aggregateContext.network,
-                  },
-                },
-              }),
+      named.map(({ id, query, update, arrayFilters, del }) =>
+        del
+          ? deleteId({
+              aggregate,
+              generation,
+              context: aggregateContext,
+              id,
+              query,
+              push,
             })
-            .idStream(
-              ({ id }) =>
-                del
-                  ? deleteId({
-                      aggregate,
-                      context: aggregateContext,
-                      id,
-                      query: composedIdQuery,
-                      push,
-                    })
-                  : saveId({
-                      aggregate,
-                      context: aggregateContext,
-                      id,
-                      query: composedIdQuery,
-                      update: composedUpdate,
-                      ...(arrayFilters && { arrayFilters }),
-                      push,
-                    }),
-              {
-                parallel: 10,
-                query: composedIdQuery,
-              },
-            );
-        }
-      }),
+          : saveId({
+              aggregate,
+              generation,
+              context: aggregateContext,
+              id,
+              query,
+              update: composeUpdate(update, query, matchDelimiter),
+              ...(arrayFilters && { arrayFilters }),
+              push,
+            }),
+      ),
     );
   },
   aggregateFn: async ({ root, domain, service, notFoundThrows = true }) => {
@@ -543,7 +469,17 @@ export default projection({
       .read({ query, ...(root && { root }) });
     return body;
   },
-  playFn: ({ root, domain, service }) =>
+  // One for each replay, from the view store, before any root is read.
+  generationFn: async () => {
+    const { body } = await viewStore({
+      name: config.name,
+      context: config.context,
+    })
+      .set({ token: { internalFn: gcpToken } })
+      .replayGeneration();
+    return body.generation;
+  },
+  playFn: ({ root, domain, service, generation }) =>
     projectionRpc({
       name: config.name,
       context: config.context,
@@ -552,7 +488,7 @@ export default projection({
         token: { internalFn: gcpToken },
         enqueue: { fn: gcpQueue.enqueue },
       })
-      .play({ root, domain, service }),
+      .play({ root, domain, service, generation }),
   rootStreamFn: ({ fn, domain, service }) =>
     eventStore({ domain, service })
       .set({

@@ -18,7 +18,7 @@ const root = "some-root";
 const readFactFn = "some-read-fact-fn";
 
 const data = Buffer.from(
-  JSON.stringify({ timestamp, action, domain, service, root })
+  JSON.stringify({ timestamp, action, domain, service, root }),
 );
 
 describe("Command handler post", () => {
@@ -60,6 +60,7 @@ describe("Command handler post", () => {
       aggregateFn: aggregateFnFake,
       readFactFn,
       push: true,
+      generation: 0,
       action,
     });
 
@@ -102,6 +103,7 @@ describe("Command handler post", () => {
       aggregateFn: aggregateFnFake,
       readFactFn,
       push: false,
+      generation: 0,
       action,
     });
 
@@ -124,6 +126,7 @@ describe("Command handler post", () => {
         service: bodyService,
         action: "bogus",
         push: "bogus",
+        generation: 8,
       },
     };
 
@@ -149,10 +152,44 @@ describe("Command handler post", () => {
       aggregateFn: aggregateFnFake,
       readFactFn,
       push: false,
+      generation: 8,
     });
 
     expect(sendStatusFake).to.have.been.calledWith(204);
   });
+  it("plays a notice at generation 0, whatever the notice says", async () => {
+    const mainFn = fake();
+    await play({ mainFn, aggregateFn: fake.returns("some-aggregate") })(
+      {
+        body: {
+          message: {
+            data: Buffer.from(
+              JSON.stringify({ root, action, domain, service, generation: 99 }),
+            ).toString("base64"),
+          },
+        },
+      },
+      { sendStatus: fake() },
+    );
+    expect(mainFn.firstCall.args[0].generation).to.equal(0);
+  });
+  for (const generation of [undefined, 0, -1, 1.5, "8", null])
+    it(`refuses a play with no notice and the generation ${JSON.stringify(generation)}, before it reads the root`, async () => {
+      const mainFn = fake();
+      const aggregateFn = fake();
+      let status;
+      try {
+        await play({ mainFn, aggregateFn })(
+          { body: { root, domain, service, generation } },
+          { sendStatus: fake() },
+        );
+      } catch (error) {
+        status = error.statusCode;
+      }
+      expect(status).to.equal(400);
+      expect(aggregateFn).not.to.have.been.called;
+      expect(mainFn).not.to.have.been.called;
+    });
   it("should throw if bad data format", async () => {
     const mainFnFake = fake();
 

@@ -8,7 +8,9 @@ import unique from "../src/unique.js";
 import {
   count,
   find,
-  write,
+  write as marked,
+  remove,
+  generation,
   stream,
   connect,
   statementTimeout,
@@ -281,9 +283,19 @@ describe("PostgreSQL view store reads", () => {
 describe("PostgreSQL view store writes", () => {
   const original = deps.db;
   afterEach(() => (deps.db = original));
-  const store = { database: {}, table: '"s".views', schema };
-  // A database holding one row, or none.
-  const holding = (row, { written = 1 } = {}) => {
+  const store = {
+    database: {},
+    table: '"s".views',
+    marks: '"s".view_marks',
+    schema,
+  };
+  // Every write has a mark. Most of these tests are of the rest of a write,
+  // and are sent with this one.
+  const mark = { key: "some-key", number: 6, generation: 2 };
+  const write = (args) => marked({ mark, ...args });
+  // A database holding one row, or none, that takes a write's mark unless
+  // it is `stale`.
+  const holding = (row, { written = 1, stale = false } = {}) => {
     const statements = Object.assign([], { texts: [] });
     deps.db = {
       ...original,
@@ -297,6 +309,8 @@ describe("PostgreSQL view store writes", () => {
           values,
         ]);
         statements.texts.push(text);
+        if (text.includes("view_marks"))
+          return { rows: stale ? [] : [{ id: values[0] }] };
         return {
           rows: text.startsWith("SELECT doc") && row ? [{ doc: row }] : [],
           rowCount: written,
@@ -341,12 +355,68 @@ describe("PostgreSQL view store writes", () => {
       "SELECT pg_advisory_xact_lock(hashtextextended($1,",
       ['"s".views:some-id'],
     ]);
-    assert.equal(statements[2][0], "SELECT doc");
-    assert.deepEqual(statements[3], [
+    // The mark is taken under the lock and before the row is read.
+    assert.deepEqual(statements[2], [
+      "INSERT INTO",
+      ["some-id", "some-key", 6, 2],
+    ]);
+    assert.match(
+      statements.texts[1],
+      /WHERE NOT kept\.marks \? \$2\s+OR \(\s*\(kept\.marks -> \$2 ->> 0\)::numeric,\s*\(kept\.marks -> \$2 ->> 1\)::numeric\s*\) < \(\$3::numeric, \$4::numeric\)/,
+    );
+    assert.equal(statements[3][0], "SELECT doc");
+    assert.deepEqual(statements[4], [
       'UPDATE "s".views',
       ["some-id", JSON.stringify(result)],
     ]);
-    assert.equal(statements.length, 4);
+    assert.equal(statements.length, 5);
+  });
+  it("reads and writes nothing for a mark the row does not take", async () => {
+    const statements = holding(row(), { stale: true });
+    assert.equal(
+      await write({
+        store,
+        query: { "headers.id": "some-id" },
+        data: { "headers.id": "some-id", "body.name": "grace" },
+      }),
+      null,
+    );
+    assert.equal(statements.length, 3);
+    assert.equal(statements[2][0], "INSERT INTO");
+  });
+  it("removes in one transaction, the mark taken before the row, and removes nothing for a mark the row does not take", async () => {
+    const query = { "headers.id": "some-id", "body.name": "ada" };
+    let statements = holding(row());
+    assert.deepEqual(await remove({ store, query, mark }), { deletedCount: 1 });
+    assert.equal(statements[0], "READ COMMITTED");
+    assert.deepEqual(statements[1], [
+      "INSERT INTO",
+      ["some-id", "some-key", 6, 2],
+    ]);
+    assert.equal(statements[2][0], "DELETE FROM");
+    assert.equal(statements.length, 3);
+
+    statements = holding(row(), { stale: true });
+    assert.deepEqual(await remove({ store, query, mark }), { deletedCount: 0 });
+    assert.equal(statements.length, 2);
+  });
+  it("gives a replay the sequence's next number, as a number", async () => {
+    let asked;
+    deps.db = {
+      ...original,
+      query: async (statement) => {
+        asked = statement;
+        return { rows: [{ generation: "12" }] };
+      },
+    };
+    assert.equal(
+      await generation({
+        store: { ...store, generations: '"s".replay_generation' },
+      }),
+      12,
+    );
+    assert.equal(asked.text, "SELECT nextval($1::regclass) AS generation");
+    assert.deepEqual(asked.values, ['"s".replay_generation']);
   });
   it("makes a row only for a write that may, with the defaults a new row takes", async () => {
     let statements = holding(null);
@@ -358,7 +428,7 @@ describe("PostgreSQL view store writes", () => {
       }),
       null,
     );
-    assert.equal(statements.length, 3);
+    assert.equal(statements.length, 4);
     statements = holding(null);
     const made = await write({
       store,
@@ -373,7 +443,7 @@ describe("PostgreSQL view store writes", () => {
       headers: { id: "some-id", created: "2026-01-01T00:00:00.000Z" },
       body: { name: "ada", count: 0, tags: [], items: [] },
     });
-    assert.equal(statements[3][0], "INSERT INTO");
+    assert.equal(statements[4][0], "INSERT INTO");
   });
   it("finds the row by the query as the update cast it, holds it, and fails if it is not written", async () => {
     let casts = 0;
@@ -394,7 +464,7 @@ describe("PostgreSQL view store writes", () => {
     });
     // Once for the query and once for the value set.
     assert.equal(casts, 2);
-    assert.match(statements.texts[1], /FOR UPDATE$/);
+    assert.match(statements.texts[2], /FOR UPDATE$/);
 
     holding(row(), { written: 0 });
     await assert.rejects(
@@ -443,7 +513,7 @@ describe("PostgreSQL view store writes", () => {
         (error) => error.statusCode == 400,
         `${operator} ${path}`,
       );
-      assert.equal(statements.length, 3);
+      assert.equal(statements.length, 4);
     }
     // Nor is a number made inside one that is there.
     for (const anything of [5, "text", null, [{ n: 1 }]]) {
@@ -460,7 +530,7 @@ describe("PostgreSQL view store writes", () => {
         (error) => error.statusCode == 400,
         JSON.stringify(anything),
       );
-      assert.equal(statements.length, 3);
+      assert.equal(statements.length, 4);
     }
     // A member the filter leaves out is not looked at.
     holding({
@@ -548,7 +618,9 @@ describe("PostgreSQL view store writes", () => {
         JSON.stringify(data),
       );
       assert.ok(
-        !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
+        !statements.texts.some((text) =>
+          /^\s*(UPDATE|INSERT INTO "s"\.views\b)/.test(text),
+        ),
       );
     }
     // A path that leads nowhere is fine to remove.
@@ -726,7 +798,7 @@ describe("PostgreSQL view store writes", () => {
       data: { "body.items.$.undeclared": 1 },
     });
     assert.deepEqual(result, row());
-    assert.equal(statements.length, 4);
+    assert.equal(statements.length, 5);
   });
   it("renames nothing inside a list, and writes no field every object has", async () => {
     for (const data of [
@@ -749,7 +821,9 @@ describe("PostgreSQL view store writes", () => {
         JSON.stringify(data),
       );
       assert.ok(
-        !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
+        !statements.texts.some((text) =>
+          /^\s*(UPDATE|INSERT INTO "s"\.views\b)/.test(text),
+        ),
       );
     }
     assert.equal({}.x, undefined);
@@ -765,7 +839,7 @@ describe("PostgreSQL view store writes", () => {
       }),
       (error) => error.statusCode == 400,
     );
-    assert.equal(statements.length, 3);
+    assert.equal(statements.length, 4);
     // A field of an object may be named like a position written oddly.
     holding({
       headers: { id: "some-id" },
@@ -794,7 +868,7 @@ describe("PostgreSQL view store writes", () => {
         }),
         (error) => error.statusCode == 400,
       );
-      assert.equal(statements.length, 3);
+      assert.equal(statements.length, 4);
     }
   });
   it("refuses before it locks or writes anything", async () => {
@@ -887,7 +961,9 @@ describe("PostgreSQL view store writes", () => {
       );
       // Never written.
       assert.ok(
-        !statements.texts.some((text) => /^\s*(UPDATE|INSERT)/.test(text)),
+        !statements.texts.some((text) =>
+          /^\s*(UPDATE|INSERT INTO "s"\.views\b)/.test(text),
+        ),
       );
     }
   });

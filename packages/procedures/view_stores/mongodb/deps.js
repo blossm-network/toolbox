@@ -1,11 +1,4 @@
-import {
-  store,
-  find,
-  aggregate,
-  count,
-  write,
-  remove,
-} from "@blossm/mongodb-database";
+import { store, find, aggregate, count, write } from "@blossm/mongodb-database";
 import { string as dateString } from "@blossm/datetime";
 import viewStore from "@blossm/view-store";
 import formatSchema, {
@@ -26,5 +19,5 @@ export default {
   accepts,
   uuid,
   uuidValidator,
-  db: { store, find, count, write, remove, aggregate },
+  db: { store, find, count, write, aggregate },
 };

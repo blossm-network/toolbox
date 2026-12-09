@@ -1,0 +1,22 @@
+{
+  "name": "@blossm/view-store-replay-generation",
+  "description": "A view store POST handler that gives a replay its generation.",
+  "version": "0.0.0",
+  "main": "index.js",
+  "type": "module",
+  "author": "blossm.network",
+  "engines": {
+    "node": ">= 24.22.1"
+  },
+  "scripts": {
+    "test": "mocha --recursive"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "mocha": "^12.0.3",
+    "sinon": "^22.1.0",
+    "sinon-chai": "^4.0.1"
+  }
+}

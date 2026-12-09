@@ -10,7 +10,7 @@ import {
   find,
   count,
   stream,
-  remove,
+  remove as removing,
 } from "../../index.js";
 
 if (!process.env.TEST_POSTGRES_URL)
@@ -234,6 +234,12 @@ const any = (depth = 0) =>
         ],
       }
     : Object.assign({}, one(), random() < 0.3 ? one() : {});
+
+// Every mutation has a mark. These tests are of the rest of a mutation, so
+// each is sent as the first reading of a root of its own, which a row always
+// takes: test/integration/marks.js is of the marks.
+const mark = () => ({ key: randomUUID(), number: 0, generation: 0 });
+const remove = (args) => removing({ ...args, mark: mark() });
 
 describe("PostgreSQL view store, on PostgreSQL", () => {
   let database, views;
@@ -578,7 +584,7 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
     }
   });
 
-  it("removes at most one row, and none outside the query", async () => {
+  it("removes the row a removal names, and not where it is outside the query", async () => {
     const other = await createStore({
       database,
       namespace: `${run}_b`,
@@ -592,9 +598,14 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       });
     const matching = { "headers.context": context };
     assert.equal(await count({ store: other, query: matching }), 5);
-    assert.deepEqual(await remove({ store: other, query: matching }), {
-      deletedCount: 1,
-    });
+    const [inside] = await find({ store: other, query: matching });
+    assert.deepEqual(
+      await remove({
+        store: other,
+        query: { "headers.id": inside.headers.id, ...matching },
+      }),
+      { deletedCount: 1 },
+    );
     assert.equal(await count({ store: other, query: matching }), 4);
     assert.equal(await count({ store: other, query: {} }), 9);
     assert.deepEqual(
@@ -810,7 +821,7 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       }
     });
 
-    it("removes each row once when many remove at the same time", async () => {
+    it("removes a row once when many remove it at the same time", async () => {
       const racing = await createStore({
         database,
         namespace: `${run}_d`,
@@ -830,16 +841,18 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
         });
       const results = await Promise.all(
         Array.from({ length: 12 }, () =>
-          remove({ store: racing, query: { "body.name": "same" } }),
+          remove({
+            store: racing,
+            query: { "headers.id": "r2", "body.name": "same" },
+          }),
         ),
       );
       const removed = results.reduce(
         (sum, { deletedCount }) => sum + deletedCount,
         0,
       );
-      assert.ok(results.every(({ deletedCount }) => deletedCount <= 1));
-      assert.equal(await count({ store: racing, query: {} }), 5 - removed);
-      assert.ok(removed >= 1);
+      assert.equal(removed, 1);
+      assert.equal(await count({ store: racing, query: {} }), 4);
     });
   });
 });

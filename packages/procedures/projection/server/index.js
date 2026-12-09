@@ -5,6 +5,7 @@ export default async ({
   mainFn,
   rootStreamFn,
   playFn,
+  generationFn,
   aggregateFn,
   readFactFn,
   mutedEvents,
@@ -16,8 +17,9 @@ export default async ({
         replayStores,
         playFn,
         rootStreamFn,
+        generationFn,
       }),
-      { path: "/replay" }
+      { path: "/replay" },
     )
     .post(
       deps.play({
@@ -25,7 +27,7 @@ export default async ({
         aggregateFn,
         readFactFn,
         mutedEvents,
-      })
+      }),
     )
     .listen();
 };

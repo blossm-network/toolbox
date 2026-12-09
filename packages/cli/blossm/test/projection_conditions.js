@@ -99,7 +99,9 @@ describe("Generated projection helper semantics", () => {
       handler: async () => ({ id: "id", query, del: true }),
     });
     await test.run();
-    assert.deepStrictEqual(test.deletions, [["id", { query }]]);
+    assert.equal(test.deletions.length, 1);
+    assert.equal(test.deletions[0][0], "id");
+    assert.deepStrictEqual(test.deletions[0][1].query, query);
   });
   it("keeps a guard on the same field being changed", async () => {
     const query = { status: "active" };

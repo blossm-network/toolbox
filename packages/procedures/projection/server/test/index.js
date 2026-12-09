@@ -12,6 +12,7 @@ const replayStores = "some-replay-stores";
 const mainFn = "some-main-fn";
 const rootStreamFn = "some-aggregate-stream-fn";
 const playFn = "some-play-fn";
+const generationFn = "some-generation-fn";
 const aggregateFn = "some-aggregate-fn";
 const readFactFn = "some-read-fact-fn";
 
@@ -46,6 +47,7 @@ describe("Event handler", () => {
       mainFn,
       rootStreamFn,
       playFn,
+      generationFn,
       aggregateFn,
       readFactFn,
       mutedEvents,
@@ -61,6 +63,7 @@ describe("Event handler", () => {
       replayStores,
       playFn,
       rootStreamFn,
+      generationFn,
     });
     expect(playFake).to.have.been.calledWith({
       mainFn,

@@ -65,6 +65,14 @@ describe("View store PUT HTTP adapter", () => {
       update: { count: 2 },
       query: { count: 1 },
       arrayFilters: [{ "item.id": "one" }],
+      mark: {
+        network: "local",
+        service: "core",
+        domain: "thing",
+        root: "A",
+        number: 4,
+        generation: 0,
+      },
     };
     const res = { status: fake(() => res), send: fake() };
     await api.default({ writeFn, formatFn: ({ body }) => body })(
@@ -78,7 +86,28 @@ describe("View store PUT HTTP adapter", () => {
     expect(writeFn.firstCall.args[0].arrayFilters).to.deep.equal([
       { "item.id": "one" },
     ]);
+    expect(writeFn.firstCall.args[0].mark).to.include({
+      number: 4,
+      generation: 0,
+    });
     expect(res.status).to.have.been.calledWithExactly(200);
     expect(res.send.firstCall.args[0].view.body).to.deep.equal({ count: 2 });
+  });
+
+  it("answers 400, and writes nothing, when a write has no mark", async () => {
+    const writeFn = fake.resolves({});
+    const res = { status: fake(() => res), send: fake() };
+    let status;
+    try {
+      await api.default({ writeFn, formatFn: ({ body }) => body })(
+        { params: { id: "view" }, body: { update: { count: 2 } } },
+        res,
+      );
+    } catch (error) {
+      status = error.statusCode;
+    }
+    expect(status).to.equal(400);
+    expect(writeFn).not.to.have.been.called;
+    expect(res.send).not.to.have.been.called;
   });
 });

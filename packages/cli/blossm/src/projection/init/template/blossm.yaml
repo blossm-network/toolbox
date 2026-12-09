@@ -29,12 +29,13 @@ testing:
   #
   # The 'event' property specifies which handler is being tested.
   # The 'examples' property is an array of instructions
-  # with 'state', 'root', 'action', 'readFact' and 'result' properties.
+  # with 'state', 'id', 'readFact' and 'result' properties.
   #
-  # The 'state' property specifies the state of the aggregate before
-  # the event is applied. The 'action' property specifies the action,
-  # the 'id' property corresponds to the root,
-  # and the 'result' property specifies the expected state once the event is applied.
+  # The 'state' property specifies the state of the aggregate as the handler
+  # reads it, the 'id' property corresponds to the root,
+  # and the 'result' property specifies what the handler is expected to return.
+  # A handler is not given the action of the event that was played: it works
+  # a view out from the state alone.
   #
   # The readFact property takes an array of 'calls', each of which represents an instance
   # that the readFactFn may have been called. Pass a 'params' property that includes the expected
@@ -49,8 +50,7 @@ testing:
         domain: bird
         service: animals
       examples:
-        - action: chirp
-          id: some-id
+        - id: some-id
           state:
             volume: 1
             sound: cawwwcawww
@@ -58,8 +58,7 @@ testing:
             id: some-id
             update:
               latestSound: cawwwcawww
-        - action: chirp
-          id: some-id
+        - id: some-id
           state:
             volume: 5
             sound: cawwwcawww

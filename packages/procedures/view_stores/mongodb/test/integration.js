@@ -17,6 +17,7 @@ integration("MongoDB view store startup", function () {
   const viewStore = deps.viewStore;
   let connected = false;
   let composition;
+  let start;
 
   before(async () => {
     assert.match(
@@ -40,27 +41,29 @@ integration("MongoDB view store startup", function () {
     deps.viewStore = (options) => {
       composition = options;
     };
-    await server({
-      schema: {
-        value: Number,
-        email: String,
-        enabled: Boolean,
-        optional: String,
-        title: String,
-        status: String,
-        items: [{ id: String, label: String }],
-      },
-      indexes: [
-        [
-          { email: 1 },
-          { unique: true, partialFilterExpression: { "body.enabled": true } },
+    start = () =>
+      server({
+        schema: {
+          value: Number,
+          email: String,
+          enabled: Boolean,
+          optional: String,
+          title: String,
+          status: String,
+          items: [{ id: String, label: String }],
+        },
+        indexes: [
+          [
+            { email: 1 },
+            { unique: true, partialFilterExpression: { "body.enabled": true } },
+          ],
+          [{ optional: 1 }, { sparse: true }],
+          [{ title: "text" }, { name: "custom-search", weights: { title: 3 } }],
+          [{ title: 1 }, { unique: true, sparse: true }],
         ],
-        [{ optional: 1 }, { sparse: true }],
-        [{ title: "text" }, { name: "custom-search", weights: { title: 3 } }],
-        [{ title: 1 }, { unique: true, sparse: true }],
-      ],
-      secretFn: async () => undefined,
-    });
+        secretFn: async () => undefined,
+      });
+    await start();
   });
 
   after(async () => {
@@ -80,7 +83,11 @@ integration("MongoDB view store startup", function () {
   describe("marked mutations", () => {
     marks({
       rounds: 40,
-      store: () => composition,
+      store: () => ({
+        ...composition,
+        // A row gone and what was kept of it still there.
+        lose: (id) => mongoose.model("views").deleteOne({ "headers.id": id }),
+      }),
       context: { tenant: { root: "A", service: "core", network: "local" } },
     });
 
@@ -101,7 +108,7 @@ integration("MongoDB view store startup", function () {
       await composition.writeFn({
         query: row(id),
         data: data(id, { "body.value": 1 }),
-        mark: { key: "some-key", number: 3 },
+        mark: { key: "some-key", number: 3, generation: 2 },
       });
       const kept = async () =>
         (
@@ -109,17 +116,22 @@ integration("MongoDB view store startup", function () {
             .collection("view_marks")
             .findOne({ _id: id })
         )?.marks;
-      assert.deepEqual(await kept(), { "some-key": 3 });
+      assert.deepEqual(await kept(), {
+        "some-key": { number: 3, generation: 2 },
+      });
       const [found] = await composition.findFn({ query: row(id) });
       assert.equal(JSON.stringify(found).includes("some-key"), false);
       assert.deepEqual(
         await composition.removeFn(row(id), {
-          mark: { key: "other-key", number: 0 },
+          mark: { key: "other-key", number: 0, generation: 0 },
         }),
         { deletedCount: 1 },
       );
       assert.deepEqual(await composition.findFn({ query: row(id) }), []);
-      assert.deepEqual(await kept(), { "some-key": 3, "other-key": 0 });
+      assert.deepEqual(await kept(), {
+        "some-key": { number: 3, generation: 2 },
+        "other-key": { number: 0, generation: 0 },
+      });
     });
 
     it("says a value another row has alone is taken, not that the write was older, and keeps no mark of it", async () => {
@@ -129,13 +141,13 @@ integration("MongoDB view store startup", function () {
       await composition.writeFn({
         query: row(first),
         data: data(first, { "body.title": title }),
-        mark: { key: "k", number: 1 },
+        mark: { key: "k", number: 1, generation: 0 },
       });
       await assert.rejects(
         composition.writeFn({
           query: row(second),
           data: data(second, { "body.title": title }),
-          mark: { key: "k", number: 9 },
+          mark: { key: "k", number: 9, generation: 0 },
         }),
         (error) => error.code === 11000,
       );
@@ -149,7 +161,7 @@ integration("MongoDB view store startup", function () {
       const written = await composition.writeFn({
         query: row(second),
         data: data(second, { "body.title": `another ${second}` }),
-        mark: { key: "k", number: 2 },
+        mark: { key: "k", number: 2, generation: 0 },
       });
       assert.equal(written.body.title, `another ${second}`);
     });
@@ -209,12 +221,34 @@ integration("MongoDB view store startup", function () {
       },
     };
     const handler = del({ removeFn: composition.removeFn });
+    const mark = {
+      network: "local",
+      service: "core",
+      domain: "thing",
+      root: "some-root",
+      number: "1",
+      generation: "0",
+    };
+    // B's row by A: the row named is not A's, and stays.
     await handler(
       {
-        params: {},
+        params: { id: "tenant-b" },
         query: {
           query: { value: 2 },
           context: { tenant: context("A") },
+          mark: { ...mark, root: "another-root" },
+        },
+      },
+      response,
+    );
+    assert.deepEqual(result, { deletedCount: 0 });
+    await handler(
+      {
+        params: { id: "tenant-a" },
+        query: {
+          query: { value: 2 },
+          context: { tenant: context("A") },
+          mark,
         },
       },
       response,
@@ -227,8 +261,9 @@ integration("MongoDB view store startup", function () {
         {
           params: {},
           query: {
-            query: {},
+            query: { value: 2 },
             context: { tenant: context("B") },
+            mark,
           },
         },
         response,
@@ -236,8 +271,18 @@ integration("MongoDB view store startup", function () {
       (error) => error.statusCode === 400,
     );
     await assert.rejects(
-      handler({ params: { id: "tenant-b" }, query: {} }, response),
+      handler({ params: { id: "tenant-b" }, query: { mark } }, response),
       (error) => error.statusCode === 403,
+    );
+    await assert.rejects(
+      handler(
+        {
+          params: { id: "tenant-b" },
+          query: { context: { tenant: context("B") } },
+        },
+        response,
+      ),
+      (error) => error.statusCode === 400,
     );
     assert.equal(await model.countDocuments({ "headers.id": "tenant-b" }), 1);
   });
@@ -256,6 +301,7 @@ integration("MongoDB view store startup", function () {
       },
     });
     let notifications = 0;
+    let event = 0;
     const run = async (operation, push = false) => {
       const dispatch = async (handler, request) => {
         let statusCode, body;
@@ -290,10 +336,10 @@ integration("MongoDB view store startup", function () {
                   }),
                   { params: { id: body.id }, body: { ...body, context } },
                 ),
-              delete: (id, { query }) =>
+              delete: (id, { query, mark }) =>
                 dispatch(del({ removeFn: composition.removeFn }), {
                   params: { id },
-                  query: { query, context },
+                  query: { query, context, mark },
                 }),
             }),
           }),
@@ -309,8 +355,16 @@ integration("MongoDB view store startup", function () {
       );
       await projection.mainFn({
         aggregate: {
-          headers: { service: "core", domain: "example", root: "root" },
+          headers: {
+            network: "local",
+            service: "core",
+            domain: "example",
+            root: "root",
+            // Each run is of a later event, so the row takes each.
+            lastEventNumber: ++event,
+          },
         },
+        generation: 0,
         push,
       });
     };
@@ -491,5 +545,52 @@ integration("MongoDB view store startup", function () {
       fn: (row) => streamed.push(row.headers.id),
     });
     assert.deepEqual(streamed, ["index-four"]);
+  });
+
+  // It drops what the rows of the tests above took. The marked mutations
+  // below it in this file run after it, on rows of their own.
+  it("makes the marks' collection at start, before it serves, on a database that has none", async () => {
+    const collections = async () =>
+      (
+        await mongoose.connection.db
+          .listCollections({ name: "view_marks" })
+          .toArray()
+      ).length;
+    await mongoose.connection.dropCollection("view_marks");
+    assert.equal(await collections(), 0);
+    mongoose.deleteModel(/.*/);
+    __resetStoresForTest();
+    let there;
+    deps.viewStore = (options) => {
+      // What is there when the routes are handed over.
+      there = collections();
+      composition = options;
+    };
+    await start();
+    assert.equal(await there, 1);
+
+    // The first mutation, and the first replay, make no collection.
+    const id = `fresh-${Date.now()}`;
+    const written = await composition.writeFn({
+      query: { "headers.id": id },
+      data: {
+        "headers.id": id,
+        "headers.context": {
+          root: "A",
+          domain: "tenant",
+          service: "core",
+          network: "local",
+        },
+        "body.value": 1,
+      },
+      mark: { key: "k", number: 0, generation: 0 },
+    });
+    assert.equal(written.body.value, 1);
+    assert.equal(await composition.generationFn(), 1);
+    // Started again where the collection is, it starts.
+    mongoose.deleteModel(/.*/);
+    __resetStoresForTest();
+    await start();
+    assert.equal(await composition.generationFn(), 2);
   });
 });

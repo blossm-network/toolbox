@@ -2,13 +2,34 @@ import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { restore, fake, useFakeTimers } from "sinon";
 
-import { write, formatView, plan } from "../index.js";
+import { write as marked, formatView, plan } from "../index.js";
 import deps from "../deps.js";
 
 chai.use(sinonChai);
 const { expect } = chai;
 
 let clock;
+
+// Every write has a mark. These tests are of the rest of a write, so each is
+// sent with this one and the store is shown the write without it:
+// test/mark.js is of the mark.
+const write =
+  ({ writeFn, ...options }) =>
+  ({ id, body }) =>
+    marked({ ...options, writeFn: ({ mark: _, ...rest }) => writeFn(rest) })({
+      id,
+      body: {
+        ...body,
+        mark: {
+          network: "some-network",
+          service: "some-service",
+          domain: "some-domain",
+          root: "some-root",
+          number: 1,
+          generation: 0,
+        },
+      },
+    });
 
 const now = new Date();
 

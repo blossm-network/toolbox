@@ -109,32 +109,42 @@ export const stream = async ({ store, query, text, sort, parallel, fn }) => {
   }
 };
 
-// At most one row, the first by id, as MongoDB's deleteOne removes one.
-// A marked removal is of the row it names, and is kept whether or not the
-// row is there: what an older reading writes afterwards makes no row.
+// The row a removal names, where it meets the removal's query. The mark is
+// kept whether or not the row is there: what an older reading writes
+// afterwards makes no row. An older removal removes nothing.
 export const remove = ({ store, query, mark }) =>
-  run(() => {
-    const gone = async () => {
-      const { where, values } = translate(store);
-      const { rowCount } = await deps.db.query({
-        database: store.database,
-        text: `DELETE FROM ${store.table} WHERE id = (
-        SELECT id FROM ${store.table} WHERE ${where(query)}
-        ORDER BY id LIMIT 1 FOR UPDATE
-      )`,
-        values,
-      });
-      return { deletedCount: rowCount };
-    };
-    if (!mark) return gone();
-    return deps.db.createTransaction({
+  run(() =>
+    deps.db.createTransaction({
       database: store.database,
       isolation: "READ COMMITTED",
-      fn: async () =>
-        (await taken({ store, id: query["headers.id"], mark }))
-          ? gone()
-          : { deletedCount: 0 },
+      fn: async () => {
+        if (!(await taken({ store, id: query["headers.id"], mark })))
+          return { deletedCount: 0 };
+        const { where, values } = translate(store);
+        const { rowCount } = await deps.db.query({
+          database: store.database,
+          text: `DELETE FROM ${store.table} WHERE id = (
+            SELECT id FROM ${store.table} WHERE ${where(query)}
+            ORDER BY id LIMIT 1 FOR UPDATE
+          )`,
+          values,
+        });
+        return { deletedCount: rowCount };
+      },
+    }),
+  );
+
+// A replay's generation: a whole number above zero, higher than any this
+// store gave before, from a sequence beside the rows. Two asked at once get
+// two numbers, and no clock is read.
+export const generation = ({ store }) =>
+  run(async () => {
+    const { rows } = await deps.db.query({
+      database: store.database,
+      text: "SELECT nextval($1::regclass) AS generation",
+      values: [store.generations],
     });
+    return Number(rows[0].generation);
   });
 
 // Returns the row after the write, or null where no row met the query and
@@ -177,6 +187,7 @@ export default async ({
       stream({ store: views, query, text, sort, parallel, fn }),
     writeFn: ({ query, data, arrayFilters, mark }) =>
       write({ store: views, query, data, arrayFilters, mark }),
-    removeFn: (query, { mark } = {}) => remove({ store: views, query, mark }),
+    removeFn: (query, { mark }) => remove({ store: views, query, mark }),
+    generationFn: () => generation({ store: views }),
   });
 };

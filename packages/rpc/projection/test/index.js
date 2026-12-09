@@ -56,18 +56,19 @@ describe("Replay projection", () => {
           wait: enqueueWait,
         },
       })
-      .play({ root, domain, service });
+      .play({ root, domain, service, generation: 8 });
 
     expect(result).to.equal(response);
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [name, context, "projection"]
+      operationNameComponents: [name, context, "projection"],
     });
 
     expect(postFake).to.have.been.calledWith({
       root,
       domain,
       service,
+      generation: 8,
     });
     expect(inFake).to.have.been.calledWith({});
     expect(withFake).to.have.been.calledWith({
@@ -95,17 +96,18 @@ describe("Replay projection", () => {
 
     const { body: result } = await projection({
       name,
-    }).play({ root, domain, service });
+    }).play({ root, domain, service, generation: 8 });
 
     expect(result).to.equal(response);
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, "projection"]
+      operationNameComponents: [name, "projection"],
     });
     expect(postFake).to.have.been.calledWith({
       root,
       domain,
       service,
+      generation: 8,
     });
     expect(inFake).to.have.been.calledWith({});
     expect(withFake).to.have.been.calledWith({});

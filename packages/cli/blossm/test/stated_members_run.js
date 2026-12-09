@@ -80,10 +80,10 @@ const handled = async (example) => {
 };
 
 describe("Stated testing members are run where they are written", () => {
-  it("projection handler: gives an id, action or replay flag that is falsy", async () => {
+  it("projection handler: gives an id or replay flag that is falsy, and never an action", async () => {
     const state = { a: 1 };
     await handled({ state, id: 0, result: { state, id: 0 } });
-    await handled({ state, action: "", result: { state, action: "" } });
+    await handled({ state, action: "chirp", result: { state } });
     await handled({
       state,
       replayFlag: false,
