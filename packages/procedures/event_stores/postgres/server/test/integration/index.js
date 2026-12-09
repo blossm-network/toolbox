@@ -271,6 +271,88 @@ describe("Postgres event store integration", function () {
     expect(await api.countFn({ root: "raced" })).to.equal(1);
   });
 
+  describe("a reader during a multi-root write", () => {
+    // Five labelled events in one transaction: two on one root, three on another.
+    const batch = (label) =>
+      ["left", "right", "left", "right", "right"].map((side) => ({
+        event: event(`${side}-${label}`, { label }),
+      }));
+    // One statement across both roots, then each root's aggregate and count.
+    const seen = async (label) => [
+      (await api.findEventsFn({ query: { "payload.label": label } })).length,
+      (await read(`left-${label}`))?.state.total,
+      (await read(`right-${label}`))?.state.total,
+      await api.countFn({ root: `left-${label}` }),
+      await api.countFn({ root: `right-${label}` }),
+    ];
+
+    it("should see none of it while it is written and uncommitted, then all of it", async () => {
+      let written;
+      let commit;
+      const wrote = new Promise((resolve) => (written = resolve));
+      const held = new Promise((resolve) => (commit = resolve));
+      const write = api.createTransactionFn(async (transaction) => {
+        await postTransaction({
+          ...api,
+          eventData: batch("held"),
+          tx: { id: randomUUID(), path: [] },
+        })(transaction);
+        written();
+        await held;
+      });
+      // Read from here, outside the writer's transaction, on other connections.
+      try {
+        await Promise.race([wrote, write]);
+        expect(await seen("held")).to.deep.equal([
+          0,
+          undefined,
+          undefined,
+          0,
+          0,
+        ]);
+      } finally {
+        commit();
+        await write;
+      }
+      expect(await seen("held")).to.deep.equal([5, 2, 3, 2, 3]);
+    });
+
+    it("should see none or all of it, never a part, while writes race reads", async () => {
+      const found = new Set();
+      const totals = new Set();
+      for (let round = 0; round < 150; round++) {
+        let writing = true;
+        const write = append(batch(round)).finally(() => (writing = false));
+        const reader = async () => {
+          do {
+            const [events, left, right] = await Promise.all([
+              api.findEventsFn({ query: { "payload.label": round } }),
+              read(`left-${round}`),
+              read(`right-${round}`),
+            ]);
+            found.add(events.length);
+            totals.add(`${left?.state.total},${right?.state.total}`);
+          } while (writing);
+        };
+        await Promise.all([write, reader(), reader(), reader(), reader()]);
+      }
+      // Both sides of the commit were read, and nothing between them. The two
+      // aggregates are separate reads, so one may land either side of it.
+      expect([...found].sort()).to.deep.equal([0, 5]);
+      expect(
+        [...totals].filter(
+          (total) =>
+            ![
+              "undefined,undefined",
+              "undefined,3",
+              "2,undefined",
+              "2,3",
+            ].includes(total),
+        ),
+      ).to.deep.equal([]);
+    });
+  });
+
   it("should query nested payloads and array elements through the generic query", async () => {
     await append([
       { event: event("pink", { label: "pink", items: [{ code: "basket" }] }) },
