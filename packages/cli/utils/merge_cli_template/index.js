@@ -22,6 +22,7 @@ import writeCompose from "./src/write_compose/index.js";
 import writeBuild from "./src/write_build/index.js";
 import realOverStandIn from "./src/real_over_stand_in.js";
 import checkTesting from "./src/testing_contract.js";
+import checkCustomEnv from "./src/custom_env.js";
 import gatewayKeys from "./src/gateway_keys.js";
 import standIn from "./src/stand_in.js";
 import eventRules, {
@@ -727,6 +728,7 @@ const configure = async (workingDir, configFn, env, strict) => {
           procedureConfigs(rootDir.path()).map(({ config }) => config),
       });
     checkTesting(config);
+    checkCustomEnv(config);
     const baseConfig = (
       await import(baseConfigPath, { with: { type: "json" } })
     ).default;

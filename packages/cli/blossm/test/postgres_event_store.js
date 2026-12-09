@@ -331,6 +331,55 @@ describe("PostgreSQL event-store deployment", function () {
     });
   }
 
+  // Generated code tells a local build from a deployment by NODE_ENV, so a
+  // procedure cannot state it: its own variables are written after the build's.
+  for (const block of ["env", "devEnv"])
+    it(`rejects NODE_ENV under a procedure's ${block} before any gcloud command`, () => {
+      const { result, calls, remaining } = deploy(root, profile(), [], {
+        [block]: { development: { NODE_ENV: "local" } },
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(
+        result.stderr,
+        new RegExp(`blossm\\.yaml ${block}\\.development\\.NODE_ENV`),
+      );
+      assert.deepEqual(calls, []);
+      assert.deepEqual(remaining, []);
+    });
+
+  // A command gateway is one of the procedures whose own variables reach
+  // both the deployed service and the local build.
+  it("keeps the generated NODE_ENV beside a procedure's own variables", () => {
+    const { result, read } = deploy(
+      root,
+      profile({ core: { network: "core.network" } }),
+      [],
+      {},
+      {
+        domain: "command-gateway",
+        scriptDir: path.join(scriptDir, "../../command_gateway/deploy"),
+        source: "core/session/command_gateway",
+        procedure: {
+          procedure: "command-gateway",
+          domain: "session",
+          service: "core",
+          commands: [{ name: "start", protection: "none", network: "$core" }],
+          runtimeServiceAccounts: { development: own },
+          env: { development: { OTHER: "x" } },
+        },
+        files: {},
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const { variables } = deployment(yaml.parse(read("build.yaml")));
+    assert.equal(variables.NODE_ENV, "development");
+    assert.equal(variables.OTHER, "x");
+    const { environment } = yaml.parse(read("docker-compose.yaml")).services
+      .main;
+    assert.equal(environment.NODE_ENV, "local");
+    assert.equal(environment.OTHER, "x");
+  });
+
   it("leaves a Mongo workspace on its existing entrypoint and deployment", async () => {
     const { result, read, capture } = deploy(root, mongoProfile());
     assert.equal(result.status, 0, result.stderr);
