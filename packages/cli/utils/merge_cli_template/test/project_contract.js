@@ -5,6 +5,7 @@ import path from "node:path";
 import yaml from "yaml";
 
 import {
+  agentsOf,
   apis,
   capabilities,
   identities,
@@ -14,6 +15,7 @@ import {
   secretsRing,
   serviceAccount,
   serviceAgents,
+  stepCommands,
 } from "@blossm/gcp-project-contract";
 
 import writeBuild from "../src/write_build/index.js";
@@ -159,12 +161,21 @@ describe("What a generated build asks of a project", () => {
       })),
     );
 
+  // What each step needs, read off the rendered build.
+  const needsOf = (steps) => [
+    ...new Set(
+      steps.flatMap((step) =>
+        prerequisites(step).flatMap(({ needs }) => needs),
+      ),
+    ),
+  ];
+
   it("has an owner for everything every step of every build needs", () => {
-    const used = new Set();
+    const used = {};
     for (const { procedure, profile, steps } of everyBuild())
-      for (const step of steps)
+      for (const step of steps) {
         for (const { command, apis: called, needs } of prerequisites(step)) {
-          used.add(command);
+          used[command] ??= new Set();
           for (const need of needs)
             assert(
               owners.includes(capabilities[need]),
@@ -176,11 +187,177 @@ describe("What a generated build asks of a project", () => {
               `${procedure} with ${profile}: \`${command}\` calls ${name}, which setup does not enable`,
             );
         }
-    // Nothing is declared for a command no build runs.
+        for (const { words, flags } of stepCommands(step)) {
+          const command = Object.keys(used).find(
+            (key) => words == key || words.startsWith(`${key} `),
+          );
+          flags.forEach((flag) => used[command].add(flag));
+        }
+      }
+    // Nothing is declared for a command or a flag that no build gives.
     assert.deepEqual(
-      Object.keys(operations).filter((command) => !used.has(command)),
+      Object.entries(operations).flatMap(([command, { flags, asks }]) =>
+        used[command]
+          ? [...flags, ...Object.keys(asks)]
+              .filter((flag) => !used[command].has(flag))
+              .map((flag) => `${command} ${flag}`)
+          : [command],
+      ),
       [],
     );
+  });
+
+  // Written out here by hand, apart from the contract: what a build of each
+  // kind relies on. A step that comes to rely on something more, or stops
+  // relying on something, changes what is read off the build, and this
+  // fails until the change is stated here too.
+  const every = [
+    "applicationKeys",
+    "blockKeys",
+    "buildActsAsRuntime",
+    "buildProjectRoles",
+    "buildRegistryWrite",
+    "coreRegistryRead",
+    "quota",
+    "registry",
+    "runAgent",
+    "runtimeIdentity",
+    "schedulerAgent",
+    "schedulerJobs",
+    "secretKeys",
+    "service",
+  ];
+  const postgres = [
+    "buildGrantsSqlClient",
+    "buildSecretAdmin",
+    "passwordSecrets",
+    "sqlDatabases",
+    "sqlInstance",
+    "sqlRoles",
+  ];
+  const buckets = ["buildBucketAdmin", "rolesBucket", "secretsBucket"];
+  const queue = ["queues", "tasksAgent"];
+  const pushed = [
+    "buildActsAsPush",
+    "pubsubAgent",
+    "pushIdentity",
+    "subscriptions",
+    "topics",
+  ];
+  const named = [
+    "buildZoneAdmin",
+    "dnsDelegation",
+    "dnsRecords",
+    "dnsZone",
+    "organizationPolicy",
+  ];
+  const mapped = ["domainMapping", "domainVerification"];
+  const balanced = [
+    "buildLoadBalancerRoles",
+    "loadBalancer",
+    "loadBalancerEntries",
+  ];
+  const declares = ["applicationKeys", "blockKeys", "secretKeys"];
+  const expected = {
+    "event-store": [...every, ...postgres, ...queue, "topics"],
+    "view-store": [...every, ...postgres, ...buckets, ...queue],
+    command: [...every, ...buckets, ...queue, ...pushed],
+    projection: [...every, ...buckets, ...queue, ...pushed],
+    fact: [...every, ...buckets],
+    job: [...every, ...buckets, ...queue],
+    "view-composite": [...every, ...buckets],
+    "command-gateway": [...every, ...buckets, ...named, ...mapped, "roleFiles"],
+    "fact-gateway": [...every, ...buckets, ...named, ...mapped, "roleFiles"],
+    "view-gateway": [...every, ...buckets, ...named, ...mapped],
+  };
+  const gateways = ["command-gateway", "fact-gateway", "view-gateway"];
+  const without = (list, ...gone) =>
+    list.filter((need) => !gone.includes(need));
+  // How each profile changes what a kind relies on.
+  const under = {
+    "no VPC": (needs) => needs,
+    "a connector": (needs) => [...needs, "vpcConnector"],
+    "a direct VPC": (needs) => [...needs, "vpcNetwork"],
+    "a load balancer": (needs, kind) =>
+      gateways.includes(kind)
+        ? [...without(needs, ...mapped), ...balanced]
+        : needs,
+    MongoDB: (needs) => without(needs, ...postgres),
+    // An event store makes its own block keys whatever it declares, and a
+    // command gateway always reads its roles and uploads them.
+    "nothing declared": (needs, kind) =>
+      kind == "event-store"
+        ? needs
+        : without(
+            needs,
+            ...declares,
+            "secretsBucket",
+            ...pushed,
+            ...(["command-gateway", "fact-gateway"].includes(kind)
+              ? []
+              : ["buildBucketAdmin", "rolesBucket"]),
+          ),
+  };
+
+  for (const profile of Object.keys(profiles))
+    it(`relies on exactly what is expected of each kind of procedure, with ${profile}`, () => {
+      for (const procedure of procedures)
+        assert.deepEqual(
+          needsOf(render({ ...profiles[profile], procedure })).sort(),
+          [...new Set(under[profile](expected[procedure], procedure))].sort(),
+          procedure,
+        );
+    });
+
+  it("fails for a step that comes to rely on something new under a command already declared", () => {
+    const deploy = render({ ...profiles["no VPC"], procedure: "fact" }).find(
+      ({ args }) => args[0] == "run" && args[1] == "deploy",
+    );
+    assert.doesNotThrow(() => prerequisites(deploy));
+    // A new flag: a bucket mounted into the service.
+    assert.throws(
+      () =>
+        prerequisites({
+          ...deploy,
+          args: [
+            ...deploy.args,
+            "--add-volume=name=data,type=cloud-storage,bucket=b",
+          ],
+        }),
+      /No one has said what `gcloud run deploy --add-volume` asks of a project/,
+    );
+    // A new resource under the same family of commands.
+    assert.throws(
+      () =>
+        prerequisites({ ...deploy, args: ["run", "jobs", "deploy", "job"] }),
+      /No one has said what `gcloud run jobs deploy job`/,
+    );
+    // A flag already known to ask for something is counted as asking it.
+    const sql = (args) =>
+      prerequisites({ ...deploy, args })[0].needs.includes("sqlInstance");
+    assert(!sql(deploy.args));
+    assert(sql([...deploy.args, "--add-cloudsql-instances=p:r:i"]));
+  });
+
+  it("names for each kind the service agents its build relies on", () => {
+    const agents = {
+      runAgent: "run",
+      tasksAgent: "tasks",
+      schedulerAgent: "scheduler",
+      pubsubAgent: "pubsub",
+    };
+    for (const { procedure, profile, steps } of everyBuild())
+      assert.deepEqual(
+        needsOf(steps)
+          .filter((need) => need in agents)
+          .map((need) => agents[need])
+          .sort(),
+        agentsOf({
+          procedure,
+          events: { ...base, ...profiles[profile] }.events,
+        }).sort(),
+        `${procedure} with ${profile}`,
+      );
   });
 
   // What setup makes is what a build asks for, to the letter.

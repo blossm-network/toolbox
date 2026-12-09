@@ -455,7 +455,7 @@ through predefined or custom roles of the operator's choice:
 | Deploying as the runtime, and Scheduler jobs that call as it | `iam.serviceAccounts.actAs` on the runtime identity                                            |
 
 Predefined roles that hold the policy permissions are `roles/cloudkms.admin`,
-`roles/pubsub.admin`, `roles/cloudtasks.admin` and `roles/run.admin`.
+`roles/pubsub.admin`, `roles/cloudtasks.queueAdmin` and `roles/run.admin`.
 `roles/iam.serviceAccountUser` holds `iam.serviceAccounts.actAs`, and the build
 identity needs it on the runtime identity: the build deploys the service as
 that account and creates both Scheduler jobs with it as their OIDC account.

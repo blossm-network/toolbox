@@ -19,10 +19,10 @@ export const reads = {
   "iam service-accounts describe": {},
   "iam service-accounts get-iam-policy": {},
   "kms keyrings describe": {},
+  "kms keyrings get-iam-policy": {},
   "kms keys describe": {},
   "sql instances describe": {},
   "sql databases describe": {},
-  "sql users list": {},
   "secrets describe": {},
   "secrets versions describe": {},
   "secrets get-iam-policy": {},
@@ -34,6 +34,7 @@ export const reads = {
   "compute security-policies describe": {},
   "certificate-manager maps describe": {},
   "resource-manager org-policies describe": {},
+  "quotas info list": {},
   "domains list-user-verified": { global: true },
 };
 
@@ -92,7 +93,14 @@ export default ({ projects, account, run = gcloud }) => {
     if (!projects.includes(project))
       throw new Error(`config.yaml does not name the project ${project}.`);
     const { named, global } = reads[key];
-    if (named && args[key.split(" ").length] !== project)
+    if (
+      (named && args[key.split(" ").length] !== project) ||
+      args.some(
+        (arg) =>
+          /^--(billing-)?project\b/.test(arg) &&
+          arg != `--billing-project=${project}`,
+      )
+    )
       throw new Error(`\`gcloud ${words}\` is of another project.`);
     return [
       ...args,

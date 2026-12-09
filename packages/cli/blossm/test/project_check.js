@@ -15,6 +15,7 @@ import {
 
 import reader, { reads } from "../src/project/gcloud.js";
 import { check, exitCode, report } from "../src/project/check/index.js";
+import { Refusal } from "../src/project/load.js";
 import { expectedKey } from "../src/project/check/rows.js";
 
 // The check against a configuration of the shape of Dia's, an application
@@ -33,6 +34,25 @@ const BUILD = `blossm-build@${P}.iam.gserviceaccount.com`;
 const PUSH = `cloud-run-pubsub-invoker@${P}.iam.gserviceaccount.com`;
 const OPERATOR = "operator@example.com";
 const builder = `serviceAccount:${BUILD}`;
+const BILLING = "0A1B2C-3D4E5F-6A7B8C";
+const QUOTA = `quotas info list --service=run.googleapis.com --billing-project=${P} --project=${P}`;
+const RING = `kms keyrings get-iam-policy secrets-bucket --location=global --project=${P}`;
+const POLICY = `projects get-iam-policy ${P}`;
+// The region's CPU limit as the quota read gives it, in thousandths.
+const quota = (value, region = R) => [
+  { metric: "run.googleapis.com/memory_allocation", dimensionsInfos: [] },
+  {
+    metric: "run.googleapis.com/cpu_allocation",
+    dimensionsInfos: [
+      { dimensions: { region: "elsewhere" }, details: { value: "1" } },
+      {
+        dimensions: { region },
+        details: { value },
+        applicableLocations: [region],
+      },
+    ],
+  },
+];
 
 const bind = (member, roles) =>
   roles.map((role) => ({ role, members: [member] }));
@@ -52,7 +72,10 @@ const ready = () => ({
     projectNumber: N,
     lifecycleState: "ACTIVE",
   },
-  [`billing projects describe ${P}`]: { billingEnabled: true },
+  [`billing projects describe ${P}`]: {
+    billingEnabled: true,
+    billingAccountName: `billingAccounts/${BILLING}`,
+  },
   [`services list --enabled --project=${P}`]: apis.baseline.map((name) => ({
     config: { name },
   })),
@@ -87,7 +110,10 @@ const ready = () => ({
   [`storage buckets describe gs://${P}-secrets --project=${P}`]: bucket,
   [`storage buckets get-iam-policy gs://${P}-secrets --project=${P}`]: policy(
     bind(builder, grants.build.secretsBucket),
+    bind(`user:${OPERATOR}`, grants.operator.secretsBucket),
   ),
+  [RING]: policy(bind(`user:${OPERATOR}`, grants.operator.secretsRing)),
+  [QUOTA]: quota("20000"),
   [`storage buckets describe gs://${P}-roles --project=${P}`]: bucket,
   [`storage buckets get-iam-policy gs://${P}-roles --project=${P}`]: policy(
     bind(builder, grants.build.rolesBucket),
@@ -112,11 +138,6 @@ const ready = () => ({
   [`sql databases describe blossm --instance=blossm-pg --project=${P}`]: {
     name: "blossm",
   },
-  [`sql users list --instance=blossm-pg --project=${P}`]: [
-    { name: "postgres" },
-    { name: "blossm_runtime" },
-    { name: "blossm_views_runtime" },
-  ],
   [`secrets describe blossm-postgres-password --project=${P}`]: {
     replication: { userManaged: { replicas: [{ location: R }] } },
   },
@@ -128,9 +149,14 @@ const ready = () => ({
   [`iam service-accounts get-iam-policy ${BUILD} --project=${P}`]: policy(),
 });
 
-// What a gateway asks for besides.
+// What a gateway asks for besides, with the command it routes to.
+const ACCESS = `kms keys describe access --keyring=jwt --location=global --project=${P}`;
 const gateway = () => ({
   ...ready(),
+  [ACCESS]: {
+    purpose: "ASYMMETRIC_SIGN",
+    versionTemplate: { algorithm: "PQ_SIGN_ML_DSA_65" },
+  },
   [`kms keys describe caller-hmac-key --keyring=secrets-bucket --location=global --project=${P}`]:
     { purpose: "ENCRYPT_DECRYPT" },
   [`dns managed-zones describe example-development --project=${P}`]: {
@@ -214,8 +240,11 @@ describe("blossm project check", () => {
       assert.deepEqual(statusOf(result), {
         [`project ${P}`]: "READY",
         billing: "READY",
+        "billing account": "EXTERNAL",
         APIs: "READY",
-        "Google's service agents": "READY",
+        "Google's service agent for run": "READY",
+        "Google's service agent for scheduler": "READY",
+        "Google's service agent for tasks": "READY",
         "registry blossm": "READY",
         "build identity": "READY",
         "build identity's project roles": "READY",
@@ -229,22 +258,38 @@ describe("blossm project check", () => {
         "key ring secrets-bucket": "READY",
         "push identity": "READY",
         "build identity acts as the push identity": "READY",
-        "runtime identity": "READY",
+        [`runtime identity of ${session}/event_store`]: "READY",
         "Cloud SQL instance blossm-pg": "READY",
         "database blossm": "READY",
         "database login blossm_runtime": "EXTERNAL",
         "password secret blossm-postgres-password": "READY",
         "password secret blossm-postgres-password, version 1": "READY",
-        "build identity grants the password secret": "READY",
+        "build identity grants the password secret blossm-postgres-password":
+          "READY",
         "build identity grants the Cloud SQL client role": "READY",
         "VPC connector": "READY",
-        "Cloud Run CPU quota": "EXTERNAL",
+        "Cloud Run CPU quota": "READY",
         "operator's project roles": "READY",
         "operator acts as the build identity": "READY",
         "operator uploads a build's source": "READY",
+        "operator stores a secret": "READY",
+        "operator makes and uses a secret's key": "READY",
       });
       assert.equal(exitCode(result.rows), 3);
-      assert.match(result.text, /\nREADY BUT FOR THE EXTERNAL ROWS$/);
+      assert.match(
+        result.text,
+        /\nPROJECT READY; EXTERNAL CONFIRMATIONS REMAIN$/,
+      );
+      // The only things left to a person: who pays, and the SQL login.
+      assert.deepEqual(
+        result.rows
+          .filter(({ status }) => status == "EXTERNAL")
+          .map(({ capability }) => capability),
+        ["billingAccount", "sqlRoles"],
+      );
+      // Which account pays is never said, and the login is never listed.
+      assert(!(result.text + JSON.stringify(result.rows)).includes(BILLING));
+      assert(!result.issued.flat().includes("users"));
       // Every row is owned by someone.
       for (const row of result.rows)
         assert(["bootstrap", "deploy", "external"].includes(row.owner));
@@ -377,6 +422,9 @@ describe("blossm project check", () => {
         ["projects", "add-iam-policy-binding", P],
         ["iam", "service-accounts", "create", "some-account"],
         ["sql", "users", "set-password", "blossm_runtime"],
+        ["sql", "users", "list", "--instance=blossm-pg"],
+        ["kms", "keyrings", "set-iam-policy", "secrets-bucket"],
+        ["quotas", "preferences", "create"],
         ["services", "enable", "run.googleapis.com"],
         ["kms", "decrypt"],
         ["dns", "managed-zones", "set-iam-policy", "zone"],
@@ -390,6 +438,15 @@ describe("blossm project check", () => {
         () => read(["projects", "describe", "another-project"]),
         /another project/,
       );
+      // Nor one billed to, or pointed at, a project of the caller's choosing.
+      for (const flag of [
+        "--billing-project=another-project",
+        "--project=another-project",
+      ])
+        assert.throws(
+          () => read(["quotas", "info", "list", flag]),
+          /another project/,
+        );
       assert.deepEqual(ran, []);
       // Every read is one that changes nothing.
       for (const command of Object.keys(reads))
@@ -546,15 +603,28 @@ describe("blossm project check", () => {
         ),
       );
       assert.deepEqual(added, {
+        [`runtime identity of ${session}/command_gateway`]: "READY",
         "stored secret caller-hmac-key": "READY",
         "DNS zone example-development": "READY",
         "build identity administers the zone": "READY",
         "DNS delegation": "EXTERNAL",
         "domain verification": "EXTERNAL",
         "organization policy": "READY",
+        // The command it routes to, which its deployment calls.
+        [`runtime identity of ${session}/commands/start`]: "READY",
+        "key jwt/access": "READY",
       });
-      // A gateway keeps no data: nothing of PostgreSQL is read for it.
-      assert(!result.issued.flat().some((arg) => /^(sql|secrets)$/.test(arg)));
+      // And that command's event store, with the database it is kept in.
+      assert.equal(result.by["database blossm"].status, "READY");
+      assert.equal(
+        result.by[`runtime identity of ${session}/event_store`].status,
+        "READY",
+      );
+      // All three services count against the region's CPU.
+      assert.match(
+        result.by["Cloud Run CPU quota"].detail,
+        /^3 services count 3000 thousandths of a CPU in us-east1, within the limit of 20000$/,
+      );
       assert.equal(exitCode(result.rows), 3);
     });
     it("says a gateway's missing secret, unverified domain and forbidding policy", async () => {
@@ -573,7 +643,7 @@ describe("blossm project check", () => {
     });
 
     it("checks a command's declared key against what a deployment's own step would make", async () => {
-      const line = `kms keys describe access --keyring=jwt --location=global --project=${P}`;
+      const line = ACCESS;
       const key = (found) =>
         checked(`${session}/commands/start`, {
           answers: { ...ready(), ...(found && { [line]: found }) },
@@ -630,7 +700,10 @@ describe("blossm project check", () => {
         ],
         ["secrets bucket", "vendors.cloud.gcp.secretsBuckets.development"],
         ["VPC connector", "vendors.cloud.gcp.vpcConnectors.development"],
-        ["runtime identity", "runtimeServiceAccounts.development"],
+        [
+          `runtime identity of ${session}/event_store`,
+          "runtimeServiceAccounts.development",
+        ],
       ]) {
         assert.equal(by[what].status, "MISSING", what);
         assert(by[what].detail.includes(detail), by[what].detail);
@@ -668,7 +741,8 @@ describe("blossm project check", () => {
         [`compute networks subnets describe subnet --region=${R} --project=${P}`]:
           { network: `projects/${P}/global/networks/network` },
         [`compute url-maps describe gateways --global --project=${P}`]: {},
-        [`compute security-policies describe gateways --project=${P}`]: {},
+        [`compute security-policies describe gateways --global --project=${P}`]:
+          {},
       };
       const result = await checked(`${session}/command_gateway`, {
         cwd,
@@ -748,7 +822,7 @@ describe("blossm project check", () => {
       assert.match(result.by["core node key"].detail, /core-node-key/);
       assert.match(
         result.text,
-        /\nPROJECT READY BUT FOR THE EXTERNAL ROWS, CORE ATTACHMENT UNPROVEN$/,
+        /\nPROJECT READY; EXTERNAL CONFIRMATIONS REMAIN, CORE ATTACHMENT UNPROVEN$/,
       );
       // Were every row READY, it would still not be called attached.
       const all = result.rows.map((row) => ({ ...row, status: "READY" }));
@@ -782,7 +856,7 @@ describe("blossm project check", () => {
 
     it("asks nothing of a core for the core itself", async () => {
       const { rows } = await checked(`${session}/event_store`);
-      assert(!rows.some(({ what }) => /core/.test(what)));
+      assert(!rows.some(({ what }) => /^core |the core registry/.test(what)));
     });
   });
 
@@ -805,10 +879,252 @@ describe("blossm project check", () => {
         /config\.yaml names no project for production/,
       );
     });
+    it("a config.yaml or a procedure that says something malformed", async () => {
+      for (const change of [
+        (gcp) => (gcp.maxInstances.development = 0),
+        (gcp) => (gcp.cpu.development = 3),
+        (gcp) => (gcp.vpcConnectors.development = "Not A Name"),
+      ]) {
+        const cwd = workspace((config) => change(config.vendors.cloud.gcp));
+        const { run, ran } = stand(ready());
+        await assert.rejects(
+          check({
+            target: `${session}/event_store`,
+            env: "development",
+            cwd,
+            run,
+          }),
+          (error) =>
+            error instanceof Refusal &&
+            /vendors\.cloud\.gcp/.test(error.message),
+        );
+        assert.deepEqual(ran, []);
+      }
+      // A procedure the one named calls, not only the one named.
+      const cwd = workspace((config, dir) =>
+        fs.writeFileSync(
+          path.join(dir, session, "commands/start/blossm.yaml"),
+          "name: start\ndomain: session\nservice: core\nprocedure: command\nvpcEgress:\n  development: nonsense\n",
+        ),
+      );
+      const { run, ran } = stand(gateway());
+      await assert.rejects(
+        check({
+          target: `${session}/command_gateway`,
+          env: "development",
+          cwd,
+          run,
+        }),
+        Refusal,
+      );
+      assert.deepEqual(ran, []);
+    });
     it("no procedure, or a path that holds none", async () => {
       await refused({}, /--for/);
       await refused({ target: "services/nowhere" }, /no blossm\.yaml/);
     });
+  });
+
+  describe("the procedures a deployment calls", () => {
+    it("are checked for with the one named, each row once", async () => {
+      const result = await checked(`${session}/command_gateway`, {
+        answers: gateway(),
+        account: OPERATOR,
+      });
+      const whats = result.rows.map(({ what }) => what);
+      assert.deepEqual(whats, [...new Set(whats)]);
+      // A key the command declares, missing, fails the gateway's check.
+      const { [ACCESS]: gone, ...answers } = gateway();
+      const without = await checked(`${session}/command_gateway`, { answers });
+      assert.equal(without.by["key jwt/access"].status, "MISSING");
+      assert.equal(exitCode(without.rows), 1);
+      assert(gone);
+    });
+
+    it("are UNKNOWN where the workspace does not hold one", async () => {
+      const cwd = workspace((config, dir) =>
+        fs.renameSync(
+          path.join(dir, session, "commands/start/blossm.yaml"),
+          path.join(dir, session, "commands/start/elsewhere.yaml"),
+        ),
+      );
+      const { by, rows } = await checked(`${session}/command_gateway`, {
+        cwd,
+        answers: gateway(),
+        account: OPERATOR,
+      });
+      assert.deepEqual(
+        [by["procedures it calls"].status, by["procedures it calls"].detail],
+        [
+          "UNKNOWN",
+          "not in this workspace, so not checked for: command start session core",
+        ],
+      );
+      assert.equal(exitCode(rows), 2);
+    });
+  });
+
+  describe("the region's CPU quota", () => {
+    const quotaOf = (answer, target = `${session}/event_store`, cwd = dia) =>
+      checked(target, {
+        cwd,
+        answers: { ...gateway(), [QUOTA]: answer },
+      }).then(({ by }) => [
+        by["Cloud Run CPU quota"].status,
+        by["Cloud Run CPU quota"].detail,
+      ]);
+    it("is READY within the limit, and MISSING over it, by what the read says", async () => {
+      assert.deepEqual(await quotaOf(quota("1000")), [
+        "READY",
+        "1 service counts 1000 thousandths of a CPU in us-east1, within the limit of 1000",
+      ]);
+      assert.deepEqual(await quotaOf(quota("999")), [
+        "MISSING",
+        "1 service counts 1000 thousandths of a CPU in us-east1, over the limit of 999: lower maxInstances.development or ask Google to raise the quota",
+      ]);
+      // Counted over every service of the closure, at config.yaml's size.
+      const cwd = workspace((config) => {
+        config.vendors.cloud.gcp.maxInstances.development = 4;
+        config.vendors.cloud.gcp.cpu.development = 2;
+      });
+      const gatewayOf = (value) =>
+        quotaOf(quota(value), `${session}/command_gateway`, cwd);
+      assert.equal((await gatewayOf("24000"))[0], "READY");
+      assert.match(
+        (await gatewayOf("23999"))[1],
+        /^3 services count 24000 thousandths/,
+      );
+      // No limit at all, and either shape the list is printed in.
+      assert.equal((await quotaOf(quota("-1")))[0], "READY");
+      assert.equal((await quotaOf({ quotaInfos: quota("1000") }))[0], "READY");
+    });
+    it("is UNKNOWN when the read is refused or names no limit for the region", async () => {
+      assert.equal((await quotaOf(denied))[0], "UNKNOWN");
+      assert.deepEqual(await quotaOf(quota("1000", "europe-west1")), [
+        "UNKNOWN",
+        "the read names no CPU limit for us-east1",
+      ]);
+      assert.equal((await quotaOf([]))[0], "UNKNOWN");
+    });
+    it("is a person's to confirm only where config.yaml sets no bound", async () => {
+      const cwd = workspace(
+        (config) => delete config.vendors.cloud.gcp.maxInstances,
+      );
+      const { by, issued } = await checked(`${session}/event_store`, { cwd });
+      assert.equal(by["Cloud Run CPU quota"].status, "EXTERNAL");
+      assert(!issued.flat().includes("quotas"));
+    });
+  });
+
+  describe("Google's service agents", () => {
+    const agent = (name) => `serviceAccount:${serviceAgents[name].member(N)}`;
+    const agents = (target, change) => {
+      const answers = gateway();
+      answers[POLICY].bindings = change(answers[POLICY].bindings);
+      return checked(target, { answers }).then(({ by, rows }) => ({
+        by,
+        rows,
+        of: (name) => by[`Google's service agent for ${name}`],
+      }));
+    };
+    const without = (name) => (bindings) =>
+      bindings.filter(({ members }) => !members.includes(agent(name)));
+
+    it("are asked for only where a procedure checked for relies on one", async () => {
+      // An event store is pushed nothing, so Pub/Sub's is not looked for.
+      const store = await agents(`${session}/event_store`, without("pubsub"));
+      assert.equal(store.of("pubsub"), undefined);
+      assert.equal(store.of("tasks").status, "READY");
+      // A gateway has no queue. The command it routes to has.
+      const cwd = workspace((config, dir) =>
+        fs.writeFileSync(
+          path.join(dir, session, "command_gateway/blossm.yaml"),
+          "domain: session\nservice: core\nprocedure: command-gateway\nruntimeServiceAccounts:\n  development: gateway@example-network-development.iam.gserviceaccount.com\n",
+        ),
+      );
+      const { by } = await checked(`${session}/command_gateway`, {
+        cwd,
+        answers: gateway(),
+      });
+      assert.equal(by["Google's service agent for tasks"], undefined);
+      assert.equal(by["Google's service agent for run"].status, "READY");
+    });
+
+    it("are a person's to wait for when not made yet, and MISSING when made without the role", async () => {
+      const fresh = await agents(`${session}/event_store`, without("tasks"));
+      assert.equal(fresh.of("tasks").status, "EXTERNAL");
+      assert.match(fresh.of("tasks").detail, /^not made yet/);
+      assert(!fresh.rows.some(({ status }) => status == "MISSING"));
+
+      const stripped = await agents(`${session}/event_store`, (bindings) => [
+        ...without("tasks")(bindings),
+        { role: "roles/logging.logWriter", members: [agent("tasks")] },
+      ]);
+      assert.deepEqual(
+        [stripped.of("tasks").status, stripped.of("tasks").detail],
+        ["MISSING", "without its default role roles/cloudtasks.serviceAgent"],
+      );
+    });
+  });
+
+  describe("what the person deploying holds to store a secret", () => {
+    it("is MISSING without leave on the secrets bucket or its key ring", async () => {
+      const answers = ready();
+      answers[
+        `storage buckets get-iam-policy gs://${P}-secrets --project=${P}`
+      ] = policy(bind(builder, grants.build.secretsBucket));
+      answers[RING] = policy(
+        bind(`user:${OPERATOR}`, ["roles/cloudkms.cryptoKeyEncrypter"]),
+      );
+      const { by } = await checked(`${session}/event_store`, {
+        answers,
+        account: OPERATOR,
+      });
+      assert.deepEqual(
+        [
+          by["operator stores a secret"].status,
+          by["operator stores a secret"].detail,
+        ],
+        ["MISSING", "lacks roles/storage.objectAdmin"],
+      );
+      assert.deepEqual(
+        [
+          by["operator makes and uses a secret's key"].status,
+          by["operator makes and uses a secret's key"].detail,
+        ],
+        ["MISSING", "lacks roles/cloudkms.admin"],
+      );
+    });
+  });
+
+  it("asks of the build identity leave over queues, and not over tasks", async () => {
+    const roles = [
+      "roles/logging.logWriter",
+      "roles/run.admin",
+      "roles/cloudtasks.queueAdmin",
+      "roles/pubsub.admin",
+      "roles/cloudscheduler.admin",
+      "roles/cloudkms.admin",
+    ];
+    const answers = ready();
+    answers[POLICY] = policy(
+      answers[POLICY].bindings.filter(
+        ({ members, condition }) => condition || !members.includes(builder),
+      ),
+      bind(builder, roles),
+    );
+    const held = await checked(`${session}/event_store`, { answers });
+    assert.equal(held.by["build identity's project roles"].status, "READY");
+    // Leave to deploy without leave to say who may call is not enough.
+    answers[POLICY] = policy(
+      answers[POLICY].bindings.filter(({ role }) => role != "roles/run.admin"),
+      bind(builder, ["roles/run.developer"]),
+    );
+    const lacking = await checked(`${session}/event_store`, { answers });
+    assert.equal(
+      lacking.by["build identity's project roles"].detail,
+      "lacks roles/run.admin",
+    );
   });
 
   // The command itself, with a `gcloud` of the test's own first on the PATH:
@@ -873,6 +1189,27 @@ describe("blossm project check", () => {
       /^Refused: config\.yaml's development project is not another-project\.\n$/,
     );
     assert.equal(fs.readFileSync(asked, "utf8"), "");
+
+    // A gcloud that answers what no read expects: the check stops on a
+    // fault of its own, says only its kind, and does not call it a refusal.
+    fs.writeFileSync(
+      path.join(bin, "gcloud"),
+      `#!/bin/sh\necho "$*" >> "${asked}"\necho '{"leak":"${LEAK}"}'\n`,
+      { mode: 0o755 },
+    );
+    const failed = blossm(
+      "-e",
+      "development",
+      "--for",
+      `${session}/event_store`,
+    );
+    assert.equal(failed.status, 70);
+    assert.equal(
+      failed.stderr,
+      "Failed: the check stopped on a fault of its own (TypeError), and proved nothing.\n",
+    );
+    assert.equal(failed.stdout, "");
+    assert.notEqual(fs.readFileSync(asked, "utf8"), "");
   });
 
   it("reports on every capability setup or a person owns", async () => {
@@ -897,6 +1234,8 @@ describe("blossm project check", () => {
         file,
         yaml.stringify({
           ...yaml.parse(fs.readFileSync(file, "utf8")),
+          // Run on an event, so pushed by Pub/Sub.
+          events: [{ domain: "session", service: "core", action: "start" }],
           vpcEgress: { development: { network: "network", subnet: "subnet" } },
         }),
       );
@@ -914,9 +1253,7 @@ describe("blossm project check", () => {
       Object.entries(capabilities)
         .filter(([id, owner]) => owner != "deploy" && !reported.has(id))
         .map(([id]) => id),
-      // Whether a billing account exists is its owner's to know: the check
-      // reads only that the project is linked to one.
-      ["billingAccount"],
+      [],
     );
   });
 });

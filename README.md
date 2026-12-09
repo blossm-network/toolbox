@@ -360,7 +360,7 @@ To see whether a project is ready for a procedure's first deployment, run this f
 blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
 ```
 
-It reads the project your **config.yaml** names for the environment and changes nothing. It reads no secret, and refuses a project that **config.yaml** does not name. It prints one row per thing the deployment relies on:
+It reads the project your **config.yaml** names for the environment and changes nothing. It reads no secret, and refuses a project that **config.yaml** does not name. It checks for the procedure you name and for every procedure its deployment calls, and theirs, and prints one row per thing those deployments rely on:
 
 | Status | Meaning |
 | --- | --- |
@@ -370,7 +370,9 @@ It reads the project your **config.yaml** names for the environment and changes 
 | `UNKNOWN` | A read was refused or incomplete, so nothing is proved. |
 | `EXTERNAL` | It is yours to do or confirm, where no read reaches. |
 
-It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing, 3 when only `EXTERNAL` rows are left, and 64 when it refused to read at all. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
+It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, and 70 when it stopped on a fault of its own and proved nothing.
+
+Some rows stay `EXTERNAL` however ready the project is: which billing account pays, and what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. The read gives the limit and not what is already in use. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
 
 1. [Compute](#compute)
 2. [Databases](#databases)

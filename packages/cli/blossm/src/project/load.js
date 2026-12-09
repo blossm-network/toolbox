@@ -2,9 +2,21 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 
-// What `blossm project` works from: the procedure named, the config.yaml of
-// the workspace it is in, and the one project that config.yaml names for the
-// environment. Nothing is read from anywhere else, and a project that
+import {
+  buildServiceAccount,
+  cloudRun,
+  postgresConnection,
+  registry,
+  storeKey,
+  storeKind,
+} from "@blossm/merge-cli-template/src/deployment_config.js";
+import directCallees from "@blossm/merge-cli-template/src/direct_callees.js";
+import procedureConfigs from "@blossm/merge-cli-template/src/procedure_configs.js";
+import { dependencyIsConfig } from "@blossm/merge-cli-template/src/resolve_transient_info.js";
+
+// What `blossm project` works from: the procedure named and those it calls,
+// the config.yaml of the workspace they are in, and the one project that
+// config.yaml names for the environment. Nothing is read from anywhere else, and a project that
 // config.yaml does not name is refused.
 export class Refusal extends Error {}
 const refuse = (message) => {
@@ -24,6 +36,26 @@ const workspaceConfig = (dir) => {
     if (fs.existsSync(file)) return file;
     if (at == path.dirname(at)) return undefined;
   }
+};
+
+// The procedure and every procedure its deployment calls, and theirs: the
+// same callees a build grants its runtime identity leave to reach, followed
+// through the workspace. `absent` holds what is called and not found there.
+const closure = ({ file, procedure, root, coreIsOwn }) => {
+  const workspace = procedureConfigs(root);
+  const found = [{ file, config: procedure }];
+  const absent = [];
+  // Grows as it is walked.
+  for (const { config } of found)
+    for (const callee of directCallees(config, { coreIsOwn })) {
+      const { queued, ...named } = callee;
+      const match = workspace.find(({ config }) =>
+        dependencyIsConfig(named, config),
+      );
+      if (!match) absent.push(named);
+      else if (!found.some(({ file }) => file == match.file)) found.push(match);
+    }
+  return { found, absent };
 };
 
 export default ({ target, env, project: stated, cwd = process.cwd() }) => {
@@ -47,5 +79,39 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
   if (typeof region != "string" || !region)
     refuse("config.yaml names no region.");
 
-  return { config, procedure, project, region, env };
+  // Everything config.yaml and the procedures say is worked out here, before
+  // anything is read: what is malformed is refused with nothing asked of
+  // the project.
+  try {
+    const root = path.dirname(configFile);
+    const { found, absent } = closure({
+      file,
+      procedure,
+      root,
+      coreIsOwn: !config.core?.network || config.core.network == config.network,
+    });
+    return {
+      config,
+      project,
+      region,
+      env,
+      absent,
+      registry: registry({ env, config }),
+      build: buildServiceAccount({ env, config }),
+      procedures: found.map(({ file, config: procedure }) => {
+        const store = storeKey(procedure.procedure);
+        return {
+          procedure,
+          at: path.relative(root, path.dirname(file)) || ".",
+          run: cloudRun({ env, config, procedure }),
+          ...(store &&
+            storeKind(config, procedure.procedure) == "postgres" && {
+              postgres: postgresConnection({ env, config, store }),
+            }),
+        };
+      }),
+    };
+  } catch (error) {
+    return refuse(error.message);
+  }
 };

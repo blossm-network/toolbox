@@ -5,8 +5,6 @@ service: core
 commands:
   - name: start
     protection: context
-  - name: save
-    privileges: none
 runtimeServiceAccounts:
   development: blossm-session-gateway@example-network-development.iam.gserviceaccount.com
 procedure: command-gateway
