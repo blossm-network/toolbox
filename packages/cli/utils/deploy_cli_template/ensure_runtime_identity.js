@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import yaml from "yaml";
+import { serviceAccount } from "@blossm/gcp-project-contract";
 
 // Creates the runtime identity a deployment names when it does not exist yet,
 // and lets the build identity deploy as it. This runs as the person deploying,
@@ -26,7 +27,7 @@ export default ({
   const named = args
     .find((arg) => typeof arg == "string" && arg.startsWith(prefix))
     ?.slice(prefix.length);
-  const suffix = `@${project}.iam.gserviceaccount.com`;
+  const suffix = serviceAccount("", project);
   // Another project's identity is not ours to make.
   if (named && !named.endsWith(suffix)) return;
   // The build grants this role on a queue only to a service that queues.

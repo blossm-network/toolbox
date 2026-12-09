@@ -1,5 +1,6 @@
 import roboSay from "@blossm/robo-say";
 import rootDir from "@blossm/cli-root-dir";
+import { secretsRing } from "@blossm/gcp-project-contract";
 import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import directCallees, { readsRoles } from "./src/direct_callees.js";
 import environmentName from "@blossm/node-external-token/environment_name.js";
@@ -778,8 +779,8 @@ const configure = async (workingDir, configFn, env, strict) => {
     const redisHost = envRedisHost({ env, config: blossmConfig });
     const redisPort = envRedisPort({ env, config: blossmConfig });
 
-    const secretBucketKeyLocation = "global";
-    const secretBucketKeyRing = "secrets-bucket";
+    const secretBucketKeyLocation = secretsRing.location;
+    const secretBucketKeyRing = secretsRing.name;
 
     const containerRegistery =
       registry({ env, config: blossmConfig }) || `us.gcr.io/${project}`;

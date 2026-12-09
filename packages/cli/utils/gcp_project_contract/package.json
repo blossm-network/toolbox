@@ -1,0 +1,20 @@
+{
+  "name": "@blossm/gcp-project-contract",
+  "version": "0.0.1",
+  "description": "What a Google Cloud project holds before a Blossm procedure can be deployed to it, and who owns each part.",
+  "main": "index.js",
+  "type": "module",
+  "author": "blossm.network",
+  "engines": {
+    "node": ">= 24.22.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "mocha --recursive"
+  },
+  "devDependencies": {
+    "mocha": "^12.0.3"
+  }
+}

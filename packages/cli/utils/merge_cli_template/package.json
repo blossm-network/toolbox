@@ -17,6 +17,7 @@
   "dependencies": {
     "@blossm/caller-hmac": "^0.0.1",
     "@blossm/cli-root-dir": "^0.0.17",
+    "@blossm/gcp-project-contract": "^0.0.1",
     "@blossm/node-external-token": "^0.0.212",
     "@blossm/operation-hash": "^0.0.18",
     "@blossm/operation-short-name": "^0.0.2",
