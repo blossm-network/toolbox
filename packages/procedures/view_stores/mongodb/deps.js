@@ -12,7 +12,7 @@ import formatSchema, {
   viewRow,
   viewIndexes,
 } from "@blossm/format-mongodb-schema";
-import { plan as writePlan } from "@blossm/view-store-mutations";
+import { plan as writePlan, accepts } from "@blossm/view-store-mutations";
 import uuid from "@blossm/uuid";
 import uuidValidator from "@blossm/uuid-validator";
 
@@ -23,6 +23,7 @@ export default {
   viewRow,
   viewIndexes,
   writePlan,
+  accepts,
   uuid,
   uuidValidator,
   db: { store, find, count, write, remove, aggregate },

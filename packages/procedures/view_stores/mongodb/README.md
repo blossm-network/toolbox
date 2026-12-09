@@ -28,3 +28,16 @@ adjacent); keys before the text keys must be matched by equality in every text
 read; a partial or hidden text index, or a partial or hidden explicit index on a
 searched field, serves only reads that imply its filter. A declaration that
 breaks the first two fails at startup; the others fail at the read.
+
+## Marks
+
+A write or removal that carries a mark (see `@blossm/view-store-mutations`) is taken only when it is no older than what the row last took from the same root.
+
+- **Kept in `view_marks`,** a collection beside `views`: one document for each row's id, `{ _id, marks: { key: number } }`. It is not part of the row, and a removal leaves it, so reads never see or pass over removed rows and a view's unique indexes are not touched.
+- **Taken in one statement:** an `updateOne` whose filter is the id and "no number for this key higher than mine", with `upsert`. Where the kept number is higher the filter finds nothing, the upsert tries to make a second document with the same `_id`, and MongoDB refuses it: that refusal is the older mutation's answer. What is kept is read once more before saying so, and the mutation is tried again where it would in fact be taken.
+- **In one transaction with the mutation.** Both are kept or neither. Marked mutations of one row wait for each other, and a write the view refuses (a cast, a unique index) keeps no number and is refused as before.
+- **Needs transactions,** so a replica set or a sharded cluster. A marked mutation fails on a standalone server. A mutation without a mark runs as it always did.
+- Nothing removes a document from `view_marks`.
+
+The integration suite (`BLOSSM_TEST_MONGODB_URI`) runs the marks tests both stores share, `../test/marks.js`, with 40 rounds of each race of marked mutations sent at once.
+

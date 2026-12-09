@@ -69,6 +69,15 @@ A query is first cast against the view's schema by Mongoose's own query casting,
 
 The operators are applied by this package, to plain paths: the positional operator, `$[]` and `$[name]` are each resolved to positions first, and each place is checked for what its operator needs. A change a place cannot hold is refused, as MongoDB refuses it.
 
+### Marks
+
+`write` and `remove` take a `mark`, `{ key, number }`, as `@blossm/view-store-mutations` hands it: what the mutation was worked out from. The rule, and what a caller sees, are in that package's README.
+
+- **Kept in `view_marks`,** a table beside `views` with one row for each id and a JSON object of the highest number taken from each key. It is not part of a row's document, and a removal leaves it, so nothing a read does has to pass over removed rows.
+- **Taken in one statement:** `INSERT ... ON CONFLICT (id) DO UPDATE ... WHERE` the kept number is missing or no higher, `RETURNING id`. No row back means the mutation is older, and nothing else is done.
+- **In the transaction of the mutation.** The statement runs before the row is read, and holds its row in `view_marks` until the transaction ends. Marked mutations of one id are therefore one after another, and a mutation that fails takes its number back with it. A marked removal runs in a transaction for this.
+- Nothing removes a row from `view_marks`.
+
 ### Where writes differ from MongoDB
 
 - The positional operator needs one member that meets all the query's conditions on the list, written at the top of the query. MongoDB takes the first member matched by one of them.
@@ -164,4 +173,4 @@ A write that would give a second row the value is refused with a 409, and nothin
 
 ## Tests
 
-`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...`, `bvu_...` and `bvv_...` and drops them. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.
+`yarn test` runs without a database. `yarn test:integration` needs `TEST_POSTGRES_URL`, a disposable PostgreSQL 15 or later. It creates schemas named `bvt_...`, `bvw_...`, `bvs_...`, `bvu_...`, `bvv_...` and `bvm_...` and drops them. The marks suite is the one both stores run (`../test/marks.js`), with 200 rounds of each race of marked mutations sent at once. The write suite includes 40 writers changing one row at once. Its main test answers 1,500 generated queries and compares each answer with `mingo`, an independent implementation of MongoDB's matching.

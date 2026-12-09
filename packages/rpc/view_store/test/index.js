@@ -74,7 +74,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [name, context, "view-store"]
+      operationNameComponents: [name, context, "view-store"],
     });
     expect(getFake).to.have.been.calledWith({
       query,
@@ -112,7 +112,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, envContext, "view-store"]
+      operationNameComponents: [name, envContext, "view-store"],
     });
     expect(getFake).to.have.been.calledWith();
     expect(inFake).to.have.been.calledWith({});
@@ -144,7 +144,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, "view-store"]
+      operationNameComponents: [name, "view-store"],
     });
     expect(getFake).to.have.been.calledWith({ query, sort });
     expect(inFake).to.have.been.calledWith({
@@ -192,7 +192,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region,
-      operationNameComponents: [name, context, "view-store"]
+      operationNameComponents: [name, context, "view-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn, { query, sort, parallel });
     expect(inFake).to.have.been.calledWith({ context: contexts });
@@ -225,7 +225,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, envContext, "view-store"]
+      operationNameComponents: [name, envContext, "view-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn, { query });
     expect(inFake).to.have.been.calledWith({});
@@ -262,7 +262,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: otherRegion,
-      operationNameComponents: [name, "view-store"]
+      operationNameComponents: [name, "view-store"],
     });
     expect(streamFake).to.have.been.calledWith(fn, { query, sort });
     expect(inFake).to.have.been.calledWith({
@@ -313,7 +313,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, context, "view-store"]
+      operationNameComponents: [name, context, "view-store"],
     });
     expect(putFake).to.have.been.calledWith(id, {
       update,
@@ -350,7 +350,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, envContext, "view-store"]
+      operationNameComponents: [name, envContext, "view-store"],
     });
     expect(putFake).to.have.been.calledWith(id, { update });
     expect(inFake).to.have.been.calledWith({});
@@ -375,7 +375,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, "view-store"]
+      operationNameComponents: [name, "view-store"],
     });
     expect(putFake).to.have.been.calledWith(id, { update });
     expect(inFake).to.have.been.calledWith({});
@@ -405,7 +405,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, context, "view-store"]
+      operationNameComponents: [name, context, "view-store"],
     });
     expect(deleteFake).to.have.been.calledWith(id, {
       query,
@@ -432,7 +432,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, envContext, "view-store"]
+      operationNameComponents: [name, envContext, "view-store"],
     });
     expect(deleteFake).to.have.been.calledWith(id);
     expect(inFake).to.have.been.calledWith({});
@@ -456,7 +456,7 @@ describe("Get views", () => {
 
     expect(rpcFake).to.have.been.calledWith({
       region: envRegion,
-      operationNameComponents: [name, "view-store"]
+      operationNameComponents: [name, "view-store"],
     });
     expect(deleteFake).to.have.been.calledWith(query);
     expect(inFake).to.have.been.calledWith({});
@@ -489,15 +489,14 @@ describe("View delete RPC composition", () => {
     const { default: rpc } = await import("../../generic/index.js");
     const { default: rpcDeps } = await import("../../generic/deps.js");
     const { default: request } = await import("../../../lib/request/index.js");
-    const { default: requestDeps } = await import(
-      "../../../lib/request/deps.js"
-    );
+    const { default: requestDeps } =
+      await import("../../../lib/request/deps.js");
     replace(deps, "rpc", rpc);
     replace(rpcDeps, "del", request.del);
     replace(
       rpcDeps,
       "operationToken",
-      fake.resolves({ token: "internal-token", type: "Bearer" })
+      fake.resolves({ token: "internal-token", type: "Bearer" }),
     );
     const transport = fake.resolves(new Response(null, { status: 204 }));
     replace(requestDeps, "fetch", transport);
@@ -510,12 +509,50 @@ describe("View delete RPC composition", () => {
     expect(transport).to.have.been.calledOnce;
     const [target, options] = transport.firstCall.args;
     expect(options.method).to.equal("DELETE");
-    expect(options.headers.get("authorization")).to.equal("Bearer internal-token");
+    expect(options.headers.get("authorization")).to.equal(
+      "Bearer internal-token",
+    );
     const url = new URL(target);
     expect(url.pathname).to.equal("/row");
     expect(url.searchParams.get("query[active]")).to.equal("true");
     expect(url.searchParams.get("context[tenant][root]")).to.equal("A");
     expect(url.searchParams.get("context[tenant][service]")).to.equal("core");
     expect(url.searchParams.get("context[tenant][network]")).to.equal("local");
+  });
+  it("sends a write's mark in the body and a removal's in the query", async () => {
+    const mark = {
+      network: "some.network",
+      service: "some-service",
+      domain: "some-domain",
+      root: "some-root",
+      number: 4,
+    };
+    const calls = [];
+    const chain = (kind) => (id, data) => {
+      calls.push([kind, id, data]);
+      return { in: () => ({ with: () => ({}) }) };
+    };
+    replace(
+      deps,
+      "rpc",
+      fake.returns({ put: chain("put"), del: chain("del") }),
+    );
+    await viewStore({ name: "example" }).update({
+      id: "row",
+      update: { a: 1 },
+      mark,
+    });
+    await viewStore({ name: "example" }).delete("row", { mark });
+    await viewStore({ name: "example" }).update({
+      id: "row",
+      update: { a: 1 },
+    });
+    await viewStore({ name: "example" }).delete("row");
+    expect(calls).to.deep.equal([
+      ["put", "row", { update: { a: 1 }, mark }],
+      ["del", "row", { mark }],
+      ["put", "row", { update: { a: 1 } }],
+      ["del", "row", {}],
+    ]);
   });
 });

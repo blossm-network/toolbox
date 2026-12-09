@@ -6,6 +6,7 @@ import del from "../../generic/delete/index.js";
 import put from "../../generic/put/index.js";
 import composeUpdate from "../../../../lib/compose_update/index.js";
 import { load } from "../../../../cli/blossm/test/load.js";
+import marks from "../../test/marks.js";
 
 const uri = process.env.BLOSSM_TEST_MONGODB_URI;
 const integration = uri ? describe : describe.skip;
@@ -74,6 +75,84 @@ integration("MongoDB view store startup", function () {
         if (!(key in environment)) delete process.env[key];
       Object.assign(process.env, environment);
     }
+  });
+
+  describe("marked mutations", () => {
+    marks({
+      rounds: 40,
+      store: () => composition,
+      context: { tenant: { root: "A", service: "core", network: "local" } },
+    });
+
+    const row = (id) => ({ "headers.id": id });
+    const data = (id, body) => ({
+      "headers.id": id,
+      "headers.context": {
+        root: "A",
+        domain: "tenant",
+        service: "core",
+        network: "local",
+      },
+      ...body,
+    });
+
+    it("keeps what a row took in a collection of its own, and keeps it when the row goes", async () => {
+      const id = `marks-${Date.now()}-a`;
+      await composition.writeFn({
+        query: row(id),
+        data: data(id, { "body.value": 1 }),
+        mark: { key: "some-key", number: 3 },
+      });
+      const kept = async () =>
+        (
+          await mongoose.connection
+            .collection("view_marks")
+            .findOne({ _id: id })
+        )?.marks;
+      assert.deepEqual(await kept(), { "some-key": 3 });
+      const [found] = await composition.findFn({ query: row(id) });
+      assert.equal(JSON.stringify(found).includes("some-key"), false);
+      assert.deepEqual(
+        await composition.removeFn(row(id), {
+          mark: { key: "other-key", number: 0 },
+        }),
+        { deletedCount: 1 },
+      );
+      assert.deepEqual(await composition.findFn({ query: row(id) }), []);
+      assert.deepEqual(await kept(), { "some-key": 3, "other-key": 0 });
+    });
+
+    it("says a value another row has alone is taken, not that the write was older, and keeps no mark of it", async () => {
+      const first = `marks-${Date.now()}-b`;
+      const second = `marks-${Date.now()}-c`;
+      const title = `only one ${first}`;
+      await composition.writeFn({
+        query: row(first),
+        data: data(first, { "body.title": title }),
+        mark: { key: "k", number: 1 },
+      });
+      await assert.rejects(
+        composition.writeFn({
+          query: row(second),
+          data: data(second, { "body.title": title }),
+          mark: { key: "k", number: 9 },
+        }),
+        (error) => error.code === 11000,
+      );
+      assert.equal(
+        await mongoose.connection
+          .collection("view_marks")
+          .findOne({ _id: second }),
+        null,
+      );
+      // The refused write's number was not taken, so a lower one still is.
+      const written = await composition.writeFn({
+        query: row(second),
+        data: data(second, { "body.title": `another ${second}` }),
+        mark: { key: "k", number: 2 },
+      });
+      assert.equal(written.body.title, `another ${second}`);
+    });
   });
 
   it("starts with one unique view-ID index and rejects duplicate IDs", async () => {

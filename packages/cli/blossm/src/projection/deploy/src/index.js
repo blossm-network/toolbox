@@ -129,6 +129,24 @@ const pushToChannels = async ({
   );
 };
 
+// What a mutation was worked out from: the aggregate that was played, as
+// far as its last event. The view store keeps the highest number it has
+// taken from each root for each row, and takes nothing lower, so a reading
+// of the root that arrives late changes no row and brings none back.
+// A handler is to go by the root's state: what it works out from the
+// action it is given, a fact it reads or another root it replays is not
+// put in order by this.
+const markOf = (aggregate) =>
+  aggregate.headers.lastEventNumber != undefined && {
+    mark: {
+      network: aggregate.headers.network,
+      service: aggregate.headers.service,
+      domain: aggregate.headers.domain,
+      root: aggregate.headers.root,
+      number: aggregate.headers.lastEventNumber,
+    },
+  };
+
 const saveId = async ({
   aggregate,
   id,
@@ -161,6 +179,7 @@ const saveId = async ({
       ...(query && { query }),
       ...(arrayFilters && { arrayFilters }),
       ...(aggregate.groups && { groups: aggregate.groups }),
+      ...markOf(aggregate),
       ...(aggregate.txIds && {
         trace: {
           domain: aggregate.headers.domain,
@@ -189,7 +208,7 @@ const saveId = async ({
   });
 };
 
-const deleteId = ({ id, query, push, context }) =>
+const deleteId = ({ aggregate, id, query, push, context }) =>
   viewStore({
     name: config.name,
     context: config.context,
@@ -209,6 +228,7 @@ const deleteId = ({ id, query, push, context }) =>
     })
     .delete(id, {
       query,
+      ...markOf(aggregate),
     });
 
 const replayIfNeeded = async ({
@@ -440,6 +460,7 @@ export default projection({
         if (id) {
           del
             ? await deleteId({
+                aggregate,
                 context: aggregateContext,
                 id,
                 query,
@@ -475,6 +496,7 @@ export default projection({
               ({ id }) =>
                 del
                   ? deleteId({
+                      aggregate,
                       context: aggregateContext,
                       id,
                       query: composedIdQuery,
