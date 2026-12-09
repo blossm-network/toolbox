@@ -126,8 +126,9 @@ describe("Task queues", function () {
     });
   }
 
-  // A service believes the Cloud Tasks headers of a failed last attempt
-  // only because it takes no request without an invoker's identity.
+  // A service reads the Cloud Tasks headers of a failed last attempt only
+  // where no request arrives without an invoker's identity. That limits who
+  // can write them to holders of the invoker role; it proves nothing more.
   it("keeps every service that answers a queue private", () => {
     for (const build of [eventStore, viewStore, projection, command, job]) {
       const steps = build(built).flat();

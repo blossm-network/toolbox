@@ -329,9 +329,10 @@ fails, without a hot loop. `test/queues.js` holds every argument for each of
 the seven queues.
 
 Cloud Tasks keeps no dead letters. A task whose 200th attempt fails is
-deleted, and the service that failed it logs `cloud_task_terminal_failure`
-once; see `@blossm/express-middleware`. The log makes the loss visible. It
-does not make the work recoverable.
+deleted, and the service that failed it writes one structured
+`cloud_task_terminal_failure` entry; see `@blossm/express-middleware`. The
+entry makes the loss visible. It does not make the work recoverable, and it
+is a hint to check against Cloud Tasks' own attempt log, not proof.
 
 ## Event-store deployment IAM
 
