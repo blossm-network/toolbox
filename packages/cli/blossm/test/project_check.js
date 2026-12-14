@@ -1893,8 +1893,37 @@ describe("blossm project check", () => {
         "DRIFT",
         "of another project",
       ]);
-      const unsaid = await changed(BUILD, ({ projectId, ...found }) => found);
-      assert.equal(unsaid.by["build identity"].status, "DRIFT");
+      // One the answer does not say is anyone's is not taken for this
+      // project's, nor for another's, disabled or not.
+      const PUSH = `iam service-accounts describe cloud-run-pubsub-invoker@${P}.iam.gserviceaccount.com --project=${P}`;
+      for (const [line, what] of [
+        [BUILD, "build identity"],
+        [PUSH, "push identity"],
+      ]) {
+        for (const change of [
+          ({ projectId, ...found }) => found,
+          (found) => ({ ...found, projectId: null }),
+          ({ projectId, ...found }) => ({ ...found, disabled: true }),
+        ]) {
+          const unsaid = await changed(line, change);
+          assert.deepEqual(
+            said(unsaid, what),
+            ["UNKNOWN", "the answer does not say whose project it is in"],
+            what,
+          );
+          assert.equal(exitCode(unsaid.rows), 2);
+        }
+        assert.deepEqual(
+          said(
+            await changed(line, (found) => ({
+              ...found,
+              projectId: "another-project",
+            })),
+            what,
+          ),
+          ["DRIFT", "of another project"],
+        );
+      }
       const off = await changed(BUILD, (found) => ({
         ...found,
         disabled: true,

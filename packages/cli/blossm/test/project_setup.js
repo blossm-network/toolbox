@@ -2036,6 +2036,21 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
           what,
           "of another project",
         );
+        // One the answer does not say is anyone's proves nothing, disabled
+        // or not: it is not taken for another's, and nothing is changed.
+        for (const disabled of [false, true])
+          await heldBack(
+            "unsaid",
+            (state) =>
+              (state.accounts[address] = {
+                projectId: null,
+                disabled,
+                bindings: [],
+              }),
+            what,
+            "the answer does not say whose project it is in",
+            2,
+          );
       }
     });
 

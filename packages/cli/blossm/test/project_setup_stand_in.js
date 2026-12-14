@@ -360,7 +360,11 @@ const answer = (state, args, line) => {
         return found({
           email: name,
           name: `projects/${P}/serviceAccounts/${name}`,
-          projectId: account.projectId ?? P,
+          // One whose `projectId` is null here is one the answer says
+          // nothing of.
+          ...(account.projectId !== null && {
+            projectId: account.projectId ?? P,
+          }),
           ...(account.disabled && { disabled: true }),
         });
       }
