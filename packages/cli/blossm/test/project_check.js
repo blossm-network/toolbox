@@ -1774,6 +1774,17 @@ describe("blossm project check", () => {
       assert(!/123|0A1B2C|not-an-account/.test(wrong.stderr));
       assert.equal(fs.readFileSync(asked, "utf8"), "");
     }
+    // Either with nothing after it is turned away as any flag of the
+    // check's is, with 1, and still before anything is asked.
+    for (const flag of ["--parent", "--billing-account"]) {
+      const bare = blossm(
+        ...["-e", "development", "--for", `${session}/event_store`],
+        flag,
+      );
+      assert.equal(bare.status, 1, flag);
+      assert.equal(bare.stdout, "");
+      assert.equal(fs.readFileSync(asked, "utf8"), "");
+    }
     // Given rightly they are read as any other flag, and are never handed
     // to gcloud.
     const given = blossm(

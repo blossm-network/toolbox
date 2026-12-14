@@ -393,6 +393,8 @@ blossm project check -e development --for services/animals/domains/bird/event_st
 To have it compare what the project is under and the account that pays for it as well, give it either or both, from shell variables so that neither is typed into the command or kept in your history:
 
 ```
+read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
+read "BILLING_ACCOUNT?Billing account id: "
 blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
 
