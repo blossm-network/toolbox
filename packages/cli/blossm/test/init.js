@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "yaml";
 
-import { grants } from "@blossm/gcp-project-contract";
+import { grants, names, projectSetup } from "@blossm/gcp-project-contract";
 
 import { check } from "../src/project/check/index.js";
 import load from "../src/project/load.js";
@@ -29,36 +29,44 @@ import {
 // it. gcloud is stood in for, as in the check's own tests.
 const fixtures = path.join(cliDir, "blossm/test/fixtures/init");
 const templates = path.join(cliDir, "blossm/src/init");
-const CORE_REGISTRY = `${R}-docker.pkg.dev/core-project/blossm`;
+const CORE_PROJECT = "example-core-development";
+const CORE_REGISTRY = `${R}-docker.pkg.dev/${CORE_PROJECT}/blossm`;
+const PREFIX = "development.";
 
+// Each procedure and the name of the identity it alone runs as, which is
+// made from where the procedure is.
+const core = {
+  "services/animals/domains/bird/event_store": "bird-event-store-b11dff",
+  "services/animals/domains/bird/commands/chirp": "bird-chirp-811f26",
+  "services/animals/domains/bird/command_gateway":
+    "bird-command-gateway-f195ea",
+  "views/stores/dashboard/view_store": "dashboard-view-store-bfda1f",
+  "views/view_gateway": "view-gateway-dba548",
+};
 const kinds = {
-  core: {
-    network: "example.network",
-    args: [],
+  core: { network: "example.test", args: [], identities: core },
+  satellite: {
+    network: "satellite.test",
+    args: ["--core-network", "core.test", "--core-registry", CORE_REGISTRY],
     identities: {
-      "services/animals/domains/bird/event_store": "blossm-bird",
-      "services/animals/domains/bird/commands/chirp": "blossm-bird-chirp",
-      "services/animals/domains/bird/command_gateway": "blossm-bird-gateway",
-      "views/stores/dashboard/view_store": "blossm-dashboard",
-      "views/stores/dashboard/projection": "blossm-dashboard-projection",
-      "views/view_gateway": "blossm-view-gateway",
+      ...core,
+      "views/stores/dashboard/projection": "dashboard-projection-c2aae4",
+      "services/base/domains/session/command_gateway":
+        "session-command-gateway-339467",
+      "services/base/domains/challenge/command_gateway":
+        "challenge-command-gatew-1e4321",
     },
   },
-  satellite: {
-    network: "satellite.network",
-    args: ["--core-network", "core.network", "--core-registry", CORE_REGISTRY],
-  },
-};
-kinds.satellite.identities = {
-  ...kinds.core.identities,
-  "services/base/domains/session/command_gateway": "blossm-session-gateway",
-  "services/base/domains/challenge/command_gateway": "blossm-challenge-gateway",
 };
 
 const roots = [];
-const init = (args) => {
+const init = (args, { existing } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-init-"));
   roots.push(root);
+  if (existing) {
+    fs.mkdirSync(path.join(root, "starter"));
+    fs.writeFileSync(path.join(root, "starter", existing), "kept");
+  }
   const result = spawnSync(
     process.execPath,
     [path.join(cliDir, "blossm/bin/blossm"), "init", "starter", ...args],
@@ -67,20 +75,24 @@ const init = (args) => {
   );
   return { ...result, dir: path.join(root, "starter") };
 };
-const started = (kind, { env = [] } = {}) => {
-  const { network, args } = kinds[kind];
-  const result = init([
-    "--network",
-    network,
-    "--kind",
+// Every flag of a valid init, to change one of at a time.
+const flags = (kind, changed = {}) =>
+  Object.entries({
+    network: kinds[kind].network,
     kind,
-    "--project",
-    P,
-    "--region",
-    R,
-    ...env,
-    ...args,
-  ]);
+    project: P,
+    region: R,
+    "environment-prefix": PREFIX,
+    ...(kind == "satellite" && {
+      "core-network": "core.test",
+      "core-registry": CORE_REGISTRY,
+    }),
+    ...changed,
+  })
+    .filter(([, value]) => value !== undefined)
+    .flatMap(([name, value]) => [`--${name}`, value]);
+const started = (kind, changed) => {
+  const result = init(flags(kind, changed));
   assert.equal(result.status, 0, result.stderr);
   return result.dir;
 };
@@ -94,12 +106,12 @@ const procedureDirs = (dir) =>
 // check tests' ready project, with the names init gives a zone and the
 // views' database and password, and the core's registry.
 const project = (network) => {
-  const zone = `dev-${network.replaceAll(".", "-")}`;
+  const zone = `development-${network.replaceAll(".", "-")}`;
   const views = "blossm-views-postgres-password";
   return {
     ...gateway(),
     [`dns managed-zones describe ${zone} --project=${P}`]: {
-      dnsName: `dev.${network}.`,
+      dnsName: `${PREFIX}${network}.`,
       visibility: "public",
       dnssecConfig: { state: "on" },
     },
@@ -118,7 +130,7 @@ const project = (network) => {
     [`secrets get-iam-policy ${views} --project=${P}`]: policy(
       bind(builder, grants.build.passwordSecret),
     ),
-    [`artifacts repositories get-iam-policy blossm --location=${R} --project=core-project`]:
+    [`artifacts repositories get-iam-policy blossm --location=${R} --project=${CORE_PROJECT}`]:
       policy(bind(builder, grants.build.coreRepository)),
   };
 };
@@ -215,83 +227,110 @@ runtimeServiceAccounts:
       });
 
       // What init cannot know and leaves empty: the project's number, and
-      // for a satellite the root of the key its core gives it. A core's
-      // projection also pushes each update through the core's own services,
-      // which the starter does not hold.
+      // for a satellite the root of the key its core gives it.
       const number = `DRIFT project ${P}: its number is not config.yaml's computeUrlIds.development`;
       const nodeKey =
-        "MISSING core node key: config.yaml names none: dependencies.core.network.keys.development";
-      const calls = {
-        "views/stores/dashboard/projection": [
-          "UNKNOWN procedures it calls: not in this workspace, so not checked for: command push updates system, fact principals group core",
-        ],
-      };
-      const beyond = (at) => (kind == "core" && calls[at]) || [];
+        "MISSING core node key: config.yaml names none: dependencies.core.test.keys.development";
 
       it("leaves the check nothing undecided but the placeholders it could not fill", async () => {
         for (const at of Object.keys(identities))
           assert.deepEqual(
             (await undecided(dir, at, network)).sort(),
-            [
-              number,
-              ...beyond(at),
-              ...(kind == "satellite" ? [nodeKey] : []),
-            ].sort(),
+            [number, ...(kind == "satellite" ? [nodeKey] : [])].sort(),
             at,
           );
       });
 
-      it("leaves the check nothing undecided once those are filled in", async () => {
+      it("leaves the check nothing MISSING, in DRIFT or UNKNOWN once those are filled in", async () => {
         const file = path.join(dir, "config.yaml");
         const config = yaml.parse(fs.readFileSync(file, "utf8"));
         assert.equal(config.vendors.cloud.gcp.computeUrlIds.development, null);
         config.vendors.cloud.gcp.computeUrlIds.development = N;
         if (kind == "satellite") {
-          const key = config.dependencies["core.network"].keys.development;
+          const key = config.dependencies["core.test"].keys.development;
           assert.deepEqual(key, { root: null, secretName: "core-node-key" });
           key.root = "some-root";
         }
         fs.writeFileSync(file, yaml.stringify(config));
         for (const at of Object.keys(identities))
-          assert.deepEqual(await undecided(dir, at, network), beyond(at), at);
+          assert.deepEqual(await undecided(dir, at, network), [], at);
+      });
+
+      it("leaves every choice of project setup empty, under the keys setup reads", () => {
+        const { projectSetup: written } = yaml.parse(
+          fs.readFileSync(path.join(dir, "config.yaml"), "utf8"),
+        ).vendors.cloud.gcp;
+        assert.deepEqual(Object.keys(written), ["development"]);
+        assert.deepEqual(projectSetup(written.development), {
+          parent: null,
+          billingAccount: null,
+          cloudSql: {
+            cpu: null,
+            memory: null,
+            availability: null,
+            storageSize: null,
+            backupStartTime: null,
+          },
+        });
+        // Each is written, not left for the reader to supply.
+        assert.deepEqual(Object.keys(written.development.cloudSql), [
+          "cpu",
+          "memory",
+          "availability",
+          "storageSize",
+          "backupStartTime",
+        ]);
       });
     });
 
-  it("leaves a core without a core to name, and a satellite's answer route forwarded to its core", () => {
-    const read = (kind, at) =>
-      yaml.parse(fs.readFileSync(path.join(started(kind), at), "utf8"));
-    const core = read("core", "config.yaml");
-    assert(!("core" in core) && !("dependencies" in core));
-    const satellite = read("satellite", "config.yaml");
-    assert.deepEqual(satellite.core, {
-      network: "core.network",
+  it("gives a core no core to name, no forwarding gateway and no projection it could not deploy", () => {
+    const dir = started("core");
+    const config = yaml.parse(
+      fs.readFileSync(path.join(dir, "config.yaml"), "utf8"),
+    );
+    assert(!("core" in config) && !("dependencies" in config));
+    assert(!fs.existsSync(path.join(dir, "services/base")));
+    assert(!fs.existsSync(path.join(dir, "views/stores/dashboard/projection")));
+    assert(fs.existsSync(path.join(dir, "views/README.md")));
+  });
+
+  it("forwards a satellite's session and challenge routes to its core, each as protected as the core's", () => {
+    const dir = started("satellite");
+    const read = (at) =>
+      yaml.parse(fs.readFileSync(path.join(dir, at), "utf8"));
+    assert.deepEqual(read("config.yaml").core, {
+      network: "core.test",
       registries: { development: CORE_REGISTRY },
     });
+    const to = { service: "core", network: "$core" };
     assert.deepEqual(
-      read(
-        "satellite",
-        "services/base/domains/challenge/command_gateway/blossm.yaml",
-      ).commands,
+      read("services/base/domains/session/command_gateway/blossm.yaml")
+        .commands,
       [
-        {
-          name: "answer",
-          protection: "none",
-          key: "challenge",
-          service: "core",
-          network: "$core",
-        },
+        { name: "start", protection: "context", ...to },
+        { name: "save", privileges: "none", ...to },
+        { name: "change-scene", protection: "context", ...to },
+        { name: "terminate", protection: "context", ...to },
       ],
+    );
+    assert.deepEqual(
+      read("services/base/domains/challenge/command_gateway/blossm.yaml")
+        .commands,
+      [{ name: "answer", protection: "none", key: "challenge", ...to }],
     );
   });
 
-  it("writes the environment asked for, and only that one", () => {
-    const dir = started("core", { env: ["--env", "production"] });
+  it("writes the environment and the prefix asked for, and only those", () => {
+    const dir = started("core", {
+      env: "production",
+      "environment-prefix": "",
+    });
     const config = yaml.parse(
       fs.readFileSync(path.join(dir, "config.yaml"), "utf8"),
     );
     assert.equal(config.defaultEnv, "production");
     assert.deepEqual(config.environmentPrefixes, { production: "" });
-    assert.equal(config.vendors.cloud.gcp.dnsZone, "example-network");
+    assert.equal(config.vendors.cloud.gcp.dnsZone, "example-test");
     assert.deepEqual(config.vendors.cloud.gcp.projects, { production: P });
     for (const at of procedureDirs(dir))
       assert.deepEqual(
@@ -303,26 +342,208 @@ runtimeServiceAccounts:
       );
   });
 
-  it("refuses a satellite that names no core, and writes nothing", () => {
-    for (const args of [
-      [],
-      ["--core-network", "core.network"],
-      ["--core-registry", CORE_REGISTRY],
-    ]) {
-      const result = init([
-        "--network",
-        "satellite.network",
-        "--kind",
-        "satellite",
-        "--project",
-        P,
-        "--region",
-        R,
-        ...args,
-      ]);
+  // A procedure added later is named as the starter's are.
+  describe("a procedure scaffolded into the workspace", () => {
+    const scaffold = (cwd, kind, name) =>
+      spawnSync(
+        process.execPath,
+        [path.join(cliDir, "blossm/bin/blossm"), kind, "init", name],
+        { cwd, encoding: "utf8", env: { PATH: "" } },
+      );
+    for (const kind of [
+      "command",
+      "fact",
+      "job",
+      "event-store",
+      "projection",
+      "view-store",
+      "view-composite",
+      "command-gateway",
+      "fact-gateway",
+      "view-gateway",
+    ])
+      it(`names a new ${kind}'s own runtime identity in each of the workspace's environments`, () => {
+        const dir = started("core");
+        const file = path.join(dir, "config.yaml");
+        const config = yaml.parse(fs.readFileSync(file, "utf8"));
+        config.vendors.cloud.gcp.projects.production = "example-network";
+        fs.writeFileSync(file, yaml.stringify(config));
+        const result = scaffold(path.join(dir, "services"), kind, "added");
+        assert.equal(result.status, 0, result.stderr);
+        const template = fs.readFileSync(
+          path.join(
+            cliDir,
+            "blossm/src",
+            kind.replace("-", "_"),
+            "init/template/blossm.yaml",
+          ),
+          "utf8",
+        );
+        const name = names.runtimeIdentity("services/added");
+        assert.match(name, /^added-[0-9a-f]{6}$/);
+        assert.equal(
+          fs.readFileSync(path.join(dir, "services/added/blossm.yaml"), "utf8"),
+          `${template}
+# The identity this procedure alone runs as. Its first deployment makes it.
+runtimeServiceAccounts:
+  development: ${name}@${P}.iam.gserviceaccount.com
+  production: ${name}@example-network.iam.gserviceaccount.com
+`,
+        );
+      });
+
+    it("is refused outside a workspace, and nothing is written", () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-init-"));
+      roots.push(root);
+      const result = scaffold(root, "command", "added");
       assert.equal(result.status, 1);
-      assert.match(result.stderr, /A satellite names its core/);
-      assert(!fs.existsSync(result.dir));
-    }
+      assert.match(result.stderr, /No config\.yaml that names a project/);
+      assert.deepEqual(fs.readdirSync(root), []);
+    });
+
+    it("has no template that names a database library", () => {
+      for (const file of fs.globSync("**/template*/**/blossm.yaml", {
+        cwd: path.join(cliDir, "blossm/src"),
+      }))
+        assert.doesNotMatch(
+          fs.readFileSync(path.join(cliDir, "blossm/src", file), "utf8"),
+          /mongoose|mongo-esque/i,
+          file,
+        );
+    });
   });
+
+  // Each is refused before the target is looked at: nothing is written, and
+  // a folder already there is left as it was.
+  const long = "a".repeat(30);
+  for (const [name, kind, changed, message] of [
+    [
+      "no environment prefix",
+      "core",
+      { "environment-prefix": undefined },
+      /environment-prefix/,
+    ],
+    [
+      "a prefix that does not end with a dot",
+      "core",
+      { "environment-prefix": "development" },
+      /--environment-prefix must be/,
+    ],
+    [
+      "a network that is not a domain name",
+      "core",
+      { network: "example" },
+      /--network must be a domain name/,
+    ],
+    [
+      "a network in upper case",
+      "core",
+      { network: "Example.test" },
+      /--network must be a domain name/,
+    ],
+    [
+      "a network with a path",
+      "core",
+      { network: "example.test/x" },
+      /--network must be a domain name/,
+    ],
+    [
+      "a project that is not a project id",
+      "core",
+      { project: "Example_Project" },
+      /--project must be a Google Cloud project id/,
+    ],
+    [
+      "a project id that is too long",
+      "core",
+      { project: `p${long}` },
+      /--project must be a Google Cloud project id/,
+    ],
+    [
+      "a region that is not one",
+      "core",
+      { region: "us-east1-b" },
+      /--region must be a Google Cloud region/,
+    ],
+    [
+      "a network whose zone would start with a digit",
+      "core",
+      { network: "1example.test", "environment-prefix": "" },
+      /The DNS zone these give, 1example-test, is not a name it can have/,
+    ],
+    [
+      "a network whose zone would be too long",
+      "core",
+      { network: `${long}.${long}.test` },
+      /The DNS zone these give/,
+    ],
+    [
+      "a core given a core",
+      "core",
+      { "core-network": "core.test" },
+      /are for --kind satellite/,
+    ],
+    [
+      "a satellite with no core network",
+      "satellite",
+      { "core-network": undefined },
+      /A satellite names its core/,
+    ],
+    [
+      "a satellite with no core registry",
+      "satellite",
+      { "core-registry": undefined },
+      /A satellite names its core/,
+    ],
+    [
+      "a satellite that is its own core",
+      "satellite",
+      { "core-network": "satellite.test" },
+      /--core-network is this network/,
+    ],
+    [
+      "a core network that is not a domain name",
+      "satellite",
+      { "core-network": "core" },
+      /--core-network must be a domain name/,
+    ],
+    [
+      "a core registry that is not Artifact Registry",
+      "satellite",
+      { "core-registry": `us.gcr.io/${CORE_PROJECT}` },
+      /--core-registry must be <region>-docker\.pkg\.dev\/<project>\/blossm/,
+    ],
+    [
+      "a core registry under another repository",
+      "satellite",
+      { "core-registry": `${R}-docker.pkg.dev/${CORE_PROJECT}/images` },
+      /--core-registry must be/,
+    ],
+    [
+      "a core registry with an image on it",
+      "satellite",
+      { "core-registry": `${CORE_REGISTRY}/image` },
+      /--core-registry must be/,
+    ],
+    [
+      "a core registry with no region",
+      "satellite",
+      { "core-registry": `us-docker.pkg.dev/${CORE_PROJECT}/blossm` },
+      /--core-registry must be/,
+    ],
+  ])
+    it(`refuses ${name}, writes nothing and removes nothing`, () => {
+      const fresh = init(flags(kind, changed));
+      assert.equal(fresh.status, 1, fresh.stdout);
+      assert.match(fresh.stderr, message);
+      assert(!fs.existsSync(fresh.dir));
+      const existing = init(flags(kind, changed), { existing: "mine.txt" });
+      assert.equal(existing.status, 1);
+      assert.match(existing.stderr, message);
+      assert.deepEqual(fs.readdirSync(existing.dir), ["mine.txt"]);
+      assert.equal(
+        fs.readFileSync(path.join(existing.dir, "mine.txt"), "utf8"),
+        "kept",
+      );
+    });
 });

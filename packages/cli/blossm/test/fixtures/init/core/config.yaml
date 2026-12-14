@@ -1,14 +1,14 @@
 # Read by the Blossm CLI. Written by `blossm init` for the development
 # environment of a network that is its own core.
-network: example.network
+network: example.test
 
 # Snapshots are taken on this schedule: once a day at 5 am.
 blockSchedule: "0 5 * * *"
 
-# The hostname prefix of each environment: development is dev.example.network.
+# The hostname prefix of each environment: development is development.example.test.
 # A network and the core it is built around use the same prefixes.
 environmentPrefixes:
-  development: "dev."
+  development: "development."
 
 vendors:
   cloud:
@@ -19,8 +19,8 @@ vendors:
       # not known until the project is made: write it here then.
       computeUrlIds:
         development:
-      # The Cloud DNS managed zone of dev.example.network.
-      dnsZone: dev-example-network
+      # The Cloud DNS managed zone of development.example.test.
+      dnsZone: development-example-test
       registries:
         development: us-east1-docker.pkg.dev/example-network-development/blossm
       # Runs every build. No procedure runs as it: each names the identity

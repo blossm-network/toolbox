@@ -24,7 +24,7 @@
 
 ```javascript
 npm install -g @blossm/cli
-blossm init my-network --network example.network --kind core --project example-network-development --region us-east1
+blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
 ```
 
 # Overview
@@ -258,26 +258,30 @@ If you already use Node, the only thing you'll have to install is the Blossm CLI
 npm install -g @blossm/cli
 ```
 
-Then initialize a Blossm project. Say what the network is, whether it is its own core or is built around another's, and the Google Cloud project and region of the environment you are starting with:
+Then initialize a Blossm project. Say what the network is, whether it is its own core or is built around another's, the Google Cloud project and region of the environment you are starting with, and what comes before the network in that environment's hostnames:
 
 ```
-blossm init my-network --network example.network --kind core --project example-network-development --region us-east1
+blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
 ```
 
 A network built around another network's core is a `satellite`, and names that core and the Artifact Registry path its images are pulled from:
 
 ```
-blossm init my-network --network example.network --kind satellite --project example-network-development --region us-east1 --core-network core.network --core-registry us-east1-docker.pkg.dev/core-network-development/blossm
+blossm init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
 ```
 
-`--env` picks the environment, and is `development` unless you say otherwise. Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet.
+`--environment-prefix` is always said, since it is in every address the network is reached at: `development.` puts the environment at `development.example.test`, and `""` puts it at `example.test` itself, as production usually is. A satellite uses the prefix its core does. `--env` picks the environment, and is `development` unless you say otherwise.
 
-The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core.
+Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet. Everything you give it is checked first, and so are the names it makes from them, such as the DNS zone. If anything is not a name Google Cloud or DNS would take, init says which, writes nothing and leaves a folder that is already there as it was.
+
+The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `blossm projection init` once those services are in your workspace.
+
+The session gateway's routes ask of a caller what the core's do. `save` asks for a valid access token, so the build of that gateway tests it with a token made by the core's own session services. It pulls those from the core's registry, which is why the core's owner lets your build identity read it.
 
 The `config.yaml` init writes is for one environment and one way of running it:
 
 * Builds run as the project's `blossm-build` identity, named under `buildServiceAccounts`.
-* Each procedure runs as an identity of its own, named under `runtimeServiceAccounts` in its `blossm.yaml`. **config.yaml** names none for them to share, and a procedure's first deployment makes its identity.
+* Each procedure runs as an identity of its own, named under `runtimeServiceAccounts` in its `blossm.yaml`. **config.yaml** names none for them to share, and a procedure's first deployment makes its identity. The name is made from where the procedure is in the workspace, as `bird-chirp-811f26` for `services/animals/domains/bird/commands/chirp`, and every `blossm <procedure> init` writes one for each environment **config.yaml** names a project for. A deployment is refused for a procedure that names none.
 * Images are kept in the project's Artifact Registry repository, `blossm`.
 * Events and views are kept in PostgreSQL, each in a database of its own with its own login and password secret.
 * There is no VPC connector: `vpcConnectors` says `null`.
@@ -391,12 +395,12 @@ It reads the project your **config.yaml** names for the environment and changes 
 | Status | Meaning |
 | --- | --- |
 | `READY` | The expected state is there. |
-| `MISSING` | A read, or **config.yaml** itself, shows it is not there. |
+| `MISSING` | A read, **config.yaml** or the workspace shows it is not there. A procedure that is called and is not in the workspace is one of these. |
 | `DRIFT` | It is there, with a setting that conflicts. |
 | `UNKNOWN` | A read was refused or incomplete, so nothing is proved. |
 | `EXTERNAL` | It is yours to do or confirm, where no read reaches. |
 
-It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, and 70 when it stopped on a fault of its own and proved nothing.
+It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity, the VPC connector choice and each procedure's own runtime identity, and 70 when it stopped on a fault of its own and proved nothing.
 
 Some rows stay `EXTERNAL` however ready the project is: which billing account pays, and what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
 

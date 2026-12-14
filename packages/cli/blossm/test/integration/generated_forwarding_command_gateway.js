@@ -20,6 +20,14 @@ import { deploy, profile } from "../postgres_deploy_fixture.js";
 // submitted or deployed. A passing suite says the gateway forwards each
 // route to the host and path the core's gateway has; it says nothing of the
 // core's own routes, credentials or authorization.
+//
+// The session gateway's `save` asks for a valid access token. Its suite gets
+// one from the core's own session services, which a build pulls from the
+// core's registry and nothing here can run. So for that gateway the suite is
+// not run: what is held is that the build names those services from the
+// core's registry, that a route with no token asked for is forwarded, and
+// that `save` refuses a caller with no token or a false one before anything
+// is forwarded.
 const templates = path.join(
   cliDir,
   "blossm/src/init/template_services/base/domains",
@@ -28,6 +36,23 @@ const runtimeServiceAccounts = {
   development:
     "blossm-gateway@blossm-network-development.iam.gserviceaccount.com",
 };
+
+const CORE_REGISTRY = "us-east1-docker.pkg.dev/example-core-development/blossm";
+// What the suite's token is made by: the core's session services and what
+// they read.
+const tokenServices = [
+  "command.core.session.upgrade",
+  "command.core.session.access",
+  "event-store.core.session",
+  "event-store.core.role",
+  "event-store.core.principal",
+  "event-store.core.account",
+  "fact.core.session.terminated",
+  "fact.core.role.permissions",
+  "fact.core.principal.roles",
+  "fact.core.scene.deleted",
+  "event-store.core.scene",
+];
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -72,9 +97,21 @@ const stop = async (child) => {
   await exited;
 };
 
-for (const [domain, answers] of Object.entries({
-  session: { start: 202, save: 202, "change-scene": 202, terminate: 202 },
-  challenge: { answer: 401 },
+for (const [domain, { answers, unsigned, refused, core }] of Object.entries({
+  session: {
+    answers: { start: 202, save: 202, "change-scene": 202, terminate: 202 },
+    // What a caller with no token gets.
+    unsigned: { start: 202, save: 401, "change-scene": 202, terminate: 202 },
+    // Refused by this gateway itself, which forwards nothing for it.
+    refused: ["save"],
+    core: tokenServices,
+  },
+  challenge: {
+    answers: { answer: 401 },
+    unsigned: { answer: 401 },
+    refused: [],
+    core: [],
+  },
 }))
   describe(`Generated ${domain} gateway forwarding to another network's core`, function () {
     this.timeout(120000);
@@ -143,7 +180,10 @@ for (const [domain, answers] of Object.entries({
       const made = deploy(
         root,
         profile({
-          core: { network: "core.network" },
+          core: {
+            network: "core.network",
+            registries: { development: CORE_REGISTRY },
+          },
           dependencies: {
             "core.network": {
               keys: {
@@ -246,9 +286,19 @@ globalThis.fetch = async (url, options) => {
       if (root) fs.rmSync(root, { recursive: true, force: true });
     });
 
-    it("starts one stand-in for the core's gateway and nothing of the core's own", () => {
-      assert.deepEqual(Object.keys(compose.services).sort(), [host, "main"]);
-      assert.deepEqual(compose.services.main.depends_on, [host]);
+    it("starts one stand-in for the core's gateway, and of the core's own only what makes a token", () => {
+      const own = Object.entries(compose.services).filter(
+        ([name]) => ![host, "main", "postgres"].includes(name),
+      );
+      // Pulled from the core's registry, never built or looked for here.
+      assert.deepEqual(
+        own.map(([, service]) => service.image),
+        core.map((name) => `${CORE_REGISTRY}/${name}:latest`),
+      );
+      assert.deepEqual(compose.services.main.depends_on, [
+        ...own.map(([name]) => name),
+        host,
+      ]);
       assert.equal(
         compose.services.main.environment.CORE_NETWORK,
         "local.core.network",
@@ -265,6 +315,37 @@ globalThis.fetch = async (url, options) => {
         })),
       );
     });
+
+    const post = (name, headers = {}) =>
+      fetch(`http://127.0.0.1:${gatewayPort}/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({
+          headers: { issued: new Date().toISOString() },
+          payload: {},
+        }),
+      });
+
+    it("forwards a route that asks for no token, and refuses one that does before forwarding", async () => {
+      await startPeer();
+      for (const [name, code] of Object.entries(unsigned))
+        assert.equal((await post(name)).status, code, name);
+      assert.equal(gateway.exitCode, null, output);
+      await stop(peer);
+      // With the core's gateway gone a forwarded route fails, and a refused
+      // one is refused all the same: it never left.
+      for (const name of Object.keys(unsigned)) {
+        const { status } = await post(name, {
+          authorization: "Bearer bogusHeader.bogusPayload.bogusSignature",
+        });
+        if (refused.includes(name)) assert.equal(status, 401, name);
+        else assert(status >= 500, `${name} ${status}`);
+      }
+    });
+
+    // The rest runs the suite, which for a route that asks for a token
+    // needs the core's own services.
+    if (core.length) return;
 
     it("passes the base integration suite its build runs before deploying", async () => {
       await startPeer();

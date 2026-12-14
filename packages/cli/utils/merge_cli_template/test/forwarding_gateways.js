@@ -46,6 +46,32 @@ describe("A command gateway's routes to another network's core", () => {
   it("stands in once for the core's session gateway, with every route", () => {
     const config = stock("session");
     assert.equal(config.commands.length, 4);
+    const dependencies = written(config);
+    assert.deepEqual(dependencies.at(-1), {
+      procedure: "http",
+      host: "c.session.core.local.core.network",
+      mocks: config.commands.map(({ name }) => post(name, 202)),
+    });
+    // `save` asks for a valid access token, and the suite's comes from the
+    // core's own session services: nothing here can stand in for the
+    // signature. They are the core's, pulled from its registry.
+    const core = dependencies.slice(0, -1);
+    assert(core.every((d) => d.network == "local.core.network" && !d.mocks));
+    assert.deepEqual(
+      core
+        .filter((d) => d.procedure == "command")
+        .map((d) => `${d.name}.${d.domain}.${d.service}`),
+      ["upgrade.session.core", "access.session.core"],
+    );
+  });
+
+  it("asks for nothing of the core's own where no route asks for a token", () => {
+    const config = stock("session");
+    config.commands = config.commands.filter((c) => c.protection);
+    assert.deepEqual(
+      config.commands.map((c) => c.protection),
+      ["context", "context", "context"],
+    );
     assert.deepEqual(written(config), [
       {
         procedure: "http",
@@ -120,13 +146,13 @@ describe("A command gateway's routes to another network's core", () => {
   });
 
   it("starts the stand-in beside the gateway and nothing of the core's own", () => {
-    const config = stock("session");
+    const config = stock("challenge");
     written(config);
     writeCompose({
       config,
       workingDir: directory,
       procedure: "command-gateway",
-      domain: "session",
+      domain: "challenge",
       service: "core",
       port: 80,
       mainContainerName: "main",
@@ -139,7 +165,7 @@ describe("A command gateway's routes to another network's core", () => {
     const { services } = yaml.parse(
       readFileSync(path.join(directory, "docker-compose.yaml"), "utf8"),
     );
-    const peer = "c.session.core.local.core.network";
+    const peer = "c.challenge.core.local.core.network";
     assert.deepEqual(Object.keys(services), ["main", peer]);
     assert.deepEqual(services.main.depends_on, [peer]);
     assert.equal(services[peer].container_name, peer);
