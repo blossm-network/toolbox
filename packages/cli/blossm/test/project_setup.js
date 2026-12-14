@@ -1039,6 +1039,23 @@ Every row is READY.`,
       assert.equal(gone.code, 1);
       assert.equal(numberIn(gone.cwd), null);
 
+      // APIs whose enabling failed stop it, even if all are then on.
+      const lost = made();
+      lost.faults[ENABLE] = (project, make) => {
+        make();
+        throw silent();
+      };
+      const unsure = await applied(lost);
+      assert.deepEqual(unsure.changes(), [ENABLED]);
+      assert.equal(unsure.by.APIs.status, "READY");
+      assert.deepEqual(lost.repositories, {});
+      assert.equal(numberIn(unsure.cwd), null);
+      assert.equal(unsure.code, 1);
+      assert.match(
+        unsure.text,
+        /^Changed:\n {2}failed {3}enable the baseline APIs: gcloud gave no answer in a minute\n {2}not run {2}create/,
+      );
+
       // APIs said to be enabled that are not on when read again.
       const idle = made();
       idle.faults[ENABLE] = () => "";
