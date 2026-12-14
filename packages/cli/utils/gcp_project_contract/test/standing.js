@@ -5,6 +5,7 @@ import {
   capabilities,
   changes,
   fixed,
+  grants,
   grantsSqlClientOnly,
   members,
   standing,
@@ -779,6 +780,111 @@ describe("What every project holds after the baseline", () => {
         "DRIFT",
         `holds ${role}`,
       ]);
+  });
+
+  it("lets the read a deployment gives the build identity stand on the secrets and roles buckets, and neither asks for it nor gives it", () => {
+    const read = "roles/storage.objectViewer";
+    const admin = "roles/storage.admin";
+    assert.deepEqual(grants.deploy, { bucketRead: read });
+    assert.deepEqual(grants.build.sourceBucket, [grants.deploy.bucketRead]);
+    const held = (member, roles, more = {}) =>
+      roles.map((role) => ({ role, members: [member], ...more }));
+    const condition = { expression: "true" };
+    const ask = (id, bindings) => decided(id, bindings && { bindings });
+    for (const id of ["buildOnSecretsBucket", "buildOnRolesBucket"]) {
+      assert.deepEqual(standing.rows[id].roles, [admin], id);
+      const lacks = ["MISSING", `lacks ${admin}`, [`${id}:${admin}`]];
+      // Before a first deployment: what setup gives, and no more.
+      assert.equal(ask(id, held(B, [admin])), undefined, id);
+      // After one, under a condition or not, or both.
+      for (const reads of [
+        held(B, [read]),
+        held(B, [read], { condition }),
+        [...held(B, [read]), ...held(B, [read], { condition })],
+      ]) {
+        assert.equal(ask(id, [...held(B, [admin]), ...reads]), undefined, id);
+        // The read is not what setup gives: only that is missing.
+        assert.deepEqual(ask(id, reads), lacks, id);
+        // Nothing else the build identity holds there stands with it.
+        assert.deepEqual(
+          ask(id, [
+            ...held(B, [admin]),
+            ...reads,
+            ...held(B, ["roles/storage.objectAdmin"]),
+          ]),
+          ["DRIFT", "the build identity holds roles/storage.objectAdmin"],
+          id,
+        );
+        for (const everyone of ["allUsers", "allAuthenticatedUsers"])
+          assert.deepEqual(
+            ask(id, [...held(B, [admin]), ...reads, ...held(everyone, [read])]),
+            ["DRIFT", "its policy is open to the public"],
+            id,
+          );
+      }
+      assert.deepEqual(ask(id, []), lacks, id);
+      assert.deepEqual(ask(id, undefined), lacks, id);
+    }
+    // The operator's row reads the secrets bucket's policy too.
+    const stores = "roles/storage.objectAdmin";
+    assert.equal(
+      ask("operatorOnSecretsBucket", [
+        ...held(O, [stores]),
+        ...held(B, [admin, read]),
+      ]),
+      undefined,
+    );
+    assert.deepEqual(ask("operatorOnSecretsBucket", held(B, [admin, read])), [
+      "MISSING",
+      `lacks ${stores}`,
+      [`operatorOnSecretsBucket:${stores}`],
+    ]);
+    // It stands nowhere else: on the source bucket it is what is held and
+    // nothing is added to it, and no other policy takes it.
+    for (const id of ["buildOnSourceBucket", "operatorOnSourceBucket"])
+      assert.deepEqual(
+        ask(id, [...held(B, [read, admin]), ...held(O, [stores])]),
+        ["DRIFT", `the build identity holds ${admin}`],
+        id,
+      );
+    for (const [id, { who, roles }] of Object.entries(standing.rows).filter(
+      ([, row]) => row.of && !row.of.endsWith("Bucket"),
+    ))
+      for (const more of [{}, { condition }])
+        assert.deepEqual(
+          decided(
+            id,
+            {
+              bindings: [
+                ...held(who == "build" ? B : O, roles),
+                ...held(B, [read], more),
+              ],
+            },
+            { projectPolicy: { bindings: [] } },
+          ),
+          ["DRIFT", `the build identity holds ${read}`],
+          id,
+        );
+    for (const more of [{}, { condition }])
+      assert.deepEqual(
+        decided("buildProjectRoles", {
+          bindings: [
+            ...held(B, standing.rows.buildProjectRoles.roles),
+            ...held(B, [read], more),
+          ],
+        }),
+        ["DRIFT", `holds ${read}`],
+      );
+    // Setup gives it once, on the source bucket, among its twenty-two.
+    const given = Object.keys(standing.actions).filter((id) =>
+      id.includes(":"),
+    );
+    assert.equal(given.length, 22);
+    assert.equal(Object.keys(standing.actions).length, 28);
+    assert.deepEqual(
+      given.filter((id) => id.endsWith(`:${read}`)),
+      [`buildOnSourceBucket:${read}`],
+    );
   });
 
   it("looks for each of Google's service agents by the project's number, and grants none", () => {

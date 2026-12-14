@@ -62,7 +62,9 @@ const bucket = {
 const account = { email: "some-account", projectId: P, disabled: false };
 
 // A project that holds everything Dia's session event store asks for, as
-// the exact reads the check makes of it and what each answers.
+// the exact reads the check makes of it and what each answers. It has been
+// deployed to, as Dia's has: the build identity holds the read of the
+// secrets and roles buckets that a deployment gives it.
 export const ready = () => ({
   [DESCRIBE]: {
     projectId: P,
@@ -108,14 +110,14 @@ export const ready = () => ({
     ),
   [`storage buckets describe gs://${P}-secrets --raw --project=${P}`]: bucket,
   [`storage buckets get-iam-policy gs://${P}-secrets --project=${P}`]: policy(
-    bind(builder, grants.build.secretsBucket),
+    bind(builder, [...grants.build.secretsBucket, grants.deploy.bucketRead]),
     bind(`user:${OPERATOR}`, grants.operator.secretsBucket),
   ),
   [RING]: policy(bind(`user:${OPERATOR}`, grants.operator.secretsRing)),
   [QUOTA]: quota("20000"),
   [`storage buckets describe gs://${P}-roles --raw --project=${P}`]: bucket,
   [`storage buckets get-iam-policy gs://${P}-roles --project=${P}`]: policy(
-    bind(builder, grants.build.rolesBucket),
+    bind(builder, [...grants.build.rolesBucket, grants.deploy.bucketRead]),
   ),
   [`kms keyrings describe secrets-bucket --location=global --project=${P}`]: {
     name: `projects/${P}/locations/global/keyRings/secrets-bucket`,

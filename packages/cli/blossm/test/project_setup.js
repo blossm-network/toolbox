@@ -2203,13 +2203,25 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
             "the build identity holds roles/storage.admin",
           ],
           [
+            "secrets",
+            (state) =>
+              bucket(state, SECRETS, {
+                bindings: stray("roles/storage.objectAdmin"),
+              }),
+            [
+              "build identity on the secrets bucket",
+              "operator stores a secret",
+            ],
+            "the build identity holds roles/storage.objectAdmin",
+          ],
+          [
             "roles",
             (state) =>
               bucket(state, ROLES, {
-                bindings: stray("roles/storage.objectViewer"),
+                bindings: stray("roles/storage.objectAdmin"),
               }),
             "build identity on the roles bucket",
-            "the build identity holds roles/storage.objectViewer",
+            "the build identity holds roles/storage.objectAdmin",
           ],
           [
             "ring",
@@ -2288,6 +2300,59 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
           }),
         "build identity's project roles",
         "holds roles/compute.loadBalancerAdmin",
+      );
+    });
+
+    it("neither gives nor takes the read a deployment gives the build identity on the secrets and roles buckets", async () => {
+      const read = "roles/storage.objectViewer";
+      const condition = { title: "for a while", expression: "true" };
+      const reads = (more) => [{ role: read, members: [builder], ...more }];
+      for (const more of [{}, { condition }]) {
+        // A project setup finished with, deployed to since.
+        const state = done();
+        for (const on of ["secrets", "roles"])
+          policies(state)[on].bindings.push(...reads(more));
+        const before = structuredClone(sorted(state));
+        for (const again of [ran, applied]) {
+          const result = await again(state, { cwd: numbered() });
+          assert.deepEqual(result.statuses, READY);
+          assert.deepEqual(result.planned, []);
+          assert.deepEqual(result.actions, []);
+          assert.deepEqual(result.changes(), []);
+          assert.equal(result.code, 0);
+          assert.match(result.text, /\n\nNo changes\.$/);
+          assert.deepEqual(sorted(state), before);
+        }
+        // What setup gives there is still its own to give, alone, and the
+        // read is left as it was.
+        for (const on of ["secrets", "roles"]) {
+          const pair = [on, builder, "roles/storage.admin"];
+          const line =
+            STANDING[
+              6 + GIVES.findIndex((other) => isDeepStrictEqual(other, pair))
+            ];
+          const lacks = lacking(pair);
+          policies(lacks)[on].bindings.push(...reads(more));
+          const plan = await ran(lacks, { cwd: numbered() });
+          assert.deepEqual(plan.actions, [idOf(line)], on);
+          assert.equal(
+            plan.by[`build identity on the ${on} bucket`].detail,
+            "lacks roles/storage.admin",
+          );
+          const result = await applied(lacks, { cwd: numbered() });
+          assert.deepEqual(result.changes(), [line], on);
+          assert.equal(result.code, 0);
+          assert.deepEqual(result.statuses, READY);
+          assert.deepEqual(
+            policies(lacks)[on].bindings.filter(({ role }) => role == read),
+            reads(more),
+          );
+        }
+      }
+      // No change setup can make names it but the one on the source bucket.
+      assert.deepEqual(
+        GIVES.filter(([, , role]) => role == read),
+        [["source", builder, read]],
       );
     });
 

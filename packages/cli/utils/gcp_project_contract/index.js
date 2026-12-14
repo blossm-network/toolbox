@@ -242,7 +242,9 @@ export const grantsSqlClientOnly = {
 };
 
 // Read of a bucket's objects, as a generated build gives it to itself and
-// to a procedure's runtime identity on the buckets the procedure uses.
+// to a procedure's runtime identity on the secrets and roles buckets where
+// the procedure uses them. The build identity may hold it on those two, and
+// setup neither gives it there nor takes it away.
 const bucketRead = "roles/storage.objectViewer";
 
 // What the two standing members hold, each role on the narrowest resource
@@ -1076,8 +1078,10 @@ const bucket = (capability, label, which) => ({
 
 // The things a policy is read of, apart from the project: the command for
 // each, the row `of` the thing itself, what it is called, and the roles
-// each standing member holds on it. The build identity holds no other role
-// there, and no policy among them is open to everyone.
+// each standing member holds on it. Those are what setup gives and what a
+// member lacks. `deploy` is what a deployment gives the build identity
+// there as well, which may be held or not: the build identity holds no role
+// there but those two sets, and no policy among them is open to everyone.
 const held = {
   repository: {
     thing: things.repository,
@@ -1097,6 +1101,7 @@ const held = {
     of: "secretsBucket",
     on: "the secrets bucket",
     build: grants.build.secretsBucket,
+    deploy: [grants.deploy.bucketRead],
     operator: grants.operator.secretsBucket,
   },
   roles: {
@@ -1104,6 +1109,7 @@ const held = {
     of: "rolesBucket",
     on: "the roles bucket",
     build: grants.build.rolesBucket,
+    deploy: [grants.deploy.bucketRead],
   },
   ring: {
     thing: things.ring,
@@ -1132,7 +1138,8 @@ const conflict = (policy, facts, where) => {
     )
   )
     return ["DRIFT", "its policy is open to the public"];
-  const others = strays(policy, members.build(facts), held[where].build ?? []);
+  const { build = [], deploy = [] } = held[where];
+  const others = strays(policy, members.build(facts), [...build, ...deploy]);
   if (others.length)
     return ["DRIFT", `the build identity holds ${others.join(", ")}`];
 };
