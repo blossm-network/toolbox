@@ -479,8 +479,8 @@ submitting the build, for every service whose build gives it a queue and
 that does not hold it yet. To make it the deployer needs
 `iam.serviceAccounts.setIamPolicy` on the runtime identity, for example
 `roles/iam.serviceAccountAdmin`; without it the deployment stops before the
-build. A service with no configured identity runs as the project's default
-compute account, and that account is given the same grant on itself.
+build. Every service has an identity of its own to make it on: a procedure
+that names none is refused before anything is built.
 
 The build does not grant, and the operator provisions separately:
 
