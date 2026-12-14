@@ -77,8 +77,11 @@ const numberIn = (dir) =>
 
 // Everything setup said, in any test, to look through for what it must not.
 const said = [];
+// Every wait it asked for, in place of waiting.
+const slept = [];
 const ran = async (state, { cwd = workspace(), ...options } = {}) => {
   const stand = gcloud(state);
+  slept.length = 0;
   const result = await setup({
     target: store,
     env: "development",
@@ -86,6 +89,7 @@ const ran = async (state, { cwd = workspace(), ...options } = {}) => {
     account: OPERATOR,
     cwd,
     run: stand.run,
+    sleep: async (time) => slept.push(time),
     ...options,
   });
   said.push(result.text, JSON.stringify(result.rows));
@@ -1358,7 +1362,7 @@ vendors:
       assert.equal(unknown.status, 2, unknown.stderr);
       assert.match(
         unknown.stdout,
-        /^UNKNOWN {2}project example-network-development {2}permission denied, or the API is not enabled: roles\/browser and roles\/serviceusage\.serviceUsageConsumer would let it be read\n/,
+        /^UNKNOWN {2}project example-network-development {2}permission denied, or the API is not enabled: roles\/browser would let it be read\n/,
       );
       assert.match(
         unknown.stdout,

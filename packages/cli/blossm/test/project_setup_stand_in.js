@@ -21,7 +21,12 @@ export const member = `user:${OPERATOR}`;
 export { BILLING, LEAK, N, P, R };
 
 // The APIs a project that was just made has on already.
-const fresh = ["logging.googleapis.com", "storage.googleapis.com"];
+const fresh = [
+  "logging.googleapis.com",
+  "storage.googleapis.com",
+  "serviceusage.googleapis.com",
+  "cloudresourcemanager.googleapis.com",
+];
 
 // The project as its owner hands it over: made, under its parent, paid for,
 // with the three roles granted, and nothing of Blossm's in it yet.
@@ -50,7 +55,8 @@ export const BILLED = `billing projects describe ${P}`;
 export const SERVICES = `services list --enabled --project=${P}`;
 export const REPOSITORY = `artifacts repositories describe blossm --location=${R} --project=${P}`;
 export const POLICY = `projects get-iam-policy ${P} --billing-project=${P}`;
-export const reads = [DESCRIBE, BILLED, SERVICES, REPOSITORY, POLICY];
+// In the order they are made.
+export const reads = [SERVICES, DESCRIBE, BILLED, POLICY, REPOSITORY];
 export const ENABLE = "services enable";
 export const CREATE = "artifacts repositories create";
 
@@ -119,9 +125,15 @@ export const gcloud = (state) => {
   const ran = [];
   const run = async (args) => {
     ran.push(args);
-    const line = args
+    const asked = args
       .filter((arg) => !/^--(format|account)=/.test(arg))
       .join(" ");
+    // The project's own two reads are known here as they are made when
+    // charged to the project, however this one was charged.
+    const line =
+      [DESCRIBE, POLICY].find(
+        (own) => own == `${asked} --billing-project=${P}`,
+      ) ?? asked;
     const make = change(state, args, line);
     const fault = Object.entries(state.faults).find(
       ([words]) => line == words || line.startsWith(`${words} `),

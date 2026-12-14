@@ -201,6 +201,10 @@ export const apis = {
     "sqladmin",
     "storage",
   ].map(api),
+  // The two a project has on before a read of the project itself can be
+  // charged to it. Without both, such a read is charged to the project
+  // gcloud shares among everyone.
+  quota: ["serviceusage", "cloudresourcemanager"].map(api),
   vpc: ["compute", "vpcaccess"].map(api),
   loadBalancer: ["compute", "certificatemanager"].map(api),
 };
@@ -840,6 +844,10 @@ export const baseline = {
       },
     },
   },
+  // The rows whose reads everything else waits for, in the order they are
+  // made, one at a time. The APIs come first: what is on decides what the
+  // project's own two reads are charged to.
+  bootstrap: ["apis", "project", "billing", "authority"],
   actions: {
     // Every baseline API in one command, which enabling again does not fail.
     apis: {

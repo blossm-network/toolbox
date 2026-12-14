@@ -95,7 +95,8 @@ export const writeNumber = ({ file, env, number }) => {
 };
 
 // Setup itself, apart from the command line: `run` stands in for gcloud in
-// tests, and `write` for the writing of config.yaml. Everything that can be
+// tests, `sleep` for the minute waited before a read is asked for again,
+// and `write` for the writing of config.yaml. Everything that can be
 // refused is, before anything is read.
 export const setup = async ({
   target,
@@ -107,6 +108,7 @@ export const setup = async ({
   adopt,
   cwd,
   run,
+  sleep,
   write = writeNumber,
 }) => {
   if (!env || !target || !project || !account)
@@ -139,6 +141,7 @@ export const setup = async ({
       projects: [loaded.project],
       account,
       ...(run && { run }),
+      ...(sleep && { sleep }),
     });
     return { loaded, ...(await slice({ ...loaded, account, ...gcloud })) };
   };
