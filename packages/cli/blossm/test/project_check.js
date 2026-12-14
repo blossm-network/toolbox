@@ -41,6 +41,11 @@ import {
   failure,
   denied,
   stand,
+  SERVICES,
+  BILLED,
+  bootstrap,
+  shared,
+  usageOff,
 } from "./project_check_stand_in.js";
 
 // The check against a configuration of the shape of Dia's, an application
@@ -472,6 +477,169 @@ describe("blossm project check", () => {
         ],
         ["MISSING", "lacks roles/run.admin, roles/cloudkms.admin"],
       );
+    });
+  });
+
+  describe("the four reads everything else waits for", () => {
+    const store = `${session}/event_store`;
+    const lines = (ran) =>
+      ran.map((args) =>
+        args.filter((arg) => !/^--(format|account)=/.test(arg)).join(" "),
+      );
+    // The answer for the APIs, with some of them off.
+    const without = (...off) => {
+      const answers = ready();
+      answers[SERVICES] = answers[SERVICES].filter(
+        ({ config }) => !off.includes(config.name),
+      );
+      return answers;
+    };
+    const USAGE = "serviceusage.googleapis.com";
+    const MANAGER = "cloudresourcemanager.googleapis.com";
+    const slept = [];
+    const sleep = async (time) => slept.push(time);
+    const limited = async (limits, answers = ready()) => {
+      slept.length = 0;
+      const { run, ran } = stand(answers, { limits });
+      const result = await check({
+        target: store,
+        env: "development",
+        cwd: dia,
+        run,
+        sleep,
+        account: OPERATOR,
+      });
+      return {
+        ran: lines(ran),
+        by: Object.fromEntries(result.rows.map((row) => [row.what, row])),
+        rows: result.rows,
+      };
+    };
+
+    it("are made first, one at a time and in one order, the APIs before the rest", async () => {
+      const { ran, issued } = await checked(store, { account: OPERATOR });
+      assert.deepEqual(lines(ran).slice(0, 4), bootstrap);
+      assert.deepEqual(
+        issued.slice(0, 4).map((args) => args.join(" ")),
+        bootstrap.map((line) => `${line} --format=json`),
+      );
+      // Each once, however many rows are decided from it.
+      for (const line of bootstrap)
+        assert.equal(lines(ran).filter((ran) => ran == line).length, 1);
+    });
+
+    it("charge the project for its own two only when both Service Usage and Cloud Resource Manager are on", async () => {
+      for (const off of [[USAGE], [MANAGER], [USAGE, MANAGER]]) {
+        const result = await checked(store, {
+          answers: without(...off),
+          account: OPERATOR,
+        });
+        assert.deepEqual(
+          lines(result.ran).slice(0, 4),
+          bootstrap.map(shared),
+          off.join(),
+        );
+        // Decided all the same, from what the shared project let be read.
+        assert.equal(result.by[`project ${P}`].status, "READY");
+        assert.equal(result.by["operator's project roles"].status, "READY");
+        assert.equal(
+          result.by.APIs.detail,
+          `not enabled: ${apis.baseline.filter((name) => off.includes(name)).join(", ")}`,
+        );
+      }
+      // Neither of the other two is ever charged to it.
+      const { ran } = await checked(store, { account: OPERATOR });
+      for (const line of [SERVICES, BILLED])
+        assert(lines(ran).includes(line) && !line.includes("billing-project"));
+    });
+
+    it("take Service Usage said to be off on this project for APIs that are off, and nothing else for that", async () => {
+      const off = await checked(store, {
+        answers: { ...ready(), [SERVICES]: usageOff() },
+        account: OPERATOR,
+      });
+      assert.deepEqual(
+        [off.by.APIs.status, off.by.APIs.detail],
+        ["MISSING", `not enabled: ${apis.baseline.join(", ")}`],
+      );
+      assert.deepEqual(lines(off.ran).slice(0, 4), bootstrap.map(shared));
+      assert.equal(off.by[`project ${P}`].status, "READY");
+      assert(!off.rows.some(({ status }) => status == "UNKNOWN"));
+      // Of another project, of another API, or a refusal that says neither.
+      for (const refusal of [
+        usageOff("another-project"),
+        usageOff(`${P}-2`),
+        failure(
+          `PERMISSION_DENIED: reason: SERVICE_DISABLED service: cloudresourcemanager.googleapis.com consumer: projects/${P}`,
+        ),
+        failure(
+          `PERMISSION_DENIED: The caller does not have permission (403) on serviceusage.googleapis.com for projects/${P}`,
+        ),
+        denied,
+      ]) {
+        const { by, rows } = await checked(store, {
+          answers: { ...ready(), [SERVICES]: refusal },
+          account: OPERATOR,
+        });
+        assert.equal(by.APIs.status, "UNKNOWN");
+        assert.match(
+          by.APIs.detail,
+          /^permission denied, or the API is not enabled/,
+        );
+        assert.equal(exitCode(rows), 2);
+      }
+    });
+
+    it("wait a minute and ask once more when the shared project is asked too often", async () => {
+      for (const line of [SERVICES, BILLED]) {
+        const once = await limited({ [line]: 1 });
+        assert.deepEqual(slept, [60_000], line);
+        assert.equal(once.ran.filter((ran) => ran == line).length, 2);
+        assert(!once.rows.some(({ status }) => status == "UNKNOWN"), line);
+        assert.deepEqual(
+          once.ran.filter((ran) => bootstrap.includes(ran)),
+          [
+            ...bootstrap.slice(0, bootstrap.indexOf(line) + 1),
+            ...bootstrap.slice(bootstrap.indexOf(line)),
+          ],
+        );
+      }
+      // The project's own two, where they are charged to the shared project.
+      for (const line of [DESCRIBE, POLICY].map(shared)) {
+        const once = await limited({ [line]: 1 }, without(MANAGER));
+        assert.deepEqual(slept, [60_000], line);
+        assert.equal(once.ran.filter((ran) => ran == line).length, 2);
+        assert.equal(once.by[`project ${P}`].status, "READY");
+      }
+    });
+
+    it("ask no third time, and never take being asked too often for absence", async () => {
+      const twice = await limited({ [BILLED]: 2 });
+      assert.deepEqual(slept, [60_000]);
+      assert.equal(twice.ran.filter((ran) => ran == BILLED).length, 2);
+      for (const what of ["billing", "billing account"])
+        assert.deepEqual(
+          [twice.by[what].status, twice.by[what].detail],
+          ["UNKNOWN", "rate limited: run it again in a minute"],
+        );
+      assert(!twice.rows.some(({ status }) => status == "MISSING"));
+      assert.equal(exitCode(twice.rows), 2);
+      // The APIs' own read, asked too often twice over, proves nothing of
+      // the APIs, and the project is not charged on the strength of it.
+      const probe = await limited({ [SERVICES]: 2 });
+      assert.equal(probe.by.APIs.status, "UNKNOWN");
+      assert.deepEqual(
+        probe.ran.filter((ran) => bootstrap.map(shared).includes(ran)),
+        [SERVICES, ...bootstrap.map(shared)],
+      );
+    });
+
+    it("do not wait or ask again for a read charged to the project itself", async () => {
+      const own = await limited({ [DESCRIBE]: 1 });
+      assert.deepEqual(slept, []);
+      assert.equal(own.ran.filter((ran) => ran == DESCRIBE).length, 1);
+      assert.equal(own.ran.includes(shared(DESCRIBE)), false);
+      assert.equal(own.by[`project ${P}`].status, "UNKNOWN");
     });
   });
 
@@ -1391,10 +1559,16 @@ describe("blossm project check", () => {
       result.stdout,
       /^UNKNOWN +project example-network-development +permission denied/,
     );
+    // The APIs were asked for first, and with them refused the project's
+    // own reads were not charged to it.
+    assert.match(
+      fs.readFileSync(asked, "utf8"),
+      /^services list --enabled --project=example-network-development --format=json --account=\S+\nprojects describe example-network-development --format=json --account=\S+\nbilling projects describe example-network-development --format=json --account=\S+\nprojects get-iam-policy example-network-development --format=json --account=\S+\n/,
+    );
     // The verdict, then what would let the refused reads be made.
     assert.match(
       result.stdout,
-      /\nNOT PROVEN\nTo read what was refused: roles\/browser, roles\/serviceusage\.serviceUsageConsumer, roles\/serviceusage\.serviceUsageViewer, [a-zA-Z/., ]+\n$/,
+      /\nNOT PROVEN\nTo read what was refused: roles\/browser, roles\/serviceusage\.serviceUsageViewer, [a-zA-Z/., ]+, roles\/serviceusage\.serviceUsageConsumer\n$/,
     );
     assert(!(result.stdout + result.stderr).includes("ya29"));
     const lines = fs.readFileSync(asked, "utf8").trim().split("\n");

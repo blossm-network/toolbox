@@ -59,7 +59,15 @@ export const report = (found, { satellite } = {}) => {
 // The check itself, apart from the command line: `run` stands in for
 // gcloud in tests. Everything that can be refused is, by `load`, before
 // there is anything to read with.
-export const check = async ({ target, env, project, account, cwd, run }) => {
+export const check = async ({
+  target,
+  env,
+  project,
+  account,
+  cwd,
+  run,
+  sleep,
+}) => {
   const loaded = load({ target, env, project, cwd });
   const { config } = loaded;
   const satellite =
@@ -72,6 +80,7 @@ export const check = async ({ target, env, project, account, cwd, run }) => {
     projects: [loaded.project, ...(coreProject ? [coreProject] : [])],
     account,
     ...(run && { run }),
+    ...(sleep && { sleep }),
   });
   const found = await rows({ ...loaded, account, ...gcloud });
   return { rows: found, satellite, issued: gcloud.issued };

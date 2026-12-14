@@ -16,8 +16,17 @@ export const PARENT = "organizations/987654321098";
 export const parent = { type: "organization", id: "987654321098" };
 export const QUOTA = `beta quotas info list --service=run.googleapis.com --project=${P} --billing-project=${P}`;
 export const RING = `kms keyrings get-iam-policy secrets-bucket --location=global --project=${P}`;
+// The four reads everything else waits for. The project's own two are
+// written here as they are made of a project with Service Usage and Cloud
+// Resource Manager on: charged to the project itself.
+export const SERVICES = `services list --enabled --project=${P}`;
 export const DESCRIBE = `projects describe ${P} --billing-project=${P}`;
+export const BILLED = `billing projects describe ${P}`;
 export const POLICY = `projects get-iam-policy ${P} --billing-project=${P}`;
+export const bootstrap = [SERVICES, DESCRIBE, BILLED, POLICY];
+// The same two as they are made of any other project: charged to the
+// project gcloud shares among everyone.
+export const shared = (line) => line.replace(` --billing-project=${P}`, "");
 export const ORG = `resource-manager org-policies describe run.managed.requireInvokerIam --effective --project=${P} --billing-project=${P}`;
 // The region's CPU limit as the quota read gives it, in thousandths.
 export const quota = (value, region = R) => [
@@ -57,11 +66,11 @@ export const ready = () => ({
     lifecycleState: "ACTIVE",
     parent,
   },
-  [`billing projects describe ${P}`]: {
+  [BILLED]: {
     billingEnabled: true,
     billingAccountName: `billingAccounts/${BILLING}`,
   },
-  [`services list --enabled --project=${P}`]: apis.baseline.map((name) => ({
+  [SERVICES]: apis.baseline.map((name) => ({
     config: { name },
   })),
   [POLICY]: policy(
@@ -168,14 +177,61 @@ export const denied = failure(
 );
 const notFound = failure("NOT_FOUND: Requested entity was not found");
 
-export const stand = (answers) => {
+// As Resource Manager says it of the project gcloud charges by default.
+export const exhausted = failure(
+  "RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Read requests' and limit 'Read requests per minute' of service 'cloudresourcemanager.googleapis.com' for consumer 'project_number:1'. reason: RATE_LIMIT_EXCEEDED",
+);
+// As Service Usage says it of a project that has it off. The words are an
+// assumption: no real gcloud has been asked.
+export const usageOff = (project = P) =>
+  failure(
+    `PERMISSION_DENIED: Service Usage API has not been used in project ${project} before or it is disabled. reason: SERVICE_DISABLED service: serviceusage.googleapis.com consumer: projects/${project}`,
+  );
+
+// gcloud, stood in for. It holds the reader to how the four first reads are
+// made: one at a time, in their order, the project's own two charged to the
+// project only when the answer for its APIs has both Service Usage and Cloud
+// Resource Manager on, and the other two never. A read made any other way
+// fails, as nothing a row could take for an answer. `limits` is how many
+// times a read, by its line as it is run, is first refused for asking too
+// often.
+export const stand = (answers, { limits = {} } = {}) => {
   const ran = [];
+  let busy = false;
+  let next = 0;
+  const wrong = (why) => new Error(`The stand-in was asked wrongly: ${why}`);
+  const charges = () =>
+    Array.isArray(answers[SERVICES]) &&
+    apis.quota.every((name) =>
+      answers[SERVICES].some((service) => service.config?.name == name),
+    );
   const run = async (args) => {
     ran.push(args);
     const line = args
       .filter((arg) => !/^--(format|account)=/.test(arg))
       .join(" ");
-    const answer = answers[line];
+    const at = bootstrap.findIndex(
+      (known) => known == line || shared(known) == line,
+    );
+    if (at != -1) {
+      if (busy) throw wrong("two of the first reads at once");
+      busy = true;
+      await new Promise((resolve) => setImmediate(resolve));
+      busy = false;
+      if (limits[line] > 0) {
+        limits[line]--;
+        throw exhausted;
+      }
+      if (at != next) throw wrong(`${line} out of its order`);
+      next++;
+      if ([DESCRIBE, POLICY].includes(bootstrap[at])) {
+        const own = line == bootstrap[at];
+        if (own && !charges()) throw denied;
+        if (!own && charges())
+          throw wrong(`${line} not charged to the project`);
+      }
+    }
+    const answer = answers[at == -1 ? line : bootstrap[at]];
     if (answer === undefined) throw notFound;
     if (answer instanceof Error) throw answer;
     return JSON.stringify(answer);

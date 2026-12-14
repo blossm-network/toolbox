@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 
+import { apis, baseline } from "@blossm/gcp-project-contract";
+
 // How `blossm project` asks Google Cloud anything. Every command it may run
 // is listed here, and each one reads: nothing in this file can change a
 // project, and nothing reads what a secret holds. A command for a project
@@ -9,7 +11,10 @@ import { execFile } from "node:child_process";
 // command's own argument. `billed` says the
 // read is charged to the project: left alone, gcloud charges a Resource
 // Manager read to a project of its own that everyone shares, whose limit
-// others use up.
+// others use up. A read of the project itself is `probed`: it is charged
+// to the project only once the project's APIs are known to allow that, and
+// to the shared project until then, so that a project with nothing on yet
+// can still be read.
 //
 // `role` is the narrowest predefined role that only reads and holds
 // `permission`, which is what the read needs. A read that is refused names
@@ -27,12 +32,12 @@ const charged = "roles/serviceusage.serviceUsageConsumer";
 export const reads = {
   "projects describe": read("roles/browser", "resourcemanager.projects.get", {
     named: true,
-    billed: true,
+    billed: "probed",
   }),
   "projects get-iam-policy": read(
     "roles/browser",
     "resourcemanager.projects.getIamPolicy",
-    { named: true, billed: true },
+    { named: true, billed: "probed" },
   ),
   "billing projects describe": read(
     "roles/browser",
@@ -156,7 +161,7 @@ export const outcome = (error) => {
     return { unknown: "gcloud is not installed, or is not on the PATH" };
   if (error?.killed) return { unknown: "gcloud gave no answer in a minute" };
   if (/RESOURCE_EXHAUSTED|RATE_LIMIT_EXCEEDED|quota exceeded/i.test(stderr))
-    return { unknown: "rate limited: run it again in a minute" };
+    return { unknown: "rate limited: run it again in a minute", limited: true };
   if (/invalid choice|alternate release tracks/i.test(stderr))
     return { unknown: "this gcloud has no such command: update gcloud" };
   if (
@@ -198,14 +203,40 @@ const gcloud = (args) =>
     ).stdin.end(),
   );
 
+// Whether a refusal says Service Usage is off on this very project. That
+// alone is taken for a project whose APIs are off: a refusal that names
+// another API or another project, or that only says no, proves nothing.
+// The words looked for are an assumption of what gcloud prints, not yet
+// held against a real refusal.
+const usageOff = (error, project) => {
+  const stderr = typeof error?.stderr == "string" ? error.stderr : "";
+  return (
+    /SERVICE_DISABLED/.test(stderr) &&
+    stderr.includes(apis.quota[0]) &&
+    new RegExp(`(^|[^a-z0-9-])${project}([^a-z0-9-]|$)`).test(stderr)
+  );
+};
+
+const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
+
 // A reader for the projects named. `read(args, project)` answers
 // `{ value }` with what the command printed as JSON, `{ missing: true }` when
 // the thing is plainly not there, or `{ unknown }` with why nothing could be
 // told, and with the `roles` that would let it be read where it was refused. The same read is run once. `issued` holds every command run, as its
 // arguments, and `shown` gives one as a line for a person to run.
-export default ({ projects, account, run = gcloud }) => {
+//
+// The contract's four first reads of a project are made together the first
+// time any of them is asked for: one at a time, in the contract's order.
+// The APIs are read first, charged to the shared project. Only if they have
+// every API of `apis.quota` on are the project's own two reads charged to
+// the project. A read charged to the shared project that is refused for
+// asking too often is made once more after a minute, and no more: `sleep`
+// stands in for the minute in tests.
+export default ({ projects, account, run = gcloud, sleep = wait }) => {
   const issued = [];
   const answers = new Map();
+  // By project: whether its own reads are charged to it.
+  const charges = new Map();
   const command = (args, project) => {
     const words = args.join(" ");
     const key = Object.keys(reads).find(
@@ -214,50 +245,90 @@ export default ({ projects, account, run = gcloud }) => {
     if (!key) throw new Error(`\`gcloud ${words}\` is not a read.`);
     if (!projects.includes(project))
       throw new Error(`config.yaml does not name the project ${project}.`);
-    const { named, billed } = reads[key];
+    const { named, billed, role } = reads[key];
     if (
       (named && args[key.split(" ").length] !== project) ||
       args.some((arg) => /^--(billing-)?project\b/.test(arg))
     )
       throw new Error(`\`gcloud ${words}\` is of another project.`);
+    const own = billed == "probed" ? charges.get(project) === true : !!billed;
     return {
-      key,
+      role,
+      own,
       full: [
         ...args,
         ...(named ? [] : [`--project=${project}`]),
-        ...(billed ? [`--billing-project=${project}`] : []),
+        ...(own ? [`--billing-project=${project}`] : []),
         "--format=json",
       ],
     };
   };
   const shown = (args, project = projects[0]) =>
     `gcloud ${command(args, project).full.join(" ")}`;
-  const read = (args, project = projects[0]) => {
-    const { key: path, full } = command(args, project);
-    const key = full.join(" ");
-    const { role, billed } = reads[path];
-    if (!answers.has(key)) {
+  // One read, run now. `first` marks one of the four first reads.
+  const once = async (args, project, first) => {
+    const { role, own, full } = command(args, project);
+    const attempt = () => {
       issued.push(full);
-      answers.set(
-        key,
-        run([...full, ...(account ? [`--account=${account}`] : [])]).then(
-          (stdout) => {
-            try {
-              return { value: JSON.parse(stdout) };
-            } catch {
-              return { unknown: "the answer was incomplete" };
-            }
-          },
-          (error) => {
-            const { denied, ...told } = outcome(error);
-            return denied && role
-              ? { ...told, roles: [role, ...(billed ? [charged] : [])] }
-              : told;
-          },
-        ),
+      return run([...full, ...(account ? [`--account=${account}`] : [])]).then(
+        (stdout) => {
+          try {
+            return { value: JSON.parse(stdout) };
+          } catch {
+            return { unknown: "the answer was incomplete" };
+          }
+        },
+        (error) => {
+          if (first && args[0] == "services" && usageOff(error, project))
+            return { value: [] };
+          const { denied, ...told } = outcome(error);
+          return denied && role
+            ? { ...told, roles: [role, ...(own ? [charged] : [])] }
+            : told;
+        },
       );
+    };
+    let answer = await attempt();
+    if (first && !own && answer.limited) {
+      await sleep(60_000);
+      answer = await attempt();
     }
-    return answers.get(key);
+    const { limited, ...told } = answer;
+    return told;
+  };
+  const key = (args, project) => `${project} ${args.join(" ")}`;
+  const firsts = (project) =>
+    baseline.bootstrap.map((id) => baseline.rows[id].read({ project }));
+  const started = new Map();
+  const bootstrap = (project) => {
+    if (!started.has(project))
+      started.set(
+        project,
+        (async () => {
+          const [probe, ...rest] = firsts(project);
+          const services = await once(probe, project, true);
+          answers.set(key(probe, project), services);
+          const enabled = Array.isArray(services.value)
+            ? services.value.map((service) => service?.config?.name)
+            : [];
+          charges.set(
+            project,
+            apis.quota.every((name) => enabled.includes(name)),
+          );
+          for (const args of rest)
+            answers.set(key(args, project), await once(args, project, true));
+        })(),
+      );
+    return started.get(project);
+  };
+  const read = (args, project = projects[0]) => {
+    // Refused here, before anything is run, if it is not a read.
+    command(args, project);
+    const at = key(args, project);
+    if (firsts(project).some((first) => key(first, project) == at))
+      return bootstrap(project).then(() => answers.get(at));
+    if (!answers.has(at)) answers.set(at, once(args, project));
+    return answers.get(at);
   };
   return { read, shown, issued };
 };

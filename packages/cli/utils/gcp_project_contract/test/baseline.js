@@ -48,6 +48,23 @@ describe("What project setup sees to first", () => {
       assert.equal(typeof does, "string");
   });
 
+  it("reads the APIs first, then the project, its billing and its policy, and charges the project only with two APIs on", () => {
+    assert.deepEqual(
+      baseline.bootstrap.map((id) => rows[id].read({ project: "p" })),
+      [
+        ["services", "list", "--enabled"],
+        ["projects", "describe", "p"],
+        ["billing", "projects", "describe", "p"],
+        ["projects", "get-iam-policy", "p"],
+      ],
+    );
+    assert.deepEqual(apis.quota, [
+      "serviceusage.googleapis.com",
+      "cloudresourcemanager.googleapis.com",
+    ]);
+    assert(apis.quota.every((name) => apis.baseline.includes(name)));
+  });
+
   it("asks of the person running it three roles on the project", () => {
     assert.deepEqual(roles, [
       "roles/browser",
