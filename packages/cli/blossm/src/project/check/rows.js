@@ -6,6 +6,7 @@ import {
   grants,
   names,
   pushIdentity,
+  repositoryOf,
   secretsRing,
   serviceAgents,
 } from "@blossm/gcp-project-contract";
@@ -63,15 +64,6 @@ const holds = (policy, member, role) =>
   );
 const lacking = (policy, member, roles) =>
   roles.filter((role) => !holds(policy, member, role));
-
-// An Artifact Registry path as its parts.
-const repositoryOf = (value) => {
-  const [, location, project, repository] =
-    /^([a-z0-9-]+)-docker\.pkg\.dev\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(
-      value ?? "",
-    ) ?? [];
-  return location && { location, project, repository };
-};
 
 // A bucket as `describe` gives it, in either of the two shapes gcloud has.
 const bucketSettings = (bucket) => ({

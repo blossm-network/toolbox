@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // What a Google Cloud project holds before a Blossm procedure can be deployed
 // to it. Each fixed name is said here once: the builds a deployment
 // generates, `blossm secret create` and `blossm project` all read it from
@@ -36,15 +38,137 @@ export const serviceAgents = {
 // The key ring that holds one key per secret `blossm secret create` stores.
 export const secretsRing = { name: "secrets-bucket", location: "global" };
 
-// A project's own resources, under the names setup gives them. A deployment
-// reads the registry and the two configured buckets from config.yaml, so a
-// project set up otherwise names its own there. The source bucket is the
-// one Cloud Build looks for by this name.
+// A project's own resources, under the names setup gives them. `blossm init`
+// writes them into config.yaml, and a deployment reads them from there, so a
+// project set up otherwise names its own. The source bucket is the one Cloud
+// Build looks for by this name.
 export const names = {
   repository: "blossm",
+  // The Artifact Registry path images are pushed to and pulled from.
+  registry: (region, project) =>
+    `${region}-docker.pkg.dev/${project}/${names.repository}`,
   sourceBucket: (project) => `${project}_cloudbuild`,
   secretsBucket: (project) => `${project}-secrets`,
   rolesBucket: (project) => `${project}-roles`,
+  // The one Cloud SQL instance, and what each kind of store has on it: a
+  // database, a login and the secret that holds the login's password.
+  sqlInstance: "blossm-pg",
+  stores: {
+    eventStore: {
+      database: "blossm",
+      user: "blossm_runtime",
+      passwordSecret: "blossm-postgres-password",
+    },
+    viewStore: {
+      database: "blossm_views",
+      user: "blossm_views_runtime",
+      passwordSecret: "blossm-views-postgres-password",
+    },
+  },
+  // `project:region:instance`, as Cloud Run attaches the instance.
+  sqlConnection: (project, region) =>
+    `${project}:${region}:${names.sqlInstance}`,
+  // The Cloud DNS managed zone of an environment's domain.
+  dnsZone: (domain) => domain.replaceAll(".", "-"),
+  // The stored secret a network built around another's core keeps the key
+  // that core gave it under.
+  nodeSecret: "core-node-key",
+  // The name of the identity one procedure alone runs as, from where the
+  // procedure is in its workspace: `services/animals/domains/bird/commands/chirp`
+  // is `bird-chirp-` and six characters of the path's hash. The words are for
+  // a person to read, and the hash keeps two procedures from sharing a name.
+  // ponytail: a folder named with a leading digit gives a name Google
+  // refuses. Name the identity by hand in blossm.yaml then.
+  runtimeIdentity: (at) => {
+    const words = at
+      .split("/")
+      .filter((part) => part && !grouping.includes(part))
+      .slice(-2)
+      .join("-")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 23)
+      .replace(/-$/, "");
+    return `${words}-${createHash("sha256").update(at).digest("hex").slice(0, 6)}`;
+  },
+};
+// The folders a workspace groups its procedures under, which say nothing
+// of any one procedure.
+const grouping = [
+  "services",
+  "domains",
+  "commands",
+  "facts",
+  "jobs",
+  "views",
+  "stores",
+  "composites",
+];
+
+// An Artifact Registry path as its parts, or nothing for anything else.
+export const repositoryOf = (value) => {
+  const [, location, project, repository] =
+    /^([a-z0-9-]+)-docker\.pkg\.dev\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(
+      value ?? "",
+    ) ?? [];
+  return location && { location, project, repository };
+};
+
+// What a project is to be made with, as config.yaml holds it under
+// vendors.cloud.gcp.projectSetup.<env>. These are the only choices: the disk
+// type, backups, recovery, encryption and deletion protection are the same
+// for every project. `blossm init` writes each one empty, and an empty one
+// is not yet chosen. Answers the choices, or refuses a key that is not one
+// of them and a value that is not of its kind.
+const whole = (value) => Number.isSafeInteger(value) && value > 0;
+const like = (pattern) => (value) =>
+  typeof value == "string" && pattern.test(value);
+const setupChoices = {
+  parent: [
+    like(/^(organizations|folders)\/[0-9]+$/),
+    "organizations/<id> or folders/<id>",
+  ],
+  billingAccount: [
+    like(/^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$/),
+    "a billing account id",
+  ],
+  cloudSql: {
+    cpu: [whole, "a whole number of cores"],
+    memory: [like(/^[1-9][0-9]*(MiB|GiB)$/), "a size such as 7680MiB"],
+    availability: [
+      (value) => ["zonal", "regional"].includes(value),
+      "zonal or regional",
+    ],
+    storageSize: [whole, "a whole number of GB"],
+    backupStartTime: [like(/^([01][0-9]|2[0-3]):[0-5][0-9]$/), "HH:MM, in UTC"],
+  },
+};
+export const projectSetup = (
+  value,
+  path = "vendors.cloud.gcp.projectSetup",
+) => {
+  const read = (given, choices, at) => {
+    if (given == null || typeof given != "object" || Array.isArray(given))
+      throw new Error(
+        `config.yaml ${at} must hold ${Object.keys(choices).join(", ")}.`,
+      );
+    for (const key of Object.keys(given))
+      if (!Object.hasOwn(choices, key))
+        throw new Error(
+          `config.yaml ${at}.${key} is not a choice project setup has.`,
+        );
+    return Object.fromEntries(
+      Object.entries(choices).map(([key, choice]) => {
+        if (!Array.isArray(choice))
+          return [key, read(given[key], choice, `${at}.${key}`)];
+        const [valid, expectation] = choice;
+        if (given[key] != null && !valid(given[key]))
+          throw new Error(`config.yaml ${at}.${key} must be ${expectation}.`);
+        return [key, given[key] ?? null];
+      }),
+    );
+  };
+  return read(value, setupChoices, path);
 };
 
 // The APIs a project has enabled. `vpc` and `loadBalancer` are for a project
