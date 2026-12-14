@@ -25,21 +25,23 @@ const readers = new Function(
   `${generator.slice(generator.indexOf("const envRedisHost ="), generator.indexOf("const envPublicKeyUrl ="))}; return { envRedisHost, envRedisPort };`,
 )();
 
-const templateConfig = () =>
+// What `blossm init` writes for a network built around another's core:
+// test/init.js holds init to this file exactly.
+const starter = () =>
   yaml.parse(
     readFileSync(
-      new URL("../src/init/template_config.yaml", import.meta.url),
+      new URL("./fixtures/init/satellite/config.yaml", import.meta.url),
       "utf8",
     ),
   );
 
 describe("Starter configuration contracts", () => {
   it("selects configured core registries without an unrelated base flag", () => {
-    for (const env of ["production", "sandbox", "staging", "development"]) {
-      assert.equal(
-        registry(templateConfig(), env, "local-registry"),
-        templateConfig().core.registries[env],
-      );
+    assert.equal(
+      registry(starter(), "development", "local-registry"),
+      "us-east1-docker.pkg.dev/core-project/blossm",
+    );
+    for (const env of ["production", "sandbox", "staging", "development"])
       for (const config of [
         {},
         { core: {} },
@@ -47,14 +49,19 @@ describe("Starter configuration contracts", () => {
         { core: { registries: { [env]: "" } } },
       ])
         assert.equal(registry(config, env, "local-registry"), "local-registry");
-    }
   });
-  it("offers the Redis host and port fields consumed by the generator", () => {
-    const config = templateConfig();
-    assert.ok(config.vendors.cache.redis.host);
-    assert.equal(config.vendors.cache.redis.port.production, 6379);
-    config.vendors.cache.redis.host.production = "redis.example.test";
-    const args = { config, env: "production" };
+  it("names no cache, which the generator reads as none", () => {
+    const config = starter();
+    assert(!("cache" in config.vendors) && !("cache" in config.defaults));
+    const args = { config, env: "development" };
+    assert.equal(readers.envRedisHost(args), undefined);
+    assert.equal(readers.envRedisPort(args), undefined);
+    config.vendors.cache = {
+      redis: {
+        host: { development: "redis.example.test" },
+        port: { development: 6379 },
+      },
+    };
     assert.equal(readers.envRedisHost(args), "redis.example.test");
     assert.equal(readers.envRedisPort(args), 6379);
   });
