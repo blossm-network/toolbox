@@ -3,6 +3,7 @@ import {
   baseline,
   changes,
   fixed,
+  postgres,
   standing,
 } from "@blossm/gcp-project-contract";
 
@@ -11,13 +12,20 @@ import { table, told, toldOnce } from "../check/rows.js";
 
 // What `blossm project setup` finds and what it would do about it: the rows
 // of the project contract's baseline, then of what every project holds
-// after it, and nothing more, read as `blossm project check` reads them.
+// after it, then of what one that keeps a store in PostgreSQL holds for
+// it, and nothing more, read as `blossm project check` reads them.
 
 // The rows, the actions that would make the MISSING ones READY, and the rows
 // that hold every action back. An action is planned only for a row the
-// contract says it mends. Any other row that is not READY, whether MISSING,
-// in DRIFT or UNKNOWN, is not setup's to change, and while there is one
-// nothing is.
+// contract says it mends. Any other row that is MISSING, in DRIFT or
+// UNKNOWN is not setup's to change, and while there is one nothing is. A
+// row of PostgreSQL's that waits on a person, the logins made in SQL and
+// the passwords they are given once they are, holds nothing else back.
+//
+// `stores` are the kinds of store config.yaml keeps in PostgreSQL, and
+// `choices` what it chooses for the instance. `confirmed` is whether
+// whoever runs this says the logins are made, and `flow` how far this run
+// has got with each store's password.
 export const slice = async ({
   config,
   project,
@@ -27,6 +35,10 @@ export const slice = async ({
   parent,
   billingAccount,
   account,
+  stores = [],
+  choices,
+  confirmed,
+  flow,
   read,
   shown,
 }) => {
@@ -41,9 +53,21 @@ export const slice = async ({
     parent,
     billingAccount,
     loadBalancer: !!procedures[0].run.loadBalancer,
+    choices,
+    confirmed,
+    flow,
   };
   const { authority, ...resources } = baseline.rows;
-  const rows = { ...resources, ...standing.rows };
+  const kept = stores.length
+    ? Object.values(postgres.rows).filter(
+        ({ store }) => !store || stores.includes(store),
+      )
+    : [];
+  const rows = [
+    ...Object.values(resources),
+    ...Object.values(standing.rows),
+    ...kept,
+  ];
   const services = await read(resources.apis.read(known));
   // With what the project's own reads say of it.
   const facts = {
@@ -54,7 +78,7 @@ export const slice = async ({
   };
   // Each read only once the project is known to have its API on, and not
   // at all while what is on is not known.
-  for (const row of Object.values(rows))
+  for (const row of rows)
     await toldOnce(
       report,
       row,
@@ -87,17 +111,22 @@ export const slice = async ({
     report.rows.some((row) => row.actions?.includes(id)),
   );
   // Asked of the operator only when there is something of theirs to
-  // change: the baseline's roles for the baseline's actions, and the
-  // others for the others.
-  const changing = ({ actions }) =>
-    planned.some((id) => Object.hasOwn(actions, id));
-  await told(report, authority, { ...facts, changing: changing(baseline) });
-  await told(report, standing.authority, {
-    ...facts,
-    changing: changing(standing),
-  });
+  // change: the baseline's roles for the baseline's actions, and each
+  // other's for its own.
+  for (const { actions, authority: asks = authority } of [
+    baseline,
+    standing,
+    ...(kept.length ? [postgres] : []),
+  ])
+    await told(report, asks, {
+      ...facts,
+      changing: planned.some((id) => Object.hasOwn(actions, id)),
+    });
   const blocking = report.rows.filter(
-    ({ status, actions }) => status != "READY" && !actions,
+    ({ id, status, actions }) =>
+      status != "READY" &&
+      !actions &&
+      !(status == "EXTERNAL" && Object.hasOwn(postgres.rows, `${id}`)),
   );
   return {
     rows: report.rows,
@@ -114,16 +143,70 @@ export const slice = async ({
 //   1  there is something to change, or something MISSING or in DRIFT that
 //      setup does not change
 //   2  nothing is, but a read proved nothing (UNKNOWN)
+//   3  nothing is left but what a person does: the logins, made in SQL
 // What holds setup back decides before what it would change does: a read
 // that proved nothing is not hidden by a row that is only waiting.
-export const code = ({ actions, blocking }) =>
-  blocking.length ? exitCode(blocking) : actions.length ? 1 : 0;
+export const code = ({ rows = [], actions, blocking }) =>
+  blocking.length
+    ? exitCode(blocking)
+    : actions.length
+      ? 1
+      : rows.some(({ status }) => status == "EXTERNAL")
+        ? 3
+        : 0;
+
+// The one row of the instance, read alone and afresh: what setup waits on
+// while an instance is made.
+export const instance = async ({ project, region, choices, read, shown }) => {
+  const report = table({ project, read, shown });
+  await told(report, postgres.rows.sqlInstance, {
+    ...fixed({ project, region }),
+    choices,
+  });
+  return report.rows[0];
+};
+
+// What is said when only the logins are left: the SQL a person runs for
+// each store that is not yet paired, the query that says each login is as
+// it is to be, and how setup is then told. No password is in any of it.
+const handoff = ({ rows }, { project, region, stores }) => {
+  if (!rows.some(({ id }) => stores.some((store) => id == `${store}Login`)))
+    return [];
+  const facts = fixed({ project, region });
+  const paired = (store) =>
+    rows.find(({ id }) => id == `${store}Password`)?.status == "READY";
+  return [
+    "",
+    `Left to a person: the database logins. Setup makes none and reads none. For each database below, connect to it on ${facts.sql.instance} as an administrator, by a way of your own.`,
+    ...stores.flatMap((store) => {
+      const { database, create, verify } = postgres.handoff(store, facts);
+      return [
+        ...(paired(store)
+          ? []
+          : ["", `-- Connected to ${database}, run once:`, create]),
+        "",
+        `-- Connected to ${database}, this must answer one row with every value true:`,
+        verify,
+      ];
+    }),
+    "",
+    `Only once ${stores.every(paired) ? "every query" : "each block has succeeded and every query"} answers true throughout, run setup again with: --confirm-sql-roles=${facts.sql.instance}`,
+  ];
+};
 
 // The plan as text: the rows, then what would be done, each command as it
 // would be run but for the account and the two identities, whose addresses
-// are never shown.
-export const planned = ({ rows, actions, blocking, number }, how) =>
-  [
+// are never shown. An instance that would be made is shown first, as
+// what it will be billed for.
+export const planned = (found, how) => {
+  const { rows, actions, blocking, number } = found;
+  const line = (id) =>
+    ({
+      "write-number": () => `${how.path}: ${number}`,
+      wait: () =>
+        "reads it again every 10 seconds, for 60 minutes at most in one run",
+    })[changes[id].kind]?.() ?? how.shown(id);
+  return [
     ...lines(rows),
     "",
     ...(blocking.length
@@ -133,20 +216,30 @@ export const planned = ({ rows, actions, blocking, number }, how) =>
             .join(", ")}.`,
         ]
       : !actions.length
-        ? ["No changes."]
+        ? ["No changes.", ...(code(found) == 3 ? handoff(found, how) : [])]
         : [
+            ...(actions.includes("sqlInstance") ? [...how.panel, ""] : []),
             "Plan:",
             ...actions.flatMap((id, index) => [
               `  ${index + 1}. ${changes[id].does}`,
-              `     ${changes[id].kind == "gcloud" ? how.shown(id) : `${how.path}: ${number}`}`,
+              `     ${line(id)}`,
             ]),
             "",
             `Nothing was changed. To make these changes: --apply --adopt ${how.project}`,
           ]),
   ].join("\n");
+};
+
+// What is said where an instance that would be made was not accepted.
+export const declined = ({ rows }, accepting) =>
+  [
+    ...lines(rows),
+    "",
+    `Nothing was changed: the instance was not accepted. It is accepted at a terminal, by typing exactly: ${accepting}`,
+  ].join("\n");
 
 // What was done, and the rows as they were read afterwards.
-export const changed = (applied, { rows, actions, blocking }) =>
+export const changed = (applied, found, how) =>
   [
     "Changed:",
     ...applied.map(
@@ -154,9 +247,11 @@ export const changed = (applied, { rows, actions, blocking }) =>
         `  ${(failed ? "failed" : skipped ? "not run" : already ? "already" : "done").padEnd(7)}  ${changes[id].does}${failed ? `: ${failed}` : ""}`,
     ),
     "",
-    ...lines(rows),
+    ...lines(found.rows),
     "",
-    actions.length || blocking.length
-      ? "Not every row is READY: plan again to see what is left."
-      : "Every row is READY.",
+    ...(found.actions.length || found.blocking.length
+      ? ["Not every row is READY: plan again to see what is left."]
+      : code(found) == 3
+        ? ["Every row setup sees to is READY.", ...handoff(found, how)]
+        : ["Every row is READY."]),
   ].join("\n");

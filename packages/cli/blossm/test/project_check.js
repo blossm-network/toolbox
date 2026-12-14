@@ -38,6 +38,7 @@ import {
   VERIFIED,
   gateway,
   LEAK,
+  VERSIONS,
   failure,
   denied,
   stand,
@@ -138,6 +139,7 @@ describe("blossm project check", () => {
         "operator uploads a build's source": "READY",
         "operator stores a secret": "READY",
         "operator makes and uses a secret's key": "READY",
+        "operator reads the database and its secrets": "READY",
       });
       assert.equal(exitCode(result.rows), 3);
       assert.match(
@@ -320,6 +322,15 @@ describe("blossm project check", () => {
           "1",
           "--secret=blossm-postgres-password",
         ],
+        // Nor one version read by itself: the list says all that is asked.
+        [
+          "secrets",
+          "versions",
+          "describe",
+          "1",
+          "--secret=blossm-postgres-password",
+        ],
+        ["sql", "users", "describe", "blossm_runtime"],
         ["storage", "cat", `gs://${P}-secrets/some-secret`],
         ["storage", "objects", "describe", `gs://${P}-secrets/some-secret`],
         ["projects", "add-iam-policy-binding", P],
@@ -473,10 +484,9 @@ describe("blossm project check", () => {
         broad["build identity grants the Cloud SQL client role"].status,
         "DRIFT",
       );
-      const version = await result(
-        `secrets versions describe 1 --secret=blossm-postgres-password --project=${P}`,
-        () => ({ state: "DISABLED" }),
-      );
+      const version = await result(VERSIONS, ([one]) => [
+        { ...one, state: "DISABLED" },
+      ]);
       assert.equal(
         version["password secret blossm-postgres-password, version 1"].status,
         "DRIFT",
@@ -2518,5 +2528,383 @@ describe("blossm project check", () => {
         .map(([id]) => id),
       [],
     );
+  });
+
+  describe("what a store kept in PostgreSQL has", () => {
+    const store = `${session}/event_store`;
+    const INSTANCE = `sql instances describe blossm-pg --project=${P}`;
+    const SECRET = `secrets describe blossm-postgres-password --project=${P}`;
+    const GRANTED = `secrets get-iam-policy blossm-postgres-password --project=${P}`;
+    const instance = "Cloud SQL instance blossm-pg";
+    const version = "password secret blossm-postgres-password, version 1";
+    const with_ = async (line, change, options = {}) => {
+      const answers = ready();
+      const found = structuredClone(answers[line]);
+      answers[line] = change(found) ?? found;
+      const result = await checked(store, {
+        answers,
+        account: OPERATOR,
+        ...options,
+      });
+      return { ...result, statuses: statusOf(result) };
+    };
+    const told = ({ by }, what) => [by[what].status, by[what].detail];
+
+    it("holds the instance to everything setup makes it with, as setup does", async () => {
+      for (const [change, detail] of [
+        [
+          (found) => (found.databaseVersion = "POSTGRES_16"),
+          "not PostgreSQL 17",
+        ],
+        [
+          (found) => (found.settings.edition = "ENTERPRISE_PLUS"),
+          "not the Enterprise edition",
+        ],
+        [
+          (found) => (found.settings.tier = "db-custom-4-16384"),
+          "not the machine config.yaml chooses",
+        ],
+        [
+          (found) => (found.settings.availabilityType = "REGIONAL"),
+          "not the availability config.yaml chooses",
+        ],
+        [(found) => (found.settings.dataDiskType = "PD_HDD"), "not on SSD"],
+        [
+          (found) => (found.settings.dataDiskSizeGb = "10"),
+          "smaller than the storage config.yaml chooses",
+        ],
+        [
+          (found) => (found.settings.storageAutoResize = false),
+          "its storage does not increase by itself",
+        ],
+        [
+          (found) => (found.settings.backupConfiguration.enabled = false),
+          "backups are off",
+        ],
+        [
+          (found) => (found.settings.backupConfiguration.startTime = "08:00"),
+          "not backed up at the time config.yaml chooses",
+        ],
+        [
+          (found) =>
+            (found.settings.backupConfiguration.pointInTimeRecoveryEnabled = false),
+          "point-in-time recovery is off",
+        ],
+        [
+          (found) => (found.settings.deletionProtectionEnabled = false),
+          "deletion protection is off",
+        ],
+        [
+          (found) => (found.settings.ipConfiguration.ipv4Enabled = false),
+          "has no public IPv4 address",
+        ],
+        [
+          (found) =>
+            (found.settings.ipConfiguration.authorizedNetworks = [
+              { value: "0.0.0.0/0" },
+            ]),
+          "networks are authorized to reach it",
+        ],
+        [(found) => (found.state = "FAILED"), "it is FAILED"],
+      ]) {
+        const result = await with_(INSTANCE, (found) => void change(found));
+        assert.deepEqual(told(result, instance), ["DRIFT", detail]);
+        assert.equal(exitCode(result.rows), 1);
+      }
+      // A disk that has grown, and a memory chosen in GiB, are as chosen.
+      const grown = await with_(
+        INSTANCE,
+        (found) => {
+          found.settings.dataDiskSizeGb = "250";
+          found.settings.tier = "db-custom-2-8192";
+        },
+        {
+          cwd: workspace(
+            (config) =>
+              (config.vendors.cloud.gcp.projectSetup.development.cloudSql.memory =
+                "8GiB"),
+          ),
+        },
+      );
+      assert.equal(grown.statuses[instance], "READY");
+    });
+
+    it("is UNKNOWN, never DRIFT, where the instance's answer leaves a setting unsaid, and MISSING while it is on its way", async () => {
+      const unsaid = await with_(INSTANCE, (found) => {
+        delete found.settings.deletionProtectionEnabled;
+        delete found.settings.edition;
+      });
+      assert.deepEqual(told(unsaid, instance), [
+        "UNKNOWN",
+        "the answer does not say its edition, deletion protection",
+      ]);
+      assert.equal(exitCode(unsaid.rows), 2);
+      const stateless = await with_(
+        INSTANCE,
+        (found) => void delete found.state,
+      );
+      assert.deepEqual(told(stateless, instance), [
+        "UNKNOWN",
+        "the answer does not say it is RUNNABLE",
+      ]);
+      const pending = await with_(
+        INSTANCE,
+        (found) => void (found.state = "PENDING_CREATE"),
+      );
+      assert.deepEqual(told(pending, instance), [
+        "MISSING",
+        "not RUNNABLE yet: it is PENDING_CREATE",
+      ]);
+      // Nothing is read of a database on an instance that is on its way.
+      assert.deepEqual(told(pending, "database blossm"), [
+        "MISSING",
+        "not there",
+      ]);
+      assert(
+        !pending.ran.some((args) => args.join(" ").startsWith("sql databases")),
+      );
+    });
+
+    it("leaves the instance's size to a person where config.yaml does not choose it", async () => {
+      const result = await checked(store, {
+        account: OPERATOR,
+        cwd: workspace((config) => {
+          const { cloudSql } =
+            config.vendors.cloud.gcp.projectSetup.development;
+          cloudSql.cpu = null;
+          cloudSql.backupStartTime = null;
+        }),
+      });
+      assert.deepEqual(told(result, instance), [
+        "EXTERNAL",
+        "config.yaml chooses no cpu, backupStartTime: confirm its size, or choose them for it to be compared",
+      ]);
+      // What is not of its size is compared all the same.
+      const none = await checked(store, {
+        answers: {
+          ...ready(),
+          [INSTANCE]: {
+            ...ready()[INSTANCE],
+            databaseVersion: "POSTGRES_15",
+          },
+        },
+        cwd: workspace(
+          (config) => delete config.vendors.cloud.gcp.projectSetup,
+        ),
+      });
+      assert.deepEqual(told(none, instance), ["DRIFT", "not PostgreSQL 17"]);
+    });
+
+    it("does not read what needs the Cloud SQL Admin or Secret Manager API while it is off", async () => {
+      for (const [api, words, things, held] of [
+        ["sqladmin.googleapis.com", "sql ", [instance], ["database blossm"]],
+        [
+          "secretmanager.googleapis.com",
+          "secrets ",
+          ["password secret blossm-postgres-password"],
+          [
+            version,
+            "build identity grants the password secret blossm-postgres-password",
+          ],
+        ],
+      ]) {
+        const answers = ready();
+        answers[SERVICES] = answers[SERVICES].filter(
+          ({ config }) => config.name != api,
+        );
+        for (const line of Object.keys(answers))
+          if (line.startsWith(words)) answers[line] = denied;
+        const result = await checked(store, { answers, account: OPERATOR });
+        assert(
+          !result.ran.some((args) => args.join(" ").startsWith(words)),
+          api,
+        );
+        for (const what of things)
+          assert.deepEqual(told(result, what), [
+            "MISSING",
+            `not read: ${api} is not enabled`,
+          ]);
+        for (const what of held)
+          assert.equal(result.by[what].status, "MISSING", what);
+        assert(!result.rows.some(({ status }) => status == "UNKNOWN"));
+      }
+    });
+
+    it("takes a password secret as paired only with version 1 alone, enabled, and its label saying so", async () => {
+      const one = ready()[VERSIONS][0];
+      const second = { ...one, name: one.name.replace(/1$/, "2") };
+      for (const [label, versions, expected] of [
+        ["empty", [], ["MISSING", "holds no password yet"]],
+        ["writing-v1", [], ["MISSING", "holds no password yet"]],
+        [
+          "writing-v1",
+          [one],
+          [
+            "UNKNOWN",
+            "a run stopped while it gave the password: nothing shows whether the login has it, and it is not tried again",
+          ],
+        ],
+        [
+          "empty",
+          [one],
+          ["DRIFT", "holds a version it is not marked as holding"],
+        ],
+        ["paired-v1", [], ["DRIFT", "marked as paired without version 1"]],
+        [
+          "paired-v1",
+          [second, one],
+          ["DRIFT", "it does not hold version 1 alone, enabled"],
+        ],
+        [
+          "paired-v1",
+          [{ ...one, state: "DESTROYED" }],
+          ["DRIFT", "it does not hold version 1 alone, enabled"],
+        ],
+        [
+          undefined,
+          [one],
+          ["DRIFT", "its blossm-password-state label is not one setup gives"],
+        ],
+        [
+          "paired",
+          [one],
+          ["DRIFT", "its blossm-password-state label is not one setup gives"],
+        ],
+        [
+          "paired-v1",
+          [{ state: "ENABLED" }],
+          ["UNKNOWN", "the answer does not say what its versions are"],
+        ],
+      ]) {
+        const answers = ready();
+        answers[SECRET] = {
+          ...answers[SECRET],
+          labels: label ? { "blossm-password-state": label } : undefined,
+        };
+        answers[VERSIONS] = versions;
+        const result = await checked(store, { answers, account: OPERATOR });
+        assert.deepEqual(told(result, version), expected, `${label}`);
+        // The check has no part in giving a password: it plans none.
+        assert.equal(result.by[version].actions, undefined);
+      }
+      // One config.yaml pins at another version is not the one setup makes.
+      const pinned = await checked(store, {
+        account: OPERATOR,
+        cwd: workspace(
+          (config) =>
+            (config.vendors.eventStore.postgres.connections.development.passwordSecret.version =
+              "2"),
+        ),
+      });
+      assert.deepEqual(told(pinned, `${version.slice(0, -1)}2`), [
+        "DRIFT",
+        "config.yaml pins a version that is not 1, the only one project setup makes",
+      ]);
+      // A secret that is not there holds no password, and no version or
+      // policy of it is read.
+      const { [SECRET]: gone, ...answers } = ready();
+      const absent = await checked(store, { answers, account: OPERATOR });
+      assert.deepEqual(told(absent, version), [
+        "MISSING",
+        "holds no password yet",
+      ]);
+      assert(
+        !absent.ran.some((args) =>
+          /^secrets (versions|get-iam-policy)/.test(args.join(" ")),
+        ),
+      );
+    });
+
+    it("is DRIFT for a secret kept elsewhere or open to everyone, and for leave to grant held any way but the one", async () => {
+      for (const replication of [
+        { automatic: {} },
+        { userManaged: { replicas: [{ location: "us-west1" }] } },
+        {
+          userManaged: {
+            replicas: [{ location: R }, { location: "us-west1" }],
+          },
+        },
+      ])
+        assert.deepEqual(
+          told(
+            await with_(SECRET, (found) => ({ ...found, replication })),
+            "password secret blossm-postgres-password",
+          ),
+          ["DRIFT", `not kept in ${R} alone`],
+        );
+      assert.deepEqual(
+        told(
+          await with_(SECRET, (found) => void delete found.replication),
+          "password secret blossm-postgres-password",
+        ),
+        ["UNKNOWN", "the answer does not say where it is kept"],
+      );
+      const open = await with_(GRANTED, (found) => {
+        found.bindings.push({
+          role: "roles/secretmanager.secretAccessor",
+          members: ["allAuthenticatedUsers"],
+        });
+      });
+      assert.deepEqual(
+        told(
+          open,
+          "build identity grants the password secret blossm-postgres-password",
+        ),
+        ["DRIFT", "its policy is open to the public"],
+      );
+      const role = grants.build.projectIam.role;
+      const what = "build identity grants the Cloud SQL client role";
+      for (const wrong of [
+        { role, members: [builder] },
+        {
+          role,
+          members: [builder],
+          condition: {
+            ...grants.build.projectIam.condition,
+            title: "another-title",
+          },
+        },
+        {
+          role,
+          members: [builder],
+          condition: {
+            ...grants.build.projectIam.condition,
+            expression: "true",
+          },
+        },
+      ]) {
+        const result = await with_(POLICY, (found) => {
+          found.bindings.push(wrong);
+        });
+        assert.deepEqual(told(result, what), [
+          "DRIFT",
+          `holds ${role} without the grant-cloudsql-client-only condition`,
+        ]);
+      }
+    });
+
+    it("asks of the person deploying leave to read the database and what is said of its secrets", async () => {
+      const result = await with_(POLICY, (found) => {
+        found.bindings = found.bindings.filter(
+          ({ role }) => role != "roles/secretmanager.viewer",
+        );
+      });
+      assert.deepEqual(
+        told(result, "operator reads the database and its secrets"),
+        ["MISSING", "lacks roles/secretmanager.viewer"],
+      );
+      // Not asked of one whose procedure keeps nothing in PostgreSQL.
+      const gateway_ = await checked(`${session}/command_gateway`, {
+        answers: gateway(),
+        account: OPERATOR,
+      });
+      assert.equal(
+        Object.hasOwn(
+          gateway_.by,
+          "operator reads the database and its secrets",
+        ),
+        gateway_.rows.some(({ capability }) => capability == "sqlInstance"),
+      );
+    });
   });
 });

@@ -12,6 +12,7 @@ import {
   baseline,
   changes,
   names,
+  postgres,
   standing,
 } from "@blossm/gcp-project-contract";
 
@@ -85,13 +86,20 @@ const temporary = (prefix) => {
   return dir;
 };
 
-// The workspace, as init writes it and its owner then fills it in.
+// The workspace, as init writes it and its owner then fills it in: here
+// with no store kept in PostgreSQL, so that setup has nothing of a
+// database to see to. What it does for one that keeps a store there is
+// tested in project_setup_postgres.js.
 let starter;
+const elsewhere = (text) =>
+  text
+    .replace("  eventStore: postgres", "  eventStore: mongodb")
+    .replace("  viewStore: postgres", "  viewStore: mongodb");
 const workspace = (change = (text) => text) => {
   const dir = temporary("blossm-project-setup-");
   fs.cpSync(starter, dir, { recursive: true });
   const file = path.join(dir, "config.yaml");
-  fs.writeFileSync(file, change(fs.readFileSync(file, "utf8")));
+  fs.writeFileSync(file, change(elsewhere(fs.readFileSync(file, "utf8"))));
   return dir;
 };
 // The same, with config.yaml changed as what it says and not as text.
@@ -367,7 +375,7 @@ describe("blossm project setup", () => {
             error instanceof Refusal &&
             // What was typed is not said back: it can be an address.
             !error.message.includes(OPERATOR) &&
-            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations\/<id>\|folders\/<id>> --billing-account <id> \[--plan \| --apply --adopt <project-id>\]\.$/.test(
+            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations\/<id>\|folders\/<id>> --billing-account <id> \[--plan \| --apply --adopt <project-id>\] \[--confirm-sql-roles <instance>\]\.$/.test(
               error.message,
             ),
           args.join(" "),
@@ -3212,7 +3220,11 @@ vendors:
       assert.deepEqual(stand.ran, []);
       assert.deepEqual(state, made());
       // Everything it has, by the names the contract has them under.
-      const ids = Object.keys(changes).filter((id) => changes[id].argv);
+      // But for what it does for a store kept in PostgreSQL, which
+      // project_setup_postgres.js holds it to.
+      const ids = Object.keys(changes).filter(
+        (id) => changes[id].argv && !Object.hasOwn(postgres.actions, id),
+      );
       assert.deepEqual(ids, [
         "apis",
         "registry",
@@ -3249,6 +3261,7 @@ vendors:
         ...ids.slice(0, 2),
         "number",
         ...ids.slice(2),
+        ...Object.keys(postgres.actions),
       ]);
       // Each as it is shown, with no address and no member, and as it is
       // run: for the one project, as the one account, saying nothing.

@@ -15,6 +15,7 @@ export const BILLING = "0A1B2C-3D4E5F-6A7B8C";
 export const PARENT = "organizations/987654321098";
 export const parent = { type: "organization", id: "987654321098" };
 export const QUOTA = `beta quotas info list --service=run.googleapis.com --project=${P} --billing-project=${P}`;
+export const VERSIONS = `secrets versions list blossm-postgres-password --project=${P}`;
 export const RING = `kms keyrings get-iam-policy secrets-bucket --location=global --project=${P}`;
 // The four reads everything else waits for. The project's own two are
 // written here as they are made of a project with Service Usage and Cloud
@@ -91,6 +92,7 @@ export const ready = () => ({
     },
     bind(`user:${OPERATOR}`, [
       ...grants.operator.project,
+      ...grants.operator.database,
       // As Dia's record has it: on the project, not on the build identity.
       "roles/iam.serviceAccountUser",
     ]),
@@ -126,14 +128,32 @@ export const ready = () => ({
   [`iam service-accounts get-iam-policy ${PUSH} --project=${P}`]: policy(
     bind(builder, grants.build.pushIdentity),
   ),
+  // As the Cloud SQL Admin API documents an instance, made as the
+  // fixture's config.yaml chooses it.
   [`sql instances describe blossm-pg --project=${P}`]: {
     connectionName: `${P}:${R}:blossm-pg`,
     region: R,
     databaseVersion: "POSTGRES_17",
     state: "RUNNABLE",
     settings: {
+      tier: "db-custom-2-7680",
+      edition: "ENTERPRISE",
+      availabilityType: "ZONAL",
+      dataDiskType: "PD_SSD",
+      dataDiskSizeGb: "20",
+      storageAutoResize: true,
+      backupConfiguration: {
+        enabled: true,
+        startTime: "07:30",
+        pointInTimeRecoveryEnabled: true,
+      },
+      deletionProtectionEnabled: true,
       connectorEnforcement: "REQUIRED",
-      ipConfiguration: { sslMode: "ENCRYPTED_ONLY" },
+      ipConfiguration: {
+        ipv4Enabled: true,
+        sslMode: "ENCRYPTED_ONLY",
+        authorizedNetworks: [],
+      },
     },
   },
   [`sql databases describe blossm --instance=blossm-pg --project=${P}`]: {
@@ -141,9 +161,14 @@ export const ready = () => ({
   },
   [`secrets describe blossm-postgres-password --project=${P}`]: {
     replication: { userManaged: { replicas: [{ location: R }] } },
+    labels: { "blossm-password-state": "paired-v1" },
   },
-  [`secrets versions describe 1 --secret=blossm-postgres-password --project=${P}`]:
-    { state: "ENABLED" },
+  [VERSIONS]: [
+    {
+      name: `projects/${N}/secrets/blossm-postgres-password/versions/1`,
+      state: "ENABLED",
+    },
+  ],
   [`secrets get-iam-policy blossm-postgres-password --project=${P}`]: policy(
     bind(builder, grants.build.passwordSecret),
   ),
