@@ -241,10 +241,16 @@ export const grantsSqlClientOnly = {
     "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])",
 };
 
+// Read of a bucket's objects, as a generated build gives it to itself and
+// to a procedure's runtime identity on the buckets the procedure uses.
+const bucketRead = "roles/storage.objectViewer";
+
 // What the two standing members hold, each role on the narrowest resource
 // that takes it. A deployment makes its own narrower grants to a procedure's
-// runtime identity: those stay with the build steps that make them.
+// runtime identity: those stay with the build steps that make them, and
+// `deploy` is what they give.
 export const grants = {
+  deploy: { bucketRead },
   build: {
     project: [
       "roles/logging.logWriter",
@@ -257,7 +263,7 @@ export const grants = {
       "roles/cloudkms.admin",
     ],
     repository: ["roles/artifactregistry.writer"],
-    sourceBucket: ["roles/storage.objectViewer"],
+    sourceBucket: [bucketRead],
     secretsBucket: ["roles/storage.admin"],
     rolesBucket: ["roles/storage.admin"],
     pushIdentity: ["roles/iam.serviceAccountUser"],
