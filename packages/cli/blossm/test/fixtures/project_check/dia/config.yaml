@@ -42,11 +42,11 @@ vendors:
       projectSetup:
         development:
           cloudSql:
-            cpu:
-            memory:
-            availability:
-            storageSize:
-            backupStartTime:
+            cpu: 2
+            memory: 7680MiB
+            availability: zonal
+            storageSize: 20
+            backupStartTime: "07:30"
   eventStore:
     postgres:
       connections:

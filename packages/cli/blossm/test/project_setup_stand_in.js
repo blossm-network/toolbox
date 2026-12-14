@@ -1,4 +1,11 @@
-import { apis, baseline, standing } from "@blossm/gcp-project-contract";
+import { createHash } from "node:crypto";
+
+import {
+  apis,
+  baseline,
+  postgres,
+  standing,
+} from "@blossm/gcp-project-contract";
 
 import {
   BILLED,
@@ -43,6 +50,17 @@ import {
 // What it says of a thing that is not there, the shape of each answer and
 // what making a thing twice does are assumptions too, each marked below:
 // no real gcloud has been asked.
+//
+// For a store kept in PostgreSQL it holds the one Cloud SQL instance, as
+// the command that made it asked for it and no more, on its way to
+// RUNNABLE for as many reads as `creating` says; the databases on it; the
+// password secrets, each with where it is kept, its labels, its versions
+// and its policy; and the logins a person made in SQL, which nothing here
+// makes. The two commands a password is handed to are given it as their
+// input. Of that it keeps only what cannot say the password: how many
+// bytes came, whether they were all lower case hexadecimal, where the new
+// lines were, and a digest, so that what a secret was given and what a
+// login was given can be held against each other.
 export const OPERATOR = "setup-operator@example.test";
 export const member = `user:${OPERATOR}`;
 // The two identities every project has, as a policy names the first.
@@ -83,7 +101,9 @@ export const made = () => ({
   rings: {},
   // What the operator holds on the project outright, and every other
   // binding of the project's policy.
-  roles: [...new Set([...baseline.roles, ...standing.roles])],
+  roles: [
+    ...new Set([...baseline.roles, ...standing.roles, ...postgres.roles]),
+  ],
   bindings: [
     { role: "roles/owner", members: ["user:project-owner@example.test"] },
   ],
@@ -91,6 +111,18 @@ export const made = () => ({
   // with, or what to do in place of answering, given the project and a way
   // to make the change all the same.
   faults: {},
+  // By name. An instance is PENDING_CREATE for as many reads of it as its
+  // `pending`, which it is made with as `creating` says.
+  instances: {},
+  creating: 2,
+  // By `<instance>/<name>`.
+  databases: {},
+  // By name, each with its `locations`, `labels`, `versions` and bindings.
+  secrets: {},
+  // By `<instance>/<name>`: the logins a person made in SQL.
+  logins: {},
+  // What is known of each input a command was handed, in their order.
+  inputs: [],
 });
 
 // The same project with no API on at all.
@@ -103,7 +135,7 @@ export const reads = [...bootstrap, REPOSITORY];
 // And every read of one look at a project, in the order they are made, for
 // what the project then has on and holds: the policy of a thing that is not
 // there is not read, nor anything of an API that is off.
-export const looks = (state) => {
+export const looks = (state, stores = []) => {
   const known = state.apis.includes(apis.quota[0]);
   const on = (name) => known && state.apis.includes(name);
   const of = (line) => `${line} --project=${P}`;
@@ -149,8 +181,81 @@ export const looks = (state) => {
       : []),
     ...policyOf(BUILD),
     ...policyOf(PUSH),
+    ...(stores.length && on(SQL) ? [of(`sql instances describe ${PG}`)] : []),
+    ...stores.flatMap((store) => {
+      const { database, secret } = STORES[store];
+      const instance = state.instances[PG];
+      return [
+        // Not of an instance that is still to be made, or on its way.
+        ...(on(SQL) &&
+        instance &&
+        !["PENDING_CREATE", "MAINTENANCE"].includes(instance.state)
+          ? [of(`sql databases describe ${database} --instance=${PG}`)]
+          : []),
+        ...(on(SECRETMANAGER)
+          ? [
+              of(`secrets describe ${secret}`),
+              ...(state.secrets[secret]
+                ? [
+                    of(`secrets versions list ${secret}`),
+                    of(`secrets get-iam-policy ${secret}`),
+                  ]
+                : []),
+            ]
+          : []),
+      ];
+    }),
   ];
 };
+const SQL = "sqladmin.googleapis.com";
+const SECRETMANAGER = "secretmanager.googleapis.com";
+// The instance, and what each kind of store has on it, written out here
+// and not worked out from the contract.
+export const PG = "blossm-pg";
+export const STORES = {
+  eventStore: {
+    database: "blossm",
+    login: "blossm_runtime",
+    secret: "blossm-postgres-password",
+  },
+  viewStore: {
+    database: "blossm_views",
+    login: "blossm_views_runtime",
+    secret: "blossm-views-postgres-password",
+  },
+};
+// What an instance is made with here, as config.yaml chooses it in tests.
+export const CHOSEN = {
+  cpu: 2,
+  memory: "7680MiB",
+  availability: "zonal",
+  storageSize: 20,
+  backupStartTime: "07:30",
+};
+export const LABEL = "blossm-password-state";
+export const CONDITION =
+  "--condition=^:^title=grant-cloudsql-client-only:expression=api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])";
+// Every change setup may make for PostgreSQL, each as the command that
+// does it without its project, account and format, in the order it makes
+// them: the things, the roles, and then each store's password.
+export const POSTGRES = [
+  `sql instances create ${PG} --database-version=POSTGRES_17 --edition=enterprise --cpu=2 --memory=7680MiB --region=${R} --availability-type=zonal --assign-ip --connector-enforcement=REQUIRED --ssl-mode=ENCRYPTED_ONLY --storage-type=SSD --storage-size=20 --storage-auto-increase --backup --backup-start-time=07:30 --enable-point-in-time-recovery --deletion-protection --async`,
+  `sql databases create blossm --instance=${PG}`,
+  `sql databases create blossm_views --instance=${PG}`,
+  `secrets create blossm-postgres-password --replication-policy=user-managed --locations=${R} --labels=${LABEL}=empty`,
+  `secrets create blossm-views-postgres-password --replication-policy=user-managed --locations=${R} --labels=${LABEL}=empty`,
+  `secrets add-iam-policy-binding blossm-postgres-password --member=${builder} --role=roles/secretmanager.admin --condition=None`,
+  `secrets add-iam-policy-binding blossm-views-postgres-password --member=${builder} --role=roles/secretmanager.admin --condition=None`,
+  `projects add-iam-policy-binding ${P} --member=${builder} --role=roles/resourcemanager.projectIamAdmin ${CONDITION}`,
+  `projects add-iam-policy-binding ${P} --member=${member} --role=roles/cloudsql.viewer --condition=None`,
+  `projects add-iam-policy-binding ${P} --member=${member} --role=roles/secretmanager.viewer --condition=None`,
+];
+export const PAIRING = Object.values(STORES).flatMap(({ login, secret }) => [
+  `secrets update ${secret} --update-labels=${LABEL}=writing-v1`,
+  `secrets versions add ${secret} --data-file=-`,
+  `sql users set-password ${login} --instance=${PG} --prompt-for-password`,
+  `secrets update ${secret} --update-labels=${LABEL}=paired-v1`,
+]);
 const REGISTRY = "artifactregistry.googleapis.com";
 const IAM = "iam.googleapis.com";
 const STORAGE = "storage.googleapis.com";
@@ -213,7 +318,7 @@ export const GIVES = [
 export const giving = ([on, who, role]) =>
   `${ON[on]} --member=${who} --role=${role} --condition=None`;
 // Each as it is run but for the account: of the project, and saying nothing.
-const whole = (line) =>
+export const whole = (line) =>
   `${line}${line.startsWith(`projects add-iam-policy-binding ${P} `) ? "" : ` --project=${P}`} --format=none`;
 export const STANDING = [...MAKES, ...GIVES.map(giving)].map(whole);
 
@@ -265,6 +370,70 @@ export const settled = (state) => {
     else if (!state.roles.includes(role)) state.roles.push(role);
   return state;
 };
+// The instance as setup asks for it, once it is RUNNABLE.
+export const instance = () => ({
+  region: R,
+  version: "POSTGRES_17",
+  edition: "ENTERPRISE",
+  tier: "db-custom-2-7680",
+  availability: "ZONAL",
+  diskType: "PD_SSD",
+  diskSize: 20,
+  autoResize: true,
+  backup: true,
+  backupStartTime: "07:30",
+  recovery: true,
+  protected: true,
+  connector: "REQUIRED",
+  sslMode: "ENCRYPTED_ONLY",
+  ipv4: true,
+  networks: [],
+  state: "RUNNABLE",
+  pending: 0,
+});
+// A project given everything setup makes and gives for PostgreSQL before
+// a person makes the logins, as setup would leave it.
+export const provisioned = (state) => {
+  state.instances[PG] = instance();
+  for (const { database, secret } of Object.values(STORES)) {
+    state.databases[`${PG}/${database}`] = {};
+    state.secrets[secret] = {
+      locations: [R],
+      labels: { [LABEL]: "empty" },
+      versions: [],
+      bindings: [{ role: "roles/secretmanager.admin", members: [builder] }],
+    };
+  }
+  state.bindings.push({
+    role: "roles/resourcemanager.projectIamAdmin",
+    members: [builder],
+    condition: {
+      title: "grant-cloudsql-client-only",
+      expression:
+        "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])",
+    },
+  });
+  state.roles.push("roles/cloudsql.viewer", "roles/secretmanager.viewer");
+  return state;
+};
+// The logins, as a person makes them in SQL.
+export const logged = (state) => {
+  for (const { login } of Object.values(STORES))
+    state.logins[`${PG}/${login}`] = { set: 0 };
+  return state;
+};
+// And each given its password, as setup would leave it. The digests are
+// of nothing: no password was ever here.
+export const paired = (state) => {
+  for (const { login, secret } of Object.values(STORES)) {
+    const digest = createHash("sha256").update(secret).digest("hex");
+    state.logins[`${PG}/${login}`] = { set: 1, digest };
+    state.secrets[secret].labels[LABEL] = "paired-v1";
+    state.secrets[secret].versions = [{ number: 1, state: "ENABLED", digest }];
+  }
+  return state;
+};
+
 // A read refused so many times for asking too often, and then answered.
 export const limited = (times) => (state, make, usual) => {
   if (times-- > 0) throw exhausted;
@@ -280,6 +449,17 @@ export const exists = failure("ALREADY_EXISTS: the repository already exists");
 const noAccount = failure("NOT_FOUND: Unknown service account");
 const noBucket = failure("gs://bucket not found: 404");
 const noRing = failure("NOT_FOUND: KeyRing secrets-bucket not found");
+// Assumed likewise of an instance, a database, a secret and a login.
+const noInstance = failure(
+  "HTTPError 404: The Cloud SQL instance does not exist.",
+);
+const noDatabase = failure("HTTPError 404: Not Found");
+const noSecret = failure("NOT_FOUND: Secret not found");
+export const instanceExists = failure(
+  "HTTPError 409: The Cloud SQL instance already exists.",
+);
+export const databaseExists = failure("HTTPError 400: database already exists");
+export const secretExists = failure("ALREADY_EXISTS: Secret already exists");
 export const accountExists = failure(
   "ALREADY_EXISTS: Service account already exists within project",
 );
@@ -392,6 +572,87 @@ const answer = (state, args, line) => {
         });
       }
     }
+    if (words == "sql instances " && verb == "describe") {
+      needs(SQL);
+      const made = state.instances[name];
+      if (!made) throw noInstance;
+      // On its way for so many reads, and RUNNABLE for the one after.
+      const said = made.state;
+      if (said == "PENDING_CREATE" && --made.pending <= 0)
+        made.state = "RUNNABLE";
+      // Assumed: what the Cloud SQL Admin API documents for an instance,
+      // the size of its disk a string of digits.
+      return found({
+        kind: "sql#instance",
+        name,
+        project: P,
+        region: made.region,
+        connectionName: `${P}:${made.region}:${name}`,
+        databaseVersion: made.version,
+        state: said,
+        settings: {
+          tier: made.tier,
+          edition: made.edition,
+          availabilityType: made.availability,
+          dataDiskType: made.diskType,
+          dataDiskSizeGb: `${made.diskSize}`,
+          storageAutoResize: made.autoResize,
+          backupConfiguration: {
+            enabled: made.backup,
+            startTime: made.backupStartTime,
+            pointInTimeRecoveryEnabled: made.recovery,
+          },
+          deletionProtectionEnabled: made.protected,
+          connectorEnforcement: made.connector,
+          ipConfiguration: {
+            ipv4Enabled: made.ipv4,
+            sslMode: made.sslMode,
+            authorizedNetworks: made.networks,
+          },
+        },
+      });
+    }
+    if (words == "sql databases " && verb == "describe") {
+      needs(SQL);
+      const on = flag(args, "instance");
+      if (!state.instances[on]) throw noInstance;
+      if (!state.databases[`${on}/${name}`]) throw noDatabase;
+      return found({ kind: "sql#database", name, instance: on, project: P });
+    }
+    if (args[0] == "secrets") {
+      needs(SECRETMANAGER);
+      const versions = args[1] == "versions";
+      const secret = state.secrets[versions ? args[3] : args[2]];
+      const path = `projects/${N}/secrets/${versions ? args[3] : args[2]}`;
+      if (args[1] == "get-iam-policy") return policy(secret, noSecret);
+      if (!secret) throw noSecret;
+      // Assumed: what the Secret Manager API documents. A secret with no
+      // label has no `labels` at all, and every version is listed, the
+      // newest first, whatever its state.
+      if (args[1] == "describe")
+        return found({
+          name: path,
+          replication: secret.locations
+            ? {
+                userManaged: {
+                  replicas: secret.locations.map((location) => ({ location })),
+                },
+              }
+            : { automatic: {} },
+          ...(Object.keys(secret.labels ?? {}).length && {
+            labels: secret.labels,
+          }),
+        });
+      if (versions && args[2] == "list")
+        return found(
+          secret.versions
+            .map(({ number, state }) => ({
+              name: `${path}/versions/${number}`,
+              state,
+            }))
+            .reverse(),
+        );
+    }
     if (words == "kms keyrings ") {
       needs(KMS);
       const location = flag(args, "location");
@@ -424,6 +685,36 @@ const takes = (args, ...known) =>
 // cannot be named in a policy.
 const given = (state, args, thing, needs) => {
   const [who, role] = [flag(args, "member"), flag(args, "role")];
+  // The one role given under a condition: on the project, to the build
+  // identity, with the condition as it is written out here, to the letter.
+  // Assumed: gcloud adds it beside whatever else the member holds.
+  if (
+    args.includes(CONDITION) &&
+    thing() == state &&
+    who == builder &&
+    role == "roles/resourcemanager.projectIamAdmin" &&
+    takes(args, "member", "role", "condition")
+  )
+    return () => {
+      if (!state.accounts[BUILD])
+        throw failure("INVALID_ARGUMENT: Service account does not exist");
+      const [, title, expression] = /title=(.*?):expression=(.*)$/.exec(
+        CONDITION,
+      );
+      const held = state.bindings.find(
+        (binding) =>
+          binding.role == role &&
+          binding.condition?.title == title &&
+          binding.condition?.expression == expression,
+      );
+      if (!held)
+        state.bindings.push({
+          role,
+          members: [who],
+          condition: { title, expression },
+        });
+      else if (!held.members.includes(who)) held.members.push(who);
+    };
   if (
     !takes(args, "member", "role", "condition", "location") ||
     !who ||
@@ -445,10 +736,26 @@ const given = (state, args, thing, needs) => {
   };
 };
 
-// The changes, each as what it does to the project.
-const change = (state, args, line) => {
+// What is known of an input a command was handed, which cannot say what
+// the input was.
+const known = (line, input) => ({
+  line,
+  bytes: input.length,
+  hexadecimal: /^[0-9a-f]*\n?$/.test(input.toString("latin1")),
+  // Where its new lines are, counted from its end.
+  newlines: [...input.entries()]
+    .filter(([, byte]) => byte == 10)
+    .map(([at]) => at - input.length),
+});
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// The changes, each as what it does to the project. `input` is what the
+// command was handed to read, where it was handed anything.
+const change = (state, args, line, input) => {
   const [, , verb, name] = args;
   const words = `${args.slice(0, 2).join(" ")} `;
+  const kept = database(state, args, line, input);
+  if (kept || input) return kept;
   if (line.startsWith(`projects add-iam-policy-binding ${P} `))
     return given(state, args, () => state);
   if (flag(args, "project") != P) return;
@@ -536,6 +843,153 @@ const change = (state, args, line) => {
     };
 };
 
+// What setup may do for PostgreSQL. A command handed an input it does not
+// take is not one setup makes, and neither is one that takes an input and
+// is handed none.
+const database = (state, args, line, input) => {
+  if (flag(args, "project") != P) return;
+  const name = args[3];
+  const needs = (api) => {
+    if (!state.apis.includes(api)) throw off(api);
+  };
+  // An instance is as the command asks for it, and no more: what a flag
+  // that is left off would have given is what Google gives without it.
+  // Assumed: it is asked for and not waited on, and cannot be made twice.
+  if (
+    line.startsWith("sql instances create ") &&
+    !input &&
+    args.includes("--async") &&
+    takes(
+      args,
+      "database-version",
+      "edition",
+      "cpu",
+      "memory",
+      "region",
+      "availability-type",
+      "assign-ip",
+      "connector-enforcement",
+      "ssl-mode",
+      "storage-type",
+      "storage-size",
+      "storage-auto-increase",
+      "backup",
+      "backup-start-time",
+      "enable-point-in-time-recovery",
+      "deletion-protection",
+      "async",
+    )
+  )
+    return () => {
+      needs(SQL);
+      if (state.instances[name]) throw instanceExists;
+      const [, amount, unit] =
+        /^([0-9]+)(MiB|GiB)$/.exec(flag(args, "memory") ?? "") ?? [];
+      state.instances[name] = {
+        region: flag(args, "region") ?? "us-central1",
+        version: flag(args, "database-version") ?? "MYSQL_8_0",
+        edition: (flag(args, "edition") ?? "enterprise-plus")
+          .toUpperCase()
+          .replace("-", "_"),
+        tier: `db-custom-${flag(args, "cpu")}-${amount * (unit == "GiB" ? 1024 : 1)}`,
+        availability: (
+          flag(args, "availability-type") ?? "zonal"
+        ).toUpperCase(),
+        diskType: flag(args, "storage-type") == "SSD" ? "PD_SSD" : "PD_HDD",
+        diskSize: Number(flag(args, "storage-size") ?? 10),
+        autoResize: args.includes("--storage-auto-increase"),
+        backup: args.includes("--backup"),
+        backupStartTime: flag(args, "backup-start-time") ?? "00:00",
+        recovery: args.includes("--enable-point-in-time-recovery"),
+        protected: args.includes("--deletion-protection"),
+        connector: flag(args, "connector-enforcement") ?? "NOT_REQUIRED",
+        sslMode: flag(args, "ssl-mode") ?? "ALLOW_UNENCRYPTED_AND_ENCRYPTED",
+        ipv4: args.includes("--assign-ip"),
+        networks: [],
+        state: "PENDING_CREATE",
+        pending: state.creating,
+      };
+    };
+  // Assumed: only on an instance that is RUNNABLE, and not twice.
+  if (
+    line.startsWith("sql databases create ") &&
+    !input &&
+    takes(args, "instance")
+  )
+    return () => {
+      needs(SQL);
+      const on = flag(args, "instance");
+      if (state.instances[on]?.state != "RUNNABLE")
+        throw failure("HTTPError 409: the instance is not running");
+      if (state.databases[`${on}/${name}`]) throw databaseExists;
+      state.databases[`${on}/${name}`] = {};
+    };
+  if (args[0] != "secrets" && !line.startsWith("sql users set-password "))
+    return;
+  const secret = args[1] == "versions" ? args[3] : args[2];
+  // A secret is kept where the command says, and labelled as it says.
+  if (
+    args[1] == "create" &&
+    !input &&
+    takes(args, "replication-policy", "locations", "labels")
+  )
+    return () => {
+      needs(SECRETMANAGER);
+      if (state.secrets[secret]) throw secretExists;
+      const [key, value] = (flag(args, "labels") ?? "").split("=");
+      state.secrets[secret] = {
+        ...(flag(args, "replication-policy") == "user-managed" && {
+          locations: (flag(args, "locations") ?? "").split(","),
+        }),
+        labels: key ? { [key]: value } : {},
+        versions: [],
+        bindings: [],
+      };
+    };
+  // Assumed: one label set, and every other left as it was.
+  if (args[1] == "update" && !input && takes(args, "update-labels"))
+    return () => {
+      needs(SECRETMANAGER);
+      if (!state.secrets[secret]) throw noSecret;
+      const [key, value] = flag(args, "update-labels").split("=");
+      state.secrets[secret].labels[key] = value;
+    };
+  if (args[1] == "add-iam-policy-binding" && !input)
+    return given(state, args, () => state.secrets[secret], SECRETMANAGER);
+  // A version holds every byte it was handed, and is the next in number.
+  if (
+    line.startsWith("secrets versions add ") &&
+    input &&
+    args.includes("--data-file=-") &&
+    takes(args, "data-file")
+  )
+    return () => {
+      needs(SECRETMANAGER);
+      if (!state.secrets[secret]) throw noSecret;
+      state.secrets[secret].versions.push({
+        number: state.secrets[secret].versions.length + 1,
+        state: "ENABLED",
+        digest: digest(input),
+      });
+    };
+  // Assumed: asked for a password, gcloud takes what it is handed up to
+  // the first new line, of a login that is there: it makes none.
+  if (
+    line.startsWith("sql users set-password ") &&
+    input &&
+    args.includes("--prompt-for-password") &&
+    takes(args, "instance", "prompt-for-password")
+  )
+    return () => {
+      needs(SQL);
+      const login = state.logins[`${flag(args, "instance")}/${name}`];
+      if (!login) throw failure("HTTPError 404: the user does not exist");
+      const end = input.indexOf(10);
+      login.digest = digest(end == -1 ? input : input.subarray(0, end));
+      login.set++;
+    };
+};
+
 // `ran` holds every command as it was given, and `changes` those that were
 // not reads, each as one line without its account. A fault is found by a
 // read's line as it is made when charged to the project, however it was
@@ -554,9 +1008,11 @@ export const gcloud = (state, { ordered = true } = {}) => {
   let told = false;
   // Whether a change is being made.
   let changing = false;
-  const run = async (args) => {
+  const run = async (args, input) => {
     ran.push(args);
     if (changing) throw wrong("a command while a change was being made");
+    if (input !== undefined && !Buffer.isBuffer(input))
+      throw wrong("an input that is not bytes");
     const asked = args
       .filter((arg) => !/^--(format|account)=/.test(arg))
       .join(" ");
@@ -584,7 +1040,10 @@ export const gcloud = (state, { ordered = true } = {}) => {
       if (asked != line && charges && told)
         throw wrong(`${asked} not charged to the project`);
     }
-    const make = change(state, args, line);
+    const make = change(state, args, line, input);
+    if (input && !make) throw wrong(`an input for ${asked}`);
+    // Whatever then becomes of the command.
+    if (input) state.inputs.push(known(asked, input));
     if (make) {
       changing = true;
       await new Promise((resolve) => setImmediate(resolve));

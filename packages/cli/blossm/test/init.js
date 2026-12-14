@@ -123,10 +123,11 @@ const project = (network) => {
       { name: "blossm_views" },
     [`secrets describe ${views} --project=${P}`]: {
       replication: { userManaged: { replicas: [{ location: R }] } },
+      labels: { "blossm-password-state": "paired-v1" },
     },
-    [`secrets versions describe 1 --secret=${views} --project=${P}`]: {
-      state: "ENABLED",
-    },
+    [`secrets versions list ${views} --project=${P}`]: [
+      { name: `projects/${N}/secrets/${views}/versions/1`, state: "ENABLED" },
+    ],
     [`secrets get-iam-policy ${views} --project=${P}`]: policy(
       bind(builder, grants.build.passwordSecret),
     ),

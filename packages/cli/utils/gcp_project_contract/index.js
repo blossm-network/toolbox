@@ -301,6 +301,10 @@ export const grants = {
     sourceBucket: ["roles/storage.objectAdmin"],
     secretsBucket: ["roles/storage.objectAdmin"],
     secretsRing: ["roles/cloudkms.admin", "roles/cloudkms.cryptoKeyEncrypter"],
+    // On the project, where a store is kept in PostgreSQL: reads the
+    // instance, its databases and what is said of its password secrets,
+    // and nothing a secret holds.
+    database: ["roles/cloudsql.viewer", "roles/secretmanager.viewer"],
     // Never granted by setup, and reported where held directly.
     never: ["roles/owner", "roles/editor"],
   },
@@ -1006,13 +1010,15 @@ const bucketSettings = (bucket) => ({
 });
 
 // Whether a binding of the build identity's leave to grant on the project
-// is held to its one condition.
+// is held to its one condition: by its title and its expression both.
 export const heldToSqlClient = (binding) =>
+  binding.condition?.title == grantsSqlClientOnly.title &&
   binding.condition?.expression == grantsSqlClientOnly.expression;
 
 // What setup gives a project's own things for names, whatever config.yaml
 // says: the addresses of the two identities, the three buckets and the
-// registry. Setup refuses a config.yaml that names another.
+// registry, and the instance with what each kind of store has on it. Setup
+// refuses a config.yaml that names another.
 export const fixed = ({ project, region }) => ({
   project,
   region,
@@ -1024,6 +1030,19 @@ export const fixed = ({ project, region }) => ({
     roles: names.rolesBucket(project),
   },
   repository: repositoryOf(names.registry(region, project)),
+  sql: {
+    instance: names.sqlInstance,
+    connection: names.sqlConnection(project, region),
+    region,
+  },
+  stores: Object.fromEntries(
+    Object.entries(names.stores).map(
+      ([store, { database, user, passwordSecret }]) => [
+        store,
+        { database, user, secret: passwordSecret, version: "1" },
+      ],
+    ),
+  ),
 });
 
 // The two standing members as a policy names them, from what is known of
@@ -1152,6 +1171,18 @@ const held = {
     on: "the push identity",
     build: grants.build.pushIdentity,
   },
+  // Each store's password secret.
+  ...Object.fromEntries(
+    Object.entries(names.stores).map(([store, { passwordSecret }]) => [
+      `${store}Secret`,
+      {
+        thing: things.secret(store),
+        of: `${store}Secret`,
+        on: `the password secret ${passwordSecret}`,
+        build: grants.build.passwordSecret,
+      },
+    ]),
+  ),
 };
 // What conflicts in one of those policies, whoever's row reads it.
 const conflict = (policy, facts, where) => {
@@ -1173,7 +1204,7 @@ const conflict = (policy, facts, where) => {
 // policy the role may be held in instead.
 const granted = (id, capability, what, where, who, elsewhere) => ({
   capability,
-  what: () => what,
+  what: typeof what == "function" ? what : () => what,
   read: held[where].thing("get-iam-policy"),
   of: held[where].of,
   where,
@@ -1196,15 +1227,21 @@ const granted = (id, capability, what, where, who, elsewhere) => ({
 // What a member holds on the project. The build identity holds nothing
 // else there, under a condition or not, but what `excused` lets stand and
 // `more` adds. The operator may hold more, but for Owner and Editor.
-const onProject = (id, capability, what, who, { more, excused } = {}) => ({
+// `roles` are those asked for, where they are not the member's usual ones.
+const onProject = (
+  id,
+  capability,
+  what,
+  who,
+  { more, excused, roles = grants[who].project } = {},
+) => ({
   capability,
   what: () => what,
   read: things.project("get-iam-policy"),
   who,
-  roles: grants[who].project,
+  roles,
   decide: (policy, facts) => {
     const member = members[who](facts);
-    const roles = grants[who].project;
     const broad =
       who == "build"
         ? strays(policy, member, [...roles, ...(more?.(facts) ?? [])], excused)
@@ -1343,10 +1380,10 @@ const rows = identified({
     "build",
   ),
 });
-// One action for each role a row's member is to hold: the role added to
+// One action for each role a row of `rows` has its member hold: the role added to
 // the policy for that member alone, with no condition. `member` is the
 // member as whoever runs the command has it said.
-const gives = (id) => {
+const gives = (rows) => (id) => {
   const { who, roles, where } = rows[id];
   const thing = where ? held[where].thing : things.project;
   return roles.map((role) => [
@@ -1418,7 +1455,7 @@ export const standing = {
       "operatorOnSourceBucket",
       "operatorOnSecretsBucket",
       "operatorOnSecretsRing",
-    ].flatMap(gives),
+    ].flatMap(gives(rows)),
   ]),
   // What the person running setup holds on the project while it makes or
   // gives any of this, each outright. Setup neither grants nor takes them
@@ -1470,119 +1507,647 @@ export const standing = {
 // What a project that keeps a store in PostgreSQL holds for it: the one
 // Cloud SQL instance, and for each kind of store its database, its login
 // and the secret that holds the login's password, with what the build
-// identity holds to grant them, as the rows `blossm project check` reads
-// them by. Each is worked out from the instance as `sql`, with its name,
-// its connection and its region, and from what each of the `stores` has:
-// its `database`, its `user`, its `secret` and the `version` of it that is
-// bound. Nothing here is setup's to make yet.
+// identity holds to grant them and the operator to read them, as the rows
+// `blossm project check` and `blossm project setup` read them by, in the
+// order setup reads them. Each is worked out from the instance as `sql`,
+// with its name, its connection and its region, from what each of the
+// `stores` has: its `database`, its `user`, its `secret` and the `version`
+// of it that is bound, and from the `choices` config.yaml makes for the
+// instance.
+//
+// Setup makes the instance, the databases and the secrets, and gives the
+// roles. It never makes a login and never reads what a secret holds. Once
+// whoever runs it says the logins are made, as `confirmed`, it gives each
+// its password: `flow` is how far this one run has got with each store's,
+// which nothing read can say.
+
+// The label a password secret carries, which says how far its pairing with
+// its login has got. It is no secret, and is all that is read of it.
+export const passwordState = {
+  key: "blossm-password-state",
+  empty: "empty",
+  writing: "writing-v1",
+  paired: "paired-v1",
+};
+// The only version a password secret ever has.
+const passwordVersion = "1";
+const databaseVersion = "POSTGRES_17";
+// The machine an instance is made as, as its describe names it.
+const mebibytes = (memory) =>
+  Number.parseInt(memory, 10) * (memory.endsWith("GiB") ? 1024 : 1);
+const tier = ({ cpu, memory }) => `db-custom-${cpu}-${mebibytes(memory)}`;
+// The states an instance passes through on its way to RUNNABLE, and those
+// it does not come back from by waiting.
+const passing = ["PENDING_CREATE", "MAINTENANCE"];
+const stuck = ["FAILED", "SUSPENDED", "PENDING_DELETE"];
+
+// Everything an instance is held to, each as what its describe is said not
+// to say when the field is not there, the value found, whether it is as it
+// is to be, and what is said when it is not. One with `chosen` is compared
+// with choices config.yaml makes, and is not compared while one of them is
+// not made.
+const settings = (found, { sql, choices }) => {
+  const {
+    backupConfiguration: backup = {},
+    ipConfiguration: ip = {},
+    ...set
+  } = found.settings ?? {};
+  const is = (expected) => (value) => value === expected;
+  const size = Number(set.dataDiskSizeGb);
+  return [
+    [
+      "connection",
+      found.connectionName,
+      is(sql.connection),
+      "not the connection config.yaml names",
+    ],
+    ["region", found.region, is(sql.region), `not in ${sql.region}`],
+    [
+      "version",
+      found.databaseVersion,
+      is(databaseVersion),
+      "not PostgreSQL 17",
+    ],
+    ["edition", set.edition, is("ENTERPRISE"), "not the Enterprise edition"],
+    [
+      "machine",
+      set.tier,
+      (value) => value === tier(choices),
+      "not the machine config.yaml chooses",
+      ["cpu", "memory"],
+    ],
+    [
+      "availability",
+      set.availabilityType,
+      (value) => value === choices.availability.toUpperCase(),
+      "not the availability config.yaml chooses",
+      ["availability"],
+    ],
+    ["disk type", set.dataDiskType, is("PD_SSD"), "not on SSD"],
+    [
+      "disk size",
+      Number.isFinite(size) && set.dataDiskSizeGb != null ? size : undefined,
+      (value) => value >= choices.storageSize,
+      "smaller than the storage config.yaml chooses",
+      ["storageSize"],
+    ],
+    [
+      "automatic storage increase",
+      set.storageAutoResize,
+      is(true),
+      "its storage does not increase by itself",
+    ],
+    ["backups", backup.enabled, is(true), "backups are off"],
+    [
+      "backup time",
+      backup.startTime,
+      (value) => value === choices.backupStartTime,
+      "not backed up at the time config.yaml chooses",
+      ["backupStartTime"],
+    ],
+    [
+      "point-in-time recovery",
+      backup.pointInTimeRecoveryEnabled,
+      is(true),
+      "point-in-time recovery is off",
+    ],
+    [
+      "deletion protection",
+      set.deletionProtectionEnabled,
+      is(true),
+      "deletion protection is off",
+    ],
+    [
+      "connector enforcement",
+      set.connectorEnforcement,
+      is("REQUIRED"),
+      "connections outside a connector are allowed",
+    ],
+    [
+      "encryption mode",
+      ip.sslMode,
+      is("ENCRYPTED_ONLY"),
+      "unencrypted connections are allowed",
+    ],
+    ["public address", ip.ipv4Enabled, is(true), "has no public IPv4 address"],
+    // A list that is not there authorizes no network, as one that is empty.
+    [
+      "authorized networks",
+      ip.authorizedNetworks ?? [],
+      (value) => Array.isArray(value) && !value.length,
+      "networks are authorized to reach it",
+    ],
+  ];
+};
+
+// The versions of a secret as their numbers and states, or nothing where
+// the list does not say one of them.
+const versionsOf = (listed) => {
+  if (!Array.isArray(listed)) return undefined;
+  const versions = listed.map((version) => ({
+    number:
+      typeof version?.name == "string"
+        ? version.name.split("/").pop()
+        : undefined,
+    state: version?.state,
+  }));
+  return versions.every(({ number, state }) => number && state)
+    ? versions
+    : undefined;
+};
+
+// The four steps that give a login its password, by store, in their order.
+const pairing = (store, from = 0) =>
+  ["writing", "version", "login", "paired"]
+    .slice(from)
+    .map((step) => `${store}Password:${step}`);
+
 const stored = (store) => ({
+  // There, on the instance: nothing else of it is asked.
   [`${store}Database`]: {
     store,
     capability: "sqlDatabases",
     what: ({ stores }) => `database ${stores[store].database}`,
     read: things.database(store)("describe"),
-    decide: () => [],
+    of: "sqlInstance",
+    decide: (found) =>
+      found ? [] : ["MISSING", "not there", [`${store}Database`]],
+    absent: `${store}Database`,
   },
-  // A login is made in SQL, and only SQL shows what it may do.
+  // A login is made in SQL, and only SQL shows what it may do: no read
+  // here reaches it. For the check it is always a person's to confirm. For
+  // setup it is READY only for the one run whose owner says, as
+  // `confirmed`, that the login was made as setup's own SQL makes it and
+  // that the query setup prints answered true throughout, and only once
+  // the instance and the database are READY.
   [`${store}Login`]: {
     store,
     capability: "sqlRoles",
     what: ({ stores }) => `database login ${stores[store].user}`,
-    decide: (found, { stores }) => [
-      "EXTERNAL",
-      `confirm in SQL that it is a plain login with CONNECT and CREATE on ${stores[store].database}`,
-    ],
+    decide: (found, { stores, confirmed }, { status }) => {
+      if (!confirmed)
+        return [
+          "EXTERNAL",
+          `made and confirmed in SQL by a person: run the verification query \`blossm project setup\` prints for ${stores[store].database}, and every value must be true`,
+        ];
+      const waits = ["sqlInstance", `${store}Database`]
+        .map(status)
+        .filter((held) => held != "READY");
+      if (!waits.length)
+        return ["READY", "confirmed by whoever runs this, for this run alone"];
+      return waits.includes("UNKNOWN")
+        ? ["UNKNOWN", "the instance or its database could not be read"]
+        : [
+            "MISSING",
+            "confirmed before the instance and its database were READY: run setup without --confirm-sql-roles first",
+          ];
+    },
   },
   [`${store}Secret`]: {
     store,
     capability: "passwordSecrets",
     what: ({ stores }) => `password secret ${stores[store].secret}`,
     read: things.secret(store)("describe"),
-    decide: (found, { region }) => {
-      const locations = (found.replication?.userManaged?.replicas ?? []).map(
-        ({ location }) => location,
-      );
-      if (locations.length != 1 || locations[0] != region)
-        return ["DRIFT", `not kept in ${region} alone`];
+    decide: (found, { sql }) => {
+      const replicas = found.replication?.userManaged?.replicas;
+      if (!found.replication)
+        return ["UNKNOWN", "the answer does not say where it is kept"];
+      if (
+        !Array.isArray(replicas) ||
+        replicas.length != 1 ||
+        replicas[0]?.location != sql.region
+      )
+        return ["DRIFT", `not kept in ${sql.region} alone`];
     },
+    absent: `${store}Secret`,
+    needs: api("secretmanager"),
   },
-  // Its state says it can be bound. What it holds is never read.
+  // Whether the secret holds the login's password: its one version, 1,
+  // enabled, and the label that says the login was given the same. What it
+  // holds is never read. Read from the secret's label and from the list
+  // of its versions.
   [`${store}Password`]: {
     store,
     capability: "passwordSecrets",
     what: ({ stores }) =>
       `password secret ${stores[store].secret}, version ${stores[store].version}`,
-    read: ({ stores }) => [
+    read: things.secret(store)("describe"),
+    beside: ({ stores }) => [
       "secrets",
       "versions",
-      "describe",
-      stores[store].version,
-      `--secret=${stores[store].secret}`,
+      "list",
+      stores[store].secret,
     ],
-    decide: (found) =>
-      found.state == "ENABLED" ? [] : ["DRIFT", "not enabled"],
-  },
-  [`${store}SecretAdmin`]: {
-    store,
-    capability: "buildSecretAdmin",
-    what: ({ stores }) =>
-      `build identity grants the password secret ${stores[store].secret}`,
-    read: things.secret(store)("get-iam-policy"),
-    decide: (policy, facts) => {
-      const missing = lacking(
-        policy,
-        members.build(facts),
-        grants.build.passwordSecret,
-      );
-      if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+    of: `${store}Secret`,
+    decide: (secret, { stores, confirmed, flow }, { beside } = {}) => {
+      if (`${stores[store].version}` != passwordVersion)
+        return [
+          "DRIFT",
+          `config.yaml pins a version that is not ${passwordVersion}, the only one project setup makes`,
+        ];
+      const stage = flow?.[store];
+      if (stage == "unsure")
+        return [
+          "UNKNOWN",
+          "a command that gives the password gave no sure answer: nothing shows whether the login has it, and it is not tried again",
+        ];
+      // A secret that is still to be made is empty.
+      const label = secret
+        ? secret.labels?.[passwordState.key]
+        : passwordState.empty;
+      const versions = secret ? versionsOf(beside) : [];
+      if (!versions)
+        return ["UNKNOWN", "the answer does not say what its versions are"];
+      if (!Object.values(passwordState).includes(label))
+        return [
+          "DRIFT",
+          `its ${passwordState.key} label is not one setup gives`,
+        ];
+      const one =
+        versions.length == 1 &&
+        versions[0].number == passwordVersion &&
+        versions[0].state == "ENABLED";
+      if (versions.length && !one)
+        return [
+          "DRIFT",
+          `it does not hold version ${passwordVersion} alone, enabled`,
+        ];
+      // What this run has done so far, which only it knows.
+      if (stage == "version-added" || stage == "sql-set") {
+        if (label == passwordState.writing && one)
+          return [
+            "MISSING",
+            "being paired with its login",
+            pairing(store, stage == "sql-set" ? 3 : 2),
+          ];
+        if (!(stage == "sql-set" && label == passwordState.paired && one))
+          return [
+            "UNKNOWN",
+            "what was read does not show what this run did to it",
+          ];
+      }
+      const waiting = (from) =>
+        confirmed === false
+          ? ["EXTERNAL", "empty until its login is made and confirmed in SQL"]
+          : [
+              "MISSING",
+              "holds no password yet",
+              ...(confirmed ? [pairing(store, from)] : []),
+            ];
+      if (label == passwordState.paired)
+        return one
+          ? []
+          : ["DRIFT", `marked as paired without version ${passwordVersion}`];
+      if (label == passwordState.empty)
+        return one
+          ? ["DRIFT", "holds a version it is not marked as holding"]
+          : waiting(0);
+      return one
+        ? [
+            "UNKNOWN",
+            "a run stopped while it gave the password: nothing shows whether the login has it, and it is not tried again",
+          ]
+        : waiting(1);
     },
   },
 });
+
+// The roles whoever runs setup holds on the project while it makes or
+// gives any of this.
+const postgresRoles = [
+  "roles/browser",
+  "roles/cloudsql.admin",
+  "roles/secretmanager.admin",
+  "roles/resourcemanager.projectIamAdmin",
+];
+const postgresRows = identified({
+  sqlInstance: {
+    capability: "sqlInstance",
+    what: ({ sql }) => `Cloud SQL instance ${sql.instance}`,
+    read: things.instance("describe"),
+    decide: (found, facts) => {
+      // A choice config.yaml does not make is not compared.
+      const choices = facts.choices ?? {};
+      const unchosen = (keys = []) =>
+        keys.filter((key) => choices[key] == null);
+      const held = settings(found, { ...facts, choices }).filter(
+        ([, , , , chosen]) => !unchosen(chosen).length,
+      );
+      const wrong = held
+        .filter(([, value, right]) => value != null && !right(value))
+        .map(([, , , said]) => said);
+      if (stuck.includes(found.state)) wrong.push(`it is ${found.state}`);
+      if (wrong.length) return ["DRIFT", wrong.join(", ")];
+      if (passing.includes(found.state))
+        return [
+          "MISSING",
+          `not RUNNABLE yet: it is ${found.state}`,
+          ["sqlInstanceRunning"],
+        ];
+      if (found.state != "RUNNABLE")
+        return ["UNKNOWN", "the answer does not say it is RUNNABLE"];
+      const unsaid = held
+        .filter(([, value]) => value == null)
+        .map(([name]) => name);
+      if (unsaid.length)
+        return ["UNKNOWN", `the answer does not say its ${unsaid.join(", ")}`];
+      const open = unchosen(Object.keys(setupChoices.cloudSql));
+      if (open.length)
+        return [
+          "EXTERNAL",
+          `config.yaml chooses no ${open.join(", ")}: confirm its size, or choose them for it to be compared`,
+        ];
+    },
+    absent: ["sqlInstance", "sqlInstanceRunning"],
+    needs: api("sqladmin"),
+  },
+  ...Object.fromEntries(
+    Object.keys(names.stores).flatMap((store) => [
+      ...Object.entries(stored(store)),
+      [
+        `${store}SecretAdmin`,
+        {
+          store,
+          ...granted(
+            `${store}SecretAdmin`,
+            "buildSecretAdmin",
+            ({ stores }) =>
+              `build identity grants the password secret ${stores[store].secret}`,
+            `${store}Secret`,
+            "build",
+          ),
+        },
+      ],
+    ]),
+  ),
+  // The build identity's leave to grant on the project, held to the one
+  // role by the one condition: its title and its expression both. The same
+  // role held any other way, with no condition or with another, conflicts,
+  // beside the right one too.
+  buildGrantsSqlClient: {
+    capability: "buildGrantsSqlClient",
+    what: () => "build identity grants the Cloud SQL client role",
+    read: things.project("get-iam-policy"),
+    decide: (policy, facts) => {
+      const { role, condition } = grants.build.projectIam;
+      const bindings = (policy.bindings ?? []).filter(
+        (binding) =>
+          binding.role == role &&
+          (binding.members ?? []).includes(members.build(facts)),
+      );
+      if (!bindings.length)
+        return ["MISSING", `lacks ${role}`, ["buildGrantsSqlClient"]];
+      if (bindings.some((binding) => !heldToSqlClient(binding)))
+        return [
+          "DRIFT",
+          `holds ${role} without the ${condition.title} condition`,
+        ];
+    },
+  },
+  // What reads the instance, its databases and its secrets' labels,
+  // versions and policies, and nothing a secret holds.
+  operatorDatabaseRoles: onProject(
+    "operatorDatabaseRoles",
+    "operatorRoles",
+    "operator reads the database and its secrets",
+    "operator",
+    { roles: grants.operator.database },
+  ),
+});
+
+// The SQL a person runs once for a store, connected to its database as an
+// administrator, and the query that then says whether the login is as it
+// is to be. Neither holds a password: the login is made with none. The
+// first refuses a login that is already there, so none is ever taken over.
+const handoff = (store, { stores }) => {
+  const { database, user } = stores[store];
+  const views = store == "viewStore";
+  const can = (who, privilege) =>
+    `has_database_privilege(${who}, '${database}', '${privilege}')`;
+  return {
+    database,
+    create: [
+      "BEGIN;",
+      "DO $blossm$",
+      "BEGIN",
+      `  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${user}') THEN`,
+      `    RAISE EXCEPTION '${user} already exists; do not replace it';`,
+      "  END IF;",
+      `  EXECUTE 'CREATE ROLE ${user} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD NULL';`,
+      "END",
+      "$blossm$;",
+      `REVOKE ALL ON DATABASE ${database} FROM PUBLIC;`,
+      `GRANT CONNECT, CREATE ON DATABASE ${database} TO ${user};`,
+      ...(views ? ["CREATE EXTENSION IF NOT EXISTS pg_trgm;"] : []),
+      "COMMIT;",
+    ].join("\n"),
+    verify: [
+      "SELECT",
+      [
+        "r.oid IS NOT NULL AS role_exists",
+        "COALESCE(r.rolcanlogin, false) AS login",
+        "COALESCE(NOT r.rolsuper, false) AS nosuperuser",
+        "COALESCE(NOT r.rolcreatedb, false) AS nocreatedb",
+        "COALESCE(NOT r.rolcreaterole, false) AS nocreaterole",
+        "COALESCE(NOT r.rolreplication, false) AS noreplication",
+        "COALESCE(NOT r.rolbypassrls, false) AS nobypassrls",
+        "NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid) AS member_of_no_role",
+        `COALESCE(${can("r.rolname", "CONNECT")}, false) AS connects`,
+        `COALESCE(${can("r.rolname", "CREATE")}, false) AS creates`,
+        `NOT ${can("'public'", "CONNECT")} AS public_connects_not`,
+        `NOT ${can("'public'", "CREATE")} AS public_creates_not`,
+        ...(views
+          ? [
+              "EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') AS pg_trgm",
+            ]
+          : []),
+      ]
+        .map((line) => `  ${line}`)
+        .join(",\n"),
+      `FROM (SELECT 1) AS one LEFT JOIN pg_roles r ON r.rolname = '${user}';`,
+    ].join("\n"),
+  };
+};
+
+const labelled = (store, state) => (facts) => [
+  ...things.secret(store)("update")(facts),
+  `--update-labels=${passwordState.key}=${state}`,
+];
 export const postgres = {
-  rows: identified({
-    sqlInstance: {
-      capability: "sqlInstance",
-      what: ({ sql }) => `Cloud SQL instance ${sql.instance}`,
-      read: things.instance("describe"),
-      decide: (found, { sql }) => {
-        const wrong = [
-          found.connectionName != sql.connection &&
-            "not the connection config.yaml names",
-          found.region != sql.region && `not in ${sql.region}`,
-          !`${found.databaseVersion}`.startsWith("POSTGRES_") &&
-            "not PostgreSQL",
-          found.settings?.connectorEnforcement != "REQUIRED" &&
-            "connections outside a connector are allowed",
-          found.settings?.ipConfiguration?.sslMode != "ENCRYPTED_ONLY" &&
-            "unencrypted connections are allowed",
-        ].filter(Boolean);
-        if (wrong.length) return ["DRIFT", wrong.join(", ")];
-        if (found.state != "RUNNABLE") return ["MISSING", "not running"];
+  rows: postgresRows,
+  // Everything setup may do for PostgreSQL, in the order it does it. Each
+  // `kind` beside `gcloud` is done another way:
+  //   wait              reads the instance again until it is RUNNABLE
+  //   password-version  a command given a password made here, as its input
+  //   sql-password      a command given the same password and a new line
+  // A password is 64 characters made for the one run, and is in no
+  // argument: only whoever runs these two commands ever holds it. The last
+  // step is taken `after` the same run has had both succeed, and never
+  // otherwise.
+  actions: Object.fromEntries([
+    // Asked for and not waited on: making an instance takes minutes.
+    made(
+      "sqlInstance",
+      `create the Cloud SQL instance ${names.sqlInstance}`,
+      ({ sql, choices }) => [
+        ...things.instance("create")({ sql }),
+        `--database-version=${databaseVersion}`,
+        "--edition=enterprise",
+        `--cpu=${choices.cpu}`,
+        `--memory=${choices.memory}`,
+        `--region=${sql.region}`,
+        `--availability-type=${choices.availability}`,
+        "--assign-ip",
+        "--connector-enforcement=REQUIRED",
+        "--ssl-mode=ENCRYPTED_ONLY",
+        "--storage-type=SSD",
+        `--storage-size=${choices.storageSize}`,
+        "--storage-auto-increase",
+        "--backup",
+        `--backup-start-time=${choices.backupStartTime}`,
+        "--enable-point-in-time-recovery",
+        "--deletion-protection",
+        "--async",
+      ],
+    ),
+    [
+      "sqlInstanceRunning",
+      {
+        kind: "wait",
+        does: `wait for ${names.sqlInstance} to be RUNNABLE`,
+        row: "sqlInstance",
       },
-    },
-    ...stored("eventStore"),
-    ...stored("viewStore"),
-    buildGrantsSqlClient: {
-      capability: "buildGrantsSqlClient",
-      what: () => "build identity grants the Cloud SQL client role",
-      read: things.project("get-iam-policy"),
-      decide: (policy, facts) => {
-        const { role, condition } = grants.build.projectIam;
-        const bindings = (policy.bindings ?? []).filter(
-          (binding) =>
-            binding.role == role &&
-            (binding.members ?? []).includes(members.build(facts)),
-        );
-        if (!bindings.length) return ["MISSING", `lacks ${role}`];
-        if (bindings.some((binding) => !heldToSqlClient(binding)))
-          return [
-            "DRIFT",
-            `holds ${role} without the ${condition.title} condition`,
-          ];
+    ],
+    ...Object.entries(names.stores).map(([store, { database }]) =>
+      made(`${store}Database`, `create the database ${database}`, (facts) =>
+        things.database(store)("create")(facts),
+      ),
+    ),
+    // Empty, and marked so.
+    ...Object.entries(names.stores).map(([store, { passwordSecret }]) =>
+      made(
+        `${store}Secret`,
+        `create the password secret ${passwordSecret}, empty`,
+        (facts) => [
+          ...things.secret(store)("create")(facts),
+          "--replication-policy=user-managed",
+          `--locations=${facts.sql.region}`,
+          `--labels=${passwordState.key}=${passwordState.empty}`,
+        ],
+      ),
+    ),
+    ...Object.keys(names.stores).flatMap((store) =>
+      gives(postgresRows)(`${store}SecretAdmin`),
+    ),
+    // The one role given under a condition. Its parts are set apart by a
+    // colon, as gcloud takes them where one holds a comma.
+    [
+      "buildGrantsSqlClient",
+      {
+        kind: "gcloud",
+        does: `give the build identity ${grants.build.projectIam.role} on the project, only to grant roles/cloudsql.client`,
+        row: "buildGrantsSqlClient",
+        who: "build",
+        named: true,
+        argv: (facts, member) => [
+          ...things.project("add-iam-policy-binding")(facts),
+          `--member=${member}`,
+          `--role=${grants.build.projectIam.role}`,
+          `--condition=^:^title=${grantsSqlClientOnly.title}:expression=${grantsSqlClientOnly.expression}`,
+        ],
       },
-    },
-  }),
-  actions: {},
+    ],
+    ...gives(postgresRows)("operatorDatabaseRoles"),
+    ...Object.entries(names.stores).flatMap(
+      ([store, { user, passwordSecret }]) => {
+        const row = `${store}Password`;
+        const [writing, version, login, paired] = pairing(store);
+        return [
+          [
+            writing,
+            {
+              kind: "gcloud",
+              does: `mark ${passwordSecret} as being given its password`,
+              row,
+              argv: labelled(store, passwordState.writing),
+            },
+          ],
+          [
+            version,
+            {
+              kind: "password-version",
+              store,
+              does: `store a new password as version ${passwordVersion} of ${passwordSecret}, given as the command's input and never shown`,
+              row,
+              argv: (facts) => [
+                "secrets",
+                "versions",
+                "add",
+                facts.stores[store].secret,
+                "--data-file=-",
+              ],
+            },
+          ],
+          [
+            login,
+            {
+              kind: "sql-password",
+              store,
+              does: `give the login ${user} the same password, as the command's input`,
+              row,
+              argv: (facts) => [
+                "sql",
+                "users",
+                "set-password",
+                facts.stores[store].user,
+                `--instance=${facts.sql.instance}`,
+                "--prompt-for-password",
+              ],
+            },
+          ],
+          [
+            paired,
+            {
+              kind: "gcloud",
+              store,
+              after: "sql-set",
+              does: `mark ${passwordSecret} as paired with its login`,
+              row,
+              argv: labelled(store, passwordState.paired),
+            },
+          ],
+        ];
+      },
+    ),
+  ]),
+  roles: postgresRoles,
+  authority: {
+    id: "postgresAuthority",
+    capability: "operatorRoles",
+    what: () => "slice 5 setup authority",
+    read: things.project("get-iam-policy"),
+    decide: (policy, { account, changing }) =>
+      asked(policy, `user:${account}`, postgresRoles, changing),
+  },
+  // What whoever runs setup types to accept the instance, which is billed
+  // from the moment it is made, and what they are shown of it first. No
+  // price is said: none is known here.
+  acceptance: ({ project, sql }) => `CREATE ${sql.instance} IN ${project}`,
+  panel: ({ project, sql, choices }) => [
+    "Cloud SQL begins billing as soon as this instance is created.",
+    `Project: ${project}`,
+    `Instance: ${sql.instance}`,
+    `Region: ${sql.region}`,
+    "Database: PostgreSQL 17, Enterprise edition",
+    `Machine: ${choices.cpu} CPU, ${choices.memory}`,
+    `Availability: ${choices.availability} (regional creates a standby)`,
+    `Storage: ${choices.storageSize} GB SSD, automatic increase enabled`,
+    `Backups: daily at ${choices.backupStartTime} UTC; point-in-time recovery enabled`,
+    "Connectivity: public IPv4 through an enforced Cloud SQL connector; encrypted only",
+    "Deletion protection: enabled",
+    `Apply will require: ${postgres.acceptance({ project, sql })}`,
+  ],
+  handoff,
 };
 
 // Everything these commands know of a project, in the order setup sees to

@@ -8,6 +8,7 @@ import {
   grants,
   grantsSqlClientOnly,
   members,
+  postgres,
   standing,
 } from "../index.js";
 
@@ -169,6 +170,26 @@ describe("What every project holds after the baseline", () => {
     assert.deepEqual(fixed({ project: P, region: "us-east1" }), {
       ...names,
       repository: { ...names.repository, project: P },
+      // And the instance, with what each kind of store has on it.
+      sql: {
+        instance: "blossm-pg",
+        connection: `${P}:us-east1:blossm-pg`,
+        region: "us-east1",
+      },
+      stores: {
+        eventStore: {
+          database: "blossm",
+          user: "blossm_runtime",
+          secret: "blossm-postgres-password",
+          version: "1",
+        },
+        viewStore: {
+          database: "blossm_views",
+          user: "blossm_views_runtime",
+          secret: "blossm-views-postgres-password",
+          version: "1",
+        },
+      },
     });
     assert.equal(projectNumber, "123456789012");
     assert.deepEqual([members.build(facts), members.operator(facts)], [B, O]);
@@ -417,6 +438,7 @@ describe("What every project holds after the baseline", () => {
     assert.deepEqual(Object.keys(changes), [
       ...Object.keys(baseline.actions),
       ...Object.keys(standing.actions),
+      ...Object.keys(postgres.actions),
     ]);
   });
 

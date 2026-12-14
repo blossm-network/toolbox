@@ -93,9 +93,11 @@ export const reads = {
     "roles/secretmanager.viewer",
     "secretmanager.secrets.get",
   ),
-  "secrets versions describe": read(
+  // What versions a secret has and the state of each, and nothing one
+  // holds.
+  "secrets versions list": read(
     "roles/secretmanager.viewer",
-    "secretmanager.versions.get",
+    "secretmanager.versions.list",
   ),
   "secrets get-iam-policy": read(
     "roles/secretmanager.viewer",

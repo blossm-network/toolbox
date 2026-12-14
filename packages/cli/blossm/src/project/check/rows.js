@@ -136,35 +136,47 @@ export const table = ({ project, read, shown }) => {
       },
       of,
     );
-  return { rows, say, absent, tell, granted };
+  return { rows, say, absent, tell, granted, read };
 };
 
 // A row the project contract describes, decided from what is known of the
 // project: `facts` is what its read and its meaning are worked out from.
 // A row `of` a thing that is still to be made is decided with nothing read:
-// no policy is there to read, and no one holds anything on it. Of any
-// other thing, a policy that is not found proves nothing: the thing was not
-// shown to be missing.
-export const told = (
-  { rows, say, tell },
-  { id, capability, what, read, decide, absent, of },
+// no policy is there to read, and no one holds anything on it. Nor is
+// anything read for a row that no read decides. Of any other thing, a
+// policy that is not found proves nothing: the thing was not shown to be
+// missing.
+//
+// A row that a second read decides `beside` its first has that read made
+// only once the first has answered, and is told what it answered. Every
+// row is told, too, the `status` of any that was told before it.
+export const told = async (
+  { rows, say, tell, read: ask },
+  { id, capability, what, read, beside, decide, absent, of },
   facts,
 ) => {
   const thing = of && rows.find((row) => row.id == of);
-  // Nor is anything read for a row that no read decides.
+  const seen = { status: (id) => rows.find((row) => row.id == id)?.status };
   if (!read || (thing?.status == "MISSING" && thing.actions)) {
-    const [status = "READY", detail, actions] = decide(undefined, facts) ?? [];
+    const [status = "READY", detail, actions] =
+      decide(undefined, facts, seen) ?? [];
     return say(capability, what(facts), status, detail, undefined, actions, id);
   }
+  const first = beside && (await ask(read(facts)));
   return tell(
     capability,
     what(facts),
-    read(facts),
-    (found) => decide(found, facts),
+    first?.value ? beside(facts) : read(facts),
+    (found) =>
+      first?.value
+        ? decide(first.value, facts, { ...seen, beside: found })
+        : decide(found, facts, seen),
     undefined,
     absent,
     id,
-    of && "its policy was not found, where nothing showed the thing missing",
+    of &&
+      !absent &&
+      "its policy was not found, where nothing showed the thing missing",
   );
 };
 
@@ -198,6 +210,7 @@ export const toldOnce = (report, row, facts, services, unread) => {
 export default async ({
   config,
   procedures,
+  setup,
   absent: uncalled,
   registry: registryPath,
   build,
@@ -263,7 +276,7 @@ export default async ({
   await told(report, baseline.rows.apis, { needed });
   // What is on decides which of the things below are read at all.
   const services = await read(baseline.rows.apis.read(known));
-  const held = (row) => toldOnce(report, row, facts, services);
+  const held = (row, of = facts) => toldOnce(report, row, of, services);
 
   // Google's service agents, each looked for by the project's number.
   const agents = [
@@ -379,24 +392,25 @@ export default async ({
       const [sqlProject, sqlRegion, instance] = cloudSqlInstance.split(":");
       const [secret, version] = passwordSecret.split(":");
       const store = storeKey(kind);
+      // As config.yaml names them, with what it chooses for the instance.
       const kept = {
         ...facts,
+        choices: setup?.cloudSql,
         sql: { instance, connection: cloudSqlInstance, region: sqlRegion },
         stores: { [store]: { database, user, secret, version } },
       };
-      const its = (name) =>
-        told(report, slices.postgres.rows[`${store}${name}`], kept);
+      const its = (name) => held(slices.postgres.rows[name], kept);
       if (sqlProject != project)
         say("sqlInstance", "Cloud SQL instance", "DRIFT", "of another project");
       else {
-        await told(report, slices.postgres.rows.sqlInstance, kept);
-        await its("Database");
+        await its("sqlInstance");
+        await its(`${store}Database`);
       }
-      await its("Login");
-      await its("Secret");
-      await its("Password");
-      await its("SecretAdmin");
-      await told(report, slices.postgres.rows.buildGrantsSqlClient, kept);
+      await its(`${store}Login`);
+      await its(`${store}Secret`);
+      await its(`${store}Password`);
+      await its(`${store}SecretAdmin`);
+      await its("buildGrantsSqlClient");
     }
 
     if (run.vpcNetwork)
@@ -619,6 +633,8 @@ export default async ({
     if (facts.buckets.secrets)
       await held(standing.rows.operatorOnSecretsBucket);
     await held(standing.rows.operatorOnSecretsRing);
+    if (procedures.some(({ postgres }) => postgres))
+      await held(slices.postgres.rows.operatorDatabaseRoles);
   }
 
   // A network that is not the core leans on one that is.
