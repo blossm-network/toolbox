@@ -267,6 +267,19 @@ export const grants = {
   },
 };
 
+// Whether a policy gives a member a role outright. A binding with a
+// condition is not that, and neither is one a group or a custom role would
+// bring: only what the policy itself says of the member is counted.
+export const holds = (policy, member, role) =>
+  (policy?.bindings ?? []).some(
+    (binding) =>
+      binding.role == role &&
+      !binding.condition &&
+      (binding.members ?? []).includes(member),
+  );
+export const lacking = (policy, member, roles) =>
+  roles.filter((role) => !holds(policy, member, role));
+
 // Who sees to each thing a deployment relies on:
 //   bootstrap  `blossm project setup`, once per project
 //   deploy     `blossm deploy` or `blossm secret create`, per procedure
@@ -695,3 +708,97 @@ export const agentsOf = ({ procedure, events }) => [
   ...(queued.includes(procedure) ? ["tasks"] : []),
   ...(pushed.includes(procedure) && events?.length ? ["pubsub"] : []),
 ];
+
+// What `blossm project setup` sees to first, and `blossm project check`
+// reads the same way: the project and its billing, the baseline APIs and the
+// registry. Each row is the capability it is of, what it is called, the read
+// that decides it and what that read's answer means, as a status and a
+// detail, or nothing for READY. Each action is what setup may do about a row,
+// in the order it does them. Nothing here runs anything: the arguments are
+// gcloud's, without the project and the account, which whoever runs them
+// adds.
+const repositoryFormat = "docker";
+export const baseline = {
+  rows: {
+    project: {
+      capability: "project",
+      what: ({ project }) => `project ${project}`,
+      read: ({ project }) => ["projects", "describe", project],
+      decide: (found, { env, number }) => {
+        if (found.lifecycleState != "ACTIVE")
+          return ["DRIFT", "it is not ACTIVE"];
+        if (`${number}` != `${found.projectNumber}`)
+          return [
+            "DRIFT",
+            `its number is not config.yaml's computeUrlIds.${env}`,
+          ];
+      },
+    },
+    billing: {
+      capability: "project",
+      what: () => "billing",
+      read: ({ project }) => ["billing", "projects", "describe", project],
+      decide: (found) =>
+        found.billingEnabled ? [] : ["MISSING", "billing is off"],
+    },
+    apis: {
+      capability: "apis",
+      what: () => "APIs",
+      read: () => ["services", "list", "--enabled"],
+      // `needed` is the baseline, and more for a project whose config.yaml
+      // names a connector or a load balancer.
+      decide: (services, { needed = apis.baseline } = {}) => {
+        const enabled = services.map((service) => service.config?.name);
+        const off = [...new Set(needed)].filter(
+          (name) => !enabled.includes(name),
+        );
+        if (off.length) return ["MISSING", `not enabled: ${off.join(", ")}`];
+      },
+    },
+    // Of a repository as `repositoryOf` gives it.
+    registry: {
+      capability: "registry",
+      what: ({ repository }) => `registry ${repository.repository}`,
+      read: ({ repository }) => [
+        "artifacts",
+        "repositories",
+        "describe",
+        repository.repository,
+        `--location=${repository.location}`,
+      ],
+      decide: (found) =>
+        found.format == repositoryFormat.toUpperCase()
+          ? []
+          : ["DRIFT", "not Docker"],
+    },
+  },
+  actions: {
+    // Every baseline API in one command, which enabling again does not fail.
+    apis: {
+      does: "enable the baseline APIs",
+      argv: () => ["services", "enable", ...apis.baseline],
+    },
+    // Not a command to run twice: it is run only for a repository a read
+    // has shown is not there.
+    registry: {
+      does: `create the registry ${names.repository}`,
+      argv: ({ region }) => [
+        "artifacts",
+        "repositories",
+        "create",
+        names.repository,
+        `--repository-format=${repositoryFormat}`,
+        `--location=${region}`,
+      ],
+    },
+    // No command: the project's number, written to config.yaml.
+    number: { does: "write the project's number to config.yaml" },
+  },
+  // What the person running setup holds on the project while it changes
+  // anything, each outright. Setup neither grants nor takes them away.
+  roles: [
+    "roles/browser",
+    "roles/serviceusage.serviceUsageAdmin",
+    "roles/artifactregistry.admin",
+  ],
+};

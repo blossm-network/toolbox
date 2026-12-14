@@ -2,8 +2,11 @@ import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import {
   agentsOf,
   apis,
+  baseline,
   capabilities,
   grants,
+  holds,
+  lacking,
   names,
   pushIdentity,
   repositoryOf,
@@ -53,18 +56,6 @@ export const expectedKey = (use) => {
   };
 };
 
-// Whether a policy gives a member a role outright. A binding with a
-// condition is not that.
-const holds = (policy, member, role) =>
-  (policy?.bindings ?? []).some(
-    (binding) =>
-      binding.role == role &&
-      !binding.condition &&
-      (binding.members ?? []).includes(member),
-  );
-const lacking = (policy, member, roles) =>
-  roles.filter((role) => !holds(policy, member, role));
-
 // A bucket as `describe` gives it, in either of the two shapes gcloud has.
 const bucketSettings = (bucket) => ({
   location: `${bucket.location ?? ""}`.toLowerCase(),
@@ -79,20 +70,8 @@ const bucketSettings = (bucket) => ({
 // The limit Cloud Run counts a region's CPU against, in thousandths.
 const cpuQuota = "run.googleapis.com/cpu_allocation";
 
-export default async ({
-  config,
-  procedures,
-  absent: uncalled,
-  registry: registryPath,
-  build,
-  project,
-  region,
-  env,
-  account,
-  read,
-  shown,
-}) => {
-  const gcp = config.vendors.cloud.gcp;
+// The rows of a report and how one is added, for the reads of one project.
+export const table = ({ project, read, shown }) => {
   const rows = [];
   // Two procedures that rely on one thing share its row.
   const say = (capability, what, status, detail = "", roles) =>
@@ -139,30 +118,37 @@ export default async ({
       },
       of,
     );
+  return { rows, say, absent, tell, granted };
+};
+
+// A row the project contract describes, decided from what is known of the
+// project: `facts` is what its read and its meaning are worked out from.
+export const told = ({ tell }, { capability, what, read, decide }, facts) =>
+  tell(capability, what(facts), read(facts), (found) => decide(found, facts));
+
+export default async ({
+  config,
+  procedures,
+  absent: uncalled,
+  registry: registryPath,
+  build,
+  project,
+  region,
+  env,
+  account,
+  read,
+  shown,
+}) => {
+  const gcp = config.vendors.cloud.gcp;
+  const report = table({ project, read, shown });
+  const { rows, say, absent, tell, granted } = report;
 
   // The project itself.
   const described = await read(["projects", "describe", project]);
   const number = described.value?.projectNumber;
-  await tell(
-    "project",
-    `project ${project}`,
-    ["projects", "describe", project],
-    (found) => {
-      if (found.lifecycleState != "ACTIVE")
-        return ["DRIFT", "it is not ACTIVE"];
-      if (`${gcp.computeUrlIds?.[env]}` != `${found.projectNumber}`)
-        return [
-          "DRIFT",
-          `its number is not config.yaml's computeUrlIds.${env}`,
-        ];
-    },
-  );
-  await tell(
-    "project",
-    "billing",
-    ["billing", "projects", "describe", project],
-    (found) => (found.billingEnabled ? [] : ["MISSING", "billing is off"]),
-  );
+  const facts = { project, env, number: gcp.computeUrlIds?.[env] };
+  await told(report, baseline.rows.project, facts);
+  await told(report, baseline.rows.billing, facts);
   // Which account pays is the owner's to say. It is never read or shown.
   say(
     "billingAccount",
@@ -184,11 +170,7 @@ export default async ({
       ? apis.loadBalancer
       : []),
   ];
-  await tell("apis", "APIs", ["services", "list", "--enabled"], (services) => {
-    const enabled = services.map((service) => service.config?.name);
-    const off = [...new Set(needed)].filter((api) => !enabled.includes(api));
-    if (off.length) return ["MISSING", `not enabled: ${off.join(", ")}`];
-  });
+  await told(report, baseline.rows.apis, { needed });
 
   const projectPolicy = ["projects", "get-iam-policy", project];
   // Google makes each of its service agents when the service is first
@@ -231,19 +213,7 @@ export default async ({
       "DRIFT",
       "config.yaml's registry is not a repository of this project",
     );
-  else
-    await tell(
-      "registry",
-      `registry ${repository.repository}`,
-      [
-        "artifacts",
-        "repositories",
-        "describe",
-        repository.repository,
-        `--location=${repository.location}`,
-      ],
-      (found) => (found.format == "DOCKER" ? [] : ["DRIFT", "not Docker"]),
-    );
+  else await told(report, baseline.rows.registry, { repository });
 
   // The build identity and everything it holds.
   const builder = `serviceAccount:${build}`;

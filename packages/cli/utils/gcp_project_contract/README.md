@@ -8,9 +8,11 @@ Everything here is said once and read by the builds a deployment generates, by `
 - `projectSetup`: the choices config.yaml holds for making a project, read and checked.
 - `apis`: the APIs a project has enabled.
 - `grants`: the roles the build identity and the person deploying hold, each on the narrowest resource that takes it.
+- `holds`, `lacking`: whether a policy gives a member a role outright, and which of some roles it does not.
 - `capabilities`: for each thing a deployment relies on, whether `bootstrap` (project setup), `deploy` (a procedure's own deployment) or `external` (a person) sees to it.
 - `operations`, `prerequisites`: what each command of a generated build, and each flag it is given, asks of the project.
 - `agentsOf`: the service agents a procedure's own deployment relies on.
+- `baseline`: the project, its billing, the baseline APIs and the registry, as the rows `blossm project check` reads them by, with the two commands that enable the APIs and create the registry, and the roles a person holds to run them. No command of Blossm runs those two yet.
 
 A deployment's own narrower rules stay where they are: its names, its key steps, its event rules and the grants it makes to a procedure's runtime identity.
 

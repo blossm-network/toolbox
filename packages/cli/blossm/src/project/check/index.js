@@ -35,14 +35,19 @@ const verdict = (found, satellite) => {
   return `${code == 3 ? ready : "PROJECT READY"}, CORE ATTACHMENT UNPROVEN`;
 };
 
-export const report = (found, { satellite } = {}) => {
+// The rows as lines, one each, in columns.
+export const lines = (found) => {
   const width = (key) => Math.max(...found.map((row) => row[key].length));
   const [status, what] = [width("status"), width("what")];
+  return found.map((row) =>
+    `${row.status.padEnd(status)}  ${row.what.padEnd(what)}  ${row.detail}`.trimEnd(),
+  );
+};
+
+export const report = (found, { satellite } = {}) => {
   const needed = [...new Set(found.flatMap(({ roles }) => roles ?? []))];
   return [
-    ...found.map((row) =>
-      `${row.status.padEnd(status)}  ${row.what.padEnd(what)}  ${row.detail}`.trimEnd(),
-    ),
+    ...lines(found),
     "",
     verdict(found, satellite),
     ...(needed.length
