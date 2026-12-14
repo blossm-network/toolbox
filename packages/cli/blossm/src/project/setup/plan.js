@@ -52,6 +52,7 @@ export const slice = async ({
         `not read: ${row.needs} is not enabled`,
         undefined,
         row.absent,
+        row.id,
       );
     else
       report.say(
@@ -59,14 +60,17 @@ export const slice = async ({
         row.what(facts),
         "UNKNOWN",
         "not read: the project's APIs could not be read",
+        undefined,
+        undefined,
+        row.id,
       );
   const planned = Object.keys(baseline.actions).filter((id) =>
-    report.rows.some((row) => row.action == id),
+    report.rows.some((row) => row.actions?.includes(id)),
   );
   // Asked of the operator only when there is something to change.
   await told(report, authority, { ...facts, changing: planned.length > 0 });
   const blocking = report.rows.filter(
-    ({ status, action }) => status != "READY" && !action,
+    ({ status, actions }) => status != "READY" && !actions,
   );
   return {
     rows: report.rows,

@@ -197,9 +197,11 @@ export const setup = async ({
   // After each command the whole project is read afresh, and what is then
   // found decides what comes next: a row that is not READY and is not
   // setup's to mend stops it, and an action whose row has become READY is
-  // not run. A command that failed and whose row is READY when read again
-  // is taken as done, since another may have done it or the answer been
-  // lost: what the read shows is what is so.
+  // not run. A command is done when its row, read again, no longer asks
+  // for it: one that failed is then taken as done all the same, since
+  // another may have done it or the answer been lost, and one that
+  // succeeded is not while its row still asks. What the read shows is what
+  // is so, and a row that can no longer say shows nothing.
   const applied = [];
   let now = found;
   let wrote = false;
@@ -211,9 +213,10 @@ export const setup = async ({
     else if (baseline.actions[id].argv) {
       const { failed } = await change.apply(id);
       now = await inspect();
-      // An action and the row it mends share a name in the contract.
-      const left = now.rows.some(
-        (row) => row.capability == id && row.status != "READY",
+      const row = now.rows.find((row) => row.id == baseline.actions[id].row);
+      const left = !(
+        row?.status == "READY" ||
+        (row?.actions && !row.actions.includes(id))
       );
       applied.push({
         id,
