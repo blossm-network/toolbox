@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 
-import { projectSetup } from "@blossm/gcp-project-contract";
+import { expectations, projectSetup } from "@blossm/gcp-project-contract";
 import {
   buildServiceAccount,
   cloudRun,
@@ -23,6 +23,18 @@ import { dependencyIsConfig } from "@blossm/merge-cli-template/src/resolve_trans
 export class Refusal extends Error {}
 const refuse = (message) => {
   throw new Refusal(message);
+};
+
+// What the person running a command gave for what the project is under
+// and the account that pays, as the project contract takes them: each the
+// one value, or null for none. One given twice or not in its form is
+// refused here, before there is anything to read with.
+export const given = (flags) => {
+  try {
+    return expectations(flags);
+  } catch (error) {
+    return refuse(error.message);
+  }
 };
 
 const procedureFile = (target) => {

@@ -11,11 +11,9 @@ import { check } from "../src/project/check/index.js";
 import load from "../src/project/load.js";
 import { cliDir } from "./load.js";
 import {
-  BILLING,
   N,
   OPERATOR,
   P,
-  PARENT,
   R,
   bind,
   builder,
@@ -234,8 +232,6 @@ runtimeServiceAccounts:
         ).vendors.cloud.gcp;
         assert.deepEqual(Object.keys(written), ["development"]);
         assert.deepEqual(projectSetup(written.development), {
-          parent: null,
-          billingAccount: null,
           cloudSql: {
             cpu: null,
             memory: null,
@@ -244,6 +240,15 @@ runtimeServiceAccounts:
             backupStartTime: null,
           },
         });
+        // What the project is under and who pays are never written: they
+        // are given to the commands that compare them.
+        assert.deepEqual(Object.keys(written.development), ["cloudSql"]);
+        const text = fs.readFileSync(path.join(dir, "config.yaml"), "utf8");
+        assert(!/parent:|billingAccount|secret,/i.test(text));
+        assert.match(
+          text,
+          /# What the project is under and the account that pays for it are\n +# given to `blossm project check` and `blossm project setup` when they\n +# are run, with --parent and --billing-account, and are not written\n +# here\./,
+        );
         // Each is written, not left for the reader to supply.
         assert.deepEqual(Object.keys(written.development.cloudSql), [
           "cpu",
@@ -254,33 +259,13 @@ runtimeServiceAccounts:
         ]);
       });
 
-      // What init cannot know and leaves empty: what the project is under
-      // and who pays for it, its number, and for a satellite the root of the
-      // key its core gives it.
-      const parent = `MISSING project ${P}: config.yaml names none: vendors.cloud.gcp.projectSetup.development.parent`;
-      const billing =
-        "MISSING billing account: config.yaml names none: vendors.cloud.gcp.projectSetup.development.billingAccount";
+      // What init cannot know and leaves empty: the project's number, and
+      // for a satellite the root of the key its core gives it.
       const number = `MISSING project ${P}: config.yaml's computeUrlIds.development is not written`;
       const nodeKey =
         "MISSING core node key: config.yaml names none: dependencies.core.test.keys.development";
 
       it("leaves the check nothing undecided but the placeholders it could not fill", async () => {
-        for (const at of Object.keys(identities))
-          assert.deepEqual(
-            (await undecided(dir, at, network)).sort(),
-            [parent, billing, ...(kind == "satellite" ? [nodeKey] : [])].sort(),
-            at,
-          );
-      });
-
-      it("leaves the check the project's number to be written, once the parent and the account are said", async () => {
-        const file = path.join(dir, "config.yaml");
-        const written = fs.readFileSync(file, "utf8");
-        const filled = written
-          .replace(/^( +parent:)$/m, `$1 ${PARENT}`)
-          .replace(/^( +billingAccount:)$/m, `$1 ${BILLING}`);
-        assert.notEqual(filled, written);
-        fs.writeFileSync(file, filled);
         for (const at of Object.keys(identities))
           assert.deepEqual(
             (await undecided(dir, at, network)).sort(),

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 
-import { accountName, names, projectSetup, repositoryOf } from "../index.js";
+import {
+  accountName,
+  expectations,
+  names,
+  projectSetup,
+  repositoryOf,
+} from "../index.js";
 
 describe("The names a project's resources are given", () => {
   it("are said once, for init to write and setup and the check to read", () => {
@@ -110,8 +116,6 @@ describe("The names a project's resources are given", () => {
 
 describe("What a project is to be made with", () => {
   const empty = {
-    parent: null,
-    billingAccount: null,
     cloudSql: {
       cpu: null,
       memory: null,
@@ -121,8 +125,6 @@ describe("What a project is to be made with", () => {
     },
   };
   const chosen = {
-    parent: "folders/123456789012",
-    billingAccount: "0A1B2C-3D4E5F-6A7B8C",
     cloudSql: {
       cpu: 2,
       memory: "7680MiB",
@@ -136,10 +138,79 @@ describe("What a project is to be made with", () => {
     assert.deepEqual(projectSetup(empty), empty);
     assert.deepEqual(projectSetup({ cloudSql: {} }), empty);
     assert.deepEqual(projectSetup(chosen), chosen);
+  });
+
+  it("refuses what the project is under and who pays, which config.yaml never holds", () => {
+    for (const [change, message] of [
+      [{ parent: "folders/123456789012" }, /parent is not a choice/],
+      [{ parent: null }, /parent is not a choice/],
+      [{ billingAccount: "0A1B2C-3D4E5F-6A7B8C" }, /billingAccount is not a/],
+      [{ billingAccount: null }, /billingAccount is not a choice/],
+    ])
+      assert.throws(
+        () => projectSetup({ ...chosen, ...change }),
+        (error) =>
+          message.test(error.message) &&
+          !/123456789012|0A1B2C/.test(error.message),
+      );
+  });
+
+  it("takes them from whoever runs a command, each once and in its one form, or not at all", () => {
+    const parent = "folders/123456789012";
+    const billingAccount = "0A1B2C-3D4E5F-6A7B8C";
+    assert.deepEqual(expectations({}), { parent: null, billingAccount: null });
+    assert.deepEqual(expectations({ parent, billingAccount }), {
+      parent,
+      billingAccount,
+    });
+    // As a command line gives them: every time the flag was given.
     assert.deepEqual(
-      projectSetup({ ...chosen, parent: "organizations/1" }).parent,
-      "organizations/1",
+      expectations({ parent: ["organizations/1"], billingAccount: [] }),
+      { parent: "organizations/1", billingAccount: null },
     );
+    for (const [given, message] of [
+      [{ parent: [parent, parent] }, /^--parent is given once\.$/],
+      [
+        { billingAccount: [billingAccount, "9F8E7D-6C5B4A-392817"] },
+        /^--billing-account is given once\.$/,
+      ],
+      ...[
+        "",
+        "123",
+        "projects/1",
+        "folders/",
+        "folders/12a",
+        `${parent} `,
+        `${parent}\nfolders/1`,
+        "Organizations/1",
+        true,
+        1,
+        null,
+      ].map((parent) => [
+        { parent },
+        /^--parent must be organizations\/<id> or folders\/<id>\.$/,
+      ]),
+      ...[
+        "",
+        `billingAccounts/${billingAccount}`,
+        billingAccount.toLowerCase(),
+        billingAccount.slice(1),
+        `${billingAccount}-0A1B2C`,
+        true,
+        null,
+      ].map((billingAccount) => [
+        { billingAccount },
+        /^--billing-account must be a billing account id\.$/,
+      ]),
+    ])
+      assert.throws(
+        () => expectations(given),
+        (error) =>
+          message.test(error.message) &&
+          // What was given is not said back.
+          !/123456789012|0A1B2C|9F8E7D/i.test(error.message),
+        JSON.stringify(given),
+      );
   });
 
   it("refuses a choice it does not have, and a value that is not of its kind", () => {
@@ -149,9 +220,6 @@ describe("What a project is to be made with", () => {
         { cloudSql: { ...chosen.cloudSql, storageType: "HDD" } },
         /cloudSql\.storageType is not a choice/,
       ],
-      [{ parent: "123" }, /parent must be organizations/],
-      [{ parent: "projects/1" }, /parent must be/],
-      [{ billingAccount: "billingAccounts/0A1B2C-3D4E5F-6A7B8C" }, /billing/],
       [{ cloudSql: { ...chosen.cloudSql, cpu: 1.5 } }, /cpu must be a whole/],
       [{ cloudSql: { ...chosen.cloudSql, cpu: 0 } }, /cpu must be/],
       [{ cloudSql: { ...chosen.cloudSql, memory: "8" } }, /memory must be/],
@@ -171,7 +239,7 @@ describe("What a project is to be made with", () => {
         message,
         JSON.stringify(change),
       );
-    assert.throws(() => projectSetup(undefined), /must hold parent/);
-    assert.throws(() => projectSetup([]), /must hold parent/);
+    assert.throws(() => projectSetup(undefined), /must hold cloudSql/);
+    assert.throws(() => projectSetup([]), /must hold cloudSql/);
   });
 });

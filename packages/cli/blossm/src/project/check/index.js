@@ -1,12 +1,12 @@
 import normalize from "@blossm/normalize-cli";
 
-import load, { Refusal } from "../load.js";
+import load, { Refusal, given } from "../load.js";
 import reader from "../gcloud.js";
 import rows from "./rows.js";
 
-// `blossm project check -e <env> --for <procedure>`: says whether the
-// project config.yaml names is ready for that procedure's first deployment.
-// It only reads. The answer is the table and the exit code:
+// `blossm project check -e <env> --for <procedure> [--parent <parent>]
+// [--billing-account <id>]`: says whether the project config.yaml names is
+// ready for that procedure's first deployment. It only reads. The answer is the table and the exit code:
 //
 //   0   every row is READY
 //   1   something is MISSING or in DRIFT
@@ -57,17 +57,23 @@ export const report = (found, { satellite } = {}) => {
 };
 
 // The check itself, apart from the command line: `run` stands in for
-// gcloud in tests. Everything that can be refused is, by `load`, before
-// there is anything to read with.
+// gcloud in tests. Everything that can be refused is, by `given` and by
+// `load`, before there is anything to read with. `parent` and
+// `billingAccount` are what the project is compared with, each only if it
+// was given: neither is read from anywhere else, written, or handed to
+// gcloud.
 export const check = async ({
   target,
   env,
   project,
   account,
+  parent,
+  billingAccount,
   cwd,
   run,
   sleep,
 }) => {
+  const expected = given({ parent, billingAccount });
   const loaded = load({ target, env, project, cwd });
   const { config } = loaded;
   const satellite =
@@ -82,7 +88,7 @@ export const check = async ({
     ...(run && { run }),
     ...(sleep && { sleep }),
   });
-  const found = await rows({ ...loaded, account, ...gcloud });
+  const found = await rows({ ...loaded, ...expected, account, ...gcloud });
   return { rows: found, satellite, issued: gcloud.issued };
 };
 
@@ -102,6 +108,9 @@ export default async (args) => {
       { name: "for", short: "f", type: String },
       { name: "project", short: "p", type: String },
       { name: "account", short: "a", type: String },
+      // Each time it is given, for one given twice to be refused.
+      { name: "parent", type: [String] },
+      { name: "billing-account", type: [String] },
     ],
   });
   try {
@@ -110,6 +119,8 @@ export default async (args) => {
       env: input.env,
       project: input.project,
       account: input.account,
+      parent: input.parent,
+      billingAccount: input.billingAccount,
     });
     console.log(report(found, { satellite }));
     process.exitCode = exitCode(found);

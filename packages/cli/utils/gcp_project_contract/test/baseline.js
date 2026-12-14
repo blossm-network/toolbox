@@ -95,6 +95,7 @@ describe("What project setup sees to first", () => {
           "project example-project",
           "projects describe example-project",
         ],
+        ["parent", "parent", "parent", "projects describe example-project"],
         [
           "billing",
           "project",
@@ -141,18 +142,10 @@ describe("What project setup sees to first", () => {
     for (const [id, found, said] of [
       ["project", {}, {}],
       ["project", active, {}],
-      ["project", active, { parent: "folders/333333333333" }],
-      ["project", { ...active, parent: under }, { parent: "folders/1" }],
-      [
-        "project",
-        { ...active, parent: under },
-        { parent: "folders/333333333333", number: 1 },
-      ],
-      [
-        "project",
-        { ...active, parent: under },
-        { parent: "folders/333333333333" },
-      ],
+      ["project", active, { number: 1 }],
+      ["parent", active, {}],
+      ["parent", { ...active, parent: under }, {}],
+      ["parent", { ...active, parent: under }, { parent: "folders/1" }],
       ["billing", {}, {}],
       ["billingAccount", {}, {}],
       ["billingAccount", {}, { billingAccount: "0A1B2C-3D4E5F-6A7B8C" }],
@@ -255,37 +248,15 @@ describe("What project setup sees to first", () => {
       ]);
   });
 
-  it("takes only an ACTIVE project, under the parent and with the number config.yaml says", () => {
-    const facts = {
-      env: "development",
-      number: 123456789012,
-      parent: "folders/333333333333",
-    };
-    const found = {
-      lifecycleState: "ACTIVE",
-      projectNumber: "123456789012",
-      parent: { type: "folder", id: "333333333333" },
-    };
+  it("takes only an ACTIVE project with the number config.yaml says, whatever it is under", () => {
+    const facts = { env: "development", number: 123456789012 };
+    const found = { lifecycleState: "ACTIVE", projectNumber: "123456789012" };
     const project = (change, said = {}) =>
       rows.project.decide({ ...found, ...change }, { ...facts, ...said });
     assert.equal(project(), undefined);
     assert.deepEqual(project({ lifecycleState: "DELETE_REQUESTED" }), [
       "DRIFT",
       "it is not ACTIVE",
-    ]);
-    const elsewhere = [
-      "DRIFT",
-      "its parent is not config.yaml's projectSetup.development.parent",
-    ];
-    for (const parent of [
-      { type: "organization", id: "333333333333" },
-      { type: "folder", id: "444444444444" },
-      undefined,
-    ])
-      assert.deepEqual(project({ parent }), elsewhere);
-    assert.deepEqual(project({}, { parent: null }), [
-      "MISSING",
-      "config.yaml names none: vendors.cloud.gcp.projectSetup.development.parent",
     ]);
     // A number not yet written is missing. Another project's conflicts.
     for (const number of [null, undefined])
@@ -298,25 +269,52 @@ describe("What project setup sees to first", () => {
       "DRIFT",
       "its number is not config.yaml's computeUrlIds.development",
     ]);
-    // Wrong in both: the conflict is said, not the number to be written.
-    assert.deepEqual(
-      project({ parent: undefined }, { number: null }),
-      elsewhere,
-    );
+    // What it is under is another row's: no parent said, or another's,
+    // changes nothing here.
+    for (const parent of [undefined, null, "folders/444444444444"])
+      assert.equal(
+        project({ parent: { type: "folder", id: "3" } }, { parent }),
+        undefined,
+      );
   });
 
-  it("takes billing that is on, and linked to the account config.yaml says", () => {
+  it("compares what the project is under with the parent given, and leaves it to a person when none is", () => {
+    const GIVEN = "folders/333333333333";
+    const under = (parent, given = GIVEN) =>
+      rows.parent.decide(
+        { lifecycleState: "ACTIVE", parent },
+        { parent: given },
+      );
+    const folder = { type: "folder", id: "333333333333" };
+    assert.deepEqual(under(folder), ["READY", "under the parent given"]);
+    assert.deepEqual(
+      under({ type: "organization", id: "1" }, "organizations/1"),
+      ["READY", "under the parent given"],
+    );
+    for (const parent of [
+      { type: "organization", id: "333333333333" },
+      { type: "folder", id: "444444444444" },
+      { type: "folder", id: "3333333333333" },
+      undefined,
+    ])
+      assert.deepEqual(under(parent), ["DRIFT", "under a different parent"]);
+    for (const said of [{}, { parent: null }])
+      for (const parent of [folder, undefined])
+        assert.deepEqual(rows.parent.decide({ parent }, said), [
+          "EXTERNAL",
+          "confirm what it is under, or give --parent to have it compared",
+        ]);
+  });
+
+  it("takes billing that is on, compares who pays with the account given, and leaves it to a person when none is", () => {
     assert.deepEqual(rows.billing.decide({ billingEnabled: true }), []);
     assert.deepEqual(rows.billing.decide({}), ["MISSING", "billing is off"]);
-    const facts = {
-      env: "development",
-      billingAccount: "0A1B2C-3D4E5F-6A7B8C",
-    };
+    const facts = { billingAccount: "0A1B2C-3D4E5F-6A7B8C" };
     const account = (billingAccountName, said = facts) =>
       rows.billingAccount.decide({ billingAccountName }, said);
     assert.deepEqual(account("billingAccounts/0A1B2C-3D4E5F-6A7B8C"), [
       "READY",
-      "linked to the configured account",
+      "linked to the account given",
     ]);
     for (const other of [
       "billingAccounts/9F8E7D-6C5B4A-392817",
@@ -326,15 +324,18 @@ describe("What project setup sees to first", () => {
         "DRIFT",
         "linked to a different account",
       ]);
-    for (const none of ["", undefined])
-      assert.deepEqual(account(none), ["MISSING", "no account is linked"]);
-    assert.deepEqual(
-      account("billingAccounts/0A1B2C-3D4E5F-6A7B8C", { env: "development" }),
-      [
-        "MISSING",
-        "config.yaml names none: vendors.cloud.gcp.projectSetup.development.billingAccount",
-      ],
-    );
+    // No account linked is missing whether or not one was given.
+    for (const said of [facts, {}, { billingAccount: null }])
+      for (const none of ["", undefined])
+        assert.deepEqual(account(none, said), [
+          "MISSING",
+          "no account is linked",
+        ]);
+    for (const said of [{}, { billingAccount: null }])
+      assert.deepEqual(account("billingAccounts/0A1B2C-3D4E5F-6A7B8C", said), [
+        "EXTERNAL",
+        "confirm which account pays, or give --billing-account to have it compared",
+      ]);
   });
 
   it("counts a role as held only where the policy gives it to the member outright", () => {

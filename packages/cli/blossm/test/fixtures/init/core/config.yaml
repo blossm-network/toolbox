@@ -48,15 +48,15 @@ vendors:
         region: us-east1
         timeout: 120s
         memory: 512Mi
-      # What the project is to be made with. `blossm project` reads the
-      # parent and the billing account, and nothing reads the database's
-      # choices yet. Nothing here is a secret, and no size is chosen for
-      # you: the database is most of what an idle project costs.
+      # What the project is to be made with. Nothing reads the database's
+      # choices yet, and no size is chosen for you: the database is most of
+      # what an idle project costs.
+      # What the project is under and the account that pays for it are
+      # given to `blossm project check` and `blossm project setup` when they
+      # are run, with --parent and --billing-account, and are not written
+      # here.
       projectSetup:
         development:
-          # organizations/<id> or folders/<id>
-          parent:
-          billingAccount:
           cloudSql:
             # Whole cores.
             cpu:

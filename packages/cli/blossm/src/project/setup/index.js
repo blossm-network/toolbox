@@ -4,13 +4,14 @@ import yaml from "yaml";
 
 import { baseline, names } from "@blossm/gcp-project-contract";
 
-import load, { Refusal } from "../load.js";
+import load, { Refusal, given } from "../load.js";
 import reader from "../gcloud.js";
 import mutator from "./gcloud.js";
 import { changed, code, planned, slice } from "./plan.js";
 
 // `blossm project setup -e <env> --for <procedure> --project <project-id>
-// --account <operator> [--plan | --apply --adopt <project-id>]`: brings a
+// --account <operator> --parent <parent> --billing-account <id>
+// [--plan | --apply --adopt <project-id>]`: brings a
 // project that is already made, under its parent and paid for, to hold the
 // baseline APIs and the registry, and writes its number to config.yaml.
 //
@@ -25,7 +26,7 @@ import { changed, code, planned, slice } from "./plan.js";
 //   64  refused, with nothing read
 //   70  stopped on a fault of its own, or config.yaml could not be written
 const usage =
-  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> [--plan | --apply --adopt <project-id>]";
+  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>]";
 const refuse = (message) => {
   throw new Refusal(message);
 };
@@ -35,22 +36,24 @@ const refuse = (message) => {
 // back: what was typed can be an address.
 export const flags = (args) => {
   try {
-    return {
-      ...parseArgs({
-        args,
-        options: {
-          env: { type: "string", short: "e" },
-          for: { type: "string", short: "f" },
-          project: { type: "string", short: "p" },
-          account: { type: "string", short: "a" },
-          plan: { type: "boolean" },
-          apply: { type: "boolean" },
-          adopt: { type: "string" },
-        },
-        strict: true,
-        allowPositionals: false,
-      }).values,
-    };
+    const { "billing-account": billingAccount, ...values } = parseArgs({
+      args,
+      options: {
+        env: { type: "string", short: "e" },
+        for: { type: "string", short: "f" },
+        project: { type: "string", short: "p" },
+        account: { type: "string", short: "a" },
+        // Each time it is given, for one given twice to be refused.
+        parent: { type: "string", multiple: true },
+        "billing-account": { type: "string", multiple: true },
+        plan: { type: "boolean" },
+        apply: { type: "boolean" },
+        adopt: { type: "string" },
+      },
+      strict: true,
+      allowPositionals: false,
+    }).values;
+    return { ...values, ...(billingAccount && { billingAccount }) };
   } catch {
     return refuse(`blossm project setup takes: ${usage}.`);
   }
@@ -113,12 +116,17 @@ export const writeNumber = ({ file, env, number }) => {
 // Setup itself, apart from the command line: `run` stands in for gcloud in
 // tests, `sleep` for the minute waited before a read is asked for again,
 // and `write` for the writing of config.yaml. Everything that can be
-// refused is, before anything is read.
+// refused is, before anything is read. `parent` and `billingAccount` are
+// what the project is compared with, and both are needed to plan as to
+// apply. They are kept for every later look at the project, and are never
+// written anywhere or handed to gcloud.
 export const setup = async ({
   target,
   env,
   project,
   account,
+  parent,
+  billingAccount,
   plan,
   apply,
   adopt,
@@ -130,6 +138,11 @@ export const setup = async ({
   if (!env || !target || !project || !account)
     refuse(
       "Name the environment, the procedure, the project and the account: -e <env> --for <procedure> --project <project-id> --account <operator>.",
+    );
+  const expected = given({ parent, billingAccount });
+  if (expected.parent == null || expected.billingAccount == null)
+    refuse(
+      "Name what the project is under and the account that pays for it: --parent <organizations/<id>|folders/<id>> --billing-account <id>.",
     );
   if (plan && apply) refuse("--plan and --apply are not given together.");
   if (!apply && adopt !== undefined)
@@ -143,11 +156,6 @@ export const setup = async ({
   // after a change, since the number is config.yaml's.
   const inspect = async () => {
     const loaded = load({ target, env, project, cwd });
-    const choices = `config.yaml vendors.cloud.gcp.projectSetup.${env}`;
-    if (!loaded.setup) refuse(`${choices} is not set.`);
-    for (const choice of ["parent", "billingAccount"])
-      if (loaded.setup[choice] == null)
-        refuse(`${choices}.${choice} is not set.`);
     const registry = names.registry(loaded.region, loaded.project);
     if (loaded.registry != registry)
       refuse(
@@ -159,7 +167,10 @@ export const setup = async ({
       ...(run && { run }),
       ...(sleep && { sleep }),
     });
-    return { loaded, ...(await slice({ ...loaded, account, ...gcloud })) };
+    return {
+      loaded,
+      ...(await slice({ ...loaded, ...expected, account, ...gcloud })),
+    };
   };
 
   const found = await inspect();
@@ -243,6 +254,8 @@ export default async (args) => {
       env: input.env,
       project: input.project,
       account: input.account,
+      parent: input.parent,
+      billingAccount: input.billingAccount,
       plan: input.plan,
       apply: input.apply,
       adopt: input.adopt,

@@ -17,7 +17,8 @@ export const slice = async ({
   project,
   env,
   registry,
-  setup,
+  parent,
+  billingAccount,
   account,
   read,
   shown,
@@ -28,8 +29,8 @@ export const slice = async ({
     env,
     account,
     number: config.vendors.cloud.gcp.computeUrlIds?.[env],
-    parent: setup.parent,
-    billingAccount: setup.billingAccount,
+    parent,
+    billingAccount,
     repository: repositoryOf(registry),
   };
   const { authority, ...resources } = baseline.rows;
