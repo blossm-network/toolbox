@@ -1661,13 +1661,365 @@ describe("blossm project check", () => {
     // Leave to deploy without leave to say who may call is not enough.
     answers[POLICY] = policy(
       answers[POLICY].bindings.filter(({ role }) => role != "roles/run.admin"),
-      bind(builder, ["roles/run.developer"]),
     );
     const lacking = await checked(`${session}/event_store`, { answers });
     assert.equal(
       lacking.by["build identity's project roles"].detail,
       "lacks roles/run.admin",
     );
+    // And a role it is not to hold conflicts, whatever else it lacks.
+    answers[POLICY].bindings.push(...bind(builder, ["roles/run.developer"]));
+    const other = await checked(`${session}/event_store`, { answers });
+    assert.deepEqual(
+      [
+        other.by["build identity's project roles"].status,
+        other.by["build identity's project roles"].detail,
+      ],
+      ["DRIFT", "holds roles/run.developer"],
+    );
+  });
+
+  describe("what every project holds after the baseline", () => {
+    const store = `${session}/event_store`;
+    const SOURCE = `storage buckets describe gs://${P}_cloudbuild --project=${P}`;
+    const HELD = `storage buckets get-iam-policy gs://${P}_cloudbuild --project=${P}`;
+    const BUILD = `iam service-accounts describe blossm-build@${P}.iam.gserviceaccount.com --project=${P}`;
+    const ACTS = `iam service-accounts get-iam-policy blossm-build@${P}.iam.gserviceaccount.com --project=${P}`;
+    const PUSHED = `iam service-accounts get-iam-policy cloud-run-pubsub-invoker@${P}.iam.gserviceaccount.com --project=${P}`;
+    const KEPT = `kms keyrings describe secrets-bucket --location=global --project=${P}`;
+    const WRITES = `artifacts repositories get-iam-policy blossm --location=${R} --project=${P}`;
+    const changed = async (line, change, options = {}) => {
+      const answers = ready();
+      answers[line] = change(structuredClone(answers[line]));
+      return checked(store, { answers, account: OPERATOR, ...options });
+    };
+    const said = ({ by }, what) => [by[what].status, by[what].detail];
+
+    it("is DRIFT for a bucket that is another project's, in either shape a bucket is read in", async () => {
+      const source = `source bucket ${P}_cloudbuild`;
+      for (const change of [
+        (found) => ({ ...found, project_number: "210987654321" }),
+        ({ project_number, ...found }) => ({
+          ...found,
+          projectNumber: "210987654321",
+        }),
+        // One that does not say whose it is is not taken for this one's.
+        ({ project_number, ...found }) => found,
+      ])
+        assert.deepEqual(said(await changed(SOURCE, change), source), [
+          "DRIFT",
+          "not this project's",
+        ]);
+      // The other shape, and a number that is not text.
+      for (const change of [
+        ({ project_number, ...found }) => ({ ...found, projectNumber: N }),
+        (found) => ({ ...found, project_number: Number(N) }),
+      ])
+        assert.equal(said(await changed(SOURCE, change), source)[0], "READY");
+      // Against the number the project's own read gave, and not config.yaml's.
+      const other = await changed(DESCRIBE, (found) => ({
+        ...found,
+        projectNumber: "210987654321",
+      }));
+      assert.equal(other.by[source].detail, "not this project's");
+      const unread = await changed(DESCRIBE, () => denied);
+      assert.deepEqual(said(unread, source), [
+        "UNKNOWN",
+        "the project's number could not be read",
+      ]);
+    });
+
+    it("is DRIFT for an identity that is another project's or disabled, and for a key ring that is not this project's", async () => {
+      const build = await changed(BUILD, (found) => ({
+        ...found,
+        projectId: "another-project",
+      }));
+      assert.deepEqual(said(build, "build identity"), [
+        "DRIFT",
+        "of another project",
+      ]);
+      const unsaid = await changed(BUILD, ({ projectId, ...found }) => found);
+      assert.equal(unsaid.by["build identity"].status, "DRIFT");
+      const off = await changed(BUILD, (found) => ({
+        ...found,
+        disabled: true,
+      }));
+      assert.deepEqual(said(off, "build identity"), ["DRIFT", "disabled"]);
+      // What it is shown as is of no account.
+      const shown = await changed(BUILD, (found) => ({
+        ...found,
+        displayName: "Another name",
+      }));
+      assert.equal(shown.by["build identity"].status, "READY");
+      for (const name of [
+        "projects/another-project/locations/global/keyRings/secrets-bucket",
+        `projects/${P}/locations/us/keyRings/secrets-bucket`,
+        `projects/${P}/locations/global/keyRings/secrets`,
+        undefined,
+      ])
+        assert.deepEqual(
+          said(
+            await changed(KEPT, () => ({ name })),
+            "key ring secrets-bucket",
+          ),
+          ["DRIFT", "not this project's key ring"],
+        );
+    });
+
+    it("is DRIFT for a policy of one of its things that is open to everyone, on every row that reads it", async () => {
+      for (const everyone of ["allUsers", "allAuthenticatedUsers"])
+        for (const [line, rows] of [
+          [
+            HELD,
+            [
+              "build identity on the source bucket",
+              "operator uploads a build's source",
+            ],
+          ],
+          [RING, ["operator makes and uses a secret's key"]],
+          [ACTS, ["operator acts as the build identity"]],
+          [PUSHED, ["build identity acts as the push identity"]],
+          [WRITES, ["build identity writes to the registry"]],
+        ]) {
+          const result = await changed(line, (found) => ({
+            bindings: [
+              ...(found.bindings ?? []),
+              {
+                role: "roles/viewer",
+                members: ["user:a@example.test", everyone],
+              },
+            ],
+          }));
+          for (const what of rows)
+            assert.deepEqual(
+              said(result, what),
+              ["DRIFT", "its policy is open to the public"],
+              `${line} ${what}`,
+            );
+          assert(!result.text.includes(everyone));
+          assert.equal(exitCode(result.rows), 1);
+        }
+      // Another's binding that is no one's business here is left alone.
+      const others = await changed(HELD, (found) => ({
+        bindings: [
+          ...found.bindings,
+          { role: "roles/storage.admin", members: ["user:a@example.test"] },
+          {
+            role: "roles/storage.legacyBucketOwner",
+            members: [`projectOwner:${P}`],
+          },
+        ],
+      }));
+      assert.equal(
+        others.by["build identity on the source bucket"].status,
+        "READY",
+      );
+    });
+
+    it("is DRIFT for a role the build identity holds where it is to hold another, under a condition or not", async () => {
+      const condition = { title: "for a while", expression: "true" };
+      for (const [line, role, what, detail] of [
+        [
+          HELD,
+          "roles/storage.admin",
+          "build identity on the source bucket",
+          "the build identity holds roles/storage.admin",
+        ],
+        [
+          HELD,
+          "roles/storage.admin",
+          "operator uploads a build's source",
+          "the build identity holds roles/storage.admin",
+        ],
+        [
+          RING,
+          "roles/cloudkms.admin",
+          "operator makes and uses a secret's key",
+          "the build identity holds roles/cloudkms.admin",
+        ],
+        [
+          ACTS,
+          "roles/iam.serviceAccountUser",
+          "operator acts as the build identity",
+          "the build identity holds roles/iam.serviceAccountUser",
+        ],
+        [
+          PUSHED,
+          "roles/iam.serviceAccountTokenCreator",
+          "build identity acts as the push identity",
+          "the build identity holds roles/iam.serviceAccountTokenCreator",
+        ],
+        [
+          WRITES,
+          "roles/artifactregistry.admin",
+          "build identity writes to the registry",
+          "the build identity holds roles/artifactregistry.admin",
+        ],
+        [
+          POLICY,
+          "roles/cloudtasks.admin",
+          "build identity's project roles",
+          "holds roles/cloudtasks.admin",
+        ],
+        [
+          POLICY,
+          "roles/storage.admin",
+          "build identity's project roles",
+          "holds roles/storage.admin",
+        ],
+      ])
+        for (const given of [{}, { condition }]) {
+          const result = await changed(line, (found) => ({
+            bindings: [
+              ...(found.bindings ?? []),
+              { role, members: [builder], ...given },
+            ],
+          }));
+          assert.deepEqual(said(result, what), ["DRIFT", detail], what);
+        }
+      // Its leave to grant, held to anything but the one role, is one.
+      for (const given of [{}, { condition }]) {
+        const result = await changed(POLICY, (found) => ({
+          bindings: [
+            ...found.bindings.filter(
+              ({ role }) => role != grants.build.projectIam.role,
+            ),
+            {
+              role: grants.build.projectIam.role,
+              members: [builder],
+              ...given,
+            },
+          ],
+        }));
+        assert.deepEqual(said(result, "build identity's project roles"), [
+          "DRIFT",
+          "holds roles/resourcemanager.projectIamAdmin",
+        ]);
+      }
+      // A load balancer's roles are, where config.yaml names none.
+      const balancing = (found) => ({
+        bindings: [
+          ...found.bindings,
+          ...bind(builder, grants.build.loadBalancer),
+        ],
+      });
+      assert.deepEqual(
+        said(
+          await changed(POLICY, balancing),
+          "build identity's project roles",
+        ),
+        [
+          "DRIFT",
+          "holds roles/compute.loadBalancerAdmin, roles/certificatemanager.editor",
+        ],
+      );
+      const cwd = workspace((config) => {
+        config.vendors.cloud.gcp.loadBalancers = {
+          development: {
+            urlMap: "gateways",
+            certificateMap: "gateways",
+            securityPolicy: "gateways",
+            address: "203.0.113.7",
+          },
+        };
+      });
+      const named = await changed(POLICY, balancing, { cwd });
+      assert.equal(named.by["build identity's project roles"].status, "READY");
+      // And a role it is to hold, held under a condition as well, is none:
+      // the binding is left as it is.
+      const also = await changed(POLICY, (found) => ({
+        bindings: [
+          ...found.bindings,
+          { role: "roles/run.admin", members: [builder], condition },
+        ],
+      }));
+      assert.equal(also.by["build identity's project roles"].status, "READY");
+      // Nor is what another holds.
+      const another = await changed(HELD, (found) => ({
+        bindings: [
+          ...found.bindings,
+          {
+            role: "roles/storage.admin",
+            members: [`serviceAccount:other@${P}.iam.gserviceaccount.com`],
+          },
+        ],
+      }));
+      assert.equal(
+        another.by["build identity on the source bucket"].status,
+        "READY",
+      );
+    });
+
+    it("counts a role held under a condition, or through a group, as not held", async () => {
+      const condition = { title: "for a while", expression: "true" };
+      for (const held of [
+        (role) => ({ role, members: [builder], condition }),
+        (role) => ({ role, members: ["group:builders@example.test"] }),
+      ]) {
+        const result = await changed(HELD, () => ({
+          bindings: grants.build.sourceBucket.map(held),
+        }));
+        assert.deepEqual(said(result, "build identity on the source bucket"), [
+          "MISSING",
+          "lacks roles/storage.objectViewer",
+        ]);
+      }
+    });
+
+    it("asks of the person deploying leave to see the project's buckets", async () => {
+      const result = await changed(POLICY, (found) => ({
+        bindings: found.bindings.map((binding) =>
+          binding.members.includes(`user:${OPERATOR}`) &&
+          binding.role == "roles/storage.bucketViewer"
+            ? { ...binding, members: [] }
+            : binding,
+        ),
+      }));
+      assert.deepEqual(said(result, "operator's project roles"), [
+        "MISSING",
+        "lacks roles/storage.bucketViewer",
+      ]);
+      assert.deepEqual(grants.operator.project, [
+        "roles/cloudbuild.builds.editor",
+        "roles/serviceusage.serviceUsageConsumer",
+        "roles/logging.viewer",
+        "roles/iam.serviceAccountAdmin",
+        "roles/cloudquotas.viewer",
+        "roles/storage.bucketViewer",
+      ]);
+    });
+
+    it("does not read the policy of a thing that is not there, and says what would be held on it is not", async () => {
+      const { [SOURCE]: gone, [HELD]: policy_, ...answers } = ready();
+      // A read of it would be refused, and is not made.
+      answers[HELD] = denied;
+      const result = await checked(store, { answers, account: OPERATOR });
+      assert(gone && policy_);
+      assert(!result.issued.some((args) => args.join(" ").startsWith(HELD)));
+      assert.deepEqual(said(result, `source bucket ${P}_cloudbuild`), [
+        "MISSING",
+        "not there",
+      ]);
+      assert.deepEqual(said(result, "build identity on the source bucket"), [
+        "MISSING",
+        "lacks roles/storage.objectViewer",
+      ]);
+      assert.deepEqual(said(result, "operator uploads a build's source"), [
+        "MISSING",
+        "lacks roles/storage.objectAdmin",
+      ]);
+      assert.equal(exitCode(result.rows), 1);
+      // One that is there and could not be read still has its policy read.
+      const refused = await checked(store, {
+        answers: { ...ready(), [SOURCE]: denied },
+        account: OPERATOR,
+      });
+      assert(refused.issued.some((args) => args.join(" ").startsWith(HELD)));
+      assert.equal(
+        refused.by["build identity on the source bucket"].status,
+        "READY",
+      );
+    });
   });
 
   // The command itself, with a `gcloud` of the test's own first on the PATH:

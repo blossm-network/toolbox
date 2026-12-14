@@ -54,8 +54,9 @@ const bucket = {
   location: R.toUpperCase(),
   uniform_bucket_level_access: true,
   public_access_prevention: "enforced",
+  project_number: N,
 };
-const account = { email: "some-account", disabled: false };
+const account = { email: "some-account", projectId: P, disabled: false };
 
 // A project that holds everything Dia's session event store asks for, as
 // the exact reads the check makes of it and what each answers.
@@ -113,7 +114,7 @@ export const ready = () => ({
     bind(builder, grants.build.rolesBucket),
   ),
   [`kms keyrings describe secrets-bucket --location=global --project=${P}`]: {
-    name: "ring",
+    name: `projects/${P}/locations/global/keyRings/secrets-bucket`,
   },
   [`iam service-accounts describe ${PUSH} --project=${P}`]: account,
   [`iam service-accounts get-iam-policy ${PUSH} --project=${P}`]: policy(
