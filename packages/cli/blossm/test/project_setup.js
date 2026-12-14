@@ -1883,6 +1883,10 @@ vendors:
           /^Refused: blossm project setup takes: /,
         ],
         [
+          [...named.slice(0, 8), "--billing-account", BILLING, "--parent"],
+          /^Refused: blossm project setup takes: /,
+        ],
+        [
           ["--for", store, "--project", P, "--account", OPERATOR],
           /^Refused: Name the environment/,
         ],
