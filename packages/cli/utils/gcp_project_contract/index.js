@@ -964,17 +964,14 @@ export const baseline = {
   ],
 };
 
-// A bucket as `describe` gives it, in either of the two shapes gcloud has.
+// A bucket as `describe --raw` gives it: as the Cloud Storage API has it,
+// which is where the number of the project it is in is said.
 const bucketSettings = (bucket) => ({
+  // In whatever case it is given.
   location: `${bucket.location ?? ""}`.toLowerCase(),
-  uniform:
-    bucket.uniform_bucket_level_access ??
-    bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled,
-  prevention:
-    bucket.public_access_prevention ??
-    bucket.iamConfiguration?.publicAccessPrevention,
-  // The number of the project it is in.
-  owner: bucket.project_number ?? bucket.projectNumber,
+  uniform: bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled,
+  prevention: bucket.iamConfiguration?.publicAccessPrevention,
+  owner: bucket.projectNumber,
 });
 
 // Whether a binding of the build identity's leave to grant on the project
@@ -1040,17 +1037,21 @@ const identity = (capability, what, who) => ({
   needs: api("iam"),
 });
 // One of the three buckets: in the project, as the number the read of the
-// project gave has it, in the region, and closed to the public.
+// project gave has it, in the region, and closed to the public. An answer
+// that does not say whose the bucket is proves nothing of it: only a
+// number that is there and is another's conflicts.
 const bucket = (capability, label, which) => ({
   capability,
   // What it is called where config.yaml gives it no name.
   label,
   what: ({ buckets }) => `${label} ${buckets[which]}`,
-  read: things.bucket(which)("describe"),
+  read: (facts) => [...things.bucket(which)("describe")(facts), "--raw"],
   decide: (found, { region, projectNumber }) => {
     if (projectNumber == null)
       return ["UNKNOWN", "the project's number could not be read"];
     const settings = bucketSettings(found);
+    if (settings.owner == null)
+      return ["UNKNOWN", "the answer does not say whose project it is in"];
     const wrong = [
       `${settings.owner}` != `${projectNumber}` && "not this project's",
       settings.location != region && `not in ${region}`,

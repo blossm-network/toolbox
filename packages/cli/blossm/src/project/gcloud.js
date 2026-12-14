@@ -274,11 +274,11 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
       ],
     };
   };
-  // An address is never shown: only the name before it, as a place to put
-  // the address back.
+  // An address is never shown, wherever in an argument it is: only a
+  // place to put it back.
   const shown = (args, project = projects[0]) =>
     `gcloud ${command(args, project)
-      .full.map((arg) => arg.replace(/^([^=@]+)@.*$/, "<$1-address>"))
+      .full.map((arg) => arg.replace(/[^\s=:,]+@[^\s,]+/g, "<address>"))
       .join(" ")}`;
   // One read, run now. `first` marks one of the four first reads, and
   // `refused` is handed what gcloud printed when it failed, which goes no

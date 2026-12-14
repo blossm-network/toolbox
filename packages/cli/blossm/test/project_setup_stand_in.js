@@ -110,7 +110,7 @@ export const looks = (state) => {
   const bucket = (name) =>
     on("storage.googleapis.com")
       ? [
-          of(`storage buckets describe gs://${name}`),
+          of(`storage buckets describe gs://${name} --raw`),
           ...(state.buckets[name]
             ? [of(`storage buckets get-iam-policy gs://${name}`)]
             : []),
@@ -369,17 +369,22 @@ const answer = (state, args, line) => {
       needs(STORAGE);
       const bucket = state.buckets[`${name}`.slice("gs://".length)];
       if (verb == "get-iam-policy") return policy(bucket, noBucket);
-      if (verb == "describe") {
+      // Only as the API has it: the standardized answer is not modelled,
+      // and is not asked for.
+      if (verb == "describe" && args.includes("--raw")) {
         if (!bucket) throw noBucket;
-        // Assumed: the shape `gcloud storage` gives a bucket by default,
-        // with the number of its project as `project_number`.
+        // Assumed: what the Cloud Storage API documents for a bucket, the
+        // number of its project a string of digits. A bucket whose `owner`
+        // is null here is one the answer says nothing of.
         return found({
+          kind: "storage#bucket",
           name: name.slice("gs://".length),
-          storage_url: name,
           location: bucket.location.toUpperCase(),
-          uniform_bucket_level_access: bucket.uniform,
-          public_access_prevention: bucket.prevention,
-          project_number: bucket.owner,
+          iamConfiguration: {
+            uniformBucketLevelAccess: { enabled: bucket.uniform },
+            publicAccessPrevention: bucket.prevention,
+          },
+          ...(bucket.owner != null && { projectNumber: `${bucket.owner}` }),
         });
       }
     }

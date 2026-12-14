@@ -7,7 +7,7 @@ import {
 } from "@blossm/gcp-project-contract";
 
 import { exitCode, lines } from "../check/index.js";
-import { table, told } from "../check/rows.js";
+import { table, told, toldOnce } from "../check/rows.js";
 
 // What `blossm project setup` finds and what it would do about it: the rows
 // of the project contract's baseline, then of what every project holds
@@ -45,8 +45,6 @@ export const slice = async ({
   const { authority, ...resources } = baseline.rows;
   const rows = { ...resources, ...standing.rows };
   const services = await read(resources.apis.read(known));
-  const on = (name) =>
-    services.value?.some?.((service) => service?.config?.name == name);
   // With what the project's own reads say of it.
   const facts = {
     ...known,
@@ -54,35 +52,16 @@ export const slice = async ({
       ?.projectNumber,
     projectPolicy: (await read(authority.read(known))).value,
   };
-  // A row that needs an API is read only once the project is known to have
-  // it on. Until then the thing is taken to be still to make, and is read
-  // when the project is looked at again with its APIs on. What is held on
-  // a thing waits for the same API as the thing.
-  for (const row of Object.values(rows)) {
-    const needs = row.needs ?? rows[row.of]?.needs;
-    if (!needs || on(needs) || (services.value && row.of))
-      await told(report, row, facts);
-    else if (services.value)
-      report.say(
-        row.capability,
-        row.what(facts),
-        "MISSING",
-        `not read: ${needs} is not enabled`,
-        undefined,
-        row.absent,
-        row.id,
-      );
-    else
-      report.say(
-        row.capability,
-        row.what(facts),
-        "UNKNOWN",
-        "not read: the project's APIs could not be read",
-        undefined,
-        undefined,
-        row.id,
-      );
-  }
+  // Each read only once the project is known to have its API on, and not
+  // at all while what is on is not known.
+  for (const row of Object.values(rows))
+    await toldOnce(
+      report,
+      row,
+      facts,
+      services,
+      "not read: the project's APIs could not be read",
+    );
   // Google's own accounts, of which setup makes and changes none. One that
   // is not made yet is nothing to it, and has no row. One that is there
   // without its role holds everything back.

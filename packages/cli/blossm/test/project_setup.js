@@ -863,11 +863,11 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
           `iam service-accounts describe ${BUILD}`,
           `iam service-accounts describe ${PUSH}`,
           `artifacts repositories get-iam-policy blossm --location=${R}`,
-          `storage buckets describe gs://${SOURCE}`,
+          `storage buckets describe gs://${SOURCE} --raw`,
           `storage buckets get-iam-policy gs://${SOURCE}`,
-          `storage buckets describe gs://${SECRETS}`,
+          `storage buckets describe gs://${SECRETS} --raw`,
           `storage buckets get-iam-policy gs://${SECRETS}`,
-          `storage buckets describe gs://${ROLES}`,
+          `storage buckets describe gs://${ROLES} --raw`,
           `storage buckets get-iam-policy gs://${ROLES}`,
           "kms keyrings describe secrets-bucket --location=global",
           "kms keyrings get-iam-policy secrets-bucket --location=global",
@@ -889,7 +889,7 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
       assert.deepEqual(given(result), [
         ...reads.slice(0, 4).map(read),
         ...[SOURCE, SECRETS, ROLES].map((name) =>
-          read(`storage buckets describe gs://${name} --project=${P}`),
+          read(`storage buckets describe gs://${name} --raw --project=${P}`),
         ),
       ]);
       assert.deepEqual(
@@ -2044,10 +2044,9 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
         [SOURCE, `source bucket ${SOURCE}`],
         [SECRETS, `secrets bucket ${SECRETS}`],
         [ROLES, `roles bucket ${ROLES}`],
-      ])
+      ]) {
         for (const [change, detail] of [
           [{ owner: FOREIGN }, "not this project's"],
-          [{ owner: undefined }, "not this project's"],
           [{ location: "europe-west1" }, `not in ${R}`],
           [{ location: "us" }, `not in ${R}`],
           [{ uniform: false }, "access is not uniform"],
@@ -2068,6 +2067,16 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
             what,
             detail,
           );
+        // One the answer does not say is anyone's proves nothing: it is
+        // not taken for another's, and nothing is changed.
+        await heldBack(
+          "unsaid",
+          (state) => bucket(state, name, { owner: null }),
+          what,
+          "the answer does not say whose project it is in",
+          2,
+        );
+      }
       await heldBack(
         "ring",
         (state) =>

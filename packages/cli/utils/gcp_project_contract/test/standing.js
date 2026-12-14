@@ -64,7 +64,7 @@ describe("What every project holds after the baseline", () => {
           "sourceBucket",
           "sourceBucket",
           `source bucket ${P}_cloudbuild`,
-          `storage buckets describe gs://${P}_cloudbuild`,
+          `storage buckets describe gs://${P}_cloudbuild --raw`,
         ],
         [
           "buildOnSourceBucket",
@@ -76,7 +76,7 @@ describe("What every project holds after the baseline", () => {
           "secretsBucket",
           "secretsBucket",
           `secrets bucket ${P}-secrets`,
-          `storage buckets describe gs://${P}-secrets`,
+          `storage buckets describe gs://${P}-secrets --raw`,
         ],
         [
           "buildOnSecretsBucket",
@@ -88,7 +88,7 @@ describe("What every project holds after the baseline", () => {
           "rolesBucket",
           "rolesBucket",
           `roles bucket ${P}-roles`,
-          `storage buckets describe gs://${P}-roles`,
+          `storage buckets describe gs://${P}-roles --raw`,
         ],
         [
           "buildOnRolesBucket",
@@ -479,50 +479,65 @@ describe("What every project holds after the baseline", () => {
   });
 
   it("takes a bucket for the project's own only by its number, in its region and closed to the public", () => {
-    const good = {
-      location: "US-EAST1",
-      uniform_bucket_level_access: true,
-      public_access_prevention: "enforced",
-      project_number: 123456789012,
-    };
-    const other = {
-      location: "us-east1",
-      projectNumber: "123456789012",
+    // As the Cloud Storage API has a bucket, which `--raw` asks for.
+    const as = ({
+      location = "US-EAST1",
+      uniform = true,
+      prevention = "enforced",
+      owner = "123456789012",
+    } = {}) => ({
+      location,
       iamConfiguration: {
-        uniformBucketLevelAccess: { enabled: true },
-        publicAccessPrevention: "enforced",
+        ...(uniform !== null && {
+          uniformBucketLevelAccess: { enabled: uniform },
+        }),
+        ...(prevention !== null && { publicAccessPrevention: prevention }),
       },
-    };
+      ...(owner !== null && { projectNumber: owner }),
+    });
     for (const id of ["sourceBucket", "secretsBucket", "rolesBucket"]) {
-      assert.equal(decided(id, good), undefined);
-      assert.equal(decided(id, other), undefined);
+      assert.deepEqual(standing.rows[id].read(facts).slice(-1), ["--raw"]);
+      assert.equal(decided(id, as()), undefined);
+      assert.equal(decided(id, as({ location: "us-east1" })), undefined);
+      assert.equal(decided(id, as({ owner: 123456789012 })), undefined);
       for (const [change, detail] of [
-        [{ project_number: 210987654321 }, "not this project's"],
-        [{ project_number: undefined }, "not this project's"],
+        [{ owner: "210987654321" }, "not this project's"],
         [{ location: "US" }, "not in us-east1"],
         [{ location: "US-EAST4" }, "not in us-east1"],
-        [{ uniform_bucket_level_access: false }, "access is not uniform"],
-        [{ uniform_bucket_level_access: undefined }, "access is not uniform"],
+        [{ uniform: false }, "access is not uniform"],
+        [{ uniform: null }, "access is not uniform"],
+        [{ prevention: "inherited" }, "public access is not prevented"],
+        [{ prevention: null }, "public access is not prevented"],
         [
-          { public_access_prevention: "inherited" },
-          "public access is not prevented",
-        ],
-        [
-          { public_access_prevention: undefined },
-          "public access is not prevented",
-        ],
-        [
-          { location: "EU", public_access_prevention: "inherited" },
+          { location: "EU", prevention: "inherited" },
           "not in us-east1, public access is not prevented",
         ],
+        [
+          { owner: "210987654321", uniform: false },
+          "not this project's, access is not uniform",
+        ],
       ])
-        assert.deepEqual(
-          decided(id, { ...good, ...change }),
-          ["DRIFT", detail],
-          detail,
-        );
+        assert.deepEqual(decided(id, as(change)), ["DRIFT", detail], detail);
+      // An answer that does not say whose it is proves nothing: it is
+      // neither this project's nor another's, whatever else it says, and
+      // neither is one in the shape `--raw` was not given.
+      for (const unsaid of [
+        as({ owner: null }),
+        as({ owner: null, location: "EU", uniform: false }),
+        {
+          location: "US-EAST1",
+          uniform_bucket_level_access: true,
+          public_access_prevention: "enforced",
+          project_number: 123456789012,
+        },
+        {},
+      ])
+        assert.deepEqual(decided(id, unsaid), [
+          "UNKNOWN",
+          "the answer does not say whose project it is in",
+        ]);
       // Without the project's number nothing is proved of whose it is.
-      assert.deepEqual(decided(id, good, { projectNumber: undefined }), [
+      assert.deepEqual(decided(id, as(), { projectNumber: undefined }), [
         "UNKNOWN",
         "the project's number could not be read",
       ]);

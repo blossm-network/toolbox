@@ -166,6 +166,31 @@ export const told = (
   );
 };
 
+// A row of what every project holds, read only once the project is known
+// to have the API it needs on: `services` is what the read of the
+// project's APIs answered. Until then the thing is taken to be still to
+// make, and what is held on it waits for the same API as the thing, with
+// no policy read. Where the read of the APIs proved nothing, the row is
+// read all the same, or, for whoever gives `unread`, is UNKNOWN with that
+// for its detail and nothing read.
+export const toldOnce = (report, row, facts, services, unread) => {
+  const needs =
+    row.needs ?? { ...baseline.rows, ...standing.rows }[row.of]?.needs;
+  const on = services.value?.some?.(
+    (service) => service?.config?.name == needs,
+  );
+  const off = needs && !on && !(services.value && row.of);
+  if (!off || (!services.value && !unread)) return told(report, row, facts);
+  return report.say(
+    row.capability,
+    row.what(facts),
+    ...(services.value
+      ? ["MISSING", `not read: ${needs} is not enabled`, undefined, row.absent]
+      : ["UNKNOWN", unread, undefined, undefined]),
+    row.id,
+  );
+};
+
 export default async ({
   config,
   procedures,
@@ -232,6 +257,9 @@ export default async ({
       : []),
   ];
   await told(report, baseline.rows.apis, { needed });
+  // What is on decides which of the things below are read at all.
+  const services = await read(baseline.rows.apis.read(known));
+  const held = (row) => toldOnce(report, row, facts, services);
 
   // Google's service agents, each looked for by the project's number.
   const agents = [
@@ -265,19 +293,19 @@ export default async ({
   if (!build.endsWith(`@${project}.iam.gserviceaccount.com`))
     say("buildIdentity", "build identity", "DRIFT", "of another project");
   else {
-    await told(report, standing.rows.buildIdentity, facts);
-    await told(report, standing.rows.buildProjectRoles, facts);
+    await held(standing.rows.buildIdentity);
+    await held(standing.rows.buildProjectRoles);
     if (repository?.project == project)
       await told(report, standing.rows.buildRegistryWrite, facts);
   }
 
   // The three buckets, each with what the build identity holds on it. One
   // config.yaml does not name is said to be missing there.
-  const bucket = async (which, held, path) => {
+  const bucket = async (which, on, path) => {
     const kept = standing.rows[`${which}Bucket`];
     if (!facts.buckets[which]) return absent(kept.capability, kept.label, path);
-    await told(report, kept, facts);
-    await told(report, held, facts);
+    await held(kept);
+    await held(on);
   };
   await bucket("source", standing.rows.buildOnSourceBucket);
   await bucket(
@@ -290,11 +318,11 @@ export default async ({
     standing.rows.buildOnRolesBucket,
     `vendors.cloud.gcp.rolesBuckets.${env}`,
   );
-  await told(report, standing.rows.secretsRing, facts);
+  await held(standing.rows.secretsRing);
 
   // Pub/Sub's push identity.
-  await told(report, standing.rows.pushIdentity, facts);
-  await told(report, standing.rows.buildActsAsPush, facts);
+  await held(standing.rows.pushIdentity);
+  await held(standing.rows.buildActsAsPush);
 
   if (uncalled.length)
     say(
@@ -646,13 +674,13 @@ export default async ({
       "name the account that deploys with --account to check them",
     );
   else {
-    await told(report, standing.rows.operatorProjectRoles, facts);
+    await held(standing.rows.operatorProjectRoles);
     if (build.endsWith(`@${project}.iam.gserviceaccount.com`))
-      await told(report, standing.rows.operatorActsAsBuild, facts);
-    await told(report, standing.rows.operatorOnSourceBucket, facts);
+      await held(standing.rows.operatorActsAsBuild);
+    await held(standing.rows.operatorOnSourceBucket);
     if (facts.buckets.secrets)
-      await told(report, standing.rows.operatorOnSecretsBucket, facts);
-    await told(report, standing.rows.operatorOnSecretsRing, facts);
+      await held(standing.rows.operatorOnSecretsBucket);
+    await held(standing.rows.operatorOnSecretsRing);
   }
 
   // A network that is not the core leans on one that is.
