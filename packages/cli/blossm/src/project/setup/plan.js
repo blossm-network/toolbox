@@ -1,11 +1,17 @@
-import { baseline, repositoryOf } from "@blossm/gcp-project-contract";
+import {
+  agentsOf,
+  baseline,
+  changes,
+  fixed,
+  standing,
+} from "@blossm/gcp-project-contract";
 
 import { exitCode, lines } from "../check/index.js";
 import { table, told } from "../check/rows.js";
 
 // What `blossm project setup` finds and what it would do about it: the rows
-// of the project contract's baseline and nothing more, read as `blossm
-// project check` reads them.
+// of the project contract's baseline, then of what every project holds
+// after it, and nothing more, read as `blossm project check` reads them.
 
 // The rows, the actions that would make the MISSING ones READY, and the rows
 // that hold every action back. An action is planned only for a row the
@@ -15,8 +21,9 @@ import { table, told } from "../check/rows.js";
 export const slice = async ({
   config,
   project,
+  region,
   env,
-  registry,
+  procedures,
   parent,
   billingAccount,
   account,
@@ -24,32 +31,43 @@ export const slice = async ({
   shown,
 }) => {
   const report = table({ project, read, shown });
-  const facts = {
-    project,
+  // The things are under the names setup gives them: it is refused a
+  // config.yaml that gives them others.
+  const known = {
+    ...fixed({ project, region }),
     env,
     account,
     number: config.vendors.cloud.gcp.computeUrlIds?.[env],
     parent,
     billingAccount,
-    repository: repositoryOf(registry),
+    loadBalancer: !!procedures[0].run.loadBalancer,
   };
   const { authority, ...resources } = baseline.rows;
+  const rows = { ...resources, ...standing.rows };
+  const services = await read(resources.apis.read(known));
+  const on = (name) =>
+    services.value?.some?.((service) => service?.config?.name == name);
+  // With what the project's own reads say of it.
+  const facts = {
+    ...known,
+    projectNumber: (await read(resources.project.read(known))).value
+      ?.projectNumber,
+    projectPolicy: (await read(authority.read(known))).value,
+  };
   // A row that needs an API is read only once the project is known to have
   // it on. Until then the thing is taken to be still to make, and is read
-  // when the project is looked at again with its APIs on.
-  const services = await read(resources.apis.read(facts));
-  for (const row of Object.values(resources))
-    if (
-      !row.needs ||
-      services.value?.some?.((service) => service?.config?.name == row.needs)
-    )
+  // when the project is looked at again with its APIs on. What is held on
+  // a thing waits for the same API as the thing.
+  for (const row of Object.values(rows)) {
+    const needs = row.needs ?? rows[row.of]?.needs;
+    if (!needs || on(needs) || (services.value && row.of))
       await told(report, row, facts);
     else if (services.value)
       report.say(
         row.capability,
         row.what(facts),
         "MISSING",
-        `not read: ${row.needs} is not enabled`,
+        `not read: ${needs} is not enabled`,
         undefined,
         row.absent,
         row.id,
@@ -64,11 +82,41 @@ export const slice = async ({
         undefined,
         row.id,
       );
-  const planned = Object.keys(baseline.actions).filter((id) =>
+  }
+  // Google's own accounts, of which setup makes and changes none. One that
+  // is not made yet is nothing to it, and has no row. One that is there
+  // without its role holds everything back.
+  if (facts.projectNumber != null && facts.projectPolicy)
+    for (const name of new Set(
+      procedures.flatMap(({ procedure }) => agentsOf(procedure)),
+    )) {
+      const agent = standing.agents[name];
+      const [status = "READY", detail] =
+        agent.decide(facts.projectPolicy, facts) ?? [];
+      if (status != "EXTERNAL")
+        report.say(
+          agent.capability,
+          agent.what(),
+          status,
+          detail,
+          undefined,
+          undefined,
+          agent.id,
+        );
+    }
+  const planned = Object.keys(changes).filter((id) =>
     report.rows.some((row) => row.actions?.includes(id)),
   );
-  // Asked of the operator only when there is something to change.
-  await told(report, authority, { ...facts, changing: planned.length > 0 });
+  // Asked of the operator only when there is something of theirs to
+  // change: the baseline's roles for the baseline's actions, and the
+  // others for the others.
+  const changing = ({ actions }) =>
+    planned.some((id) => Object.hasOwn(actions, id));
+  await told(report, authority, { ...facts, changing: changing(baseline) });
+  await told(report, standing.authority, {
+    ...facts,
+    changing: changing(standing),
+  });
   const blocking = report.rows.filter(
     ({ status, actions }) => status != "READY" && !actions,
   );
@@ -79,8 +127,7 @@ export const slice = async ({
     planned,
     blocking,
     // The project's own number, as it was read.
-    number: (await read(baseline.rows.project.read(facts))).value
-      ?.projectNumber,
+    number: facts.projectNumber,
   };
 };
 
@@ -94,7 +141,8 @@ export const code = ({ actions, blocking }) =>
   blocking.length ? exitCode(blocking) : actions.length ? 1 : 0;
 
 // The plan as text: the rows, then what would be done, each command as it
-// would be run but for the account, whose address is never shown.
+// would be run but for the account and the two identities, whose addresses
+// are never shown.
 export const planned = ({ rows, actions, blocking, number }, how) =>
   [
     ...lines(rows),
@@ -110,8 +158,8 @@ export const planned = ({ rows, actions, blocking, number }, how) =>
         : [
             "Plan:",
             ...actions.flatMap((id, index) => [
-              `  ${index + 1}. ${baseline.actions[id].does}`,
-              `     ${baseline.actions[id].argv ? how.shown(id) : `${how.path}: ${number}`}`,
+              `  ${index + 1}. ${changes[id].does}`,
+              `     ${changes[id].argv ? how.shown(id) : `${how.path}: ${number}`}`,
             ]),
             "",
             `Nothing was changed. To make these changes: --apply --adopt ${how.project}`,
@@ -124,7 +172,7 @@ export const changed = (applied, { rows, actions, blocking }) =>
     "Changed:",
     ...applied.map(
       ({ id, failed, skipped, already }) =>
-        `  ${(failed ? "failed" : skipped ? "not run" : already ? "already" : "done").padEnd(7)}  ${baseline.actions[id].does}${failed ? `: ${failed}` : ""}`,
+        `  ${(failed ? "failed" : skipped ? "not run" : already ? "already" : "done").padEnd(7)}  ${changes[id].does}${failed ? `: ${failed}` : ""}`,
     ),
     "",
     ...lines(rows),

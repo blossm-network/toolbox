@@ -284,6 +284,10 @@ export const grants = {
       "roles/iam.serviceAccountAdmin",
       // Reads the region's CPU limit, for `blossm project check`.
       "roles/cloudquotas.viewer",
+      // Lists the project's buckets and reads one's settings, which
+      // `gcloud builds submit` does before it uploads a build's source and
+      // leave over a bucket's objects does not give.
+      "roles/storage.bucketViewer",
     ],
     buildIdentity: ["roles/iam.serviceAccountUser"],
     sourceBucket: ["roles/storage.objectAdmin"],
@@ -969,6 +973,8 @@ const bucketSettings = (bucket) => ({
   prevention:
     bucket.public_access_prevention ??
     bucket.iamConfiguration?.publicAccessPrevention,
+  // The number of the project it is in.
+  owner: bucket.project_number ?? bucket.projectNumber,
 });
 
 // Whether a binding of the build identity's leave to grant on the project
@@ -976,171 +982,421 @@ const bucketSettings = (bucket) => ({
 export const heldToSqlClient = (binding) =>
   binding.condition?.expression == grantsSqlClientOnly.expression;
 
+// What setup gives a project's own things for names, whatever config.yaml
+// says: the addresses of the two identities, the three buckets and the
+// registry. Setup refuses a config.yaml that names another.
+export const fixed = ({ project, region }) => ({
+  project,
+  region,
+  build: serviceAccount(identities.build, project),
+  push: pushIdentity(project),
+  buckets: {
+    source: names.sourceBucket(project),
+    secrets: names.secretsBucket(project),
+    roles: names.rolesBucket(project),
+  },
+  repository: repositoryOf(names.registry(region, project)),
+});
+
 // The two standing members as a policy names them, from what is known of
 // the project: the build identity's address and the operator's account.
-const members = {
+export const members = {
   build: ({ build }) => `serviceAccount:${build}`,
   operator: ({ account }) => `user:${account}`,
 };
-// The rows of the three kinds of thing below: a fixed identity, a bucket
-// and what a member holds in one policy.
+const called = { build: "the build identity", operator: "the operator" };
+
+// The roles a policy gives a member, under a condition or not, that are
+// not among those it may hold there. `excused` is a binding that may stand
+// as it is.
+const strays = (policy, member, allowed, excused = () => false) => [
+  ...new Set(
+    (policy?.bindings ?? [])
+      .filter(
+        (binding) =>
+          (binding.members ?? []).includes(member) &&
+          !allowed.includes(binding.role) &&
+          !excused(binding),
+      )
+      .map(({ role }) => role),
+  ),
+];
+const everyone = ["allUsers", "allAuthenticatedUsers"];
+
+// The actions that give a row's member the roles it lacks, by role.
+const giving = (id, roles) => roles.map((role) => `${id}:${role}`);
+
+// One of the two fixed identities. It is the project's own and not
+// disabled: what it is shown as is of no account.
 const identity = (capability, what, who) => ({
   capability,
   what: () => what,
   read: things.account(who)("describe"),
-  decide: (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
+  decide: (found, { project }) => {
+    if (found.projectId != project) return ["DRIFT", "of another project"];
+    if (found.disabled) return ["DRIFT", "disabled"];
+  },
+  absent: capability,
+  needs: api("iam"),
 });
+// One of the three buckets: in the project, as the number the read of the
+// project gave has it, in the region, and closed to the public.
 const bucket = (capability, label, which) => ({
   capability,
   // What it is called where config.yaml gives it no name.
   label,
   what: ({ buckets }) => `${label} ${buckets[which]}`,
   read: things.bucket(which)("describe"),
-  decide: (found, { region }) => {
+  decide: (found, { region, projectNumber }) => {
+    if (projectNumber == null)
+      return ["UNKNOWN", "the project's number could not be read"];
     const settings = bucketSettings(found);
     const wrong = [
+      `${settings.owner}` != `${projectNumber}` && "not this project's",
       settings.location != region && `not in ${region}`,
       settings.uniform !== true && "access is not uniform",
       settings.prevention != "enforced" && "public access is not prevented",
     ].filter(Boolean);
     if (wrong.length) return ["DRIFT", wrong.join(", ")];
   },
+  absent: capability,
+  needs: api("storage"),
 });
-const granted = (capability, what, thing, who, roles) => ({
+
+// The things a policy is read of, apart from the project: the command for
+// each, the row `of` the thing itself, what it is called, and the roles
+// each standing member holds on it. The build identity holds no other role
+// there, and no policy among them is open to everyone.
+const held = {
+  repository: {
+    thing: things.repository,
+    of: "registry",
+    on: `the registry ${names.repository}`,
+    build: grants.build.repository,
+  },
+  source: {
+    thing: things.bucket("source"),
+    of: "sourceBucket",
+    on: "the source bucket",
+    build: grants.build.sourceBucket,
+    operator: grants.operator.sourceBucket,
+  },
+  secrets: {
+    thing: things.bucket("secrets"),
+    of: "secretsBucket",
+    on: "the secrets bucket",
+    build: grants.build.secretsBucket,
+    operator: grants.operator.secretsBucket,
+  },
+  roles: {
+    thing: things.bucket("roles"),
+    of: "rolesBucket",
+    on: "the roles bucket",
+    build: grants.build.rolesBucket,
+  },
+  ring: {
+    thing: things.ring,
+    of: "secretsRing",
+    on: `the key ring ${secretsRing.name}`,
+    operator: grants.operator.secretsRing,
+  },
+  build: {
+    thing: things.account("build"),
+    of: "buildIdentity",
+    on: "the build identity",
+    operator: grants.operator.buildIdentity,
+  },
+  push: {
+    thing: things.account("push"),
+    of: "pushIdentity",
+    on: "the push identity",
+    build: grants.build.pushIdentity,
+  },
+};
+// What conflicts in one of those policies, whoever's row reads it.
+const conflict = (policy, facts, where) => {
+  if (
+    (policy?.bindings ?? []).some((binding) =>
+      (binding.members ?? []).some((member) => everyone.includes(member)),
+    )
+  )
+    return ["DRIFT", "its policy is open to the public"];
+  const others = strays(policy, members.build(facts), held[where].build ?? []);
+  if (others.length)
+    return ["DRIFT", `the build identity holds ${others.join(", ")}`];
+};
+// What a member holds on one of those things. A role it holds under a
+// condition, or through a group, is not held: the role itself is given,
+// and what is there is left. The policy of a thing that is still to be
+// made is not read: no one holds anything on it. `elsewhere` is another
+// policy the role may be held in instead.
+const granted = (id, capability, what, where, who, elsewhere) => ({
   capability,
   what: () => what,
-  read: thing("get-iam-policy"),
+  read: held[where].thing("get-iam-policy"),
+  of: held[where].of,
+  where,
+  who,
+  roles: held[where][who],
   decide: (policy, facts) => {
-    const missing = lacking(policy, members[who](facts), roles);
-    if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+    const wrong = conflict(policy, facts, where);
+    if (wrong) return wrong;
+    const member = members[who](facts);
+    let missing = lacking(policy, member, held[where][who]);
+    if (missing.length && elsewhere) {
+      if (!elsewhere(facts))
+        return ["UNKNOWN", "the project's policy could not be read"];
+      missing = lacking(elsewhere(facts), member, missing);
+    }
+    if (missing.length)
+      return ["MISSING", `lacks ${missing.join(", ")}`, giving(id, missing)];
   },
 });
-// Held on the project, with Owner and Editor a conflict wherever held.
-const onProject = (capability, what, who, roles) => ({
+// What a member holds on the project. The build identity holds nothing
+// else there, under a condition or not, but what `excused` lets stand and
+// `more` adds. The operator may hold more, but for Owner and Editor.
+const onProject = (id, capability, what, who, { more, excused } = {}) => ({
   capability,
   what: () => what,
   read: things.project("get-iam-policy"),
+  who,
+  roles: grants[who].project,
   decide: (policy, facts) => {
     const member = members[who](facts);
-    const broad = grants.operator.never.filter((role) =>
-      holds(policy, member, role),
-    );
+    const roles = grants[who].project;
+    const broad =
+      who == "build"
+        ? strays(policy, member, [...roles, ...(more?.(facts) ?? [])], excused)
+        : grants.operator.never.filter((role) => holds(policy, member, role));
     if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
     const missing = lacking(policy, member, roles);
-    if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+    if (missing.length)
+      return ["MISSING", `lacks ${missing.join(", ")}`, giving(id, missing)];
   },
 });
 
 // What every project holds whatever is deployed to it, after the baseline:
 // the two fixed identities, the three buckets, the secrets key ring and
 // what the build identity and the person deploying hold on each, as the
-// rows `blossm project check` reads them by. Each is worked out from what
-// is known of the project: its id and region, the addresses of the two
-// identities as `build` and `push`, the `buckets` by which each is, the
-// `repository`, the operator's `account`, and the project's own number and
-// policy as they were read, as `projectNumber` and `projectPolicy`.
+// rows `blossm project check` and `blossm project setup` read them by,
+// in the order setup reads them. Each is worked out from what is known of
+// the project: its id and region, the addresses of the two identities as
+// `build` and `push`, the `buckets` by which each is, the `repository`,
+// the operator's `account`, whether config.yaml names a `loadBalancer`,
+// and the project's own number and policy as they were read, as
+// `projectNumber` and `projectPolicy`.
+//
+// A thing that is not there is setup's to make, and a role that is not
+// held is setup's to give: one action each, in `actions`, in the order
+// they are done. A role is only ever added to what a policy holds, for the
+// one member, with no condition: no policy is set whole, and nothing is
+// taken from one. A thing that is there and conflicts is in DRIFT, and
+// neither it nor its policy is changed.
 //
 // `agents` are the accounts Google makes, by the service each is for. None
 // is made or granted anything here: each is only looked for in the
 // project's policy.
+const rows = identified({
+  buildIdentity: identity("buildIdentity", "build identity", "build"),
+  pushIdentity: identity("pushIdentity", "push identity", "push"),
+  buildProjectRoles: onProject(
+    "buildProjectRoles",
+    "buildProjectRoles",
+    "build identity's project roles",
+    "build",
+    {
+      // What later steps of setup give it: its leave to grant, held to the
+      // one role, and a load balancer's roles where config.yaml names one.
+      more: ({ loadBalancer }) =>
+        loadBalancer ? grants.build.loadBalancer : [],
+      excused: (binding) =>
+        binding.role == grants.build.projectIam.role &&
+        heldToSqlClient(binding),
+    },
+  ),
+  buildRegistryWrite: granted(
+    "buildRegistryWrite",
+    "buildRegistryWrite",
+    "build identity writes to the registry",
+    "repository",
+    "build",
+  ),
+  sourceBucket: bucket("sourceBucket", "source bucket", "source"),
+  buildOnSourceBucket: granted(
+    "buildOnSourceBucket",
+    "buildSourceRead",
+    "build identity on the source bucket",
+    "source",
+    "build",
+  ),
+  secretsBucket: bucket("secretsBucket", "secrets bucket", "secrets"),
+  buildOnSecretsBucket: granted(
+    "buildOnSecretsBucket",
+    "buildBucketAdmin",
+    "build identity on the secrets bucket",
+    "secrets",
+    "build",
+  ),
+  rolesBucket: bucket("rolesBucket", "roles bucket", "roles"),
+  buildOnRolesBucket: granted(
+    "buildOnRolesBucket",
+    "buildBucketAdmin",
+    "build identity on the roles bucket",
+    "roles",
+    "build",
+  ),
+  secretsRing: {
+    capability: "secretsRing",
+    what: () => `key ring ${secretsRing.name}`,
+    read: things.ring("describe"),
+    decide: (found, { project }) =>
+      found.name ==
+      `projects/${project}/locations/${secretsRing.location}/keyRings/${secretsRing.name}`
+        ? []
+        : ["DRIFT", "not this project's key ring"],
+    absent: "secretsRing",
+    needs: api("cloudkms"),
+  },
+  // What `blossm secret create` does as the operator.
+  operatorOnSecretsRing: granted(
+    "operatorOnSecretsRing",
+    "operatorRoles",
+    "operator makes and uses a secret's key",
+    "ring",
+    "operator",
+  ),
+  operatorProjectRoles: onProject(
+    "operatorProjectRoles",
+    "operatorRoles",
+    "operator's project roles",
+    "operator",
+  ),
+  // Held on the build identity, or on the whole project.
+  operatorActsAsBuild: granted(
+    "operatorActsAsBuild",
+    "operatorRoles",
+    "operator acts as the build identity",
+    "build",
+    "operator",
+    ({ projectPolicy }) => projectPolicy,
+  ),
+  operatorOnSourceBucket: granted(
+    "operatorOnSourceBucket",
+    "operatorRoles",
+    "operator uploads a build's source",
+    "source",
+    "operator",
+  ),
+  operatorOnSecretsBucket: granted(
+    "operatorOnSecretsBucket",
+    "operatorRoles",
+    "operator stores a secret",
+    "secrets",
+    "operator",
+  ),
+  buildActsAsPush: granted(
+    "buildActsAsPush",
+    "buildActsAsPush",
+    "build identity acts as the push identity",
+    "push",
+    "build",
+  ),
+});
+// One action for each role a row's member is to hold: the role added to
+// the policy for that member alone, with no condition. `member` is the
+// member as whoever runs the command has it said.
+const gives = (id) => {
+  const { who, roles, where } = rows[id];
+  const thing = where ? held[where].thing : things.project;
+  return roles.map((role) => [
+    `${id}:${role}`,
+    {
+      does: `give ${called[who]} ${role} on ${where ? held[where].on : "the project"}`,
+      row: id,
+      who,
+      // The project is the command's own argument.
+      ...(!where && { named: true }),
+      argv: (facts, member) => [
+        ...thing("add-iam-policy-binding")(facts),
+        `--member=${member}`,
+        `--role=${role}`,
+        "--condition=None",
+      ],
+    },
+  ]);
+};
+const made = (id, does, argv) => [id, { does, row: id, argv }];
+const kept = (which) =>
+  made(`${which}Bucket`, `create the ${which} bucket`, (facts) => [
+    ...things.bucket(which)("create")(facts),
+    `--location=${facts.region}`,
+    "--uniform-bucket-level-access",
+    "--public-access-prevention",
+  ]);
 export const standing = {
-  rows: identified({
-    buildIdentity: identity("buildIdentity", "build identity", "build"),
-    pushIdentity: identity("pushIdentity", "push identity", "push"),
-    buildProjectRoles: onProject(
+  rows,
+  // Not one of these is a command to run twice: each thing is made only
+  // when a read has shown it is not there, and a role given only when a
+  // read of the policy has shown the member does not hold it. The things
+  // come first, since a role is given on one and to one.
+  actions: Object.fromEntries([
+    made(
+      "buildIdentity",
+      `create the build identity ${identities.build}`,
+      () => [
+        "iam",
+        "service-accounts",
+        "create",
+        identities.build,
+        "--display-name=Blossm build and deploy",
+      ],
+    ),
+    made("pushIdentity", `create the push identity ${identities.push}`, () => [
+      "iam",
+      "service-accounts",
+      "create",
+      identities.push,
+      "--display-name=Pub/Sub push delivery",
+    ]),
+    kept("source"),
+    kept("secrets"),
+    kept("roles"),
+    made("secretsRing", `create the key ring ${secretsRing.name}`, () =>
+      things.ring("create")(),
+    ),
+    ...[
       "buildProjectRoles",
-      "build identity's project roles",
-      "build",
-      grants.build.project,
-    ),
-    buildRegistryWrite: granted(
       "buildRegistryWrite",
-      "build identity writes to the registry",
-      things.repository,
-      "build",
-      grants.build.repository,
-    ),
-    sourceBucket: bucket("sourceBucket", "source bucket", "source"),
-    buildOnSourceBucket: granted(
-      "buildSourceRead",
-      "build identity on the source bucket",
-      things.bucket("source"),
-      "build",
-      grants.build.sourceBucket,
-    ),
-    secretsBucket: bucket("secretsBucket", "secrets bucket", "secrets"),
-    buildOnSecretsBucket: granted(
-      "buildBucketAdmin",
-      "build identity on the secrets bucket",
-      things.bucket("secrets"),
-      "build",
-      grants.build.secretsBucket,
-    ),
-    rolesBucket: bucket("rolesBucket", "roles bucket", "roles"),
-    buildOnRolesBucket: granted(
-      "buildBucketAdmin",
-      "build identity on the roles bucket",
-      things.bucket("roles"),
-      "build",
-      grants.build.rolesBucket,
-    ),
-    secretsRing: {
-      capability: "secretsRing",
-      what: () => `key ring ${secretsRing.name}`,
-      read: things.ring("describe"),
-      decide: () => [],
-    },
-    // What `blossm secret create` does as the operator.
-    operatorOnSecretsRing: granted(
-      "operatorRoles",
-      "operator makes and uses a secret's key",
-      things.ring,
-      "operator",
-      grants.operator.secretsRing,
-    ),
-    operatorProjectRoles: onProject(
-      "operatorRoles",
-      "operator's project roles",
-      "operator",
-      grants.operator.project,
-    ),
-    // Held on the build identity, or on the whole project.
-    operatorActsAsBuild: {
-      capability: "operatorRoles",
-      what: () => "operator acts as the build identity",
-      read: things.account("build")("get-iam-policy"),
-      decide: (policy, facts) => {
-        const [role] = grants.operator.buildIdentity;
-        const operator = members.operator(facts);
-        if (holds(policy, operator, role)) return;
-        if (!facts.projectPolicy)
-          return ["UNKNOWN", "the project's policy could not be read"];
-        if (!holds(facts.projectPolicy, operator, role))
-          return ["MISSING", `lacks ${role}`];
-      },
-    },
-    operatorOnSourceBucket: granted(
-      "operatorRoles",
-      "operator uploads a build's source",
-      things.bucket("source"),
-      "operator",
-      grants.operator.sourceBucket,
-    ),
-    operatorOnSecretsBucket: granted(
-      "operatorRoles",
-      "operator stores a secret",
-      things.bucket("secrets"),
-      "operator",
-      grants.operator.secretsBucket,
-    ),
-    buildActsAsPush: granted(
+      "buildOnSourceBucket",
+      "buildOnSecretsBucket",
+      "buildOnRolesBucket",
       "buildActsAsPush",
-      "build identity acts as the push identity",
-      things.account("push"),
-      "build",
-      grants.build.pushIdentity,
-    ),
-  }),
+      "operatorProjectRoles",
+      "operatorActsAsBuild",
+      "operatorOnSourceBucket",
+      "operatorOnSecretsBucket",
+      "operatorOnSecretsRing",
+    ].flatMap(gives),
+  ]),
+  // What the person running setup holds on the project while it makes or
+  // gives any of this, each outright. Setup neither grants nor takes them
+  // away, and asks for none of them while nothing here is to change.
+  roles: [
+    "roles/browser",
+    "roles/artifactregistry.admin",
+    "roles/iam.serviceAccountAdmin",
+    "roles/storage.admin",
+    "roles/cloudkms.admin",
+    "roles/resourcemanager.projectIamAdmin",
+  ],
+  authority: {
+    id: "standingAuthority",
+    capability: "operatorRoles",
+    what: () => "slice 4 setup authority",
+    read: things.project("get-iam-policy"),
+    decide: (policy, { account, changing }) =>
+      asked(policy, `user:${account}`, standing.roles, changing),
+  },
   // Google makes each of its service agents when the service is first
   // used, so one that is not there yet is not a fault before a first
   // deployment. One that is there without its role is.
@@ -1168,3 +1424,7 @@ export const standing = {
     ]),
   ),
 };
+
+// Everything setup may do to a project, in the order it does it: the
+// baseline first.
+export const changes = { ...baseline.actions, ...standing.actions };

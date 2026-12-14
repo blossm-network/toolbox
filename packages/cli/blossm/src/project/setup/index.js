@@ -2,7 +2,12 @@ import fs from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import yaml from "yaml";
 
-import { baseline, names } from "@blossm/gcp-project-contract";
+import {
+  changes,
+  fixed,
+  identities,
+  names,
+} from "@blossm/gcp-project-contract";
 
 import load, { Refusal, given } from "../load.js";
 import reader from "../gcloud.js";
@@ -13,12 +18,19 @@ import { changed, code, planned, slice } from "./plan.js";
 // --account <operator> --parent <parent> --billing-account <id>
 // [--plan | --apply --adopt <project-id>]`: brings a
 // project that is already made, under its parent and paid for, to hold the
-// baseline APIs and the registry, and writes its number to config.yaml.
+// baseline APIs and the registry, writes its number to config.yaml, and
+// then makes the two fixed identities, the three buckets and the secrets
+// key ring and gives the build identity and the operator the roles they
+// hold on each.
 //
 // It plans unless told to apply, and applies only to a project named three
 // times over: by config.yaml, by --project and by --adopt. It makes no
-// project, links no billing account and grants no role: those are its
-// owner's, and it only checks them. The answer is the rows and the exit code:
+// project and links no billing account, and gives the operator none of the
+// roles setup itself is run with: those are its owner's, and it only
+// checks them. A role is only ever added to a policy, for the build
+// identity or the operator alone: no policy is set whole, nothing is taken
+// from one, and nothing that is there and conflicts is changed. The answer
+// is the rows and the exit code:
 //
 //   0   nothing to change, or everything applied and every row READY
 //   1   a plan with something to change, or something MISSING or in DRIFT
@@ -161,6 +173,22 @@ export const setup = async ({
       refuse(
         `config.yaml vendors.cloud.gcp.registries.${env} must be ${registry}, the registry project setup makes.`,
       );
+    // Nor one that names another build identity or bucket than setup
+    // makes. What it does name is not said back.
+    const gcp = loaded.config.vendors.cloud.gcp;
+    const { build, buckets } = fixed(loaded);
+    if (loaded.build != build)
+      refuse(
+        `config.yaml vendors.cloud.gcp.buildServiceAccounts.${env} must be the address of the service account ${identities.build} in ${loaded.project}, the build identity project setup makes.`,
+      );
+    for (const [which, key] of [
+      ["secrets", "secretsBuckets"],
+      ["roles", "rolesBuckets"],
+    ])
+      if (gcp[key]?.[env] !== buckets[which])
+        refuse(
+          `config.yaml vendors.cloud.gcp.${key}.${env} must be ${buckets[which]}, the ${which} bucket project setup makes.`,
+        );
     const gcloud = reader({
       projects: [loaded.project],
       account,
@@ -204,16 +232,15 @@ export const setup = async ({
   // is so, and a row that can no longer say shows nothing.
   const applied = [];
   let now = found;
-  let wrote = false;
   let unwritten = false;
   for (const id of found.actions) {
     if (applied.some(({ failed }) => failed) || now.blocking.length)
       applied.push({ id, skipped: true });
     else if (!now.planned.includes(id)) applied.push({ id, already: true });
-    else if (baseline.actions[id].argv) {
+    else if (changes[id].argv) {
       const { failed } = await change.apply(id);
       now = await inspect();
-      const row = now.rows.find((row) => row.id == baseline.actions[id].row);
+      const row = now.rows.find((row) => row.id == changes[id].row);
       const left = !(
         row?.status == "READY" ||
         (row?.actions && !row.actions.includes(id))
@@ -225,7 +252,6 @@ export const setup = async ({
         }),
       });
     } else {
-      wrote = true;
       try {
         write({ file: loaded.file, env, number: now.number });
         applied.push({ id });
@@ -237,15 +263,15 @@ export const setup = async ({
           failed: `config.yaml could not be written${typeof error?.code == "string" ? ` (${error.code})` : ""}`,
         });
       }
+      // config.yaml is read again once it has been written to.
+      now = await inspect();
     }
   }
-  // config.yaml is read again once it has been written to.
-  const after = wrote ? await inspect() : now;
   return {
-    ...after,
+    ...now,
     applied,
-    code: unwritten ? 70 : code(after),
-    text: changed(applied, after),
+    code: unwritten ? 70 : code(now),
+    text: changed(applied, now),
   };
 };
 

@@ -90,6 +90,8 @@ export const table = ({ project, read, shown }) => {
   // status and a detail, or nothing for READY, and for what setup can make
   // READY the actions that would. `fix` is that action for a thing the read
   // shows is not there.
+  // `unfound` is what is said instead where a thing that is not there
+  // proves nothing: UNKNOWN, with that for its detail.
   const tell = async (
     capability,
     what,
@@ -98,6 +100,7 @@ export const table = ({ project, read, shown }) => {
     of = project,
     fix,
     id,
+    unfound,
   ) => {
     const answer = await read(args, of);
     if (answer.unknown)
@@ -115,7 +118,9 @@ export const table = ({ project, read, shown }) => {
         id,
       );
     if (answer.missing)
-      return say(capability, what, "MISSING", "not there", undefined, fix, id);
+      return unfound
+        ? say(capability, what, "UNKNOWN", unfound, undefined, undefined, id)
+        : say(capability, what, "MISSING", "not there", undefined, fix, id);
     const [status = "READY", detail, actions] = decide?.(answer.value) ?? [];
     say(capability, what, status, detail, undefined, actions, id);
   };
@@ -135,12 +140,21 @@ export const table = ({ project, read, shown }) => {
 
 // A row the project contract describes, decided from what is known of the
 // project: `facts` is what its read and its meaning are worked out from.
+// A row `of` a thing that is still to be made is decided with nothing read:
+// no policy is there to read, and no one holds anything on it. Of any
+// other thing, a policy that is not found proves nothing: the thing was not
+// shown to be missing.
 export const told = (
-  { tell },
-  { id, capability, what, read, decide, absent },
+  { rows, say, tell },
+  { id, capability, what, read, decide, absent, of },
   facts,
-) =>
-  tell(
+) => {
+  const thing = of && rows.find((row) => row.id == of);
+  if (thing?.status == "MISSING" && thing.actions) {
+    const [status = "READY", detail, actions] = decide(undefined, facts) ?? [];
+    return say(capability, what(facts), status, detail, undefined, actions, id);
+  }
+  return tell(
     capability,
     what(facts),
     read(facts),
@@ -148,7 +162,9 @@ export const told = (
     undefined,
     absent,
     id,
+    of && "its policy was not found, where nothing showed the thing missing",
   );
+};
 
 export default async ({
   config,
@@ -186,6 +202,7 @@ export default async ({
       roles: gcp.rolesBuckets?.[env],
     },
     repository: repositoryOf(registryPath),
+    loadBalancer: !!procedures[0].run.loadBalancer,
   };
   const projectPolicy = baseline.rows.authority.read(known);
   const described = await read(baseline.rows.project.read(known));
