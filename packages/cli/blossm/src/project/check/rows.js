@@ -5,13 +5,13 @@ import {
   baseline,
   capabilities,
   grants,
-  holds,
+  heldToSqlClient,
   lacking,
   names,
   pushIdentity,
   repositoryOf,
   secretsRing,
-  serviceAgents,
+  standing,
   unnamed,
 } from "@blossm/gcp-project-contract";
 import gatewayKeys from "@blossm/merge-cli-template/src/gateway_keys.js";
@@ -57,27 +57,21 @@ export const expectedKey = (use) => {
   };
 };
 
-// A bucket as `describe` gives it, in either of the two shapes gcloud has.
-const bucketSettings = (bucket) => ({
-  location: `${bucket.location ?? ""}`.toLowerCase(),
-  uniform:
-    bucket.uniform_bucket_level_access ??
-    bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled,
-  prevention:
-    bucket.public_access_prevention ??
-    bucket.iamConfiguration?.publicAccessPrevention,
-});
-
 // The limit Cloud Run counts a region's CPU against, in thousandths.
 const cpuQuota = "run.googleapis.com/cpu_allocation";
 
 // The rows of a report and how one is added, for the reads of one project.
 export const table = ({ project, read, shown }) => {
   const rows = [];
-  // Two procedures that rely on one thing share its row.
-  const say = (capability, what, status, detail = "", roles, action) =>
-    rows.some((row) => row.capability == capability && row.what == what) ||
+  // Two procedures that rely on one thing share its row. `id` is the name
+  // the project contract has the row under, where it describes it.
+  const say = (capability, what, status, detail = "", roles, actions, id) => {
+    if (rows.some((row) => row.capability == capability && row.what == what))
+      return;
+    // One action, several or none.
+    const fixes = [actions ?? []].flat();
     rows.push({
+      ...(id && { id }),
       status,
       capability,
       owner: capabilities[capability],
@@ -85,16 +79,26 @@ export const table = ({ project, read, shown }) => {
       detail,
       // What would let a refused read be made.
       ...(roles && { roles }),
-      // What `blossm project setup` would do to make it READY.
-      ...(action && { action }),
+      // What `blossm project setup` would do to make it READY, in the
+      // order it would do them.
+      ...(fixes.length && { actions: fixes }),
     });
+  };
   const absent = (capability, what, path) =>
     say(capability, what, "MISSING", unnamed(path));
   // A row decided by one read. `decide` gets what was read and answers a
   // status and a detail, or nothing for READY, and for what setup can make
-  // READY the action that would. `fix` is that action for a thing the read
+  // READY the actions that would. `fix` is that action for a thing the read
   // shows is not there.
-  const tell = async (capability, what, args, decide, of = project, fix) => {
+  const tell = async (
+    capability,
+    what,
+    args,
+    decide,
+    of = project,
+    fix,
+    id,
+  ) => {
     const answer = await read(args, of);
     if (answer.unknown)
       return say(
@@ -107,11 +111,13 @@ export const table = ({ project, read, shown }) => {
             ? `${answer.unknown}: ${answer.roles.join(" and ")} would let it be read`
             : answer.unknown,
         answer.roles,
+        undefined,
+        id,
       );
     if (answer.missing)
-      return say(capability, what, "MISSING", "not there", undefined, fix);
-    const [status = "READY", detail, action] = decide?.(answer.value) ?? [];
-    say(capability, what, status, detail, undefined, action);
+      return say(capability, what, "MISSING", "not there", undefined, fix, id);
+    const [status = "READY", detail, actions] = decide?.(answer.value) ?? [];
+    say(capability, what, status, detail, undefined, actions, id);
   };
   const granted = (capability, what, args, member, roles, of) =>
     tell(
@@ -131,7 +137,7 @@ export const table = ({ project, read, shown }) => {
 // project: `facts` is what its read and its meaning are worked out from.
 export const told = (
   { tell },
-  { capability, what, read, decide, absent },
+  { id, capability, what, read, decide, absent },
   facts,
 ) =>
   tell(
@@ -141,6 +147,7 @@ export const told = (
     (found) => decide(found, facts),
     undefined,
     absent,
+    id,
   );
 
 export default async ({
@@ -162,16 +169,33 @@ export default async ({
   const report = table({ project, read, shown });
   const { rows, say, absent, tell, granted } = report;
 
-  // The project itself.
-  const facts = {
+  // The project itself, and what is known of it before it is read.
+  const known = {
     project,
     env,
+    region,
     number: gcp.computeUrlIds?.[env],
     parent,
     billingAccount,
+    account,
+    build,
+    push: pushIdentity(project),
+    buckets: {
+      source: names.sourceBucket(project),
+      secrets: gcp.secretsBuckets?.[env],
+      roles: gcp.rolesBuckets?.[env],
+    },
+    repository: repositoryOf(registryPath),
   };
-  const described = await read(baseline.rows.project.read(facts));
+  const projectPolicy = baseline.rows.authority.read(known);
+  const described = await read(baseline.rows.project.read(known));
   const number = described.value?.projectNumber;
+  // And what its own reads say of it.
+  const facts = {
+    ...known,
+    projectNumber: number,
+    projectPolicy: (await read(projectPolicy)).value,
+  };
   await told(report, baseline.rows.project, facts);
   await told(report, baseline.rows.parent, facts);
   await told(report, baseline.rows.billing, facts);
@@ -192,40 +216,24 @@ export default async ({
   ];
   await told(report, baseline.rows.apis, { needed });
 
-  const projectPolicy = baseline.rows.authority.read(facts);
-  // Google makes each of its service agents when the service is first
-  // used, so one that is not there yet is not a fault before a first
-  // deployment. One that is there without its role is.
+  // Google's service agents, each looked for by the project's number.
   const agents = [
     ...new Set(procedures.flatMap(({ procedure }) => agentsOf(procedure))),
   ];
   for (const name of agents) {
-    const { member, role } = serviceAgents[name];
-    const what = `Google's service agent for ${name}`;
+    const agent = standing.agents[name];
     if (!number)
       say(
-        `${name}Agent`,
-        what,
+        agent.capability,
+        agent.what(),
         "UNKNOWN",
         "the project's number could not be read",
       );
-    else
-      await tell(`${name}Agent`, what, projectPolicy, (policy) => {
-        const agent = `serviceAccount:${member(number)}`;
-        if (holds(policy, agent, role)) return;
-        return (policy.bindings ?? []).some((binding) =>
-          (binding.members ?? []).includes(agent),
-        )
-          ? ["MISSING", `without its default role ${role}`]
-          : [
-              "EXTERNAL",
-              "not made yet: Google makes it when the service is first used. After a first deployment it must be there",
-            ];
-      });
+    else await told(report, agent, facts);
   }
 
   // The registry images are pushed to.
-  const repository = repositoryOf(registryPath);
+  const { repository } = facts;
   if (repository.project != project)
     say(
       "registry",
@@ -233,121 +241,43 @@ export default async ({
       "DRIFT",
       "config.yaml's registry is not a repository of this project",
     );
-  else await told(report, baseline.rows.registry, { repository });
+  else await told(report, baseline.rows.registry, facts);
 
   // The build identity and everything it holds.
   const builder = `serviceAccount:${build}`;
   if (!build.endsWith(`@${project}.iam.gserviceaccount.com`))
     say("buildIdentity", "build identity", "DRIFT", "of another project");
   else {
-    await tell(
-      "buildIdentity",
-      "build identity",
-      ["iam", "service-accounts", "describe", build],
-      (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
-    );
-    await tell(
-      "buildProjectRoles",
-      "build identity's project roles",
-      projectPolicy,
-      (policy) => {
-        const broad = grants.operator.never.filter((role) =>
-          holds(policy, builder, role),
-        );
-        if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
-        const missing = lacking(policy, builder, grants.build.project);
-        if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
-      },
-    );
+    await told(report, standing.rows.buildIdentity, facts);
+    await told(report, standing.rows.buildProjectRoles, facts);
     if (repository?.project == project)
-      await granted(
-        "buildRegistryWrite",
-        "build identity writes to the registry",
-        [
-          "artifacts",
-          "repositories",
-          "get-iam-policy",
-          repository.repository,
-          `--location=${repository.location}`,
-        ],
-        builder,
-        grants.build.repository,
-      );
+      await told(report, standing.rows.buildRegistryWrite, facts);
   }
 
-  // The three buckets.
-  const private_ = (location) => (bucket) => {
-    const settings = bucketSettings(bucket);
-    const wrong = [
-      settings.location != location && `not in ${location}`,
-      settings.uniform !== true && "access is not uniform",
-      settings.prevention != "enforced" && "public access is not prevented",
-    ].filter(Boolean);
-    if (wrong.length) return ["DRIFT", wrong.join(", ")];
+  // The three buckets, each with what the build identity holds on it. One
+  // config.yaml does not name is said to be missing there.
+  const bucket = async (which, held, path) => {
+    const kept = standing.rows[`${which}Bucket`];
+    if (!facts.buckets[which]) return absent(kept.capability, kept.label, path);
+    await told(report, kept, facts);
+    await told(report, held, facts);
   };
-  const bucket = async ({ capability, what, name, path, role, grant }) => {
-    if (!name) return absent(capability, what, path);
-    const url = `gs://${name}`;
-    await tell(
-      capability,
-      `${what} ${name}`,
-      ["storage", "buckets", "describe", url],
-      private_(region),
-    );
-    await granted(
-      grant,
-      `build identity on the ${what}`,
-      ["storage", "buckets", "get-iam-policy", url],
-      builder,
-      role,
-    );
-  };
-  await bucket({
-    capability: "sourceBucket",
-    what: "source bucket",
-    name: names.sourceBucket(project),
-    role: grants.build.sourceBucket,
-    grant: "buildSourceRead",
-  });
-  await bucket({
-    capability: "secretsBucket",
-    what: "secrets bucket",
-    name: gcp.secretsBuckets?.[env],
-    path: `vendors.cloud.gcp.secretsBuckets.${env}`,
-    role: grants.build.secretsBucket,
-    grant: "buildBucketAdmin",
-  });
-  await bucket({
-    capability: "rolesBucket",
-    what: "roles bucket",
-    name: gcp.rolesBuckets?.[env],
-    path: `vendors.cloud.gcp.rolesBuckets.${env}`,
-    role: grants.build.rolesBucket,
-    grant: "buildBucketAdmin",
-  });
-  await tell("secretsRing", `key ring ${secretsRing.name}`, [
-    "kms",
-    "keyrings",
-    "describe",
-    secretsRing.name,
-    `--location=${secretsRing.location}`,
-  ]);
+  await bucket("source", standing.rows.buildOnSourceBucket);
+  await bucket(
+    "secrets",
+    standing.rows.buildOnSecretsBucket,
+    `vendors.cloud.gcp.secretsBuckets.${env}`,
+  );
+  await bucket(
+    "roles",
+    standing.rows.buildOnRolesBucket,
+    `vendors.cloud.gcp.rolesBuckets.${env}`,
+  );
+  await told(report, standing.rows.secretsRing, facts);
 
   // Pub/Sub's push identity.
-  const push = pushIdentity(project);
-  await tell(
-    "pushIdentity",
-    "push identity",
-    ["iam", "service-accounts", "describe", push],
-    (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
-  );
-  await granted(
-    "buildActsAsPush",
-    "build identity acts as the push identity",
-    ["iam", "service-accounts", "get-iam-policy", push],
-    builder,
-    grants.build.pushIdentity,
-  );
+  await told(report, standing.rows.pushIdentity, facts);
+  await told(report, standing.rows.buildActsAsPush, facts);
 
   if (uncalled.length)
     say(
@@ -476,12 +406,7 @@ export default async ({
                 (binding.members ?? []).includes(builder),
             );
             if (!bindings.length) return ["MISSING", `lacks ${role}`];
-            if (
-              bindings.some(
-                (binding) =>
-                  binding.condition?.expression != condition.expression,
-              )
-            )
+            if (bindings.some((binding) => !heldToSqlClient(binding)))
               return [
                 "DRIFT",
                 `holds ${role} without the ${condition.title} condition`,
@@ -696,7 +621,6 @@ export default async ({
     );
 
   // The person deploying.
-  const operator = `user:${account}`;
   if (!account)
     say(
       "operatorRoles",
@@ -705,75 +629,13 @@ export default async ({
       "name the account that deploys with --account to check them",
     );
   else {
-    await tell(
-      "operatorRoles",
-      "operator's project roles",
-      projectPolicy,
-      (policy) => {
-        const broad = grants.operator.never.filter((role) =>
-          holds(policy, operator, role),
-        );
-        if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
-        const missing = lacking(policy, operator, grants.operator.project);
-        if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
-      },
-    );
-    if (build.endsWith(`@${project}.iam.gserviceaccount.com`)) {
-      // Held on the build identity, or on the whole project.
-      const [role] = grants.operator.buildIdentity;
-      const onProject = await read(projectPolicy);
-      await tell(
-        "operatorRoles",
-        "operator acts as the build identity",
-        ["iam", "service-accounts", "get-iam-policy", build],
-        (policy) => {
-          if (holds(policy, operator, role)) return;
-          if (!onProject.value)
-            return ["UNKNOWN", "the project's policy could not be read"];
-          if (!holds(onProject.value, operator, role))
-            return ["MISSING", `lacks ${role}`];
-        },
-      );
-    }
-    await granted(
-      "operatorRoles",
-      "operator uploads a build's source",
-      [
-        "storage",
-        "buckets",
-        "get-iam-policy",
-        `gs://${names.sourceBucket(project)}`,
-      ],
-      operator,
-      grants.operator.sourceBucket,
-    );
-    // What `blossm secret create` does as the operator.
-    if (gcp.secretsBuckets?.[env])
-      await granted(
-        "operatorRoles",
-        "operator stores a secret",
-        [
-          "storage",
-          "buckets",
-          "get-iam-policy",
-          `gs://${gcp.secretsBuckets[env]}`,
-        ],
-        operator,
-        grants.operator.secretsBucket,
-      );
-    await granted(
-      "operatorRoles",
-      "operator makes and uses a secret's key",
-      [
-        "kms",
-        "keyrings",
-        "get-iam-policy",
-        secretsRing.name,
-        `--location=${secretsRing.location}`,
-      ],
-      operator,
-      grants.operator.secretsRing,
-    );
+    await told(report, standing.rows.operatorProjectRoles, facts);
+    if (build.endsWith(`@${project}.iam.gserviceaccount.com`))
+      await told(report, standing.rows.operatorActsAsBuild, facts);
+    await told(report, standing.rows.operatorOnSourceBucket, facts);
+    if (facts.buckets.secrets)
+      await told(report, standing.rows.operatorOnSecretsBucket, facts);
+    await told(report, standing.rows.operatorOnSecretsRing, facts);
   }
 
   // A network that is not the core leans on one that is.

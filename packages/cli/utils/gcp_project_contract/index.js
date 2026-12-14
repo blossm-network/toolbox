@@ -746,15 +746,65 @@ export const agentsOf = ({ procedure, events }) => [
 // gcloud's, without the project and the account, which whoever runs them
 // adds.
 //
-// A row that is MISSING names the action that would make it READY, as a
-// third answer or as `absent` for a thing a read shows is not there. Only
-// those are setup's to change. A project that is not there, billing that is
+// A row that is MISSING names the actions that would make it READY, in the
+// order they are done, as a third answer or as `absent` for a thing a read
+// shows is not there. Only those are setup's to change, and each action
+// names the `row` that says whether it is done. A project that is not there, billing that is
 // off and anything in DRIFT name none, and are never changed.
 const repositoryFormat = "docker";
 // What is said of a thing config.yaml does not name, with where to name it.
 export const unnamed = (path) => `config.yaml names none: ${path}`;
+// A row goes by the name it is under.
+const identified = (rows) =>
+  Object.fromEntries(
+    Object.entries(rows).map(([id, row]) => [id, { id, ...row }]),
+  );
+// The things a project holds that a read is of, each as the command that
+// reads it once it is given the word for what is read: `describe`, say.
+const things = {
+  project:
+    (verb) =>
+    ({ project }) => ["projects", verb, project],
+  repository:
+    (verb) =>
+    ({ repository }) => [
+      "artifacts",
+      "repositories",
+      verb,
+      repository.repository,
+      `--location=${repository.location}`,
+    ],
+  // One of the two fixed identities, by which: `build` or `push`.
+  account: (who) => (verb) => (facts) => [
+    "iam",
+    "service-accounts",
+    verb,
+    facts[who],
+  ],
+  // One of the three buckets, by which: `source`, `secrets` or `roles`.
+  bucket:
+    (which) =>
+    (verb) =>
+    ({ buckets }) => ["storage", "buckets", verb, `gs://${buckets[which]}`],
+  ring: (verb) => () => [
+    "kms",
+    "keyrings",
+    verb,
+    secretsRing.name,
+    `--location=${secretsRing.location}`,
+  ],
+};
+// What a person holds for setup to change anything: asked for only while
+// something is to be changed.
+const asked = (policy, member, roles, changing) => {
+  const missing = lacking(policy, member, roles);
+  if (missing.length)
+    return changing
+      ? ["MISSING", `lacks ${missing.join(", ")}`]
+      : ["READY", "not needed: there is nothing to change"];
+};
 export const baseline = {
-  rows: {
+  rows: identified({
     project: {
       capability: "project",
       what: ({ project }) => `project ${project}`,
@@ -843,13 +893,7 @@ export const baseline = {
     registry: {
       capability: "registry",
       what: ({ repository }) => `registry ${repository.repository}`,
-      read: ({ repository }) => [
-        "artifacts",
-        "repositories",
-        "describe",
-        repository.repository,
-        `--location=${repository.location}`,
-      ],
+      read: things.repository("describe"),
       decide: (found) =>
         found.format == repositoryFormat.toUpperCase()
           ? []
@@ -865,21 +909,17 @@ export const baseline = {
     authority: {
       capability: "operatorRoles",
       what: () => "setup authority",
-      read: ({ project }) => ["projects", "get-iam-policy", project],
+      read: things.project("get-iam-policy"),
       decide: (policy, { account, changing }) => {
         const member = `user:${account}`;
         const broad = grants.operator.never.filter((role) =>
           holds(policy, member, role),
         );
         if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
-        const missing = lacking(policy, member, baseline.roles);
-        if (missing.length)
-          return changing
-            ? ["MISSING", `lacks ${missing.join(", ")}`]
-            : ["READY", "not needed: there is nothing to change"];
+        return asked(policy, member, baseline.roles, changing);
       },
     },
-  },
+  }),
   // The rows whose reads everything else waits for, in the order they are
   // made, one at a time. The APIs come first: what is on decides what the
   // project's own two reads are charged to.
@@ -888,12 +928,14 @@ export const baseline = {
     // Every baseline API in one command, which enabling again does not fail.
     apis: {
       does: "enable the baseline APIs",
+      row: "apis",
       argv: () => ["services", "enable", ...apis.baseline],
     },
     // Not a command to run twice: it is run only for a repository a read
     // has shown is not there.
     registry: {
       does: `create the registry ${names.repository}`,
+      row: "registry",
       argv: ({ region }) => [
         "artifacts",
         "repositories",
@@ -904,7 +946,10 @@ export const baseline = {
       ],
     },
     // No command: the project's number, written to config.yaml.
-    number: { does: "write the project's number to config.yaml" },
+    number: {
+      does: "write the project's number to config.yaml",
+      row: "project",
+    },
   },
   // What the person running setup holds on the project while it changes
   // anything, each outright. Setup neither grants nor takes them away.
@@ -913,4 +958,213 @@ export const baseline = {
     "roles/serviceusage.serviceUsageAdmin",
     "roles/artifactregistry.admin",
   ],
+};
+
+// A bucket as `describe` gives it, in either of the two shapes gcloud has.
+const bucketSettings = (bucket) => ({
+  location: `${bucket.location ?? ""}`.toLowerCase(),
+  uniform:
+    bucket.uniform_bucket_level_access ??
+    bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled,
+  prevention:
+    bucket.public_access_prevention ??
+    bucket.iamConfiguration?.publicAccessPrevention,
+});
+
+// Whether a binding of the build identity's leave to grant on the project
+// is held to its one condition.
+export const heldToSqlClient = (binding) =>
+  binding.condition?.expression == grantsSqlClientOnly.expression;
+
+// The two standing members as a policy names them, from what is known of
+// the project: the build identity's address and the operator's account.
+const members = {
+  build: ({ build }) => `serviceAccount:${build}`,
+  operator: ({ account }) => `user:${account}`,
+};
+// The rows of the three kinds of thing below: a fixed identity, a bucket
+// and what a member holds in one policy.
+const identity = (capability, what, who) => ({
+  capability,
+  what: () => what,
+  read: things.account(who)("describe"),
+  decide: (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
+});
+const bucket = (capability, label, which) => ({
+  capability,
+  // What it is called where config.yaml gives it no name.
+  label,
+  what: ({ buckets }) => `${label} ${buckets[which]}`,
+  read: things.bucket(which)("describe"),
+  decide: (found, { region }) => {
+    const settings = bucketSettings(found);
+    const wrong = [
+      settings.location != region && `not in ${region}`,
+      settings.uniform !== true && "access is not uniform",
+      settings.prevention != "enforced" && "public access is not prevented",
+    ].filter(Boolean);
+    if (wrong.length) return ["DRIFT", wrong.join(", ")];
+  },
+});
+const granted = (capability, what, thing, who, roles) => ({
+  capability,
+  what: () => what,
+  read: thing("get-iam-policy"),
+  decide: (policy, facts) => {
+    const missing = lacking(policy, members[who](facts), roles);
+    if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+  },
+});
+// Held on the project, with Owner and Editor a conflict wherever held.
+const onProject = (capability, what, who, roles) => ({
+  capability,
+  what: () => what,
+  read: things.project("get-iam-policy"),
+  decide: (policy, facts) => {
+    const member = members[who](facts);
+    const broad = grants.operator.never.filter((role) =>
+      holds(policy, member, role),
+    );
+    if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
+    const missing = lacking(policy, member, roles);
+    if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+  },
+});
+
+// What every project holds whatever is deployed to it, after the baseline:
+// the two fixed identities, the three buckets, the secrets key ring and
+// what the build identity and the person deploying hold on each, as the
+// rows `blossm project check` reads them by. Each is worked out from what
+// is known of the project: its id and region, the addresses of the two
+// identities as `build` and `push`, the `buckets` by which each is, the
+// `repository`, the operator's `account`, and the project's own number and
+// policy as they were read, as `projectNumber` and `projectPolicy`.
+//
+// `agents` are the accounts Google makes, by the service each is for. None
+// is made or granted anything here: each is only looked for in the
+// project's policy.
+export const standing = {
+  rows: identified({
+    buildIdentity: identity("buildIdentity", "build identity", "build"),
+    pushIdentity: identity("pushIdentity", "push identity", "push"),
+    buildProjectRoles: onProject(
+      "buildProjectRoles",
+      "build identity's project roles",
+      "build",
+      grants.build.project,
+    ),
+    buildRegistryWrite: granted(
+      "buildRegistryWrite",
+      "build identity writes to the registry",
+      things.repository,
+      "build",
+      grants.build.repository,
+    ),
+    sourceBucket: bucket("sourceBucket", "source bucket", "source"),
+    buildOnSourceBucket: granted(
+      "buildSourceRead",
+      "build identity on the source bucket",
+      things.bucket("source"),
+      "build",
+      grants.build.sourceBucket,
+    ),
+    secretsBucket: bucket("secretsBucket", "secrets bucket", "secrets"),
+    buildOnSecretsBucket: granted(
+      "buildBucketAdmin",
+      "build identity on the secrets bucket",
+      things.bucket("secrets"),
+      "build",
+      grants.build.secretsBucket,
+    ),
+    rolesBucket: bucket("rolesBucket", "roles bucket", "roles"),
+    buildOnRolesBucket: granted(
+      "buildBucketAdmin",
+      "build identity on the roles bucket",
+      things.bucket("roles"),
+      "build",
+      grants.build.rolesBucket,
+    ),
+    secretsRing: {
+      capability: "secretsRing",
+      what: () => `key ring ${secretsRing.name}`,
+      read: things.ring("describe"),
+      decide: () => [],
+    },
+    // What `blossm secret create` does as the operator.
+    operatorOnSecretsRing: granted(
+      "operatorRoles",
+      "operator makes and uses a secret's key",
+      things.ring,
+      "operator",
+      grants.operator.secretsRing,
+    ),
+    operatorProjectRoles: onProject(
+      "operatorRoles",
+      "operator's project roles",
+      "operator",
+      grants.operator.project,
+    ),
+    // Held on the build identity, or on the whole project.
+    operatorActsAsBuild: {
+      capability: "operatorRoles",
+      what: () => "operator acts as the build identity",
+      read: things.account("build")("get-iam-policy"),
+      decide: (policy, facts) => {
+        const [role] = grants.operator.buildIdentity;
+        const operator = members.operator(facts);
+        if (holds(policy, operator, role)) return;
+        if (!facts.projectPolicy)
+          return ["UNKNOWN", "the project's policy could not be read"];
+        if (!holds(facts.projectPolicy, operator, role))
+          return ["MISSING", `lacks ${role}`];
+      },
+    },
+    operatorOnSourceBucket: granted(
+      "operatorRoles",
+      "operator uploads a build's source",
+      things.bucket("source"),
+      "operator",
+      grants.operator.sourceBucket,
+    ),
+    operatorOnSecretsBucket: granted(
+      "operatorRoles",
+      "operator stores a secret",
+      things.bucket("secrets"),
+      "operator",
+      grants.operator.secretsBucket,
+    ),
+    buildActsAsPush: granted(
+      "buildActsAsPush",
+      "build identity acts as the push identity",
+      things.account("push"),
+      "build",
+      grants.build.pushIdentity,
+    ),
+  }),
+  // Google makes each of its service agents when the service is first
+  // used, so one that is not there yet is not a fault before a first
+  // deployment. One that is there without its role is.
+  agents: Object.fromEntries(
+    Object.entries(serviceAgents).map(([name, { member, role }]) => [
+      name,
+      {
+        id: `${name}Agent`,
+        capability: `${name}Agent`,
+        what: () => `Google's service agent for ${name}`,
+        read: things.project("get-iam-policy"),
+        decide: (policy, { projectNumber }) => {
+          const agent = `serviceAccount:${member(projectNumber)}`;
+          if (holds(policy, agent, role)) return;
+          return (policy.bindings ?? []).some((binding) =>
+            (binding.members ?? []).includes(agent),
+          )
+            ? ["MISSING", `without its default role ${role}`]
+            : [
+                "EXTERNAL",
+                "not made yet: Google makes it when the service is first used. After a first deployment it must be there",
+              ];
+        },
+      },
+    ]),
+  ),
 };

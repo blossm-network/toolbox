@@ -554,9 +554,9 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
       assert.deepEqual(
         [
           result.by["registry blossm"].status,
-          result.by["registry blossm"].action,
+          result.by["registry blossm"].actions,
         ],
-        ["MISSING", "registry"],
+        ["MISSING", ["registry"]],
       );
       // Nor where what is on could not be read: then nothing is known of it.
       const state = made();
