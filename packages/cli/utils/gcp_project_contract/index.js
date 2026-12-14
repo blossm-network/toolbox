@@ -821,6 +821,8 @@ export const baseline = {
           ? []
           : ["DRIFT", "not Docker"],
       absent: "registry",
+      // The API a project has on before this can be read at all.
+      needs: api("artifactregistry"),
     },
     // What the person running setup holds, for setup alone: the check has
     // its own rows for what a person deploying holds. The roles are asked

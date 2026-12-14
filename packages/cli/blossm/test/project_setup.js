@@ -28,12 +28,17 @@ import {
   R,
   REPOSITORY,
   SERVICES,
+  bare,
+  exhausted,
   exists,
   gcloud,
+  limited,
   made,
   member,
   reads,
+  shared,
   silent,
+  usageOff,
 } from "./project_setup_stand_in.js";
 
 // `blossm project setup` against a workspace `blossm init` wrote, with the
@@ -119,6 +124,14 @@ const done = () => ({
   apis: [...apis.baseline],
   repositories: { [`${R}/blossm`]: { format: "DOCKER" } },
 });
+// Each command as it was given, as one line.
+const given = ({ ran }) => ran.map((args) => args.join(" "));
+const read = (line) => `${line} --format=json --account=${OPERATOR}`;
+const ENABLING = `${ENABLE} ${apis.baseline.join(" ")} --project=${P} --account=${OPERATOR} --format=none`;
+const CREATING = `${CREATE} blossm --repository-format=docker --location=${R} --project=${P} --account=${OPERATOR} --format=none`;
+const REGISTRY = "artifactregistry.googleapis.com";
+// A project charged for its own reads that has Artifact Registry on too.
+const open = () => ({ ...made(), apis: [...made().apis, REGISTRY] });
 const numbered = () =>
   workspace((text) => text.replace(/^( +development:)$/m, `$1 ${N}`));
 
@@ -413,7 +426,7 @@ READY    billing account                      linked to the configured account
 MISSING  APIs                                 not enabled: ${apis.baseline
           .filter((name) => !state.apis.includes(name))
           .join(", ")}
-MISSING  registry blossm                      not there
+MISSING  registry blossm                      not read: ${REGISTRY} is not enabled
 READY    setup authority
 
 Plan:
@@ -433,16 +446,37 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
     });
 
     it("makes exactly five reads, each once, as the account named and of the project named", async () => {
-      const result = await ran(made());
-      assert.deepEqual(
-        result.ran.map((args) => args.join(" ")),
-        reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
-      );
+      assert.deepEqual(given(await ran(open())), reads.map(read));
       // Resource Manager's reads are charged to the project itself.
       assert.deepEqual(
         reads.filter((line) => line.includes("--billing-project")),
         [DESCRIBE, POLICY],
       );
+    });
+
+    it("does not read the registry of a project that has Artifact Registry off", async () => {
+      const result = await ran(made());
+      assert.deepEqual(given(result), reads.slice(0, 4).map(read));
+      assert.deepEqual(
+        [
+          result.by["registry blossm"].status,
+          result.by["registry blossm"].action,
+        ],
+        ["MISSING", "registry"],
+      );
+      // Nor where what is on could not be read: then nothing is known of it.
+      const state = made();
+      state.faults[SERVICES] = denied;
+      const unknown = await ran(state);
+      assert.deepEqual(given(unknown), reads.slice(0, 4).map(shared).map(read));
+      assert.deepEqual(
+        [
+          unknown.by["registry blossm"].status,
+          unknown.by["registry blossm"].detail,
+        ],
+        ["UNKNOWN", "not read: the project's APIs could not be read"],
+      );
+      assert.equal(unknown.code, 2);
     });
 
     it("plans only what is missing", async () => {
@@ -451,8 +485,19 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
         const state = done();
         state.apis = state.apis.filter((name) => name != off);
         const result = await ran(state, { cwd: numbered() });
-        assert.deepEqual(result.actions, ["apis"], off);
-        assert.equal(result.by.APIs.detail, `not enabled: ${off}`);
+        // With Artifact Registry off the registry cannot be read, and is
+        // found to be there only once it is on. With Service Usage off
+        // nothing says what is on, and every API is taken to be off.
+        const blind = off == apis.quota[0];
+        assert.deepEqual(
+          result.actions,
+          blind || off == REGISTRY ? ["apis", "registry"] : ["apis"],
+          off,
+        );
+        assert.equal(
+          result.by.APIs.detail,
+          `not enabled: ${blind ? apis.baseline.join(", ") : off}`,
+        );
         assert.equal(result.code, 1);
       }
       // The registry alone: one of another name or in another place is not it.
@@ -493,7 +538,7 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
       code,
       cwd = workspace(),
     ) => {
-      const state = made();
+      const state = open();
       change(state);
       const before = structuredClone({ ...state, faults: {} });
       const number = numberIn(cwd);
@@ -606,7 +651,7 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
         assert.match(result.by[what].detail, /^permission denied/);
       }
       // Whereas a registry that is plainly not there is its to make.
-      const plain = await ran(made());
+      const plain = await ran(open());
       assert.equal(plain.by["registry blossm"].detail, "not there");
       assert(plain.actions.includes("registry"));
     });
@@ -723,16 +768,16 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
       fs.chmodSync(file, 0o640);
       const before = fs.readFileSync(file, "utf8");
       const result = await applied(state, { cwd });
-      // In order: what it read, what it changed, what it read again.
-      assert.deepEqual(
-        result.ran.map((args) => args.join(" ")),
-        [
-          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
-          `${ENABLE} ${apis.baseline.join(" ")} --project=${P} --account=${OPERATOR} --format=none`,
-          `${CREATE} blossm --repository-format=docker --location=${R} --project=${P} --account=${OPERATOR} --format=none`,
-          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
-        ],
-      );
+      // In order: what it read, and after each change the whole project
+      // read again, the registry only once Artifact Registry was on.
+      assert.deepEqual(given(result), [
+        ...reads.slice(0, 4).map(read),
+        ENABLING,
+        ...reads.map(read),
+        CREATING,
+        ...reads.map(read),
+        ...reads.map(read),
+      ]);
       assert.deepEqual(result.changes(), [ENABLED, CREATED]);
       assert.deepEqual(state.repositories, {
         [`${R}/blossm`]: { format: "DOCKER" },
@@ -867,7 +912,7 @@ Every row is READY.`,
       assert.equal(numberIn(cwd), Number(N));
     });
 
-    it("lets what is there decide when the registry was made by another, or made with no answer", async () => {
+    it("reads the registry again at once when its making fails, and goes on in the same run if it is there and Docker", async () => {
       // Made by another between the read and the command.
       const raced = async (format) => {
         const state = made();
@@ -879,20 +924,29 @@ Every row is READY.`,
         return { state, cwd, result: await applied(state, { cwd }) };
       };
       const docker = await raced("DOCKER");
-      assert.equal(docker.result.by["registry blossm"].status, "READY");
-      // It stopped there all the same, and the number is left for next time.
-      assert.equal(docker.result.code, 1);
-      assert.equal(numberIn(docker.cwd), null);
-      docker.state.faults = {};
-      const next = await applied(docker.state, { cwd: docker.cwd });
-      assert.deepEqual(next.actions, []);
-      assert.deepEqual(next.changes(), []);
-      assert.equal(next.code, 0);
+      assert.deepEqual(docker.result.statuses, READY);
+      assert.equal(docker.result.code, 0);
       assert.equal(numberIn(docker.cwd), Number(N));
+      // Read again straight after the command, before the number is written.
+      assert.deepEqual(given(docker.result).slice(-11), [
+        CREATING,
+        ...reads.map(read),
+        ...reads.map(read),
+      ]);
+      assert.match(
+        docker.result.text,
+        /^Changed:\n {2}done {5}enable the baseline APIs\n {2}done {5}create the registry blossm\n {2}done {5}write the project's number to config\.yaml\n\n/,
+      );
+      assert.match(docker.result.text, /\n\nEvery row is READY\.$/);
 
       const maven = await raced("MAVEN");
       assert.equal(maven.result.by["registry blossm"].status, "DRIFT");
       assert.equal(maven.result.code, 1);
+      assert.equal(numberIn(maven.cwd), null);
+      assert.match(
+        maven.result.text,
+        /\n {2}failed {3}create the registry blossm: gcloud did not do it\n {2}not run {2}write/,
+      );
       // And it is never made over.
       maven.state.faults = {};
       const blocked = await applied(maven.state, { cwd: maven.cwd });
@@ -906,12 +960,22 @@ Every row is READY.`,
         throw silent();
       };
       const made_ = await applied(late);
-      assert.equal(made_.by["registry blossm"].status, "READY");
+      assert.deepEqual(made_.statuses, READY);
+      assert.equal(made_.code, 0);
+      assert.equal(numberIn(made_.cwd), Number(N));
+      assert.match(made_.text, /\n {2}done {5}create the registry blossm\n/);
+
+      // No answer in time, and no registry: it is plainly still to make.
+      const never = made();
+      never.faults[CREATE] = silent();
+      const unmade = await applied(never);
+      assert.equal(unmade.by["registry blossm"].status, "MISSING");
+      assert.equal(unmade.code, 1);
+      assert.equal(numberIn(unmade.cwd), null);
       assert.match(
-        made_.text,
-        /failed {3}create the registry blossm: gcloud gave no answer in a minute\n/,
+        unmade.text,
+        /failed {3}create the registry blossm: gcloud gave no answer in a minute\n {2}not run {2}write/,
       );
-      assert.equal(made_.code, 1);
 
       // No answer, and then no telling: nothing is proved.
       const unknown = made();
@@ -922,8 +986,240 @@ Every row is READY.`,
       const unproved = await applied(unknown);
       assert.equal(unproved.by["registry blossm"].status, "UNKNOWN");
       assert.equal(unproved.code, 2);
+      assert.equal(numberIn(unproved.cwd), null);
     });
 
+    it("looks at the whole project again once the APIs are on, and stops at what it then finds", async () => {
+      // A registry that could not be seen while its API was off.
+      const hidden = async (format) => {
+        const state = made();
+        state.repositories[`${R}/blossm`] = { format };
+        return { state, result: await applied(state) };
+      };
+      const maven = await hidden("MAVEN");
+      assert.deepEqual(maven.result.changes(), [ENABLED]);
+      assert.equal(maven.result.by["registry blossm"].status, "DRIFT");
+      assert.equal(maven.result.code, 1);
+      assert.equal(numberIn(maven.result.cwd), null);
+      assert.match(
+        maven.result.text,
+        /^Changed:\n {2}done {5}enable the baseline APIs\n {2}not run {2}create the registry blossm\n {2}not run {2}write the project's number to config\.yaml\n\n/,
+      );
+      // One that is as it should be is left as it is, and setup goes on.
+      const docker = await hidden("DOCKER");
+      assert.deepEqual(docker.result.changes(), [ENABLED]);
+      assert.equal(docker.result.code, 0);
+      assert.equal(numberIn(docker.result.cwd), Number(N));
+      assert.match(
+        docker.result.text,
+        /^Changed:\n {2}done {5}enable the baseline APIs\n {2}already {2}create the registry blossm\n {2}done {5}write the project's number to config\.yaml\n\n/,
+      );
+
+      // A read that proves nothing, of the registry or of the project.
+      for (const line of [REPOSITORY, DESCRIBE, POLICY, BILLED, SERVICES]) {
+        const state = made();
+        state.faults[ENABLE] = (project, make) => {
+          make();
+          project.faults[line] = denied;
+        };
+        const result = await applied(state);
+        assert.deepEqual(result.changes(), [ENABLED], line);
+        assert.equal(result.code, 2, line);
+        assert.equal(numberIn(result.cwd), null, line);
+        assert.deepEqual(state.repositories, {}, line);
+      }
+      // Another's number, seen only now.
+      const other = made();
+      other.faults[ENABLE] = (project, make) => {
+        make();
+        project.project.lifecycleState = "DELETE_REQUESTED";
+      };
+      const gone = await applied(other);
+      assert.deepEqual(gone.changes(), [ENABLED]);
+      assert.equal(gone.code, 1);
+      assert.equal(numberIn(gone.cwd), null);
+
+      // APIs said to be enabled that are not on when read again.
+      const idle = made();
+      idle.faults[ENABLE] = () => "";
+      const still = await applied(idle);
+      assert.deepEqual(still.changes(), [ENABLED]);
+      assert.equal(still.code, 1);
+      assert.match(
+        still.text,
+        /^Changed:\n {2}failed {3}enable the baseline APIs: not shown by what was read afterwards\n {2}not run {2}create/,
+      );
+    });
+  });
+
+  describe("a project with no API on yet", () => {
+    const SHARED = reads.slice(0, 4).map(shared).map(read);
+
+    it("is read without being charged, and planned for from its APIs up", async () => {
+      const state = bare();
+      const before = structuredClone(state);
+      const result = await ran(state);
+      assert.deepEqual(given(result), SHARED);
+      assert(!given(result).some((line) => line.includes("billing-project")));
+      assert.deepEqual(result.statuses, {
+        ...READY,
+        [`project ${P}`]: "MISSING",
+        APIs: "MISSING",
+        "registry blossm": "MISSING",
+      });
+      assert.equal(
+        result.by.APIs.detail,
+        `not enabled: ${apis.baseline.join(", ")}`,
+      );
+      assert.deepEqual(result.actions, ["apis", "registry", "number"]);
+      assert.equal(result.code, 1);
+      assert.deepEqual(state, before);
+    });
+
+    it("is charged for its own reads once setup has its APIs on, and is finished in one run", async () => {
+      const state = bare();
+      const result = await applied(state);
+      assert.deepEqual(given(result), [
+        ...SHARED,
+        ENABLING,
+        ...reads.map(read),
+        CREATING,
+        ...reads.map(read),
+        ...reads.map(read),
+      ]);
+      assert.deepEqual(result.statuses, READY);
+      assert.equal(result.code, 0);
+      assert.equal(numberIn(result.cwd), Number(N));
+      assert.deepEqual(slept, []);
+    });
+
+    it("is not charged with only one of Service Usage and Cloud Resource Manager on", async () => {
+      for (const one of apis.quota) {
+        const state = { ...bare(), apis: [one] };
+        const result = await ran(state);
+        // Service Usage alone answers for the APIs. Without it they are
+        // known to be off from how it refuses.
+        assert.deepEqual(given(result), SHARED, one);
+        assert.equal(result.code, 1, one);
+        assert.deepEqual(result.actions, ["apis", "registry", "number"], one);
+      }
+    });
+
+    it("is not taken to have its APIs off by a refusal that does not say so of Service Usage and of it", async () => {
+      for (const refusal of [
+        usageOff("another-project"),
+        failure(
+          `PERMISSION_DENIED: reason: SERVICE_DISABLED service: cloudresourcemanager.googleapis.com consumer: projects/${P}`,
+        ),
+        failure(`PERMISSION_DENIED: The caller does not have permission (403)`),
+        exhausted,
+      ]) {
+        const state = bare();
+        state.faults[SERVICES] = refusal;
+        const result = await applied(state);
+        assert.equal(result.by.APIs.status, "UNKNOWN");
+        assert.equal(result.code, 2);
+        assert.deepEqual(result.changes(), []);
+        assert.deepEqual(result.actions, []);
+        assert.deepEqual(state.apis, []);
+        // And is still not charged.
+        assert(!given(result).some((line) => line.includes("billing-project")));
+      }
+    });
+
+    it("waits a minute and asks once more when the shared project is asked too often", async () => {
+      for (const line of [SERVICES, DESCRIBE, BILLED, POLICY]) {
+        const state = bare();
+        state.faults[line] = limited(1);
+        const result = await applied(state);
+        assert.equal(result.code, 0, line);
+        assert.deepEqual(slept, [60_000], line);
+        const asked = read(shared(line));
+        assert.deepEqual(
+          given(result).slice(0, 5),
+          [
+            ...SHARED.slice(0, SHARED.indexOf(asked) + 1),
+            ...SHARED.slice(SHARED.indexOf(asked)),
+          ],
+          line,
+        );
+      }
+    });
+
+    it("changes nothing when it is asked too often a second time, and asks no third", async () => {
+      for (const line of [SERVICES, DESCRIBE, BILLED, POLICY]) {
+        const state = bare();
+        state.faults[line] = limited(2);
+        const result = await applied(state);
+        assert.equal(result.code, 2, line);
+        assert.deepEqual(slept, [60_000], line);
+        assert.equal(given(result).length, 5, line);
+        assert.deepEqual(result.changes(), [], line);
+        assert.deepEqual(state.apis, [], line);
+        assert(
+          result.rows.some(
+            ({ status, detail }) =>
+              status == "UNKNOWN" &&
+              detail == "rate limited: run it again in a minute",
+          ),
+          line,
+        );
+      }
+    });
+
+    it("does not wait or ask again for a read charged to the project", async () => {
+      for (const line of [DESCRIBE, POLICY]) {
+        const state = open();
+        state.faults[line] = limited(1);
+        const result = await applied(state);
+        assert.equal(result.code, 2, line);
+        assert.deepEqual(slept, [], line);
+        assert.deepEqual(given(result), reads.map(read), line);
+      }
+    });
+
+    it("is stood in for by a gcloud that takes the first reads only one at a time and in their order", async () => {
+      const argv = (line) => [...line.split(" "), "--format=json"];
+      const together = gcloud(bare());
+      const [first, second] = await Promise.allSettled([
+        together.run(argv(SERVICES)),
+        together.run(argv(BILLED)),
+      ]);
+      assert.equal(first.status, "rejected");
+      assert.match(second.reason.message, /two of the first reads at once/);
+      for (const order of [
+        [BILLED],
+        [SERVICES, BILLED],
+        [SERVICES, shared(DESCRIBE), shared(POLICY)],
+        [SERVICES, REPOSITORY],
+      ]) {
+        const { run } = gcloud(bare());
+        const last = order.pop();
+        for (const line of order) await run(argv(line)).catch(() => {});
+        await assert.rejects(run(argv(last)), /out of its order/, last);
+      }
+      // The project's own reads, charged wrongly either way.
+      const charged = gcloud(made());
+      await charged.run(argv(SERVICES));
+      await assert.rejects(
+        charged.run(argv(shared(DESCRIBE))),
+        /not charged to the project/,
+      );
+      const uncharged = gcloud(bare());
+      await uncharged.run(argv(SERVICES)).catch(() => {});
+      await assert.rejects(uncharged.run(argv(DESCRIBE)), (error) =>
+        /PERMISSION_DENIED/.test(error.stderr),
+      );
+      // What needs an API that is off.
+      const off = gcloud(bare(), { ordered: false });
+      for (const line of [SERVICES, REPOSITORY, CREATED])
+        await assert.rejects(off.run(argv(line)), (error) =>
+          /SERVICE_DISABLED/.test(error.stderr),
+        );
+    });
+  });
+
+  describe("when config.yaml cannot be written", () => {
     it("leaves the project as it made it when config.yaml cannot be written, and writes it when run again", async () => {
       const state = made();
       const cwd = workspace();
@@ -1007,13 +1303,75 @@ vendors:
         );
         assert.match(other.written(), /# Another's\.\n {6}# After it\.\n/);
       }
-      const none = write(config.replace("        development:\n", ""));
+    });
+
+    it("goes in as a line of its own where the environment has no place yet, with every byte that was there kept", () => {
+      // After the last environment there, whatever follows it on its line.
+      const absent = config.replace("        development:\n", "");
+      const none = write(absent);
       none.go();
-      assert.deepEqual(
-        yaml.parse(none.written()).vendors.cloud.gcp.computeUrlIds,
-        { production: 555555555555, development: Number(N) },
+      assert.equal(
+        none.written(),
+        absent.replace(
+          "# Another's.\n",
+          `# Another's.\n        development: ${N}\n`,
+        ),
       );
-      assert.match(none.written(), /^# Kept\.\n/);
+      assert.equal(fs.statSync(none.file).mode & 0o777, 0o600);
+      // However it is laid out: other widths, quotes, blank lines, tabs in
+      // comments, and no line end at the end of the file.
+      for (const [text, after] of [
+        [
+          `vendors:\n    cloud:\n        gcp:\n            computeUrlIds:\n                "production":   '555'   #\ttabbed\n\n\n            dnsZone:   zone   \n`,
+          `                "production":   '555'   #\ttabbed\n`,
+        ],
+        [
+          `vendors: {cloud: {gcp: {dnsZone: zone}}}\nother:\n  - a\n`.replace(
+            "{cloud: {gcp: {dnsZone: zone}}}",
+            "\n  cloud:\n    gcp:\n      computeUrlIds:\n        staging: 1\n        production: 2",
+          ),
+          "        production: 2\n",
+        ],
+        [
+          "vendors:\n  cloud:\n    gcp:\n      computeUrlIds:\n        production: 2",
+          "        production: 2",
+        ],
+      ]) {
+        const other = write(text);
+        other.go();
+        const at = text.indexOf(after) + after.length;
+        const indent = after.match(/^ */)[0];
+        assert.equal(
+          other.written(),
+          `${text.slice(0, at)}${after.endsWith("\n") ? "" : "\n"}${indent}development: ${N}\n${text.slice(at)}`,
+          text,
+        );
+        assert.equal(
+          yaml.parse(other.written()).vendors.cloud.gcp.computeUrlIds
+            .development,
+          Number(N),
+        );
+      }
+    });
+
+    it("is not written where there is no line to put it after, and nothing is", () => {
+      for (const text of [
+        config.replace(
+          / {6}computeUrlIds:\n(.*\n){3}/,
+          "      computeUrlIds: { production: 555555555555 }\n",
+        ),
+        config.replace(
+          / {6}computeUrlIds:\n(.*\n){3}/,
+          "      computeUrlIds:\n",
+        ),
+        config.replace(/ {6}computeUrlIds:\n(.*\n){3}/, ""),
+      ]) {
+        assert.notEqual(text, config);
+        const other = write(text);
+        assert.throws(other.go, /could not be written to as it is laid out/);
+        assert.equal(other.written(), text);
+        assert.deepEqual(fs.readdirSync(other.dir), ["config.yaml"]);
+      }
     });
 
     it("never goes over a number that is another's, and is nothing to do for the same one", () => {
@@ -1093,7 +1451,7 @@ vendors:
 
     it("has no --quiet and no answer given for it, in any command it makes", async () => {
       const result = await applied(made());
-      assert.equal(result.ran.length, 2 * reads.length + 2);
+      assert.equal(result.ran.length, 4 + 3 * reads.length + 2);
       for (const args of result.ran) {
         assert(!args.some((arg) => /^(--quiet|-q)$/.test(arg)));
         assert.equal(
@@ -1204,7 +1562,7 @@ vendors:
   const faults = state.faults;
   state.faults = faulty(faults);
   try {
-    process.stdout.write(await gcloud(state).run(args));
+    process.stdout.write(await gcloud(state, { ordered: false }).run(args));
     fs.writeFileSync(${JSON.stringify(kept)}, JSON.stringify({ ...state, faults }));
   } catch (error) {
     process.stderr.write(\`ERROR: \${error.stderr ?? error.message}\\n\`);
@@ -1245,9 +1603,9 @@ vendors:
       ...["--project", P, "--account", OPERATOR],
     ];
 
-    it("plans, applies, and then has nothing left to do", () => {
+    it("plans for a project with no API on, applies, and then has nothing left to do", () => {
       program();
-      keep(made());
+      keep(bare());
       const cwd = workspace();
       const plan = blossm(cwd, ...named, "--plan");
       assert.equal(plan.status, 1, plan.stderr);
@@ -1264,9 +1622,14 @@ vendors:
         plan.stdout,
         /--apply --adopt example-network-development\n$/,
       );
-      assert.deepEqual(held(), made());
+      assert(!/UNKNOWN/.test(plan.stdout));
+      assert.deepEqual(held(), bare());
       assert.equal(numberIn(cwd), null);
-      assert.equal(lines().length, reads.length);
+      // Four reads, none charged to the project, and none of the registry.
+      assert.deepEqual(
+        lines().map(({ args }) => args.join(" ")),
+        reads.slice(0, 4).map(shared).map(read),
+      );
 
       fs.writeFileSync(asked, "");
       const apply = blossm(cwd, ...named, "--apply", "--adopt", P);
@@ -1282,10 +1645,12 @@ vendors:
       assert.deepEqual(
         calls.map(({ args }) => args.join(" ")),
         [
-          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
-          `${ENABLE} ${apis.baseline.join(" ")} --project=${P} --account=${OPERATOR} --format=none`,
-          `${CREATE} blossm --repository-format=docker --location=${R} --project=${P} --account=${OPERATOR} --format=none`,
-          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
+          ...reads.slice(0, 4).map(shared).map(read),
+          ENABLING,
+          ...reads.map(read),
+          CREATING,
+          ...reads.map(read),
+          ...reads.map(read),
         ],
       );
       // Every one was made to ask, and each had its input closed: the
@@ -1368,7 +1733,8 @@ vendors:
         unknown.stdout,
         /\n\nNothing is changed while these are not READY: project example-network-development, billing, billing account, APIs, registry blossm, setup authority\.\n$/,
       );
-      assert.equal(lines().length, reads.length);
+      // The registry is not read where the APIs could not be.
+      assert.equal(lines().length, 4);
 
       // An answer no read expects: it stops, says only the kind of fault
       // and changes nothing.

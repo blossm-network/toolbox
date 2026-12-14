@@ -1,14 +1,22 @@
-import { baseline } from "@blossm/gcp-project-contract";
+import { apis, baseline } from "@blossm/gcp-project-contract";
 
 import {
+  BILLED,
   BILLING,
+  DESCRIBE,
   LEAK,
   N,
   P,
+  POLICY,
   R,
+  SERVICES,
+  bootstrap,
   denied,
+  exhausted,
   failure,
   parent,
+  shared,
+  usageOff,
 } from "./project_check_stand_in.js";
 
 // A project as `blossm project setup` reads and changes it, for tests. gcloud
@@ -16,11 +24,21 @@ import {
 // read from what the project holds, and makes a change to what it holds. It
 // knows the five reads and the two changes setup makes, and fails anything
 // else. Every name is made up, and nothing here reaches Google Cloud.
+//
+// It holds setup to how a project is read. The first four reads come one at
+// a time and in their order, each time the project is looked at afresh. The
+// project's own two are charged to the project when, and only when, it has
+// both Service Usage and Cloud Resource Manager on. And what needs an API
+// fails until the project has it on: the list of its APIs without Service
+// Usage, with the words taken for that; the registry, read or made, without
+// Artifact Registry. Enabling APIs is taken to work with none on: that is an
+// assumption, like the words.
 export const OPERATOR = "setup-operator@example.test";
 export const member = `user:${OPERATOR}`;
 export { BILLING, LEAK, N, P, R };
 
-// The APIs a project that was just made has on already.
+// The APIs of a project that can be charged for its own reads, and has no
+// Artifact Registry yet.
 const fresh = [
   "logging.googleapis.com",
   "storage.googleapis.com",
@@ -50,13 +68,22 @@ export const made = () => ({
   faults: {},
 });
 
-export const DESCRIBE = `projects describe ${P} --billing-project=${P}`;
-export const BILLED = `billing projects describe ${P}`;
-export const SERVICES = `services list --enabled --project=${P}`;
+// The same project with no API on at all.
+export const bare = () => ({ ...made(), apis: [] });
+
+export { BILLED, DESCRIBE, POLICY, SERVICES, exhausted, shared, usageOff };
 export const REPOSITORY = `artifacts repositories describe blossm --location=${R} --project=${P}`;
-export const POLICY = `projects get-iam-policy ${P} --billing-project=${P}`;
-// In the order they are made.
-export const reads = [SERVICES, DESCRIBE, BILLED, POLICY, REPOSITORY];
+// In the order they are made, of a project charged for its own reads.
+export const reads = [...bootstrap, REPOSITORY];
+const REGISTRY = "artifactregistry.googleapis.com";
+const registryOff = failure(
+  `PERMISSION_DENIED: Artifact Registry API has not been used in project ${P} before or it is disabled. reason: SERVICE_DISABLED service: ${REGISTRY}`,
+);
+// A read refused so many times for asking too often, and then answered.
+export const limited = (times) => (state, make, usual) => {
+  if (times-- > 0) throw exhausted;
+  return usual();
+};
 export const ENABLE = "services enable";
 export const CREATE = "artifacts repositories create";
 
@@ -83,8 +110,10 @@ const answer = (state, args, line) => {
   };
   if (line == DESCRIBE) return found(state.project);
   if (line == BILLED) return found(state.project && state.billing);
-  if (line == SERVICES)
+  if (line == SERVICES) {
+    if (!state.apis.includes(apis.quota[0])) throw usageOff();
     return found(state.apis.map((name) => ({ config: { name } })));
+  }
   if (line == POLICY)
     return found({
       bindings: [
@@ -96,8 +125,10 @@ const answer = (state, args, line) => {
   if (
     line.startsWith("artifacts repositories describe ") &&
     flag(args, "project") == P
-  )
+  ) {
+    if (!state.apis.includes(REGISTRY)) throw registryOff;
     return found(state.repositories[`${flag(args, "location")}/${args[3]}`]);
+  }
   throw new Error(`The stand-in has no answer for: gcloud ${line}`);
 };
 
@@ -112,6 +143,7 @@ const change = (state, args, line) => {
   if (line.startsWith(`${CREATE} `))
     return () => {
       const key = `${flag(args, "location")}/${args[3]}`;
+      if (!state.apis.includes(REGISTRY)) throw registryOff;
       if (state.repositories[key]) throw exists;
       state.repositories[key] = {
         format: flag(args, "repository-format").toUpperCase(),
@@ -120,29 +152,69 @@ const change = (state, args, line) => {
 };
 
 // `ran` holds every command as it was given, and `changes` those that were
-// not reads, each as one line without its account.
-export const gcloud = (state) => {
+// not reads, each as one line without its account. A fault is found by a
+// read's line as it is made when charged to the project, however it was
+// charged. `ordered` is left off only where each command is a stand-in of
+// its own, which cannot know what came before it.
+export const gcloud = (state, { ordered = true } = {}) => {
   const ran = [];
+  const wrong = (why) => new Error(`The stand-in was asked wrongly: ${why}`);
+  let busy = false;
+  // How many of the first four reads this look at the project has made, and
+  // whether the last was refused for asking too often.
+  let next = 0;
+  let again = false;
+  // Whether this look at the project was told what it has on: only then
+  // can it be held to charging the project.
+  let told = false;
   const run = async (args) => {
     ran.push(args);
     const asked = args
       .filter((arg) => !/^--(format|account)=/.test(arg))
       .join(" ");
-    // The project's own two reads are known here as they are made when
-    // charged to the project, however this one was charged.
-    const line =
-      [DESCRIBE, POLICY].find(
-        (own) => own == `${asked} --billing-project=${P}`,
-      ) ?? asked;
+    const at = bootstrap.findIndex(
+      (known) => known == asked || shared(known) == asked,
+    );
+    const line = at == -1 ? asked : bootstrap[at];
+    if (at != -1) {
+      if (busy) throw wrong("two of the first reads at once");
+      busy = true;
+      await new Promise((resolve) => setImmediate(resolve));
+      busy = false;
+    }
+    if (ordered) {
+      if (at == 0 && next == bootstrap.length) next = 0;
+      const repeated = again && at == next - 1;
+      if (!repeated && (at == -1 ? next % bootstrap.length : at != next))
+        throw wrong(`${asked} out of its order`);
+      if (at != -1 && !repeated) next++;
+    }
+    again = false;
+    if ([DESCRIBE, POLICY].includes(line)) {
+      const charges = apis.quota.every((name) => state.apis.includes(name));
+      if (asked == line && !charges) throw denied;
+      if (asked != line && charges && told)
+        throw wrong(`${asked} not charged to the project`);
+    }
     const make = change(state, args, line);
+    const usual = () => {
+      if (!make) return answer(state, args, line);
+      make();
+      return "";
+    };
     const fault = Object.entries(state.faults).find(
       ([words]) => line == words || line.startsWith(`${words} `),
     )?.[1];
-    if (fault instanceof Error) throw fault;
-    if (fault) return fault(state, make) ?? "";
-    if (!make) return answer(state, args, line);
-    make();
-    return "";
+    if (at == 0) told = false;
+    try {
+      if (fault instanceof Error) throw fault;
+      const said = fault ? (fault(state, make, usual) ?? "") : usual();
+      if (at == 0) told = ordered;
+      return said;
+    } catch (error) {
+      again = /RESOURCE_EXHAUSTED/.test(error?.stderr);
+      throw error;
+    }
   };
   const changes = () =>
     ran

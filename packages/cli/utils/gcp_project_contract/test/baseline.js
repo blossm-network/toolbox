@@ -63,6 +63,9 @@ describe("What project setup sees to first", () => {
       "cloudresourcemanager.googleapis.com",
     ]);
     assert(apis.quota.every((name) => apis.baseline.includes(name)));
+    // And the registry is not read before its own API is on.
+    assert.equal(rows.registry.needs, "artifactregistry.googleapis.com");
+    assert(apis.baseline.includes(rows.registry.needs));
   });
 
   it("asks of the person running it three roles on the project", () => {
