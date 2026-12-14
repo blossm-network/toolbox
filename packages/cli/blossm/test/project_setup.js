@@ -1,0 +1,1420 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import yaml from "yaml";
+
+import { apis, baseline, names } from "@blossm/gcp-project-contract";
+
+import { unattended } from "../src/project/gcloud.js";
+import { Refusal } from "../src/project/load.js";
+import mutator, { spawned } from "../src/project/setup/gcloud.js";
+import { flags, setup, writeNumber } from "../src/project/setup/index.js";
+import { cliDir } from "./load.js";
+import { PARENT, denied, failure } from "./project_check_stand_in.js";
+import {
+  BILLED,
+  BILLING,
+  CREATE,
+  DESCRIBE,
+  ENABLE,
+  LEAK,
+  N,
+  OPERATOR,
+  P,
+  POLICY,
+  R,
+  REPOSITORY,
+  SERVICES,
+  exists,
+  gcloud,
+  made,
+  member,
+  reads,
+  silent,
+} from "./project_setup_stand_in.js";
+
+// `blossm project setup` against a workspace `blossm init` wrote, with the
+// parent and the billing account filled in, and with gcloud stood in for by
+// a made-up project that answers reads and takes changes. No test runs
+// gcloud: every one hands setup the stand-in, and while this file runs the
+// first `gcloud` on the PATH is one that only writes down that it was
+// reached, which the last test holds to never having happened.
+const bin = path.join(cliDir, "blossm/bin/blossm");
+const store = "services/animals/domains/bird/event_store";
+const NUMBER = "vendors.cloud.gcp.computeUrlIds.development";
+const ENABLED = `${ENABLE} ${apis.baseline.join(" ")} --project=${P} --format=none`;
+const CREATED = `${CREATE} blossm --repository-format=docker --location=${R} --project=${P} --format=none`;
+
+const made_ = [];
+const temporary = (prefix) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made_.push(dir);
+  return dir;
+};
+
+// The workspace, as init writes it and its owner then fills it in.
+let starter;
+const workspace = (change = (text) => text) => {
+  const dir = temporary("blossm-project-setup-");
+  fs.cpSync(starter, dir, { recursive: true });
+  const file = path.join(dir, "config.yaml");
+  fs.writeFileSync(file, change(fs.readFileSync(file, "utf8")));
+  return dir;
+};
+// The same, with config.yaml changed as what it says and not as text.
+const configured = (change) =>
+  workspace((text) => {
+    const config = yaml.parse(text);
+    change(config.vendors.cloud.gcp, config);
+    return yaml.stringify(config);
+  });
+const numberIn = (dir) =>
+  yaml.parse(fs.readFileSync(path.join(dir, "config.yaml"), "utf8")).vendors
+    .cloud.gcp.computeUrlIds.development;
+
+// Everything setup said, in any test, to look through for what it must not.
+const said = [];
+const ran = async (state, { cwd = workspace(), ...options } = {}) => {
+  const stand = gcloud(state);
+  const result = await setup({
+    target: store,
+    env: "development",
+    project: P,
+    account: OPERATOR,
+    cwd,
+    run: stand.run,
+    ...options,
+  });
+  said.push(result.text, JSON.stringify(result.rows));
+  return {
+    ...result,
+    ...stand,
+    cwd,
+    by: Object.fromEntries(result.rows.map((row) => [row.what, row])),
+    statuses: Object.fromEntries(
+      result.rows.map(({ what, status }) => [what, status]),
+    ),
+  };
+};
+const applied = (state, options = {}) =>
+  ran(state, { apply: true, adopt: P, ...options });
+const READY = {
+  [`project ${P}`]: "READY",
+  billing: "READY",
+  "billing account": "READY",
+  APIs: "READY",
+  "registry blossm": "READY",
+  "setup authority": "READY",
+};
+// A project setup has finished with, for the workspace given.
+const done = () => ({
+  ...made(),
+  apis: [...apis.baseline],
+  repositories: { [`${R}/blossm`]: { format: "DOCKER" } },
+});
+const numbered = () =>
+  workspace((text) => text.replace(/^( +development:)$/m, `$1 ${N}`));
+
+describe("blossm project setup", () => {
+  let reached, path_;
+  before(function () {
+    this.timeout(20000);
+    // A `gcloud` that is found before any real one, for anything that gets
+    // past the stand-in.
+    const guard = temporary("blossm-no-gcloud-");
+    reached = path.join(guard, "reached");
+    fs.writeFileSync(
+      path.join(guard, "gcloud"),
+      `#!/bin/sh\necho "$*" >> "${reached}"\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    path_ = process.env.PATH;
+    process.env.PATH = `${guard}${path.delimiter}${path_}`;
+
+    const root = temporary("blossm-project-setup-init-");
+    const result = spawnSync(
+      process.execPath,
+      [
+        bin,
+        "init",
+        "starter",
+        ...["--network", "example.test", "--kind", "core"],
+        ...["--project", P, "--region", R],
+        ...["--environment-prefix", "development."],
+      ],
+      { cwd: root, encoding: "utf8", env: { PATH: "" } },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    starter = path.join(root, "starter");
+    const file = path.join(starter, "config.yaml");
+    const written = fs.readFileSync(file, "utf8");
+    const filled = written
+      .replace(/^( +parent:)$/m, `$1 ${PARENT}`)
+      .replace(/^( +billingAccount:)$/m, `$1 ${BILLING}`);
+    assert.equal(
+      filled.length,
+      written.length + PARENT.length + BILLING.length + 2,
+    );
+    fs.writeFileSync(file, filled);
+  });
+  after(() => {
+    process.env.PATH = path_;
+    for (const dir of made_) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe("what it is told on the command line", () => {
+    it("takes exactly its own flags, and plans unless told to apply", () => {
+      assert.deepEqual(
+        flags([
+          ...["-e", "development", "--for", store],
+          ...["--project", P, "--account", OPERATOR],
+        ]),
+        { env: "development", for: store, project: P, account: OPERATOR },
+      );
+      assert.deepEqual(
+        flags([
+          ...["--env=development", "-f", store, "-p", P, "-a", OPERATOR],
+          ...["--apply", "--adopt", P],
+        ]),
+        {
+          env: "development",
+          for: store,
+          project: P,
+          account: OPERATOR,
+          apply: true,
+          adopt: P,
+        },
+      );
+      assert.deepEqual(flags(["--plan"]), { plan: true });
+    });
+
+    it("refuses a flag it does not have, a word that is no flag and a flag with nothing after it", () => {
+      for (const args of [
+        ["--force"],
+        ["--yes"],
+        ["-y"],
+        ["--quiet"],
+        ["--compatibility"],
+        ["--adopt"],
+        ["--project"],
+        ["--apply=yes"],
+        [store],
+        ["--account", OPERATOR, OPERATOR],
+      ])
+        assert.throws(
+          () => flags(args),
+          (error) =>
+            error instanceof Refusal &&
+            // What was typed is not said back: it can be an address.
+            !error.message.includes(OPERATOR) &&
+            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> \[--plan \| --apply --adopt <project-id>\]\.$/.test(
+              error.message,
+            ),
+          args.join(" "),
+        );
+    });
+
+    const refused = async (options, message, cwd) => {
+      const state = made();
+      await assert.rejects(
+        ran(state, { cwd: cwd ?? workspace(), ...options }),
+        (error) =>
+          error instanceof Refusal &&
+          message.test(error.message) &&
+          !error.message.includes(OPERATOR),
+        `${message}`,
+      );
+      return state;
+    };
+    // Refused with nothing asked of gcloud, read or change.
+    const nothingAsked = async (options, message, cwd) => {
+      const stand = gcloud(made());
+      await assert.rejects(
+        setup({
+          target: store,
+          env: "development",
+          project: P,
+          account: OPERATOR,
+          cwd: cwd ?? workspace(),
+          run: stand.run,
+          ...options,
+        }),
+        (error) => error instanceof Refusal && message.test(error.message),
+        `${message}`,
+      );
+      assert.deepEqual(stand.ran, []);
+    };
+
+    it("refuses, before it reads, without the environment, the procedure, the project or the account", async () => {
+      for (const absent of ["env", "target", "project", "account"])
+        await nothingAsked(
+          { [absent]: undefined },
+          /^Name the environment, the procedure, the project and the account: -e <env> --for <procedure> --project <project-id> --account <operator>\.$/,
+        );
+      await refused({ account: "" }, /^Name the environment/);
+    });
+
+    it("refuses --plan with --apply, --adopt without --apply, and --apply without the project adopted by name", async () => {
+      await nothingAsked(
+        { plan: true, apply: true, adopt: P },
+        /^--plan and --apply are not given together\.$/,
+      );
+      for (const options of [{ adopt: P }, { plan: true, adopt: P }])
+        await nothingAsked(options, /^--adopt is given with --apply only\.$/);
+      for (const adopt of [
+        undefined,
+        "",
+        "another-project",
+        `${P}-`,
+        P.toUpperCase(),
+      ])
+        await nothingAsked(
+          { apply: true, adopt },
+          /^--apply changes a project only when --adopt names it too, exactly as --project does\.$/,
+        );
+    });
+
+    it("refuses a project config.yaml does not name, however it is adopted", async () => {
+      await nothingAsked(
+        { project: "another-project", apply: true, adopt: "another-project" },
+        /^config\.yaml's development project is not another-project\.$/,
+      );
+      await nothingAsked(
+        { env: "production" },
+        /^config\.yaml names no project for production\.$/,
+      );
+    });
+
+    it("refuses a workspace that does not say what the project is under or who pays", async () => {
+      const setupOf = (change) =>
+        configured((gcp) => change(gcp.projectSetup.development, gcp));
+      for (const [change, message] of [
+        [
+          (choices) => (choices.parent = null),
+          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.parent is not set\.$/,
+        ],
+        [
+          (choices) => (choices.billingAccount = null),
+          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.billingAccount is not set\.$/,
+        ],
+        [
+          (choices, gcp) => delete gcp.projectSetup,
+          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development is not set\.$/,
+        ],
+        [
+          (choices, gcp) => (gcp.projectSetup = { production: choices }),
+          /projectSetup\.development is not set\.$/,
+        ],
+        [
+          (choices) => (choices.parent = "projects/123"),
+          /projectSetup\.development\.parent must be organizations\/<id> or folders\/<id>\.$/,
+        ],
+        [
+          (choices) => (choices.billingAccount = "billingAccounts/x"),
+          /projectSetup\.development\.billingAccount must be a billing account id\.$/,
+        ],
+        [
+          (choices) => (choices.force = true),
+          /projectSetup\.development\.force is not a choice project setup has\.$/,
+        ],
+        [
+          (choices) => (choices.cloudSql.cpu = "many"),
+          /projectSetup\.development\.cloudSql\.cpu must be a whole number of cores\.$/,
+        ],
+      ])
+        await nothingAsked({ apply: true, adopt: P }, message, setupOf(change));
+      // The database's choices may wait: they are another step's.
+      const result = await ran(made());
+      assert.equal(result.code, 1);
+    });
+
+    it("refuses a registry that is not the one it would make, in name, place or kind", async () => {
+      const expected = new RegExp(
+        `^config\\.yaml vendors\\.cloud\\.gcp\\.registries\\.development must be ${R}-docker\\.pkg\\.dev/${P}/blossm, the registry project setup makes\\.$`,
+      );
+      for (const registry of [
+        `${R}-docker.pkg.dev/${P}/images`,
+        `europe-west1-docker.pkg.dev/${P}/blossm`,
+        `${R}-docker.pkg.dev/another-project/blossm`,
+      ])
+        await nothingAsked(
+          { apply: true, adopt: P },
+          expected,
+          configured((gcp) => (gcp.registries.development = registry)),
+        );
+      assert.equal(names.registry(R, P), `${R}-docker.pkg.dev/${P}/blossm`);
+    });
+
+    it("refuses what the current profile does not have: a shared identity, the default build account, GCR and a connector left unsaid", async () => {
+      for (const [change, message] of [
+        [
+          (gcp) =>
+            (gcp.runtimeServiceAccounts = {
+              development: `shared@${P}.iam.gserviceaccount.com`,
+            }),
+          /runtimeServiceAccounts must be removed/,
+        ],
+        [
+          (gcp) => delete gcp.buildServiceAccounts,
+          /buildServiceAccounts\.development must be the email/,
+        ],
+        [
+          (gcp) => (gcp.registries.development = `us.gcr.io/${P}`),
+          /registries\.development must be an Artifact Registry path/,
+        ],
+        [
+          (gcp) => delete gcp.vpcConnectors,
+          /vpcConnectors\.development must be a connector name or null/,
+        ],
+      ])
+        await nothingAsked(
+          { apply: true, adopt: P },
+          message,
+          configured(change),
+        );
+      await nothingAsked({ target: "services/nowhere" }, /no blossm\.yaml/);
+      const cwd = workspace();
+      fs.writeFileSync(
+        path.join(cwd, store, "blossm.yaml"),
+        "domain: bird\nservice: animals\nprocedure: event-store\n",
+      );
+      await nothingAsked({}, /blossm\.yaml runtimeServiceAccounts/, cwd);
+    });
+  });
+
+  describe("a plan", () => {
+    it("says what it would do to a project that was just made, and does none of it", async () => {
+      const state = made();
+      const before = structuredClone(state);
+      const result = await ran(state);
+      assert.deepEqual(result.statuses, {
+        ...READY,
+        [`project ${P}`]: "MISSING",
+        APIs: "MISSING",
+        "registry blossm": "MISSING",
+      });
+      assert.deepEqual(result.actions, ["apis", "registry", "number"]);
+      assert.equal(result.code, 1);
+      assert.deepEqual(result.changes(), []);
+      assert.deepEqual(state, before);
+      assert.equal(numberIn(result.cwd), null);
+      assert.equal(
+        result.text,
+        `MISSING  project ${P}  config.yaml's computeUrlIds.development is not written
+READY    billing
+READY    billing account                      linked to the configured account
+MISSING  APIs                                 not enabled: ${apis.baseline
+          .filter((name) => !state.apis.includes(name))
+          .join(", ")}
+MISSING  registry blossm                      not there
+READY    setup authority
+
+Plan:
+  1. enable the baseline APIs
+     gcloud services enable ${apis.baseline.join(" ")} --project=${P} --account=<selected-account> --format=none
+  2. create the registry blossm
+     gcloud artifacts repositories create blossm --repository-format=docker --location=${R} --project=${P} --account=<selected-account> --format=none
+  3. write the project's number to config.yaml
+     ${NUMBER}: ${N}
+
+Nothing was changed. To make these changes: --apply --adopt ${P}`,
+      );
+      // The same with --plan said.
+      const stated = await ran(made(), { plan: true });
+      assert.equal(stated.text, result.text);
+      assert.deepEqual(stated.changes(), []);
+    });
+
+    it("makes exactly five reads, each once, as the account named and of the project named", async () => {
+      const result = await ran(made());
+      assert.deepEqual(
+        result.ran.map((args) => args.join(" ")),
+        reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
+      );
+      // Resource Manager's reads are charged to the project itself.
+      assert.deepEqual(
+        reads.filter((line) => line.includes("--billing-project")),
+        [DESCRIBE, POLICY],
+      );
+    });
+
+    it("plans only what is missing", async () => {
+      // The APIs alone, for each API alone.
+      for (const off of apis.baseline) {
+        const state = done();
+        state.apis = state.apis.filter((name) => name != off);
+        const result = await ran(state, { cwd: numbered() });
+        assert.deepEqual(result.actions, ["apis"], off);
+        assert.equal(result.by.APIs.detail, `not enabled: ${off}`);
+        assert.equal(result.code, 1);
+      }
+      // The registry alone: one of another name or in another place is not it.
+      const elsewhere = done();
+      elsewhere.repositories = {
+        [`${R}/images`]: { format: "DOCKER" },
+        "europe-west1/blossm": { format: "DOCKER" },
+      };
+      assert.deepEqual((await ran(elsewhere, { cwd: numbered() })).actions, [
+        "registry",
+      ]);
+      // The number alone.
+      const unwritten = await ran(done());
+      assert.deepEqual(unwritten.actions, ["number"]);
+      assert.match(
+        unwritten.text,
+        /\nPlan:\n {2}1\. write the project's number/,
+      );
+    });
+
+    it("says No changes, and exits 0, for a project that holds it all", async () => {
+      const result = await ran(done(), { cwd: numbered() });
+      assert.deepEqual(result.statuses, READY);
+      assert.deepEqual(result.actions, []);
+      assert.equal(result.code, 0);
+      assert.match(result.text, /\n\nNo changes\.$/);
+      assert.deepEqual(result.changes(), []);
+    });
+  });
+
+  // Each of these is tried with --apply and the project adopted, which is
+  // all it takes to change a project that is not held back.
+  describe("what holds it back from changing anything", () => {
+    const heldBack = async (
+      name,
+      change,
+      expected,
+      code,
+      cwd = workspace(),
+    ) => {
+      const state = made();
+      change(state);
+      const before = structuredClone({ ...state, faults: {} });
+      const number = numberIn(cwd);
+      const result = await applied(state, { cwd });
+      assert.deepEqual(result.changes(), [], name);
+      assert.deepEqual({ ...state, faults: {} }, before, name);
+      assert.equal(result.code, code, name);
+      for (const [what, status] of Object.entries(expected))
+        assert.equal(result.by[what].status, status, `${name}: ${what}`);
+      assert.deepEqual(result.actions, [], name);
+      assert.match(
+        result.text,
+        /\n\nNothing is changed while these are not READY: [a-zA-Z -]+(, [a-zA-Z -]+)*\.$/,
+        name,
+      );
+      assert(!result.text.includes("Plan:"), name);
+      assert.equal(numberIn(cwd), number, name);
+      return result;
+    };
+
+    it("a role the operator does not hold outright, each of the three alone", async () => {
+      for (const role of baseline.roles) {
+        const result = await heldBack(
+          role,
+          (state) => (state.roles = state.roles.filter((held) => held != role)),
+          { "setup authority": "MISSING" },
+          1,
+        );
+        // Only the role's name is said.
+        assert.equal(result.by["setup authority"].detail, `lacks ${role}`);
+        assert.match(result.text, /are not READY: setup authority\.$/);
+      }
+      // Held under a condition, through a group or by another: not held.
+      for (const binding of [
+        (role) => ({
+          role,
+          members: [member],
+          condition: { title: "for a while", expression: "true" },
+        }),
+        (role) => ({ role, members: ["group:operators@example.test"] }),
+        (role) => ({ role, members: [`serviceAccount:${OPERATOR}`] }),
+      ]) {
+        const result = await heldBack(
+          "not outright",
+          (state) => {
+            state.roles = [];
+            state.bindings.push(...baseline.roles.map(binding));
+          },
+          { "setup authority": "MISSING" },
+          1,
+        );
+        assert.equal(
+          result.by["setup authority"].detail,
+          `lacks ${baseline.roles.join(", ")}`,
+        );
+      }
+    });
+
+    it("an operator who is the project's Owner or Editor", async () => {
+      for (const role of ["roles/owner", "roles/editor"]) {
+        const result = await heldBack(
+          role,
+          (state) => state.roles.push(role),
+          { "setup authority": "DRIFT" },
+          1,
+        );
+        assert.equal(result.by["setup authority"].detail, `holds ${role}`);
+      }
+    });
+
+    it("a read that is refused, for each of the five reads", async () => {
+      for (const line of reads) {
+        const result = await heldBack(
+          line,
+          (state) => (state.faults[line] = denied),
+          {},
+          2,
+        );
+        const statuses = Object.values(result.statuses);
+        assert(statuses.includes("UNKNOWN"), line);
+      }
+      const policy = await heldBack(
+        "policy",
+        (state) => (state.faults[POLICY] = denied),
+        { "setup authority": "UNKNOWN" },
+        2,
+      );
+      assert.equal(
+        policy.by["setup authority"].detail,
+        "permission denied, or the API is not enabled: roles/browser and roles/serviceusage.serviceUsageConsumer would let it be read",
+      );
+    });
+
+    it("a refusal whose words say not found, which is never taken for absence", async () => {
+      const refusal = failure(
+        "PERMISSION_DENIED: Permission denied on resource, or it was not found (NOT_FOUND)",
+      );
+      for (const [line, what] of [
+        [REPOSITORY, "registry blossm"],
+        [DESCRIBE, `project ${P}`],
+        [SERVICES, "APIs"],
+        [BILLED, "billing"],
+      ]) {
+        const result = await heldBack(
+          line,
+          (state) => (state.faults[line] = refusal),
+          { [what]: "UNKNOWN" },
+          2,
+        );
+        assert.match(result.by[what].detail, /^permission denied/);
+      }
+      // Whereas a registry that is plainly not there is its to make.
+      const plain = await ran(made());
+      assert.equal(plain.by["registry blossm"].detail, "not there");
+      assert(plain.actions.includes("registry"));
+    });
+
+    it("a read that gives no answer, an answer that is not whole, a login that has expired and a limit on asking", async () => {
+      for (const [fault, detail] of [
+        [silent(), "gcloud gave no answer in a minute"],
+        [() => "{", "the answer was incomplete"],
+        [
+          failure("Please run: gcloud auth login to obtain new credentials"),
+          "the login has expired or is missing: run `gcloud auth login`",
+        ],
+        [
+          failure("RESOURCE_EXHAUSTED: Quota exceeded"),
+          "rate limited: run it again in a minute",
+        ],
+        [
+          Object.assign(new Error("spawn"), { code: "ENOENT" }),
+          "gcloud is not installed, or is not on the PATH",
+        ],
+      ]) {
+        const result = await heldBack(
+          detail,
+          (state) => (state.faults[SERVICES] = fault),
+          { APIs: "UNKNOWN" },
+          2,
+        );
+        assert.equal(result.by.APIs.detail, detail);
+      }
+    });
+
+    it("a project that is not there, is not ACTIVE, is under another parent or has another number", async () => {
+      await heldBack(
+        "gone",
+        (state) => delete state.project,
+        { [`project ${P}`]: "MISSING", billing: "MISSING" },
+        1,
+      );
+      await heldBack(
+        "deleted",
+        (state) => (state.project.lifecycleState = "DELETE_REQUESTED"),
+        { [`project ${P}`]: "DRIFT" },
+        1,
+      );
+      for (const parent of [
+        { type: "organization", id: "111111111111" },
+        { type: "folder", id: PARENT.split("/")[1] },
+        undefined,
+      ]) {
+        const result = await heldBack(
+          "parent",
+          (state) => (state.project.parent = parent),
+          { [`project ${P}`]: "DRIFT" },
+          1,
+        );
+        assert.equal(
+          result.by[`project ${P}`].detail,
+          "its parent is not config.yaml's projectSetup.development.parent",
+        );
+      }
+      // A number config.yaml already holds, which is not this project's.
+      const other = await heldBack(
+        "number",
+        (state) => (state.project.projectNumber = "210987654321"),
+        { [`project ${P}`]: "DRIFT" },
+        1,
+        numbered(),
+      );
+      assert.equal(numberIn(other.cwd), Number(N));
+      assert.equal(
+        other.by[`project ${P}`].detail,
+        "its number is not config.yaml's computeUrlIds.development",
+      );
+    });
+
+    it("billing that is off, or that another account pays", async () => {
+      await heldBack(
+        "off",
+        (state) => (state.billing = { billingEnabled: false }),
+        { billing: "MISSING", "billing account": "MISSING" },
+        1,
+      );
+      const other = await heldBack(
+        "another",
+        (state) =>
+          (state.billing.billingAccountName =
+            "billingAccounts/9F8E7D-6C5B4A-392817"),
+        { billing: "READY", "billing account": "DRIFT" },
+        1,
+      );
+      assert.equal(
+        other.by["billing account"].detail,
+        "linked to a different account",
+      );
+      assert(!other.text.includes("9F8E7D"));
+    });
+
+    it("a registry that is there and is not Docker", async () => {
+      const result = await heldBack(
+        "maven",
+        (state) => (state.repositories[`${R}/blossm`] = { format: "MAVEN" }),
+        { "registry blossm": "DRIFT" },
+        1,
+      );
+      assert.equal(result.by["registry blossm"].detail, "not Docker");
+    });
+  });
+
+  describe("applying", () => {
+    it("enables the APIs, then creates the registry, then writes the number, and checks again", async () => {
+      const state = made();
+      const cwd = workspace();
+      const file = path.join(cwd, "config.yaml");
+      fs.chmodSync(file, 0o640);
+      const before = fs.readFileSync(file, "utf8");
+      const result = await applied(state, { cwd });
+      // In order: what it read, what it changed, what it read again.
+      assert.deepEqual(
+        result.ran.map((args) => args.join(" ")),
+        [
+          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
+          `${ENABLE} ${apis.baseline.join(" ")} --project=${P} --account=${OPERATOR} --format=none`,
+          `${CREATE} blossm --repository-format=docker --location=${R} --project=${P} --account=${OPERATOR} --format=none`,
+          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
+        ],
+      );
+      assert.deepEqual(result.changes(), [ENABLED, CREATED]);
+      assert.deepEqual(state.repositories, {
+        [`${R}/blossm`]: { format: "DOCKER" },
+      });
+      assert.deepEqual([...state.apis].sort(), [...apis.baseline].sort());
+      assert.deepEqual(result.statuses, READY);
+      assert.equal(result.code, 0);
+      assert.equal(
+        result.text,
+        `Changed:
+  done     enable the baseline APIs
+  done     create the registry blossm
+  done     write the project's number to config.yaml
+
+READY  project ${P}
+READY  billing
+READY  billing account                      linked to the configured account
+READY  APIs
+READY  registry blossm
+READY  setup authority
+
+Every row is READY.`,
+      );
+      // config.yaml differs by the number alone, and is the file it was.
+      assert.equal(
+        fs.readFileSync(file, "utf8"),
+        before.replace(/^( +development:)$/m, `$1 ${N}`),
+      );
+      assert.equal(numberIn(cwd), Number(N));
+      assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+      assert.deepEqual(fs.readdirSync(cwd), fs.readdirSync(starter));
+    });
+
+    it("changes nothing and reads once when run again", async () => {
+      const state = made();
+      const cwd = workspace();
+      await applied(state, { cwd });
+      const held = structuredClone(state);
+      const text = fs.readFileSync(path.join(cwd, "config.yaml"), "utf8");
+      for (const again of [ran, applied]) {
+        const result = await again(state, { cwd });
+        assert.equal(result.code, 0);
+        assert.deepEqual(result.changes(), []);
+        assert.equal(result.ran.length, reads.length);
+        assert.match(result.text, /\n\nNo changes\.$/);
+        assert.deepEqual(result.statuses, READY);
+      }
+      assert.deepEqual(state, held);
+      assert.equal(
+        fs.readFileSync(path.join(cwd, "config.yaml"), "utf8"),
+        text,
+      );
+      // With the roles for changing it taken away again, there is still
+      // nothing to change, and so nothing they are needed for.
+      state.roles = ["roles/browser"];
+      const revoked = await applied(state, { cwd });
+      assert.equal(revoked.code, 0);
+      assert.deepEqual(revoked.by["setup authority"], {
+        ...revoked.by["setup authority"],
+        status: "READY",
+        detail: "not needed: there is nothing to change",
+      });
+      // An Owner is still said to be one.
+      state.roles.push("roles/owner");
+      const owner = await applied(state, { cwd });
+      assert.equal(owner.code, 1);
+      assert.equal(owner.by["setup authority"].status, "DRIFT");
+    });
+
+    it("stops at an API enablement that only partly happened, and finishes when run again", async () => {
+      const state = made();
+      const cwd = workspace();
+      state.faults[ENABLE] = (project) => {
+        project.apis.push(...apis.baseline.slice(0, 5));
+        throw failure("INTERNAL: the operation did not finish");
+      };
+      const first = await applied(state, { cwd });
+      assert.deepEqual(first.changes(), [ENABLED]);
+      assert.deepEqual(first.statuses, {
+        ...READY,
+        [`project ${P}`]: "MISSING",
+        APIs: "MISSING",
+        "registry blossm": "MISSING",
+      });
+      assert.equal(first.code, 1);
+      assert.equal(numberIn(cwd), null);
+      assert.deepEqual(state.repositories, {});
+      assert.match(
+        first.text,
+        /^Changed:\n {2}failed {3}enable the baseline APIs: gcloud did not do it\n {2}not run {2}create the registry blossm\n {2}not run {2}write the project's number to config\.yaml\n\n/,
+      );
+      assert.match(
+        first.text,
+        /\n\nNot every row is READY: plan again to see what is left\.$/,
+      );
+      // What it read again is what is said: the APIs that did come on are
+      // not asked for.
+      assert(!first.by.APIs.detail.includes(apis.baseline[0]));
+      assert(first.by.APIs.detail.includes("sqladmin.googleapis.com"));
+
+      state.faults = {};
+      const second = await applied(state, { cwd });
+      // The whole command again: enabling what is on does not fail.
+      assert.deepEqual(second.changes(), [ENABLED, CREATED]);
+      assert.equal(second.code, 0);
+      assert.deepEqual(second.statuses, READY);
+      assert.equal(numberIn(cwd), Number(N));
+    });
+
+    it("tries only the registry again when only the registry failed", async () => {
+      const state = made();
+      const cwd = workspace();
+      state.faults[CREATE] = denied;
+      const first = await applied(state, { cwd });
+      assert.deepEqual(first.changes(), [ENABLED, CREATED]);
+      assert.equal(first.code, 1);
+      assert.deepEqual(first.statuses, {
+        ...READY,
+        [`project ${P}`]: "MISSING",
+        "registry blossm": "MISSING",
+      });
+      assert.match(
+        first.text,
+        /\n {2}done {5}enable the baseline APIs\n {2}failed {3}create the registry blossm: permission denied, or the API is not enabled\n {2}not run {2}write/,
+      );
+      assert.equal(numberIn(cwd), null);
+
+      state.faults = {};
+      const second = await applied(state, { cwd });
+      assert.deepEqual(second.changes(), [CREATED]);
+      assert.equal(second.code, 0);
+      assert.equal(numberIn(cwd), Number(N));
+    });
+
+    it("lets what is there decide when the registry was made by another, or made with no answer", async () => {
+      // Made by another between the read and the command.
+      const raced = async (format) => {
+        const state = made();
+        const cwd = workspace();
+        state.faults[CREATE] = (project) => {
+          project.repositories[`${R}/blossm`] = { format };
+          throw exists;
+        };
+        return { state, cwd, result: await applied(state, { cwd }) };
+      };
+      const docker = await raced("DOCKER");
+      assert.equal(docker.result.by["registry blossm"].status, "READY");
+      // It stopped there all the same, and the number is left for next time.
+      assert.equal(docker.result.code, 1);
+      assert.equal(numberIn(docker.cwd), null);
+      docker.state.faults = {};
+      const next = await applied(docker.state, { cwd: docker.cwd });
+      assert.deepEqual(next.actions, []);
+      assert.deepEqual(next.changes(), []);
+      assert.equal(next.code, 0);
+      assert.equal(numberIn(docker.cwd), Number(N));
+
+      const maven = await raced("MAVEN");
+      assert.equal(maven.result.by["registry blossm"].status, "DRIFT");
+      assert.equal(maven.result.code, 1);
+      // And it is never made over.
+      maven.state.faults = {};
+      const blocked = await applied(maven.state, { cwd: maven.cwd });
+      assert.deepEqual(blocked.changes(), []);
+      assert.equal(maven.state.repositories[`${R}/blossm`].format, "MAVEN");
+
+      // No answer in time, with the registry made.
+      const late = made();
+      late.faults[CREATE] = (project, make) => {
+        make();
+        throw silent();
+      };
+      const made_ = await applied(late);
+      assert.equal(made_.by["registry blossm"].status, "READY");
+      assert.match(
+        made_.text,
+        /failed {3}create the registry blossm: gcloud gave no answer in a minute\n/,
+      );
+      assert.equal(made_.code, 1);
+
+      // No answer, and then no telling: nothing is proved.
+      const unknown = made();
+      unknown.faults[CREATE] = (project) => {
+        project.faults[REPOSITORY] = denied;
+        throw silent();
+      };
+      const unproved = await applied(unknown);
+      assert.equal(unproved.by["registry blossm"].status, "UNKNOWN");
+      assert.equal(unproved.code, 2);
+    });
+
+    it("leaves the project as it made it when config.yaml cannot be written, and writes it when run again", async () => {
+      const state = made();
+      const cwd = workspace();
+      const result = await applied(state, {
+        cwd,
+        write: () => {
+          throw Object.assign(new Error(`EACCES: ${LEAK}`), { code: "EACCES" });
+        },
+      });
+      assert.equal(result.code, 70);
+      assert.deepEqual(result.changes(), [ENABLED, CREATED]);
+      assert.deepEqual(result.statuses, {
+        ...READY,
+        [`project ${P}`]: "MISSING",
+      });
+      assert.match(
+        result.text,
+        /\n {2}failed {3}write the project's number to config\.yaml: config\.yaml could not be written \(EACCES\)\n/,
+      );
+      assert.equal(numberIn(cwd), null);
+
+      const again = await applied(state, { cwd });
+      assert.deepEqual(again.changes(), []);
+      assert.equal(again.code, 0);
+      assert.equal(numberIn(cwd), Number(N));
+      assert.match(
+        again.text,
+        /^Changed:\n {2}done {5}write the project's number to config\.yaml\n\n/,
+      );
+    });
+  });
+
+  describe("the number it writes", () => {
+    const write = (text, ...given) => {
+      const number = given.length ? given[0] : N;
+      const env = "development";
+      const dir = temporary("blossm-project-number-");
+      const file = path.join(dir, "config.yaml");
+      fs.writeFileSync(file, text, { mode: 0o600 });
+      const written = () => fs.readFileSync(file, "utf8");
+      return {
+        dir,
+        file,
+        written,
+        go: () => writeNumber({ file, env, number }),
+      };
+    };
+    const config = `# Kept.
+vendors:
+  cloud:
+    gcp:
+      computeUrlIds:
+        # The number.
+        development:
+        production: 555555555555 # Another's.
+      # After it.
+      dnsZone: zone
+`;
+
+    it("goes where the number is missing, with every other byte, the comments and the file's mode kept", () => {
+      const { dir, file, written, go } = write(config);
+      go();
+      assert.equal(
+        written(),
+        config.replace("development:\n", `development: ${N}\n`),
+      );
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      // Whole, or not at all: nothing is left beside it.
+      assert.deepEqual(fs.readdirSync(dir), ["config.yaml"]);
+      // One written as null, and one with no place yet.
+      for (const [from, to] of [
+        ["development:\n", "development: null\n"],
+        ["development:\n", "development: ~ # None yet.\n"],
+      ]) {
+        const other = write(config.replace(from, to));
+        other.go();
+        assert.equal(
+          yaml.parse(other.written()).vendors.cloud.gcp.computeUrlIds
+            .development,
+          Number(N),
+        );
+        assert.match(other.written(), /# Another's\.\n {6}# After it\.\n/);
+      }
+      const none = write(config.replace("        development:\n", ""));
+      none.go();
+      assert.deepEqual(
+        yaml.parse(none.written()).vendors.cloud.gcp.computeUrlIds,
+        { production: 555555555555, development: Number(N) },
+      );
+      assert.match(none.written(), /^# Kept\.\n/);
+    });
+
+    it("never goes over a number that is another's, and is nothing to do for the same one", () => {
+      const held = config.replace(
+        "development:\n",
+        "development: 210987654321\n",
+      );
+      const other = write(held);
+      assert.throws(other.go, /holds another number/);
+      assert.equal(other.written(), held);
+      assert.deepEqual(fs.readdirSync(other.dir), ["config.yaml"]);
+      const same = write(
+        config.replace("development:\n", `development: "${N}"\n`),
+      );
+      same.go();
+      assert.equal(
+        same.written(),
+        config.replace("development:\n", `development: "${N}"\n`),
+      );
+    });
+
+    it("is only ever a project number", () => {
+      for (const number of [
+        undefined,
+        null,
+        "",
+        "12a",
+        "-5",
+        "1e3",
+        "0",
+        "99999999999999999999",
+        `${N}\nnetwork: other.test`,
+      ]) {
+        const { written, go } = write(config, number);
+        assert.throws(go, /not a project number/, `${number}`);
+        assert.equal(written(), config);
+      }
+    });
+  });
+
+  describe("what it runs gcloud with", () => {
+    it("is gcloud itself, given no input, a minute, and made to ask its questions", async () => {
+      const calls = [];
+      let ended = 0;
+      const exec = (file, args, options, callback) => {
+        calls.push({ file, args, options });
+        setImmediate(() => callback(null, "out", ""));
+        return { stdin: { end: () => ended++ } };
+      };
+      const held = process.env.CLOUDSDK_CORE_DISABLE_PROMPTS;
+      // An operator who has turned gcloud's questions off.
+      process.env.CLOUDSDK_CORE_DISABLE_PROMPTS = "1";
+      try {
+        assert.equal(await spawned(["services", "enable"], exec), "out");
+      } finally {
+        if (held === undefined)
+          delete process.env.CLOUDSDK_CORE_DISABLE_PROMPTS;
+        else process.env.CLOUDSDK_CORE_DISABLE_PROMPTS = held;
+      }
+      const [{ file, args, options }] = calls;
+      assert.equal(file, "gcloud");
+      assert.deepEqual(args, ["services", "enable"]);
+      assert.equal(ended, 1);
+      assert.equal(options.timeout, 60_000);
+      assert.equal(options.env.CLOUDSDK_CORE_DISABLE_PROMPTS, "0");
+      assert.deepEqual(
+        Object.keys(options).sort(),
+        Object.keys(unattended()).sort(),
+      );
+      // What gcloud printed goes with the failure, for its kind to be told.
+      const failing = (file, args, options, callback) => {
+        setImmediate(() => callback(new Error("failed"), "", "why"));
+        return { stdin: { end() {} } };
+      };
+      await assert.rejects(spawned([], failing), { stderr: "why" });
+    });
+
+    it("has no --quiet and no answer given for it, in any command it makes", async () => {
+      const result = await applied(made());
+      assert.equal(result.ran.length, 2 * reads.length + 2);
+      for (const args of result.ran) {
+        assert(!args.some((arg) => /^(--quiet|-q)$/.test(arg)));
+        assert.equal(
+          args.filter((arg) => arg == `--account=${OPERATOR}`).length,
+          1,
+        );
+        // Each is of the one project, and of no other.
+        const of = args.filter((arg) => /^--(billing-)?project=/.test(arg));
+        assert(args.includes(P) || of.length, args.join(" "));
+        for (const arg of of) assert.equal(arg.split("=")[1], P);
+      }
+    });
+
+    it("can change nothing but the APIs and the registry", async () => {
+      const state = made();
+      const stand = gcloud(state);
+      const { apply, shown } = mutator({
+        project: P,
+        region: R,
+        account: OPERATOR,
+        run: stand.run,
+      });
+      for (const not of [
+        "projects create",
+        "projects delete",
+        "projects move",
+        "projects update",
+        "billing projects link",
+        "billing projects unlink",
+        "projects add-iam-policy-binding",
+        "projects set-iam-policy",
+        "artifacts repositories add-iam-policy-binding",
+        "artifacts repositories delete",
+        "artifacts repositories update",
+        "services disable",
+        "run deploy",
+        "builds submit",
+        "secrets versions access",
+        "secrets create",
+        "iam service-accounts create",
+        ["projects", "delete", P],
+        ["services", "disable", "run.googleapis.com"],
+        [
+          "secrets",
+          "versions",
+          "access",
+          "1",
+          "--secret=blossm-postgres-password",
+        ],
+        // What the contract has that is no command, and what every object has.
+        "number",
+        "constructor",
+        "__proto__",
+        "toString",
+        undefined,
+      ]) {
+        await assert.rejects(
+          async () => apply(not),
+          /^Error: That is not a change project setup makes\.$/,
+          `${not}`,
+        );
+        assert.throws(() => shown(not), /not a change project setup makes/);
+      }
+      assert.deepEqual(stand.ran, []);
+      assert.deepEqual(state, made());
+      // The two it has, as the contract words them.
+      assert.deepEqual(
+        Object.keys(baseline.actions).filter((id) => baseline.actions[id].argv),
+        ["apis", "registry"],
+      );
+      assert.deepEqual(await apply("apis"), {});
+      assert.deepEqual(await apply("registry"), {});
+      assert.deepEqual(stand.changes(), [ENABLED, CREATED]);
+      // A failure is its kind, and not what gcloud printed.
+      assert.deepEqual(await apply("registry"), {
+        failed: "gcloud did not do it",
+      });
+    });
+  });
+
+  // The command itself, with a `gcloud` of the test's own first on the PATH:
+  // the stand-in above as a program, which keeps the project in a file and
+  // writes down what it is asked, with what it was given to ask it with.
+  describe("from the command line", () => {
+    let dir, asked, kept;
+    const program = () => {
+      dir = temporary("blossm-stand-in-gcloud-");
+      asked = path.join(dir, "asked");
+      kept = path.join(dir, "project.json");
+      fs.writeFileSync(asked, "");
+      fs.writeFileSync(
+        path.join(dir, "gcloud"),
+        `#!/usr/bin/env node
+(async () => {
+  const fs = require("node:fs");
+  const { gcloud, faulty } = await import(${JSON.stringify(
+    pathToFileURL(path.join(cliDir, "blossm/test/project_setup_stand_in.js"))
+      .href,
+  )});
+  // Answers only once nothing more can be typed to it.
+  for await (const typed of process.stdin) void typed;
+  const args = process.argv.slice(2);
+  fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify({
+    args,
+    prompts: process.env.CLOUDSDK_CORE_DISABLE_PROMPTS ?? null,
+  }) + "\\n");
+  const state = JSON.parse(fs.readFileSync(${JSON.stringify(kept)}, "utf8"));
+  const faults = state.faults;
+  state.faults = faulty(faults);
+  try {
+    process.stdout.write(await gcloud(state).run(args));
+    fs.writeFileSync(${JSON.stringify(kept)}, JSON.stringify({ ...state, faults }));
+  } catch (error) {
+    process.stderr.write(\`ERROR: \${error.stderr ?? error.message}\\n\`);
+    process.exitCode = 1;
+  }
+})();
+`,
+        { mode: 0o755 },
+      );
+    };
+    const keep = (state) => fs.writeFileSync(kept, JSON.stringify(state));
+    const held = () => JSON.parse(fs.readFileSync(kept, "utf8"));
+    const lines = () =>
+      fs
+        .readFileSync(asked, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    const blossm = (cwd, ...args) => {
+      const result = spawnSync(
+        process.execPath,
+        [bin, "project", "setup", ...args],
+        {
+          cwd,
+          encoding: "utf8",
+          env: {
+            PATH: `${dir}${path.delimiter}${path.dirname(process.execPath)}`,
+            // As an operator who has turned gcloud's questions off has it.
+            CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
+          },
+        },
+      );
+      said.push(result.stdout, result.stderr);
+      return result;
+    };
+    const named = [
+      ...["-e", "development", "--for", store],
+      ...["--project", P, "--account", OPERATOR],
+    ];
+
+    it("plans, applies, and then has nothing left to do", () => {
+      program();
+      keep(made());
+      const cwd = workspace();
+      const plan = blossm(cwd, ...named, "--plan");
+      assert.equal(plan.status, 1, plan.stderr);
+      assert.equal(plan.stderr, "");
+      assert.match(
+        plan.stdout,
+        /^MISSING {2}project example-network-development {2}config\.yaml's computeUrlIds\.development is not written\n/,
+      );
+      assert.match(
+        plan.stdout,
+        /\nPlan:\n {2}1\. enable the baseline APIs\n {5}gcloud services enable [a-z. ]+ --project=example-network-development --account=<selected-account> --format=none\n {2}2\. create the registry blossm\n/,
+      );
+      assert.match(
+        plan.stdout,
+        /--apply --adopt example-network-development\n$/,
+      );
+      assert.deepEqual(held(), made());
+      assert.equal(numberIn(cwd), null);
+      assert.equal(lines().length, reads.length);
+
+      fs.writeFileSync(asked, "");
+      const apply = blossm(cwd, ...named, "--apply", "--adopt", P);
+      assert.equal(apply.status, 0, apply.stderr);
+      assert.match(apply.stdout, /\n\nEvery row is READY\.\n$/);
+      assert.equal(numberIn(cwd), Number(N));
+      const now = held();
+      assert.deepEqual(
+        { ...now, apis: now.apis.sort() },
+        { ...done(), apis: [...apis.baseline].sort() },
+      );
+      const calls = lines();
+      assert.deepEqual(
+        calls.map(({ args }) => args.join(" ")),
+        [
+          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
+          `${ENABLE} ${apis.baseline.join(" ")} --project=${P} --account=${OPERATOR} --format=none`,
+          `${CREATE} blossm --repository-format=docker --location=${R} --project=${P} --account=${OPERATOR} --format=none`,
+          ...reads.map((line) => `${line} --format=json --account=${OPERATOR}`),
+        ],
+      );
+      // Every one was made to ask, and each had its input closed: the
+      // stand-in answers only once it is.
+      for (const { prompts } of calls) assert.equal(prompts, "0");
+
+      fs.writeFileSync(asked, "");
+      const again = blossm(cwd, ...named);
+      assert.equal(again.status, 0, again.stderr);
+      assert.match(again.stdout, /\n\nNo changes\.\n$/);
+      assert.equal(lines().length, reads.length);
+      for (const { args } of lines())
+        assert.match(args.join(" "), / (describe|list|get-iam-policy) /);
+    }).timeout(120000);
+
+    it("exits 64 with nothing asked when refused, 2 when a read proves nothing and 70 on a fault of its own", () => {
+      program();
+      keep(made());
+      const cwd = workspace();
+      for (const [args, message] of [
+        [
+          [...named, "--apply"],
+          /^Refused: --apply changes a project only when --adopt names it too, exactly as --project does\.\n$/,
+        ],
+        [
+          [...named, "--plan", "--apply", "--adopt", P],
+          /^Refused: --plan and --apply are not given together\.\n$/,
+        ],
+        [
+          [...named, "--adopt", P],
+          /^Refused: --adopt is given with --apply only\.\n$/,
+        ],
+        [
+          [...named, "--apply", "--adopt", P, "--force"],
+          /^Refused: blossm project setup takes: /,
+        ],
+        [
+          [...named, "--apply", "--adopt", P, "--yes"],
+          /^Refused: blossm project setup takes: /,
+        ],
+        [
+          ["-e", "development", "--for", store, "--project", P],
+          /^Refused: Name the environment, the procedure, the project and the account/,
+        ],
+        [
+          ["--for", store, "--project", P, "--account", OPERATOR],
+          /^Refused: Name the environment/,
+        ],
+        [
+          [
+            ...named.slice(0, 4),
+            "--project",
+            "another-project",
+            "--account",
+            OPERATOR,
+          ],
+          /^Refused: config\.yaml's development project is not another-project\.\n$/,
+        ],
+      ]) {
+        const refused = blossm(cwd, ...args);
+        assert.equal(refused.status, 64, args.join(" "));
+        assert.match(refused.stderr, message);
+        assert.equal(refused.stdout, "");
+      }
+      assert.deepEqual(lines(), []);
+      assert.deepEqual(held(), made());
+
+      // Refused reads, with what gcloud printed about them.
+      keep({
+        ...made(),
+        faults: Object.fromEntries(reads.map((line) => [line, "denied"])),
+      });
+      const unknown = blossm(cwd, ...named, "--apply", "--adopt", P);
+      assert.equal(unknown.status, 2, unknown.stderr);
+      assert.match(
+        unknown.stdout,
+        /^UNKNOWN {2}project example-network-development {2}permission denied, or the API is not enabled: roles\/browser and roles\/serviceusage\.serviceUsageConsumer would let it be read\n/,
+      );
+      assert.match(
+        unknown.stdout,
+        /\n\nNothing is changed while these are not READY: project example-network-development, billing, billing account, APIs, registry blossm, setup authority\.\n$/,
+      );
+      assert.equal(lines().length, reads.length);
+
+      // An answer no read expects: it stops, says only the kind of fault
+      // and changes nothing.
+      fs.writeFileSync(asked, "");
+      keep({ ...made(), faults: { [SERVICES]: "nonsense" } });
+      const fault = blossm(cwd, ...named, "--apply", "--adopt", P);
+      assert.equal(fault.status, 70);
+      assert.equal(fault.stdout, "");
+      assert.equal(
+        fault.stderr,
+        "Failed: project setup stopped on a fault of its own (TypeError). Plan again to see what the project holds.\n",
+      );
+      for (const { args } of lines())
+        assert.match(args.join(" "), / (describe|list|get-iam-policy) /);
+      assert.equal(numberIn(cwd), null);
+    }).timeout(120000);
+  });
+
+  // Last, over everything every test above had it say.
+  describe("what it lets out", () => {
+    it("is never the operator's address, a member, the billing account or what gcloud printed", () => {
+      assert(said.length > 100);
+      const all = said.join("\n");
+      for (const never of [
+        OPERATOR,
+        OPERATOR.split("@")[0],
+        "example.test",
+        "user:",
+        "serviceAccount:",
+        "group:",
+        BILLING,
+        "billingAccounts",
+        ...LEAK.split(" "),
+        "ya29",
+        "etag",
+        "bindings",
+        "ERROR",
+        "PERMISSION_DENIED",
+        "ALREADY_EXISTS",
+        "INTERNAL",
+        PARENT.split("/")[1],
+      ])
+        assert(!all.includes(never), never);
+      // The commands a plan shows stand the account's place in.
+      assert(all.includes("--account=<selected-account>"));
+      assert(!/--account=(?!<selected-account>)/.test(all));
+    });
+
+    it("was all said without gcloud itself being reached", () => {
+      assert.equal(fs.existsSync(reached), false);
+    });
+  });
+});

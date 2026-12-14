@@ -1,6 +1,6 @@
 What a Google Cloud project holds before a Blossm procedure can be deployed to it, and who sees to each part.
 
-Everything here is said once and read by the builds a deployment generates, by `blossm secret create` and by `blossm project check`:
+Everything here is said once and read by the builds a deployment generates, by `blossm secret create`, by `blossm project check` and by `blossm project setup`:
 
 - `identities`, `pushIdentity`, `serviceAccount`, `serviceAgents`: the accounts every project has under the same name, and the ones Google makes.
 - `names`, `secretsRing`: the names of a project's own registry, buckets, secrets key ring, Cloud SQL instance, each store's database, login and password secret, DNS zone and node secret, and of the identity a procedure alone runs as. `blossm init` writes them into config.yaml.
@@ -8,11 +8,11 @@ Everything here is said once and read by the builds a deployment generates, by `
 - `projectSetup`: the choices config.yaml holds for making a project, read and checked.
 - `apis`: the APIs a project has enabled.
 - `grants`: the roles the build identity and the person deploying hold, each on the narrowest resource that takes it.
-- `holds`, `lacking`: whether a policy gives a member a role outright, and which of some roles it does not.
+- `holds`, `lacking`, `unnamed`: whether a policy gives a member a role outright, which of some roles it does not, and what is said of a thing config.yaml does not name.
 - `capabilities`: for each thing a deployment relies on, whether `bootstrap` (project setup), `deploy` (a procedure's own deployment) or `external` (a person) sees to it.
 - `operations`, `prerequisites`: what each command of a generated build, and each flag it is given, asks of the project.
 - `agentsOf`: the service agents a procedure's own deployment relies on.
-- `baseline`: the project, its billing, the baseline APIs and the registry, as the rows `blossm project check` reads them by, with the two commands that enable the APIs and create the registry, and the roles a person holds to run them. No command of Blossm runs those two yet.
+- `baseline`: the project, its billing, the baseline APIs and the registry, as the rows `blossm project check` and `blossm project setup` read them by, with which of them setup may make READY, the two commands it runs to enable the APIs and create the registry, and the roles a person holds while it does. `blossm project setup` has been run against a stand-in for gcloud only, never against a real project.
 
 A deployment's own narrower rules stay where they are: its names, its key steps, its event rules and the grants it makes to a procedure's runtime identity.
 

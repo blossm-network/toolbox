@@ -1,0 +1,224 @@
+import fs from "node:fs";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import yaml from "yaml";
+
+import { baseline, names } from "@blossm/gcp-project-contract";
+
+import load, { Refusal } from "../load.js";
+import reader from "../gcloud.js";
+import mutator from "./gcloud.js";
+import { changed, code, planned, slice } from "./plan.js";
+
+// `blossm project setup -e <env> --for <procedure> --project <project-id>
+// --account <operator> [--plan | --apply --adopt <project-id>]`: brings a
+// project that is already made, under its parent and paid for, to hold the
+// baseline APIs and the registry, and writes its number to config.yaml.
+//
+// It plans unless told to apply, and applies only to a project named three
+// times over: by config.yaml, by --project and by --adopt. It makes no
+// project, links no billing account and grants no role: those are its
+// owner's, and it only checks them. The answer is the rows and the exit code:
+//
+//   0   nothing to change, or everything applied and every row READY
+//   1   a plan with something to change, or something MISSING or in DRIFT
+//   2   a read, or what a change left, proved nothing (UNKNOWN)
+//   64  refused, with nothing read
+//   70  stopped on a fault of its own, or config.yaml could not be written
+const usage =
+  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> [--plan | --apply --adopt <project-id>]";
+const refuse = (message) => {
+  throw new Refusal(message);
+};
+
+// The command line as what it says. A flag setup does not have, a word that
+// is no flag and a flag with nothing after it are refused, and not said
+// back: what was typed can be an address.
+export const flags = (args) => {
+  try {
+    return {
+      ...parseArgs({
+        args,
+        options: {
+          env: { type: "string", short: "e" },
+          for: { type: "string", short: "f" },
+          project: { type: "string", short: "p" },
+          account: { type: "string", short: "a" },
+          plan: { type: "boolean" },
+          apply: { type: "boolean" },
+          adopt: { type: "string" },
+        },
+        strict: true,
+        allowPositionals: false,
+      }).values,
+    };
+  } catch {
+    return refuse(`blossm project setup takes: ${usage}.`);
+  }
+};
+
+// The project's number, written to config.yaml where it says none: only
+// those characters change, so every comment, every other environment and
+// the file's mode are as they were. The whole file is written beside the
+// old one and takes its place at once. A number that is already there is
+// never written over.
+export const writeNumber = ({ file, env, number }) => {
+  if (
+    !/^[1-9][0-9]*$/.test(`${number}`) ||
+    !Number.isSafeInteger(Number(number))
+  )
+    throw new Error("What was read is not a project number.");
+  const text = fs.readFileSync(file, "utf8");
+  const document = yaml.parseDocument(text);
+  const at = ["vendors", "cloud", "gcp", "computeUrlIds", env];
+  const held = document.getIn(at);
+  if (held != null) {
+    if (`${held}` == `${number}`) return;
+    throw new Error("config.yaml holds another number.");
+  }
+  // Where the empty value is, or would be were it written.
+  const [from, to] = document.getIn(at, true)?.range ?? [];
+  document.setIn(at, Number(number));
+  const next =
+    from === undefined
+      ? document.toString({ lineWidth: 0 })
+      : `${text.slice(0, from)}${from == to ? " " : ""}${number}${text.slice(to)}`;
+  if (!isDeepStrictEqual(yaml.parse(next), document.toJS()))
+    throw new Error("config.yaml could not be written to as it is laid out.");
+  const beside = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(beside, next, { flag: "wx" });
+    fs.chmodSync(beside, fs.statSync(file).mode);
+    fs.renameSync(beside, file);
+  } finally {
+    fs.rmSync(beside, { force: true });
+  }
+};
+
+// Setup itself, apart from the command line: `run` stands in for gcloud in
+// tests, and `write` for the writing of config.yaml. Everything that can be
+// refused is, before anything is read.
+export const setup = async ({
+  target,
+  env,
+  project,
+  account,
+  plan,
+  apply,
+  adopt,
+  cwd,
+  run,
+  write = writeNumber,
+}) => {
+  if (!env || !target || !project || !account)
+    refuse(
+      "Name the environment, the procedure, the project and the account: -e <env> --for <procedure> --project <project-id> --account <operator>.",
+    );
+  if (plan && apply) refuse("--plan and --apply are not given together.");
+  if (!apply && adopt !== undefined)
+    refuse("--adopt is given with --apply only.");
+  if (apply && adopt !== project)
+    refuse(
+      "--apply changes a project only when --adopt names it too, exactly as --project does.",
+    );
+
+  // config.yaml, the procedure and the project as they are now: read again
+  // after a change, since the number is config.yaml's.
+  const inspect = async () => {
+    const loaded = load({ target, env, project, cwd });
+    const choices = `config.yaml vendors.cloud.gcp.projectSetup.${env}`;
+    if (!loaded.setup) refuse(`${choices} is not set.`);
+    for (const choice of ["parent", "billingAccount"])
+      if (loaded.setup[choice] == null)
+        refuse(`${choices}.${choice} is not set.`);
+    const registry = names.registry(loaded.region, loaded.project);
+    if (loaded.registry != registry)
+      refuse(
+        `config.yaml vendors.cloud.gcp.registries.${env} must be ${registry}, the registry project setup makes.`,
+      );
+    const gcloud = reader({
+      projects: [loaded.project],
+      account,
+      ...(run && { run }),
+    });
+    return { loaded, ...(await slice({ ...loaded, account, ...gcloud })) };
+  };
+
+  const found = await inspect();
+  const { loaded } = found;
+  const change = mutator({
+    project: loaded.project,
+    region: loaded.region,
+    account,
+    ...(run && { run }),
+  });
+  if (!apply || !found.actions.length)
+    return {
+      ...found,
+      code: code(found),
+      text: planned(found, {
+        shown: change.shown,
+        project: loaded.project,
+        path: `vendors.cloud.gcp.computeUrlIds.${env}`,
+      }),
+    };
+
+  // In the contract's order, stopping at the first that fails. Nothing that
+  // was done is undone: what is left is planned again by the next run.
+  const applied = [];
+  let unwritten = false;
+  for (const id of found.actions) {
+    if (applied.some(({ failed }) => failed))
+      applied.push({ id, skipped: true });
+    else if (baseline.actions[id].argv)
+      applied.push({ id, ...(await change.apply(id)) });
+    else
+      try {
+        write({ file: loaded.file, env, number: found.number });
+        applied.push({ id });
+      } catch (error) {
+        unwritten = true;
+        // Its kind and no more: a fault's own words can carry a path.
+        applied.push({
+          id,
+          failed: `config.yaml could not be written${typeof error?.code == "string" ? ` (${error.code})` : ""}`,
+        });
+      }
+  }
+  // What is there now decides, whatever each command answered.
+  const after = await inspect();
+  return {
+    ...after,
+    applied,
+    code: unwritten ? 70 : code(after),
+    text: changed(applied, after),
+  };
+};
+
+export default async (args) => {
+  try {
+    const input = flags(args);
+    const { code, text } = await setup({
+      target: input.for,
+      env: input.env,
+      project: input.project,
+      account: input.account,
+      plan: input.plan,
+      apply: input.apply,
+      adopt: input.adopt,
+    });
+    console.log(text);
+    process.exitCode = code;
+  } catch (error) {
+    if (error instanceof Refusal) {
+      console.error(`Refused: ${error.message}`);
+      process.exitCode = 64;
+      return;
+    }
+    // Reads, and changes, may have been made by now. Only the kind of fault
+    // is said: nothing read, and nothing a fault's own words might carry.
+    console.error(
+      `Failed: project setup stopped on a fault of its own (${error?.name ?? "Error"}). Plan again to see what the project holds.`,
+    );
+    process.exitCode = 70;
+  }
+};

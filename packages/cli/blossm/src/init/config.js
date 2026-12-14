@@ -91,7 +91,8 @@ vendors:
       projects:
         ${env}: ${project}
       # The project's number, used for the addresses of its services. It is
-      # not known until the project is made: write it here then.
+      # not known until the project is made: \`blossm project setup\` writes
+      # it here then.
       computeUrlIds:
         ${env}:
       # The Cloud DNS managed zone of ${domain}.

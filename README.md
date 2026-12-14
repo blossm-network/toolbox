@@ -288,8 +288,8 @@ The `config.yaml` init writes is for one environment and one way of running it:
 
 Three things init cannot know are left empty for you to fill in:
 
-* `vendors.cloud.gcp.computeUrlIds`, the project's number, once the project is made.
-* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: its parent, its billing account and the size of its database. `blossm project check` compares the parent and the billing account with the project's. Nothing reads the size of the database yet.
+* `vendors.cloud.gcp.computeUrlIds`, the project's number. `blossm project setup` writes it once the project is made, or you can.
+* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: its parent, its billing account and the size of its database. `blossm project check` and `blossm project setup` compare the parent and the billing account with the project's, and setup asks for both before it does anything. Nothing reads the size of the database yet.
 * For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `blossm secret create` under the `secretName` beside it.
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
@@ -410,6 +410,45 @@ The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on t
 
 A row whose read was refused names the role that would let it be read, and the last line lists every such role. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
 
+## Setting up a project's APIs and registry
+
+`blossm project setup` does the first part of what the check asks for, and only that part: it enables the baseline APIs, creates the Artifact Registry repository `blossm` and writes the project's number to **config.yaml**. The identities, buckets, database, DNS zone and keys the check also reports are not its to make yet.
+
+It has been tested against a stand-in for `gcloud` only. It has never been run against a real project, so nothing here is a record of what Google Cloud does with it. In particular, a project that was just made may refuse the read of its registry until the Artifact Registry API is on, or the reads of the project itself until the Cloud Resource Manager API is: that has not been tried. A read that is refused is `UNKNOWN`, and setup changes nothing while a row is.
+
+You make the project and link its billing account yourself. Setup makes no project, links no account and grants no role. Before you run it:
+
+* Write what the project is under and the account that pays into **config.yaml**, as `vendors.cloud.gcp.projectSetup.<env>.parent` (`organizations/<id>` or `folders/<id>`) and `.billingAccount`. The size of the database can wait.
+* Hold these three roles on the project yourself, each granted to your account directly and without a condition: `roles/browser`, `roles/serviceusage.serviceUsageAdmin` and `roles/artifactregistry.admin`. A role held through a group, or under a condition, is not counted. An account that is the project's Owner or Editor holds setup back, as it is `DRIFT` in the check, and whoever makes a project is its Owner: grant the three roles and remove that one first.
+
+From your workspace, see what it would do:
+
+```
+blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com
+```
+
+That is a plan, which is what you get unless you ask for more. It reads the project, prints a row for the project, its billing, its billing account, its APIs, its registry and what you hold, in the statuses of the check, and then lists each change it would make with the `gcloud` command it would run. Your address is not printed: the commands show `--account=<selected-account>` in its place. Nothing is changed.
+
+To make the changes, name the project once more:
+
+```
+blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --apply --adopt example-network-development
+```
+
+`--adopt` must be exactly the project `--project` and **config.yaml** name. There is no flag that skips it, and none that forces anything. Setup then runs, in this order and only for what is missing:
+
+1. `gcloud services enable` with all sixteen baseline APIs in one command.
+2. `gcloud artifacts repositories create blossm --repository-format=docker` in your region, only when a read has shown there is no such repository.
+3. The project's number, written to `vendors.cloud.gcp.computeUrlIds.<env>`. Only those characters of **config.yaml** change, and a number that is already there is never written over.
+
+It stops at the first of these that fails, undoes nothing, and reads the project again: the rows it prints last are what is there, whatever each command answered. Run it again to go on from there. Once everything is there a plan says `No changes.` and no longer asks for the three roles, though each of its reads still has to be allowed.
+
+Setup changes something only for a row that is `MISSING` in one of three ways: the number is not written, an API is off, or the repository is not there. A project that is not there, is not `ACTIVE` or is under another parent, billing that is off or paid by another account, a repository that is not Docker, a number that is another project's, and any read that was refused all hold it back, and it says which rows did.
+
+Every `gcloud` it runs is given `--account` and the project, no input, one minute and no `--quiet`, so a question `gcloud` would ask stops the command instead of being answered for you.
+
+It exits 0 when there is nothing to change or everything applied and every row is `READY`, 1 when a plan has something to change or something is `MISSING` or in `DRIFT`, 2 when a read or the result of a change proved nothing, 64 when it refused before reading anything, and 70 when it stopped on a fault of its own or could not write **config.yaml**. It refuses before reading anything when a flag is missing or is not one of its own, when `--plan` and `--apply` or `--adopt` without `--apply` are given, when the project is not the one **config.yaml** names, when `projectSetup` leaves the parent or the billing account empty, when the registry in **config.yaml** is not `<region>-docker.pkg.dev/<project>/blossm`, and for everything the check refuses.
+
 1. [Compute](#compute)
 2. [Databases](#databases)
 
@@ -451,7 +490,7 @@ You should now have access to GCP under your new Google account!
 1. Go to GCP. Create separate projects called "production", "sandbox", "staging", and "development" where each environment is contained within your domain’s organization. The project ID’s can be whatever.
     * Set the billing account for the projects when prompted.
 
-2. Each project's id is the `--project` you give `blossm init` for that environment, written under **vendors.cloud.gcp.projects** in **config.yaml**. Write the project's number under **vendors.cloud.gcp.computeUrlIds**.
+2. Each project's id is the `--project` you give `blossm init` for that environment, written under **vendors.cloud.gcp.projects** in **config.yaml**. Write the project's number under **vendors.cloud.gcp.computeUrlIds**, or let `blossm project setup` write it.
 
 #### CLI prereqs
 
