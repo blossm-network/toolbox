@@ -2,21 +2,24 @@ domain: session
 service: core
 
 # Specifies commands that get forwarded to the core layer network to fulfill.
+# Each keeps what the core asks of its caller. `protection: context` asks
+# for no token, and reads the context of one that is sent. `privileges: none`
+# asks for a valid access token and no privilege.
 commands:
   - name: start
-    protection: none
+    protection: context
     service: core
     network: $core
   - name: save
-    protection: none
+    privileges: none
     service: core
     network: $core
   - name: change-scene
-    protection: none
+    protection: context
     service: core
     network: $core
   - name: terminate
-    protection: none
+    protection: context
     service: core
     network: $core
 

@@ -39,7 +39,7 @@ describe("Starter configuration contracts", () => {
   it("selects configured core registries without an unrelated base flag", () => {
     assert.equal(
       registry(starter(), "development", "local-registry"),
-      "us-east1-docker.pkg.dev/core-project/blossm",
+      "us-east1-docker.pkg.dev/example-core-development/blossm",
     );
     for (const env of ["production", "sandbox", "staging", "development"])
       for (const config of [
@@ -88,7 +88,6 @@ describe("Starter configuration contracts", () => {
       for (const command of config.commands) {
         assert.equal(command.network, "$core");
         assert.equal(command.service, "core");
-        assert.equal(command.protection, "none");
       }
       if (domain === "challenge")
         assert.equal(config.commands[0].key, "challenge");

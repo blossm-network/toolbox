@@ -1,22 +1,22 @@
 # Read by the Blossm CLI. Written by `blossm init` for the development
 # environment of a network built around another network's core.
-network: satellite.network
+network: satellite.test
 
 # The network whose core this one is built around. Its sessions, accounts
 # and roles are the core's, reached through the core's gateways.
 core:
-  network: core.network
+  network: core.test
   # Where a build pulls the core's images from. The core's owner grants this
   # project's build identity leave to read it.
   registries:
-    development: us-east1-docker.pkg.dev/core-project/blossm
+    development: us-east1-docker.pkg.dev/example-core-development/blossm
 
 # The key this network's services call the core with. The core gives the
 # root when it registers this network: write it here. Store the secret that
 # comes with it under secretName with `blossm secret create`. The secret is
 # never written here.
 dependencies:
-  core.network:
+  core.test:
     keys:
       development:
         root:
@@ -25,10 +25,10 @@ dependencies:
 # Snapshots are taken on this schedule: once a day at 5 am.
 blockSchedule: "0 5 * * *"
 
-# The hostname prefix of each environment: development is dev.satellite.network.
+# The hostname prefix of each environment: development is development.satellite.test.
 # A network and the core it is built around use the same prefixes.
 environmentPrefixes:
-  development: "dev."
+  development: "development."
 
 vendors:
   cloud:
@@ -39,8 +39,8 @@ vendors:
       # not known until the project is made: write it here then.
       computeUrlIds:
         development:
-      # The Cloud DNS managed zone of dev.satellite.network.
-      dnsZone: dev-satellite-network
+      # The Cloud DNS managed zone of development.satellite.test.
+      dnsZone: development-satellite-test
       registries:
         development: us-east1-docker.pkg.dev/example-network-development/blossm
       # Runs every build. No procedure runs as it: each names the identity

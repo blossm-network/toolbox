@@ -3,40 +3,44 @@ import path from "path";
 import inquirer from "inquirer";
 import normalize from "@blossm/normalize-cli";
 import roboSay from "@blossm/robo-say";
-import { serviceAccount } from "@blossm/gcp-project-contract";
+import runtimeIdentity from "@blossm/init-cli-template/runtime_identity.js";
 import { fileURLToPath } from "url";
 import { dirname } from "path";
 
 import config from "./config.js";
+import validate from "./input.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const { prompt } = inquirer;
 
-// The starter's procedures, and the name of the identity each alone runs
-// as. No procedure shares one, and config.yaml names no default for them.
-const procedures = {
-  "services/animals/domains/bird/event_store": "blossm-bird",
-  "services/animals/domains/bird/commands/chirp": "blossm-bird-chirp",
-  "services/animals/domains/bird/command_gateway": "blossm-bird-gateway",
-  "views/stores/dashboard/view_store": "blossm-dashboard",
-  "views/stores/dashboard/projection": "blossm-dashboard-projection",
-  "views/view_gateway": "blossm-view-gateway",
-};
-// What only a network built around another's core gets: the gateways that
-// send its sessions and challenge answers on to that core.
-const forwarding = {
-  "services/base/domains/session/command_gateway": "blossm-session-gateway",
-  "services/base/domains/challenge/command_gateway": "blossm-challenge-gateway",
-};
+// The starter's procedures. A core's own services are not in the starter,
+// so it holds no projection: a core's projection pushes each update through
+// them, and could not be deployed from here. A network built around
+// another's core reaches them through that core's gateways, and gets the
+// projection and the two gateways that send sessions and challenge answers
+// on to the core.
+const procedures = [
+  "services/animals/domains/bird/event_store",
+  "services/animals/domains/bird/commands/chirp",
+  "services/animals/domains/bird/command_gateway",
+  "views/stores/dashboard/view_store",
+  "views/view_gateway",
+];
+// The folders only a satellite gets, and the procedures in them.
+const satelliteOnly = ["views/stores/dashboard/projection", "services/base"];
+const forwarding = [
+  "views/stores/dashboard/projection",
+  "services/base/domains/session/command_gateway",
+  "services/base/domains/challenge/command_gateway",
+];
 
 const create = async (input) => {
   const satellite = input.kind == "satellite";
-  if (satellite && !(input.coreNetwork && input.coreRegistry))
-    throw new Error(
-      "A satellite names its core: add --core-network, and --core-registry with the core's Artifact Registry path for this environment.",
-    );
+  const written = [...procedures, ...(satellite ? forwarding : [])];
+  // Before the target is looked at, let alone replaced.
+  validate(input, written);
 
   const blossmDir = path.resolve(process.cwd(), input.dir || "");
 
@@ -63,26 +67,27 @@ const create = async (input) => {
   }
 
   fs.writeFileSync(path.resolve(blossmDir, "config.yaml"), config(input));
-  await fs.copy(
-    path.resolve(__dirname, "template_services"),
-    path.resolve(blossmDir, "services"),
-    { filter: (from) => satellite || path.basename(from) != "base" },
-  );
-  await fs.copy(
-    path.resolve(__dirname, "template_views"),
-    path.resolve(blossmDir, "views"),
-  );
-  for (const [at, name] of Object.entries({
-    ...procedures,
-    ...(satellite && forwarding),
-  }))
+  for (const part of ["services", "views"])
+    await fs.copy(
+      path.resolve(__dirname, `template_${part}`),
+      path.resolve(blossmDir, part),
+      {
+        filter: (from) =>
+          satellite ||
+          !satelliteOnly.some(
+            (folder) =>
+              from ==
+              path.resolve(
+                __dirname,
+                folder.replace(/^(services|views)/, "template_$1"),
+              ),
+          ),
+      },
+    );
+  for (const at of written)
     fs.appendFileSync(
       path.resolve(blossmDir, at, "blossm.yaml"),
-      `
-# The identity this procedure alone runs as. Its first deployment makes it.
-runtimeServiceAccounts:
-  ${input.env}: ${serviceAccount(name, input.project)}
-`,
+      runtimeIdentity({ at, projects: { [input.env]: input.project } }),
     );
 };
 
@@ -109,6 +114,15 @@ export default async (args) => {
         type: String,
         choices: ["production", "sandbox", "staging", "development"],
         default: "development",
+      },
+      // What comes before the network in this environment's hostnames, as
+      // "development." or "" for none. Never guessed: it is in every address
+      // the network is reached at.
+      {
+        name: "environment-prefix",
+        short: "x",
+        type: String,
+        required: true,
       },
       { name: "core-network", short: "c", type: String },
       { name: "core-registry", short: "g", type: String },

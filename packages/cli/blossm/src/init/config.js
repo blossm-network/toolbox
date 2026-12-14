@@ -1,4 +1,3 @@
-import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import {
   identities,
   names,
@@ -10,31 +9,32 @@ import {
 // procedure names its own runtime identity in its blossm.yaml, images go to
 // Artifact Registry, both stores are PostgreSQL and there is no VPC connector.
 //
-// The fixed names come from @blossm/gcp-project-contract. The names a
-// project chooses for itself are first said here, and config.yaml is where
-// everything else reads them from: the DNS zone, the Cloud SQL instance, and
-// each store's database, login and password secret.
+// Every name comes from @blossm/gcp-project-contract, which project setup
+// makes the project from too: this only writes them down. config.yaml is
+// where a deployment reads them from.
 //
 // Three things cannot be known here and are left empty: the project's
 // number, what project setup is to make the project with, and for a network
 // built around another's core, the root of the key that core gives it.
 
-const store = ({ key, project, region, env, database, secret }) =>
-  `  ${key}:
+const store = ({ key, project, region, env }) => {
+  const { database, user, passwordSecret } = names.stores[key];
+  return `  ${key}:
     postgres:
       connections:
         ${env}:
           database: ${database}
-          user: ${database}_runtime
+          user: ${user}
           max: 2
-          cloudSqlInstance: ${project}:${region}:blossm-pg
+          cloudSqlInstance: ${names.sqlConnection(project, region)}
           # Bound by Cloud Run as the password. The value is never read by
           # the CLI. A new secret's first version is 1: pin another here if
           # the password is ever changed.
           passwordSecret:
-            name: ${secret}
+            name: ${passwordSecret}
             version: "1"
 `;
+};
 
 const satellite = ({ env, coreNetwork, coreRegistry }) => `
 # The network whose core this one is built around. Its sessions, accounts
@@ -55,7 +55,7 @@ dependencies:
     keys:
       ${env}:
         root:
-        secretName: core-node-key
+        secretName: ${names.nodeSecret}
 `;
 
 export default ({
@@ -64,10 +64,10 @@ export default ({
   project,
   region,
   env,
+  environmentPrefix: prefix,
   coreNetwork,
   coreRegistry,
 }) => {
-  const prefix = environmentPrefix(env);
   const domain = `${prefix}${network}`;
   return `# Read by the Blossm CLI. Written by \`blossm init\` for the ${env}
 # environment of ${
@@ -95,9 +95,9 @@ vendors:
       computeUrlIds:
         ${env}:
       # The Cloud DNS managed zone of ${domain}.
-      dnsZone: ${domain.replaceAll(".", "-")}
+      dnsZone: ${names.dnsZone(domain)}
       registries:
-        ${env}: ${region}-docker.pkg.dev/${project}/${names.repository}
+        ${env}: ${names.registry(region, project)}
       # Runs every build. No procedure runs as it: each names the identity
       # it alone runs as with runtimeServiceAccounts in its blossm.yaml.
       buildServiceAccounts:
@@ -142,9 +142,9 @@ vendors:
             # HH:MM, UTC.
             backupStartTime:
   # Every event store shares one database, each under its own name there.
-${store({ key: "eventStore", project, region, env, database: "blossm", secret: "blossm-postgres-password" })}  # Views are kept apart from events: a database, a login and a password of
+${store({ key: "eventStore", project, region, env })}  # Views are kept apart from events: a database, a login and a password of
   # their own on the same instance.
-${store({ key: "viewStore", project, region, env, database: "blossm_views", secret: "blossm-views-postgres-password" })}
+${store({ key: "viewStore", project, region, env })}
 defaults:
   eventStore: postgres
   viewStore: postgres
