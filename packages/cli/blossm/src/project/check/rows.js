@@ -12,6 +12,7 @@ import {
   repositoryOf,
   secretsRing,
   serviceAgents,
+  unnamed,
 } from "@blossm/gcp-project-contract";
 import gatewayKeys from "@blossm/merge-cli-template/src/gateway_keys.js";
 import signingKey from "@blossm/merge-cli-template/src/write_build/steps/create_asymmetric_sign_key.js";
@@ -86,7 +87,7 @@ export const table = ({ project, read, shown }) => {
       ...(roles && { roles }),
     });
   const absent = (capability, what, path) =>
-    say(capability, what, "MISSING", `config.yaml names none: ${path}`);
+    say(capability, what, "MISSING", unnamed(path));
   // A row decided by one read. `decide` gets what was read and answers a
   // status and a detail, or nothing for READY.
   const tell = async (capability, what, args, decide, of = project) => {
@@ -135,6 +136,7 @@ export default async ({
   project,
   region,
   env,
+  setup,
   account,
   read,
   shown,
@@ -146,16 +148,16 @@ export default async ({
   // The project itself.
   const described = await read(["projects", "describe", project]);
   const number = described.value?.projectNumber;
-  const facts = { project, env, number: gcp.computeUrlIds?.[env] };
+  const facts = {
+    project,
+    env,
+    number: gcp.computeUrlIds?.[env],
+    parent: setup?.parent,
+    billingAccount: setup?.billingAccount,
+  };
   await told(report, baseline.rows.project, facts);
   await told(report, baseline.rows.billing, facts);
-  // Which account pays is the owner's to say. It is never read or shown.
-  say(
-    "billingAccount",
-    "billing account",
-    "EXTERNAL",
-    "confirm the account linked is the one meant to pay",
-  );
+  await told(report, baseline.rows.billingAccount, facts);
 
   // What config.yaml sets for every service alike.
   const { vpcConnector: connector, loadBalancer } = procedures[0].run;

@@ -11,9 +11,11 @@ import { check } from "../src/project/check/index.js";
 import load from "../src/project/load.js";
 import { cliDir } from "./load.js";
 import {
+  BILLING,
   N,
   OPERATOR,
   P,
+  PARENT,
   R,
   bind,
   builder,
@@ -226,36 +228,6 @@ runtimeServiceAccounts:
         }
       });
 
-      // What init cannot know and leaves empty: the project's number, and
-      // for a satellite the root of the key its core gives it.
-      const number = `DRIFT project ${P}: its number is not config.yaml's computeUrlIds.development`;
-      const nodeKey =
-        "MISSING core node key: config.yaml names none: dependencies.core.test.keys.development";
-
-      it("leaves the check nothing undecided but the placeholders it could not fill", async () => {
-        for (const at of Object.keys(identities))
-          assert.deepEqual(
-            (await undecided(dir, at, network)).sort(),
-            [number, ...(kind == "satellite" ? [nodeKey] : [])].sort(),
-            at,
-          );
-      });
-
-      it("leaves the check nothing MISSING, in DRIFT or UNKNOWN once those are filled in", async () => {
-        const file = path.join(dir, "config.yaml");
-        const config = yaml.parse(fs.readFileSync(file, "utf8"));
-        assert.equal(config.vendors.cloud.gcp.computeUrlIds.development, null);
-        config.vendors.cloud.gcp.computeUrlIds.development = N;
-        if (kind == "satellite") {
-          const key = config.dependencies["core.test"].keys.development;
-          assert.deepEqual(key, { root: null, secretName: "core-node-key" });
-          key.root = "some-root";
-        }
-        fs.writeFileSync(file, yaml.stringify(config));
-        for (const at of Object.keys(identities))
-          assert.deepEqual(await undecided(dir, at, network), [], at);
-      });
-
       it("leaves every choice of project setup empty, under the keys setup reads", () => {
         const { projectSetup: written } = yaml.parse(
           fs.readFileSync(path.join(dir, "config.yaml"), "utf8"),
@@ -280,6 +252,56 @@ runtimeServiceAccounts:
           "storageSize",
           "backupStartTime",
         ]);
+      });
+
+      // What init cannot know and leaves empty: what the project is under
+      // and who pays for it, its number, and for a satellite the root of the
+      // key its core gives it.
+      const parent = `MISSING project ${P}: config.yaml names none: vendors.cloud.gcp.projectSetup.development.parent`;
+      const billing =
+        "MISSING billing account: config.yaml names none: vendors.cloud.gcp.projectSetup.development.billingAccount";
+      const number = `MISSING project ${P}: config.yaml's computeUrlIds.development is not written`;
+      const nodeKey =
+        "MISSING core node key: config.yaml names none: dependencies.core.test.keys.development";
+
+      it("leaves the check nothing undecided but the placeholders it could not fill", async () => {
+        for (const at of Object.keys(identities))
+          assert.deepEqual(
+            (await undecided(dir, at, network)).sort(),
+            [parent, billing, ...(kind == "satellite" ? [nodeKey] : [])].sort(),
+            at,
+          );
+      });
+
+      it("leaves the check the project's number to be written, once the parent and the account are said", async () => {
+        const file = path.join(dir, "config.yaml");
+        const written = fs.readFileSync(file, "utf8");
+        const filled = written
+          .replace(/^( +parent:)$/m, `$1 ${PARENT}`)
+          .replace(/^( +billingAccount:)$/m, `$1 ${BILLING}`);
+        assert.notEqual(filled, written);
+        fs.writeFileSync(file, filled);
+        for (const at of Object.keys(identities))
+          assert.deepEqual(
+            (await undecided(dir, at, network)).sort(),
+            [number, ...(kind == "satellite" ? [nodeKey] : [])].sort(),
+            at,
+          );
+      });
+
+      it("leaves the check nothing MISSING, in DRIFT or UNKNOWN once those are filled in", async () => {
+        const file = path.join(dir, "config.yaml");
+        const config = yaml.parse(fs.readFileSync(file, "utf8"));
+        assert.equal(config.vendors.cloud.gcp.computeUrlIds.development, null);
+        config.vendors.cloud.gcp.computeUrlIds.development = N;
+        if (kind == "satellite") {
+          const key = config.dependencies["core.test"].keys.development;
+          assert.deepEqual(key, { root: null, secretName: "core-node-key" });
+          key.root = "some-root";
+        }
+        fs.writeFileSync(file, yaml.stringify(config));
+        for (const at of Object.keys(identities))
+          assert.deepEqual(await undecided(dir, at, network), [], at);
       });
     });
 

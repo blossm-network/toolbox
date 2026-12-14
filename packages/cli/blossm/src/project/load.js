@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 
+import { projectSetup } from "@blossm/gcp-project-contract";
 import {
   buildServiceAccount,
   cloudRun,
@@ -93,12 +94,19 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
       root,
       coreIsOwn: !config.core?.network || config.core.network == config.network,
     });
+    // What the project is to be made with, where config.yaml says anything
+    // of it: each choice, or null for one not yet made.
+    const choices = config.vendors.cloud.gcp.projectSetup?.[env];
     return {
       config,
       project,
       region,
       env,
       absent,
+      setup:
+        choices === undefined
+          ? undefined
+          : projectSetup(choices, `vendors.cloud.gcp.projectSetup.${env}`),
       registry: registry({ env, config }),
       build: buildServiceAccount({ env, config }),
       procedures: found.map(({ file, config: procedure }) => {

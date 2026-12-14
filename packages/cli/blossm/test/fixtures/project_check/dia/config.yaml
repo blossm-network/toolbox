@@ -39,6 +39,16 @@ vendors:
         region: us-east1
         timeout: 120s
         memory: 512Mi
+      projectSetup:
+        development:
+          parent: organizations/987654321098
+          billingAccount: 0A1B2C-3D4E5F-6A7B8C
+          cloudSql:
+            cpu:
+            memory:
+            availability:
+            storageSize:
+            backupStartTime:
   eventStore:
     postgres:
       connections:

@@ -122,9 +122,10 @@ vendors:
         region: ${region}
         timeout: 120s
         memory: 512Mi
-      # What the project is to be made with. Nothing reads this yet: it is
-      # kept for project setup. Nothing here is a secret, and no size is
-      # chosen for you: the database is most of what an idle project costs.
+      # What the project is to be made with. \`blossm project\` reads the
+      # parent and the billing account, and nothing reads the database's
+      # choices yet. Nothing here is a secret, and no size is chosen for
+      # you: the database is most of what an idle project costs.
       projectSetup:
         ${env}:
           # organizations/<id> or folders/<id>
