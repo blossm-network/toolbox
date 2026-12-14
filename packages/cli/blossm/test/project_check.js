@@ -24,6 +24,7 @@ import {
   OPERATOR,
   builder,
   BILLING,
+  PARENT,
   QUOTA,
   RING,
   DESCRIBE,
@@ -97,7 +98,7 @@ describe("blossm project check", () => {
       assert.deepEqual(statusOf(result), {
         [`project ${P}`]: "READY",
         billing: "READY",
-        "billing account": "EXTERNAL",
+        "billing account": "READY",
         APIs: "READY",
         "Google's service agent for run": "READY",
         "Google's service agent for scheduler": "READY",
@@ -137,15 +138,20 @@ describe("blossm project check", () => {
         result.text,
         /\nPROJECT READY; EXTERNAL CONFIRMATIONS REMAIN$/,
       );
-      // The only things left to a person: who pays, the SQL login, and
-      // whether what is already in use leaves room under the CPU limit.
+      // The only things left to a person: the SQL login, and whether what
+      // is already in use leaves room under the CPU limit.
       assert.deepEqual(
         result.rows
           .filter(({ status }) => status == "EXTERNAL")
           .map(({ capability }) => capability),
-        ["billingAccount", "sqlRoles", "quota"],
+        ["sqlRoles", "quota"],
       );
-      // Which account pays is never said, and the login is never listed.
+      // Which account pays is compared and never said, and the login is
+      // never listed.
+      assert.equal(
+        result.by["billing account"].detail,
+        "linked to the configured account",
+      );
       assert(!(result.text + JSON.stringify(result.rows)).includes(BILLING));
       assert(!result.issued.flat().includes("users"));
       // Every row is owned by someone.
@@ -465,6 +471,169 @@ describe("blossm project check", () => {
           by["build identity's project roles"].detail,
         ],
         ["MISSING", "lacks roles/run.admin, roles/cloudkms.admin"],
+      );
+    });
+  });
+
+  describe("the project's parent, number and billing account", () => {
+    const store = `${session}/event_store`;
+    const project = async (change, cwd) => {
+      const answers = ready();
+      const billing = `billing projects describe ${P}`;
+      change({
+        project: answers[DESCRIBE],
+        billing: answers[billing],
+        without: (line) => delete answers[line == "billing" ? billing : line],
+      });
+      const result = await checked(store, { answers, cwd, account: OPERATOR });
+      return {
+        ...result,
+        of: (what) => [result.by[what].status, result.by[what].detail],
+      };
+    };
+    const configured = (change) =>
+      workspace((config) => change(config.vendors.cloud.gcp));
+
+    it("is MISSING for a number config.yaml has not been given, and DRIFT for another's", async () => {
+      const cwd = configured((gcp) => (gcp.computeUrlIds.development = null));
+      const unwritten = await project(() => {}, cwd);
+      assert.deepEqual(unwritten.of(`project ${P}`), [
+        "MISSING",
+        "config.yaml's computeUrlIds.development is not written",
+      ]);
+      assert.equal(exitCode(unwritten.rows), 1);
+      // A number that is written and is not the project's is never that.
+      const other = await project(({ project }) => {
+        project.projectNumber = "210987654321";
+      });
+      assert.deepEqual(other.of(`project ${P}`), [
+        "DRIFT",
+        "its number is not config.yaml's computeUrlIds.development",
+      ]);
+    });
+
+    it("is DRIFT for a project under another parent, of either kind", async () => {
+      for (const parent of [
+        { type: "organization", id: "111111111111" },
+        { type: "folder", id: "987654321098" },
+        undefined,
+      ]) {
+        const { of } = await project(({ project }) => {
+          project.parent = parent;
+        });
+        assert.deepEqual(of(`project ${P}`), [
+          "DRIFT",
+          "its parent is not config.yaml's projectSetup.development.parent",
+        ]);
+      }
+      const cwd = configured(
+        (gcp) => (gcp.projectSetup.development.parent = "folders/333333333333"),
+      );
+      const { of } = await project(({ project }) => {
+        project.parent = { type: "folder", id: "333333333333" };
+      }, cwd);
+      assert.deepEqual(of(`project ${P}`), ["READY", ""]);
+      // A project that is not ACTIVE is said to be that, whatever it is under.
+      const deleted = await project(({ project }) => {
+        project.lifecycleState = "DELETE_REQUESTED";
+        project.parent = undefined;
+      });
+      assert.deepEqual(deleted.of(`project ${P}`), [
+        "DRIFT",
+        "it is not ACTIVE",
+      ]);
+    });
+
+    it("says whether the account that pays is the configured one, and never which it is", async () => {
+      const OTHER = "9F8E7D-6C5B4A-392817";
+      const other = await project(({ billing }) => {
+        billing.billingAccountName = `billingAccounts/${OTHER}`;
+      });
+      assert.deepEqual(other.of("billing account"), [
+        "DRIFT",
+        "linked to a different account",
+      ]);
+      assert.deepEqual(other.of("billing"), ["READY", ""]);
+      assert.equal(exitCode(other.rows), 1);
+      const none = await project(({ billing }) => {
+        billing.billingEnabled = false;
+        billing.billingAccountName = "";
+      });
+      assert.deepEqual(none.of("billing"), ["MISSING", "billing is off"]);
+      assert.deepEqual(none.of("billing account"), [
+        "MISSING",
+        "no account is linked",
+      ]);
+      const refused = await checked(store, {
+        answers: { ...ready(), [`billing projects describe ${P}`]: denied },
+      });
+      assert.equal(refused.by["billing account"].status, "UNKNOWN");
+      for (const { text, rows } of [other, none, refused]) {
+        const shown = text + JSON.stringify(rows);
+        assert(!shown.includes(BILLING));
+        assert(!shown.includes(OTHER));
+        assert(!shown.includes("billingAccounts/"));
+      }
+      // One read answers for billing and for the account.
+      assert.equal(
+        other.issued.filter((args) => args[0] == "billing").length,
+        1,
+      );
+    });
+
+    it("is MISSING, with where to say it, for a parent or an account config.yaml leaves empty", async () => {
+      for (const change of [
+        (gcp) => {
+          gcp.projectSetup.development.parent = null;
+          gcp.projectSetup.development.billingAccount = null;
+        },
+        (gcp) => delete gcp.projectSetup,
+      ]) {
+        const { of, rows } = await project(() => {}, configured(change));
+        assert.deepEqual(of(`project ${P}`), [
+          "MISSING",
+          "config.yaml names none: vendors.cloud.gcp.projectSetup.development.parent",
+        ]);
+        assert.deepEqual(of("billing account"), [
+          "MISSING",
+          "config.yaml names none: vendors.cloud.gcp.projectSetup.development.billingAccount",
+        ]);
+        assert.equal(exitCode(rows), 1);
+      }
+      assert.equal(PARENT, "organizations/987654321098");
+    });
+
+    it("is refused, with nothing read, for a projectSetup that is malformed", async () => {
+      for (const [change, message] of [
+        [
+          (setup) => (setup.parent = "projects/123"),
+          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.parent must be organizations\/<id> or folders\/<id>\.$/,
+        ],
+        [
+          (setup) => (setup.billingAccount = "not-an-account"),
+          /projectSetup\.development\.billingAccount must be a billing account id\.$/,
+        ],
+        [
+          (setup) => (setup.owner = "someone"),
+          /projectSetup\.development\.owner is not a choice project setup has\.$/,
+        ],
+        [
+          (setup) => delete setup.cloudSql,
+          /projectSetup\.development\.cloudSql must hold cpu/,
+        ],
+      ]) {
+        const cwd = configured((gcp) => change(gcp.projectSetup.development));
+        const { run, ran } = stand(ready());
+        await assert.rejects(
+          check({ target: store, env: "development", cwd, run }),
+          (error) => error instanceof Refusal && message.test(error.message),
+        );
+        assert.deepEqual(ran, []);
+      }
+      const cwd = configured((gcp) => (gcp.projectSetup.development = null));
+      await assert.rejects(
+        check({ target: store, env: "development", cwd }),
+        Refusal,
       );
     });
   });

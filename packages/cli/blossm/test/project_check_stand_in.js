@@ -11,6 +11,9 @@ const PUSH = `cloud-run-pubsub-invoker@${P}.iam.gserviceaccount.com`;
 export const OPERATOR = "operator@example.com";
 export const builder = `serviceAccount:${BUILD}`;
 export const BILLING = "0A1B2C-3D4E5F-6A7B8C";
+// What the project is under, as config.yaml says it and as a read gives it.
+export const PARENT = "organizations/987654321098";
+export const parent = { type: "organization", id: "987654321098" };
 export const QUOTA = `beta quotas info list --service=run.googleapis.com --project=${P} --billing-project=${P}`;
 export const RING = `kms keyrings get-iam-policy secrets-bucket --location=global --project=${P}`;
 export const DESCRIBE = `projects describe ${P} --billing-project=${P}`;
@@ -52,6 +55,7 @@ export const ready = () => ({
     projectId: P,
     projectNumber: N,
     lifecycleState: "ACTIVE",
+    parent,
   },
   [`billing projects describe ${P}`]: {
     billingEnabled: true,

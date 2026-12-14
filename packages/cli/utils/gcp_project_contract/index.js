@@ -718,15 +718,35 @@ export const agentsOf = ({ procedure, events }) => [
 // gcloud's, without the project and the account, which whoever runs them
 // adds.
 const repositoryFormat = "docker";
+// What is said of a thing config.yaml does not name, with where to name it.
+export const unnamed = (path) => `config.yaml names none: ${path}`;
 export const baseline = {
   rows: {
     project: {
       capability: "project",
       what: ({ project }) => `project ${project}`,
       read: ({ project }) => ["projects", "describe", project],
-      decide: (found, { env, number }) => {
+      // What it is under is config.yaml's to say, as `projectSetup` reads
+      // it. Its number is not: a number not yet written is only missing,
+      // and one written that is another project's conflicts.
+      decide: (found, { env, number, parent }) => {
         if (found.lifecycleState != "ACTIVE")
           return ["DRIFT", "it is not ACTIVE"];
+        if (parent == null)
+          return [
+            "MISSING",
+            unnamed(`vendors.cloud.gcp.projectSetup.${env}.parent`),
+          ];
+        if (`${found.parent?.type}s/${found.parent?.id}` != parent)
+          return [
+            "DRIFT",
+            `its parent is not config.yaml's projectSetup.${env}.parent`,
+          ];
+        if (number == null)
+          return [
+            "MISSING",
+            `config.yaml's computeUrlIds.${env} is not written`,
+          ];
         if (`${number}` != `${found.projectNumber}`)
           return [
             "DRIFT",
@@ -740,6 +760,25 @@ export const baseline = {
       read: ({ project }) => ["billing", "projects", "describe", project],
       decide: (found) =>
         found.billingEnabled ? [] : ["MISSING", "billing is off"],
+    },
+    // Which account pays, from the same read. Only whether it is the one
+    // config.yaml names is said: the account itself never is.
+    billingAccount: {
+      capability: "billingAccount",
+      what: () => "billing account",
+      read: ({ project }) => ["billing", "projects", "describe", project],
+      decide: (found, { env, billingAccount }) => {
+        if (billingAccount == null)
+          return [
+            "MISSING",
+            unnamed(`vendors.cloud.gcp.projectSetup.${env}.billingAccount`),
+          ];
+        if (!found.billingAccountName)
+          return ["MISSING", "no account is linked"];
+        return found.billingAccountName == `billingAccounts/${billingAccount}`
+          ? ["READY", "linked to the configured account"]
+          : ["DRIFT", "linked to a different account"];
+      },
     },
     apis: {
       capability: "apis",

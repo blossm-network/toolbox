@@ -289,7 +289,7 @@ The `config.yaml` init writes is for one environment and one way of running it:
 Three things init cannot know are left empty for you to fill in:
 
 * `vendors.cloud.gcp.computeUrlIds`, the project's number, once the project is made.
-* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: its parent, its billing account and the size of its database. Nothing reads this yet.
+* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: its parent, its billing account and the size of its database. `blossm project check` compares the parent and the billing account with the project's. Nothing reads the size of the database yet.
 * For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `blossm secret create` under the `secretName` beside it.
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
@@ -402,7 +402,9 @@ It reads the project your **config.yaml** names for the environment and changes 
 
 It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity, the VPC connector choice and each procedure's own runtime identity, and 70 when it stopped on a fault of its own and proved nothing.
 
-Some rows stay `EXTERNAL` however ready the project is: which billing account pays, and what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
+The project's row compares what the project is under with `projectSetup.<env>.parent`, and its number with `computeUrlIds.<env>`: a number that is not written yet is `MISSING`, and one that is another project's is in `DRIFT`. The billing account's row says only whether the account linked is the one `projectSetup.<env>.billingAccount` names, as `linked to the configured account` or `linked to a different account`, and never which account either is. A parent or an account **config.yaml** leaves empty is `MISSING`, and a `projectSetup` that says something it cannot mean is refused before anything is read.
+
+One row stays `EXTERNAL` however ready the project is: what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
 
 The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on the project with the others, and the account that deploys needs `roles/cloudquotas.viewer` on it. It reads the limit with `gcloud beta quotas info list`, so install the beta commands first. Reads of the project itself and of its organization policy are charged to the project, which takes `roles/serviceusage.serviceUsageConsumer`.
 

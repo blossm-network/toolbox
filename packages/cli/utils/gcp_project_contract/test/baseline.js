@@ -56,7 +56,7 @@ describe("What project setup sees to first", () => {
     ]);
   });
 
-  it("reads the project, its billing, its APIs and its registry", () => {
+  it("reads the project, its billing and who pays, its APIs and its registry", () => {
     const facts = {
       project: "example-project",
       repository: { repository: "blossm", location: "us-east1" },
@@ -79,6 +79,12 @@ describe("What project setup sees to first", () => {
           "billing",
           "project",
           "billing",
+          "billing projects describe example-project",
+        ],
+        [
+          "billingAccount",
+          "billingAccount",
+          "billing account",
           "billing projects describe example-project",
         ],
         ["apis", "apis", "APIs", "services list --enabled"],
@@ -120,23 +126,85 @@ describe("What project setup sees to first", () => {
       ]);
   });
 
-  it("takes only an ACTIVE project with billing on", () => {
-    const facts = { env: "development", number: 123456789012 };
-    const found = { lifecycleState: "ACTIVE", projectNumber: "123456789012" };
-    assert.equal(rows.project.decide(found, facts), undefined);
+  it("takes only an ACTIVE project, under the parent and with the number config.yaml says", () => {
+    const facts = {
+      env: "development",
+      number: 123456789012,
+      parent: "folders/333333333333",
+    };
+    const found = {
+      lifecycleState: "ACTIVE",
+      projectNumber: "123456789012",
+      parent: { type: "folder", id: "333333333333" },
+    };
+    const project = (change, said = {}) =>
+      rows.project.decide({ ...found, ...change }, { ...facts, ...said });
+    assert.equal(project(), undefined);
+    assert.deepEqual(project({ lifecycleState: "DELETE_REQUESTED" }), [
+      "DRIFT",
+      "it is not ACTIVE",
+    ]);
+    const elsewhere = [
+      "DRIFT",
+      "its parent is not config.yaml's projectSetup.development.parent",
+    ];
+    for (const parent of [
+      { type: "organization", id: "333333333333" },
+      { type: "folder", id: "444444444444" },
+      undefined,
+    ])
+      assert.deepEqual(project({ parent }), elsewhere);
+    assert.deepEqual(project({}, { parent: null }), [
+      "MISSING",
+      "config.yaml names none: vendors.cloud.gcp.projectSetup.development.parent",
+    ]);
+    // A number not yet written is missing. Another project's conflicts.
+    for (const number of [null, undefined])
+      assert.deepEqual(project({}, { number }), [
+        "MISSING",
+        "config.yaml's computeUrlIds.development is not written",
+      ]);
+    assert.deepEqual(project({ projectNumber: "210987654321" }), [
+      "DRIFT",
+      "its number is not config.yaml's computeUrlIds.development",
+    ]);
+    // Wrong in both: the conflict is said, not the number to be written.
     assert.deepEqual(
-      rows.project.decide(
-        { ...found, lifecycleState: "DELETE_REQUESTED" },
-        facts,
-      ),
-      ["DRIFT", "it is not ACTIVE"],
+      project({ parent: undefined }, { number: null }),
+      elsewhere,
     );
-    assert.deepEqual(
-      rows.project.decide({ ...found, projectNumber: "210987654321" }, facts),
-      ["DRIFT", "its number is not config.yaml's computeUrlIds.development"],
-    );
+  });
+
+  it("takes billing that is on, and linked to the account config.yaml says", () => {
     assert.deepEqual(rows.billing.decide({ billingEnabled: true }), []);
     assert.deepEqual(rows.billing.decide({}), ["MISSING", "billing is off"]);
+    const facts = {
+      env: "development",
+      billingAccount: "0A1B2C-3D4E5F-6A7B8C",
+    };
+    const account = (billingAccountName, said = facts) =>
+      rows.billingAccount.decide({ billingAccountName }, said);
+    assert.deepEqual(account("billingAccounts/0A1B2C-3D4E5F-6A7B8C"), [
+      "READY",
+      "linked to the configured account",
+    ]);
+    for (const other of [
+      "billingAccounts/9F8E7D-6C5B4A-392817",
+      "0A1B2C-3D4E5F-6A7B8C",
+    ])
+      assert.deepEqual(account(other), [
+        "DRIFT",
+        "linked to a different account",
+      ]);
+    for (const none of ["", undefined])
+      assert.deepEqual(account(none), ["MISSING", "no account is linked"]);
+    assert.deepEqual(
+      account("billingAccounts/0A1B2C-3D4E5F-6A7B8C", { env: "development" }),
+      [
+        "MISSING",
+        "config.yaml names none: vendors.cloud.gcp.projectSetup.development.billingAccount",
+      ],
+    );
   });
 
   it("counts a role as held only where the policy gives it to the member outright", () => {
