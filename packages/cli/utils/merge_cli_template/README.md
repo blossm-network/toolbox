@@ -37,9 +37,14 @@ A deployment reads `vendors.eventStore.postgres.connections.<env>` and fails
 before a build is submitted if it is missing or invalid. `PG_HOST` is the
 `/cloudsql/<instance>` socket directory, and Cloud Run binds `PG_PASSWORD` from
 the pinned Secret Manager version. The password never enters the build
-description. `src/deployment_config.js` owns that validation and the optional
+description. `src/deployment_config.js` owns that validation and the
 `vendors.cloud.gcp` registry, identity, connector, ingress and instance
-settings.
+settings. Four of them a deployment cannot be without, and it fails before a
+build is written when one is missing: `registries.<env>`, an Artifact
+Registry path; `buildServiceAccounts.<env>`, the identity builds run as;
+`vpcConnectors.<env>`, a connector's name or `null`; and
+`runtimeServiceAccounts.<env>` in the procedure's own `blossm.yaml`. Nothing
+stands in for one that is left out.
 
 ## PostgreSQL view stores
 
@@ -82,8 +87,8 @@ event and view backends is supported.
 A store left on MongoDB with no `vendors.<store>.mongodb` settings fails
 before any build with a message naming what to configure.
 
-An omitted `vpcConnectors.<env>` entry keeps the `<region>-network` connector.
-A name attaches that connector with all egress. An explicit `null` deploys with
+`vpcConnectors.<env>` is always said. A name attaches that connector with
+all egress. An explicit `null` deploys with
 `--clear-vpc-connector`, because Cloud Run otherwise keeps the connector of the
 previous revision.
 
@@ -137,9 +142,7 @@ creates none of them.
 
 ## Runtime identity per procedure
 
-`vendors.cloud.gcp.runtimeServiceAccounts.<env>` in `config.yaml` is the
-runtime identity of every procedure deployed to that environment. A procedure
-can name its own in its `blossm.yaml`:
+Each procedure names the identity it alone runs as in its `blossm.yaml`:
 
 ```yaml
 runtimeServiceAccounts:
@@ -147,15 +150,13 @@ runtimeServiceAccounts:
 ```
 
 `cloudRun` in `src/deployment_config.js` owns the rule, for every procedure
-kind. The procedure's entry for the deployed environment wins. An environment
-the map does not name uses the `config.yaml` value, and with neither the deploy
-step keeps its own default. A configured map that is null, empty, not a map, or
-that holds any entry that is not a service account email fails before a build
-is written or submitted. It never falls back to the broader `config.yaml`
-account. Environment names are not checked, so a misspelled key is an
-environment the map does not name.
+kind. The map must name the environment being deployed. One that is missing,
+null, empty, not a map, that holds any entry that is not a service account
+email, or that does not name the environment fails before a build is written
+or submitted. `config.yaml` names no account for procedures to share: a
+`vendors.cloud.gcp.runtimeServiceAccounts` there is not read.
 
-This is the only Cloud Run setting a procedure overrides. The registry, build
+This is the only Cloud Run setting a procedure names for itself. The registry, build
 identity, connector, ingress and instance settings stay per environment in
 `config.yaml`. An event store's own grants in the next section follow whichever
 identity was selected. The build identity needs `iam.serviceAccounts.actAs` on
@@ -297,11 +298,7 @@ it, so the build identity can now read, replace and delete the objects of
 both buckets. It already administers the keys the secrets are encrypted
 with, so this adds the ability to replace or delete them, not to read them.
 
-The runtime-identity grants are only made when the procedure has a configured
-runtime identity. Without one the service runs as the project's default
-account, whose access the build does not manage.
-
-A configured build identity takes the same key grants for itself at the start
+The build identity takes the same key grants for itself at the start
 of every build, dry runs included, because the integration suites use the real
 keys. It can do so with the `roles/cloudkms.admin` it already needs.
 
@@ -356,14 +353,8 @@ not established here. Command references:
 - [`gcloud pubsub topics add-iam-policy-binding`](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/add-iam-policy-binding)
 - [`gcloud tasks queues add-iam-policy-binding`](https://cloud.google.com/sdk/gcloud/reference/tasks/queues/add-iam-policy-binding)
 
-The runtime identity is the one selected in
-[Runtime identity per procedure](#runtime-identity-per-procedure) when
-configured. Otherwise the build passes
-`${PROJECT_NUMBER}-compute@developer.gserviceaccount.com` as
-`--service-account`, using Cloud Build's built-in substitution. Builds are
-submitted to the deployment project, so this is the account Cloud Run would
-default to. Naming it stops Cloud Run from keeping a different account that an
-earlier revision of the service was given.
+The runtime identity is the one the procedure names, see
+[Runtime identity per procedure](#runtime-identity-per-procedure).
 
 | Member  | Role                                 | Resource                                            | Stores          |
 | ------- | ------------------------------------ | --------------------------------------------------- | --------------- |
@@ -441,8 +432,7 @@ and live verification of the store remains a separate operator step.
 ### One-time operator bootstrap
 
 The build never grants itself authority. Before the first deploy an operator
-gives the build identity (`buildServiceAccounts.<env>`, or the project's
-default Cloud Build account) these permissions in the deployment project,
+gives the build identity (`buildServiceAccounts.<env>`) these permissions in the deployment project,
 through predefined or custom roles of the operator's choice:
 
 | For                                                          | Permissions                                                                                    |
@@ -651,9 +641,8 @@ so no gateway declares it. No other procedure's build is given these steps.
 Whoever can read the secret can make a name for any address, so it is granted
 only to identities that are named. A command gateway must have a build
 identity (`buildServiceAccounts.<env>` in `config.yaml`) and a runtime
-identity of its own (`runtimeServiceAccounts.<env>` in its `blossm.yaml`);
-the environment-wide default in `config.yaml` does not count, since other
-services may run as it. Without both the template is refused before a build
+identity of its own (`runtimeServiceAccounts.<env>` in its `blossm.yaml`).
+Without both the template is refused before a build
 is written, and the secret is never granted to a project default account.
 The build identity has to be allowed to set access on the key and the bucket.
 A new

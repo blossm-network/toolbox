@@ -38,10 +38,6 @@ export const profile = (overrides = {}) => ({
           development:
             "blossm-build@blossm-network-development.iam.gserviceaccount.com",
         },
-        runtimeServiceAccounts: {
-          development:
-            "blossm-session@blossm-network-development.iam.gserviceaccount.com",
-        },
         vpcConnectors: { development: null },
         ingress: { development: "all" },
         maxInstances: { development: 1 },
@@ -68,6 +64,12 @@ export const profile = (overrides = {}) => ({
 
 export const handlersSource =
   "export default { start: (state, payload) => ({ ...state, ...payload }) };\n";
+// The identity a fixture procedure runs as unless it names its own: a
+// deployment is refused without one.
+export const runtimeServiceAccounts = {
+  development:
+    "blossm-session@blossm-network-development.iam.gserviceaccount.com",
+};
 export const procedure = {
   procedure: "event-store",
   domain: "session",
@@ -119,7 +121,7 @@ export const deploy = (
   fs.writeFileSync(path.join(workspace, "config.yaml"), yaml.stringify(config));
   fs.writeFileSync(
     path.join(source, "blossm.yaml"),
-    yaml.stringify({ ...procedure, ...overrides }),
+    yaml.stringify({ runtimeServiceAccounts, ...procedure, ...overrides }),
   );
   for (const [name, contents] of Object.entries(files)) {
     // A file may belong to another procedure of the workspace.

@@ -563,35 +563,67 @@ describe("blossm project check", () => {
 
   describe("what config.yaml itself leaves out", () => {
     it("is MISSING, with where to say it, and is not read for", async () => {
-      const cwd = workspace((config) => {
-        const gcp = config.vendors.cloud.gcp;
-        delete gcp.registries;
-        delete gcp.buildServiceAccounts;
-        delete gcp.vpcConnectors;
-        delete gcp.secretsBuckets;
-      });
-      fs.writeFileSync(
-        path.join(cwd, session, "event_store/blossm.yaml"),
-        "domain: session\nservice: core\nprocedure: event-store\n",
+      const cwd = workspace(
+        (config) => delete config.vendors.cloud.gcp.secretsBuckets,
       );
       const { by, issued } = await checked(`${session}/event_store`, { cwd });
-      for (const [what, detail] of [
-        ["registry", "vendors.cloud.gcp.registries.development"],
+      assert.equal(by["secrets bucket"].status, "MISSING");
+      assert(
+        by["secrets bucket"].detail.includes(
+          "vendors.cloud.gcp.secretsBuckets.development",
+        ),
+      );
+      assert(!issued.flat().some((arg) => arg.startsWith("gs://undefined")));
+    });
+
+    // What no deployment does without is refused as the deployment refuses
+    // it, in the same words, with nothing read.
+    it("is refused where a deployment would be", async () => {
+      for (const [change, message] of [
         [
-          "build identity",
-          "vendors.cloud.gcp.buildServiceAccounts.development",
+          (gcp) => delete gcp.registries,
+          /vendors\.cloud\.gcp\.registries\.development must be an Artifact Registry path/,
         ],
-        ["secrets bucket", "vendors.cloud.gcp.secretsBuckets.development"],
-        ["VPC connector", "vendors.cloud.gcp.vpcConnectors.development"],
         [
-          `runtime identity of ${session}/event_store`,
-          "runtimeServiceAccounts.development",
+          (gcp) => (gcp.registries.development = `us.gcr.io/${P}`),
+          /registries\.development must be an Artifact Registry path/,
+        ],
+        [
+          (gcp) => delete gcp.buildServiceAccounts,
+          /buildServiceAccounts\.development must be the email/,
+        ],
+        [
+          (gcp) => delete gcp.vpcConnectors,
+          /vpcConnectors\.development must be a connector name or null/,
+        ],
+        [
+          (gcp, dir) =>
+            fs.writeFileSync(
+              path.join(dir, session, "event_store/blossm.yaml"),
+              "domain: session\nservice: core\nprocedure: event-store\n",
+            ),
+          // Named by where it is: the gateway is checked for, and it is its
+          // store that says nothing.
+          new RegExp(
+            `^${session}/event_store: blossm\\.yaml runtimeServiceAccounts`,
+          ),
         ],
       ]) {
-        assert.equal(by[what].status, "MISSING", what);
-        assert(by[what].detail.includes(detail), by[what].detail);
+        const cwd = workspace((config, dir) =>
+          change(config.vendors.cloud.gcp, dir),
+        );
+        const { run, ran } = stand(ready());
+        await assert.rejects(
+          check({
+            target: `${session}/command_gateway`,
+            env: "development",
+            cwd,
+            run,
+          }),
+          (error) => error instanceof Refusal && message.test(error.message),
+        );
+        assert.deepEqual(ran, []);
       }
-      assert(!issued.flat().includes("artifacts"));
     });
 
     it("checks a connector, a subnet and a load balancer only where they are named", async () => {
@@ -824,7 +856,7 @@ describe("blossm project check", () => {
       assert(gone);
     });
 
-    it("are UNKNOWN where the workspace does not hold one", async () => {
+    it("are MISSING where the workspace does not hold one", async () => {
       const cwd = workspace((config, dir) =>
         fs.renameSync(
           path.join(dir, session, "commands/start/blossm.yaml"),
@@ -838,12 +870,9 @@ describe("blossm project check", () => {
       });
       assert.deepEqual(
         [by["procedures it calls"].status, by["procedures it calls"].detail],
-        [
-          "UNKNOWN",
-          "not in this workspace, so not checked for: command start session core",
-        ],
+        ["MISSING", "not in this workspace: command start session core"],
       );
-      assert.equal(exitCode(rows), 2);
+      assert.equal(exitCode(rows), 1);
     });
   });
 

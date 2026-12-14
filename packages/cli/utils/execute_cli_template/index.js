@@ -78,15 +78,13 @@ const execute = async (input, configFn) => {
 
     // The task is delivered as the procedure's own runtime identity, the one
     // caller its service always accepts. The operator needs leave to act as
-    // that account. A procedure's own entry wins over the root default.
+    // that account.
     const serviceAccountEmail =
-      blossmConfig.runtimeServiceAccounts?.[input.env] ??
-      rootConfig.vendors.cloud.gcp.runtimeServiceAccounts?.[input.env];
+      blossmConfig.runtimeServiceAccounts?.[input.env];
 
-    // Outside the platform there is no identity to fall back on.
     if (!serviceAccountEmail)
       throw new Error(
-        `Name the account to deliver this as: set runtimeServiceAccounts.${input.env} in this procedure's blossm.yaml or under vendors.cloud.gcp in config.yaml.`,
+        `Name the account to deliver this as: set runtimeServiceAccounts.${input.env} in this procedure's blossm.yaml.`,
       );
 
     await gcpQueue.enqueue({

@@ -782,8 +782,7 @@ const configure = async (workingDir, configFn, env, strict) => {
     const secretBucketKeyLocation = secretsRing.location;
     const secretBucketKeyRing = secretsRing.name;
 
-    const containerRegistery =
-      registry({ env, config: blossmConfig }) || `us.gcr.io/${project}`;
+    const containerRegistery = registry({ env, config: blossmConfig });
     const baseContainerRegistery =
       envBaseContainerRegistry({
         env,

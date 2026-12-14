@@ -622,8 +622,8 @@ export default ({
   const build = {
     steps: [
       // The suites use the declared keys as the build identity, in dry runs
-      // too. A build on the project's default identity manages its own access.
-      ...(buildServiceAccount && procedure != "event-store"
+      // too.
+      ...(procedure != "event-store"
         ? [
             ...keyBindings({ keys, member: buildServiceAccount, project }),
             ...bucketBindings({
@@ -732,11 +732,9 @@ export default ({
           })
         : []),
     ],
-    // A user-specified build identity must choose its own log destination.
-    ...(buildServiceAccount && {
-      serviceAccount: `projects/${project}/serviceAccounts/${buildServiceAccount}`,
-      options: { logging: "CLOUD_LOGGING_ONLY" },
-    }),
+    // A named build identity must choose its own log destination.
+    serviceAccount: `projects/${project}/serviceAccounts/${buildServiceAccount}`,
+    options: { logging: "CLOUD_LOGGING_ONLY" },
   };
 
   fs.writeFileSync(buildPath, yaml.stringify(build));

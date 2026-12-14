@@ -100,15 +100,21 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
       build: buildServiceAccount({ env, config }),
       procedures: found.map(({ file, config: procedure }) => {
         const store = storeKey(procedure.procedure);
-        return {
-          procedure,
-          at: path.relative(root, path.dirname(file)) || ".",
-          run: cloudRun({ env, config, procedure }),
-          ...(store &&
-            storeKind(config, procedure.procedure) == "postgres" && {
-              postgres: postgresConnection({ env, config, store }),
-            }),
-        };
+        const at = path.relative(root, path.dirname(file)) || ".";
+        try {
+          return {
+            procedure,
+            at,
+            run: cloudRun({ env, config, procedure }),
+            ...(store &&
+              storeKind(config, procedure.procedure) == "postgres" && {
+                postgres: postgresConnection({ env, config, store }),
+              }),
+          };
+        } catch (error) {
+          // Which of them it is: the one named may be fine and one it calls not.
+          return refuse(`${at}: ${error.message}`);
+        }
       }),
     };
   } catch (error) {

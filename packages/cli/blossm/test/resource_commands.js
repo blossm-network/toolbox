@@ -62,9 +62,6 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
           );
 
           const generate = await load(`${buildDir}/steps/${filename}.js`, {
-            runtimeIdentity: await load(
-              `${buildDir}/steps/runtime_identity.js`,
-            ),
             subscriptionName: await load(
               `${buildDir}/steps/subscription_name.js`,
             ),
@@ -96,6 +93,7 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
             region: "us-central1",
             schedule: "0 * * * *",
             uri: "host/_check-in",
+            cloudRun: { serviceAccount: "own@target.iam.gserviceaccount.com" },
           });
 
           fs.writeFileSync(callsPath, "");
@@ -166,7 +164,6 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
   it("reconciles existing scheduler targets with structured arguments", async () => {
     const ensureResource = (options) => options;
     const schedule = await load(`${buildDir}/steps/schedule_job.js`, {
-      runtimeIdentity: await load(`${buildDir}/steps/runtime_identity.js`),
       ensureResource,
     });
     const options = schedule({
@@ -179,13 +176,6 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
       computeUrlId: "project",
       cloudRun: { serviceAccount: "own@target.iam.gserviceaccount.com" },
     });
-    // With no identity configured the job calls as the default compute
-    // account, which is what the service then runs as.
-    assert(
-      schedule({ name: "n", project: "p" }).create.includes(
-        "--oidc-service-account-email=${PROJECT_NUMBER}-compute@developer.gserviceaccount.com",
-      ),
-    );
     for (const args of [options.create, options.update]) {
       // The job calls the service as the service itself, never a shared account.
       assert(

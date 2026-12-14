@@ -1,5 +1,4 @@
 import ensureResource from "./ensure_resource.js";
-import runtimeIdentity from "./runtime_identity.js";
 
 export default ({
   name,
@@ -9,7 +8,7 @@ export default ({
   serviceName,
   computeUrlId,
   project,
-  cloudRun,
+  cloudRun: { serviceAccount } = {},
   method = "post",
 }) => {
   const options = [
@@ -17,7 +16,7 @@ export default ({
     `--uri=https://${uri}`,
     `--http-method=${method}`,
     // The job calls the service as the service itself.
-    `--oidc-service-account-email=${runtimeIdentity(cloudRun)}`,
+    `--oidc-service-account-email=${serviceAccount}`,
     `--oidc-token-audience=https://${serviceName}-${computeUrlId}.${region}.run.app`,
     `--project=${project}`,
     `--location=${region}`,

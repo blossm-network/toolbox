@@ -19,16 +19,9 @@ import environmentPrefix from "../../utils/cli_root_dir/environment_prefix.js";
 const mongoProfile = () => {
   const config = profile({ defaults: { eventStore: "mongodb" } });
   delete config.environmentPrefixes;
-  for (const key of [
-    "registries",
-    "buildServiceAccounts",
-    "runtimeServiceAccounts",
-    "vpcConnectors",
-    "ingress",
-    "maxInstances",
-    "minInstances",
-    "cpu",
-  ])
+  // What a deployment may leave out. The registry, the build identity and
+  // the connector choice stay: no store does without them.
+  for (const key of ["ingress", "maxInstances", "minInstances", "cpu"])
     delete config.vendors.cloud.gcp[key];
   config.vendors.eventStore = {
     mongodb: {
@@ -225,11 +218,26 @@ describe("PostgreSQL event-store deployment", function () {
       /defaults\.eventStore/,
     ],
     [
-      "an invalid runtime identity",
+      "no build identity",
+      (config) => delete config.vendors.cloud.gcp.buildServiceAccounts,
+      /buildServiceAccounts\.development/,
+    ],
+    [
+      "no registry",
+      (config) => delete config.vendors.cloud.gcp.registries,
+      /registries\.development/,
+    ],
+    [
+      "a registry that is not Artifact Registry",
       (config) =>
-        (config.vendors.cloud.gcp.runtimeServiceAccounts.development =
-          "allUsers"),
-      /runtimeServiceAccounts\.development/,
+        (config.vendors.cloud.gcp.registries.development =
+          "us.gcr.io/blossm-network-development"),
+      /registries\.development must be an Artifact Registry path/,
+    ],
+    [
+      "no connector choice",
+      (config) => delete config.vendors.cloud.gcp.vpcConnectors,
+      /vpcConnectors\.development must be a connector name or null/,
     ],
     [
       "an invalid build identity",
@@ -272,8 +280,6 @@ describe("PostgreSQL event-store deployment", function () {
   // the store's IAM grants through the real CLI.
   const own =
     "blossm-session-start@blossm-network-development.iam.gserviceaccount.com";
-  const rootAccount =
-    "blossm-session@blossm-network-development.iam.gserviceaccount.com";
   const identities = (read) => {
     const build = yaml.parse(read("build.yaml"));
     const members = new Set(
@@ -304,21 +310,12 @@ describe("PostgreSQL event-store deployment", function () {
     });
   });
 
-  it("keeps the config.yaml runtime identity when the procedure names another environment", () => {
-    const { result, read } = deploy(root, profile(), [], {
-      runtimeServiceAccounts: { production: own },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(identities(read), {
-      deploy: [`--service-account=${rootAccount}`],
-      members: [`--member=serviceAccount:${rootAccount}`],
-    });
-  });
-
   for (const [name, runtimeServiceAccounts] of [
     ["null", null],
     ["empty", {}],
     ["invalid", { development: "allUsers" }],
+    // Nothing in config.yaml stands in for the environment it leaves out.
+    ["another environment's", { production: own }],
   ]) {
     it(`rejects a ${name} procedure runtime identity before any gcloud command`, () => {
       const { result, calls, remaining } = deploy(root, profile(), [], {
@@ -398,16 +395,14 @@ describe("PostgreSQL event-store deployment", function () {
     assert.equal((await expectations(capture)).invalidPayloadStatus, 500);
     assert(!fs.existsSync(path.join(capture, "local.js")));
     const build = yaml.parse(read("build.yaml"));
-    assert.deepEqual(Object.keys(build), ["steps"]);
     const { args, variables } = deployment(build);
     for (const expected of [
-      "--image=us.gcr.io/blossm-network-development/event-store.core.session",
-      "--vpc-connector=us-east1-network",
-      "--vpc-egress=all",
+      "--image=us-east1-docker.pkg.dev/blossm-network-development/blossm/event-store.core.session",
+      "--clear-vpc-connector",
       "--ingress=internal",
     ])
       assert(args.includes(expected), expected);
-    assert(!args.includes("--clear-vpc-connector"));
+    assert(!args.some((arg) => arg.startsWith("--vpc-connector")));
     assert.equal(variables.NETWORK, "dev.blossm.network");
     assert.equal(variables.MONGODB_DATABASE, "core_session");
     assert.equal(variables.MONGODB_HOST, "mongo.example.test");
@@ -724,6 +719,7 @@ describe("Task queue region", () => {
               service: "core",
               domain: "session",
               name: "start",
+              runtimeServiceAccounts: { development: "own@project" },
             }),
         },
         rootDir: rootDir(configured),
@@ -742,7 +738,7 @@ describe("Task queue region", () => {
         operationHash: "hash",
       }));
       assert.equal(queue.location, expected);
-      assert.equal(queue.serviceAccountEmail, "default@project");
+      assert.equal(queue.serviceAccountEmail, "own@project");
       assert.equal(queue.queue, "command-core-session-start");
       assert.equal(
         task.url,
@@ -784,18 +780,19 @@ describe("Task queue region", () => {
     return queue;
   };
 
-  it("delivers a task as the procedure's own identity over the default", async () => {
+  it("delivers a task as the procedure's own identity, never one config.yaml names", async () => {
     const queue = await executeWith({
       procedure: { runtimeServiceAccounts: { development: "own@project" } },
     });
     assert.equal(queue.serviceAccountEmail, "own@project");
   });
 
-  it("refuses to execute with no identity to deliver the task as", async () => {
-    await assert.rejects(
-      executeWith({ account: null }),
-      /runtimeServiceAccounts\.development/,
-    );
+  it("refuses to execute for a procedure that names no identity, whatever config.yaml names", async () => {
+    for (const account of [null, "default@project"])
+      await assert.rejects(
+        executeWith({ account }),
+        /runtimeServiceAccounts\.development in this procedure's blossm\.yaml/,
+      );
   });
 });
 

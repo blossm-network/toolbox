@@ -28,6 +28,10 @@ import {
 // These generators only describe builds and Compose files. Nothing here runs
 // gcloud, Docker or a database.
 const env = "development";
+// The procedure deployed: it names the identity it alone runs as.
+const session =
+  "blossm-session@blossm-network-development.iam.gserviceaccount.com";
+const procedure = { runtimeServiceAccounts: { development: session } };
 const profile = () => ({
   defaults: { eventStore: "postgres" },
   vendors: {
@@ -53,10 +57,6 @@ const profile = () => ({
         buildServiceAccounts: {
           development:
             "blossm-build@blossm-network-development.iam.gserviceaccount.com",
-        },
-        runtimeServiceAccounts: {
-          development:
-            "blossm-session@blossm-network-development.iam.gserviceaccount.com",
         },
         vpcConnectors: { development: null },
         ingress: { development: "all" },
@@ -147,7 +147,7 @@ describe("PostgreSQL event-store deployment profile", () => {
       cloudSqlInstance: "blossm-network-development:us-east1:blossm-pg",
       passwordSecret: "blossm-postgres-password:1",
     });
-    assert.deepEqual(cloudRun({ env, config }), {
+    assert.deepEqual(cloudRun({ env, config, procedure }), {
       serviceAccount:
         "blossm-session@blossm-network-development.iam.gserviceaccount.com",
       vpcConnector: null,
@@ -168,68 +168,70 @@ describe("PostgreSQL event-store deployment profile", () => {
     );
   });
 
-  it("keeps historical defaults when the optional profile is omitted", () => {
-    const config = { vendors: { cloud: { gcp: {} } } };
-    assert.equal(eventStoreKind(config), "mongodb");
+  it("has no default for the store, and refuses a profile that leaves out what it cannot be without", () => {
     assert.equal(
-      eventStoreKind({ defaults: { eventStore: "mongodb" } }),
+      eventStoreKind({ vendors: { cloud: { gcp: {} } } }),
       "mongodb",
     );
-    assert.equal(registry({ env, config }), undefined);
-    assert.equal(buildServiceAccount({ env, config }), undefined);
-    assert.deepEqual(cloudRun({ env, config }), {
-      serviceAccount: undefined,
-      vpcConnector: undefined,
-      vpcNetwork: undefined,
-      ingress: undefined,
-      maxInstances: undefined,
-      minInstances: undefined,
-      cpu: undefined,
-      loadBalancer: undefined,
-    });
-    // Another environment's explicit choice is not inherited.
-    assert.equal(
-      cloudRun({ env: "production", config: profile() }).vpcConnector,
-      undefined,
+    const without = (key) => {
+      const config = profile();
+      delete config.vendors.cloud.gcp[key];
+      return config;
+    };
+    assert.throws(
+      () => registry({ env, config: without("registries") }),
+      /config\.yaml vendors\.cloud\.gcp\.registries\.development must be an Artifact Registry path/,
     );
+    assert.throws(
+      () =>
+        buildServiceAccount({ env, config: without("buildServiceAccounts") }),
+      /config\.yaml vendors\.cloud\.gcp\.buildServiceAccounts\.development must be the email/,
+    );
+    // No connector is said with null. Saying nothing is refused.
+    assert.throws(
+      () => cloudRun({ env, config: without("vpcConnectors"), procedure }),
+      /config\.yaml vendors\.cloud\.gcp\.vpcConnectors\.development must be a connector name or null/,
+    );
+    // Another environment's choice is not this one's.
+    for (const read of [registry, buildServiceAccount, cloudRun])
+      assert.throws(
+        () => read({ env: "production", config: profile(), procedure }),
+        /config\.yaml vendors\.cloud\.gcp\.\w+\.production must be /,
+      );
   });
 
   const own =
     "blossm-session-start@blossm-network-development.iam.gserviceaccount.com";
-  const root = profile().vendors.cloud.gcp.runtimeServiceAccounts.development;
   const identity = (procedure, config = profile()) =>
     cloudRun({ env, config, procedure }).serviceAccount;
 
-  it("prefers the procedure's runtime identity for the selected environment", () => {
+  it("runs a procedure as the identity its blossm.yaml names for the environment", () => {
     assert.equal(
       identity({ runtimeServiceAccounts: { development: own } }),
       own,
     );
-    // The other Cloud Run options still come from config.yaml.
-    assert.deepEqual(
-      cloudRun({
-        env,
-        config: profile(),
-        procedure: { runtimeServiceAccounts: { development: own } },
+    assert.equal(
+      identity({
+        runtimeServiceAccounts: { development: own, production: session },
       }),
-      { ...cloudRun({ env, config: profile() }), serviceAccount: own },
+      own,
     );
   });
 
-  it("falls back to config.yaml when the procedure names no identity for the environment", () => {
-    assert.equal(identity({}), root);
-    assert.equal(
-      identity({ runtimeServiceAccounts: { production: own } }),
-      root,
-    );
-    // With neither configured, the deploy step keeps its own default.
-    assert.equal(
-      identity(
-        { runtimeServiceAccounts: { production: own } },
-        { vendors: { cloud: { gcp: {} } } },
-      ),
-      undefined,
-    );
+  it("refuses a procedure that names no identity for the environment, whatever config.yaml names", () => {
+    // An account in config.yaml is no procedure's: nothing reads it.
+    const shared = profile();
+    shared.vendors.cloud.gcp.runtimeServiceAccounts = { development: session };
+    for (const config of [profile(), shared]) {
+      assert.throws(
+        () => identity({}, config),
+        /blossm\.yaml runtimeServiceAccounts must be a map/,
+      );
+      assert.throws(
+        () => identity({ runtimeServiceAccounts: { production: own } }, config),
+        /blossm\.yaml runtimeServiceAccounts\.development must be the email of the service account this procedure alone runs as/,
+      );
+    }
   });
 
   for (const [name, runtimeServiceAccounts] of [
@@ -306,10 +308,9 @@ describe("PostgreSQL event-store deployment profile", () => {
       buildServiceAccount,
     ],
     [
-      "invalid runtime account",
-      (c) =>
-        (c.vendors.cloud.gcp.runtimeServiceAccounts.development = "allUsers"),
-      cloudRun,
+      "a registry that is not Artifact Registry",
+      (c) => (c.vendors.cloud.gcp.registries.development = "us.gcr.io/p"),
+      registry,
     ],
     [
       "invalid connector",
@@ -345,7 +346,10 @@ describe("PostgreSQL event-store deployment profile", () => {
     it(`rejects ${name}`, () => {
       const config = profile();
       mutate(config);
-      assert.throws(() => read({ env, config }), /config\.yaml .* must be /);
+      assert.throws(
+        () => read({ env, config, procedure }),
+        /config\.yaml .* must be /,
+      );
     });
   }
 });
@@ -358,7 +362,7 @@ describe("PostgreSQL event-store build", () => {
       strict: true,
       eventStoreKind: "postgres",
       postgres: postgresConnection({ env, config }),
-      cloudRun: cloudRun({ env, config }),
+      cloudRun: cloudRun({ env, config, procedure }),
       containerRegistery: registry({ env, config }),
       ...overrides,
     });
@@ -431,7 +435,11 @@ describe("PostgreSQL event-store build", () => {
     };
     const { deploy } = deployment(
       generate({
-        cloudRun: cloudRun({ env, config, procedure: { vpcEgress } }),
+        cloudRun: cloudRun({
+          env,
+          config,
+          procedure: { ...procedure, vpcEgress },
+        }),
       }),
     );
     assert.deepEqual(flag(deploy, "--network"), ["--network=some-network"]);
@@ -450,7 +458,10 @@ describe("PostgreSQL event-store build", () => {
       cloudRun({
         env,
         config,
-        procedure: { vpcEgress: { production: vpcEgress.development } },
+        procedure: {
+          ...procedure,
+          vpcEgress: { production: vpcEgress.development },
+        },
       }).vpcNetwork,
       undefined,
     );
@@ -462,7 +473,12 @@ describe("PostgreSQL event-store build", () => {
       { production: { network: "Some Network", subnet: "some-subnet" } },
     ])
       assert.throws(
-        () => cloudRun({ env, config, procedure: { vpcEgress: invalid } }),
+        () =>
+          cloudRun({
+            env,
+            config,
+            procedure: { ...procedure, vpcEgress: invalid },
+          }),
         /blossm\.yaml vpcEgress.* must be /,
       );
   });
@@ -471,7 +487,7 @@ describe("PostgreSQL event-store build", () => {
     const config = profile();
     config.vendors.cloud.gcp.vpcConnectors.development = "blossm-connector";
     const { deploy } = deployment(
-      generate({ cloudRun: cloudRun({ env, config }) }),
+      generate({ cloudRun: cloudRun({ env, config, procedure }) }),
     );
     assert.deepEqual(flag(deploy, "--vpc-connector"), [
       "--vpc-connector=blossm-connector",
@@ -540,25 +556,27 @@ describe("PostgreSQL event-store build", () => {
     assert.equal(kms(eventStoreBuild({ ...store, strict: false })).length, 3);
   });
 
-  it("leaves a Mongo deployment on its connector, ingress and database", () => {
+  it("leaves a Mongo deployment on its ingress and database, with no connector or account of its own making", () => {
     const { flat, deploy, variables } = deployment(
       eventStoreBuild({
         ...store,
         strict: true,
-        containerRegistery: "us.gcr.io/p",
+        containerRegistery: "registry",
+        cloudRun: { serviceAccount: session },
       }),
     );
-    assert.deepEqual(flag(deploy, "--vpc-connector"), [
-      "--vpc-connector=us-east1-network",
+    // Nothing stands in for a connector that is not named.
+    assert.deepEqual(flag(deploy, "--vpc-connector"), []);
+    assert.deepEqual(flag(deploy, "--vpc-egress"), []);
+    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), [
+      "--clear-vpc-connector",
     ]);
-    assert.deepEqual(flag(deploy, "--vpc-egress"), ["--vpc-egress=all"]);
-    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), []);
     assert.deepEqual(flag(deploy, "--ingress"), ["--ingress=internal"]);
     assert.deepEqual(flag(deploy, "--allow-unauthenticated"), []);
-    // The default identity is named so the store's grants match the revision.
     assert.deepEqual(flag(deploy, "--service-account"), [
-      "--service-account=${PROJECT_NUMBER}-compute@developer.gserviceaccount.com",
+      `--service-account=${session}`,
     ]);
+    assert(!/compute@developer|us-east1-network/.test(JSON.stringify(deploy)));
     for (const name of [
       "--max-instances",
       "--min-instances",
@@ -576,7 +594,7 @@ describe("PostgreSQL event-store build", () => {
     assert(!JSON.stringify(flat).includes("cloudsql"));
   });
 
-  it("submits under the build identity only when one is configured", () => {
+  it("submits every build under the build identity, with its own log destination", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "blossm-pg-build-"));
     try {
       const write = (overrides) => {
@@ -596,7 +614,7 @@ describe("PostgreSQL event-store build", () => {
       const build = write({
         eventStore: "postgres",
         postgres: postgresConnection({ env, config }),
-        cloudRun: cloudRun({ env, config }),
+        cloudRun: cloudRun({ env, config, procedure }),
         buildServiceAccount: buildServiceAccount({ env, config }),
       });
       assert.equal(
@@ -611,7 +629,6 @@ describe("PostgreSQL event-store build", () => {
           ),
         ),
       );
-      assert.deepEqual(Object.keys(write({})), ["steps"]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

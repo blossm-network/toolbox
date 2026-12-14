@@ -252,16 +252,6 @@ describe("Caller bindings", () => {
       );
   });
 
-  it("grants only the check-in without a configured runtime identity", () => {
-    // The service still has to be able to call itself, as whatever it runs as.
-    assert.deepEqual(rendered(start, { serviceAccount: null }), [
-      invoker(
-        "own-service",
-        "${PROJECT_NUMBER}-compute@developer.gserviceaccount.com",
-      ),
-    ]);
-  });
-
   it("grants read of the buckets a procedure uses, and no other", () => {
     // "<bucket> <member>" per grant.
     const buckets = (config) =>

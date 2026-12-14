@@ -25,12 +25,12 @@ export default ({
   env = "",
   labels = "",
   allowUnauthenticated = false,
-  // Omitted options keep the historical connector and internal ingress.
-  // An explicit null connector clears any connector a previous revision
-  // attached, because Cloud Run otherwise preserves it across deploys.
+  // An omitted ingress is internal. No connector clears any connector a
+  // previous revision attached, because Cloud Run otherwise preserves it
+  // across deploys.
   cloudRun: {
     serviceAccount,
-    vpcConnector = `${region}-network`,
+    vpcConnector,
     vpcNetwork,
     ingress = "internal",
     loadBalancer,
@@ -117,7 +117,7 @@ export default ({
               : "all"
             : ingress
         }`,
-        ...(serviceAccount ? [`--service-account=${serviceAccount}`] : []),
+        `--service-account=${serviceAccount}`,
         ...(maxInstances == undefined
           ? []
           : [`--max-instances=${maxInstances}`]),

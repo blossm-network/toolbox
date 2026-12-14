@@ -3,7 +3,6 @@ import operationShortName from "@blossm/operation-short-name";
 
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import grantBucketRead from "./steps/grant_bucket_read.js";
-import runtimeIdentity from "./steps/runtime_identity.js";
 
 // The access a deployed procedure needs from its callers, on its callees and
 // on the keys it declares and the buckets it reads,
@@ -128,37 +127,31 @@ export default ({
     // has no invoker check to pass.
     ...(publicProcedures.includes(procedure)
       ? []
-      : [invoke(serviceName, runtimeIdentity({ serviceAccount }))]),
-    // Without a configured runtime identity the service runs as the
-    // project's default account, whose access this build does not own.
-    ...(serviceAccount
-      ? [
-          ...callees.map((callee) =>
-            invoke(
-              `${region}-${operationShortName(identity(callee))}-${hash(
-                ...identity(callee),
-              )}`,
-              serviceAccount,
-            ),
-          ),
-          ...queues.map((target) =>
-            addIamPolicyBinding({
-              group: ["tasks", "queues"],
-              name: target,
-              flags: [`--location=${region}`],
-              member: serviceAccount,
-              role: "roles/cloudtasks.enqueuer",
-              project,
-            }),
-          ),
-          ...keyBindings({ keys, member: serviceAccount, project }),
-          ...bucketBindings({
-            ...buckets,
-            keys,
-            member: serviceAccount,
-            project,
-          }),
-        ]
-      : []),
+      : [invoke(serviceName, serviceAccount)]),
+    ...callees.map((callee) =>
+      invoke(
+        `${region}-${operationShortName(identity(callee))}-${hash(
+          ...identity(callee),
+        )}`,
+        serviceAccount,
+      ),
+    ),
+    ...queues.map((target) =>
+      addIamPolicyBinding({
+        group: ["tasks", "queues"],
+        name: target,
+        flags: [`--location=${region}`],
+        member: serviceAccount,
+        role: "roles/cloudtasks.enqueuer",
+        project,
+      }),
+    ),
+    ...keyBindings({ keys, member: serviceAccount, project }),
+    ...bucketBindings({
+      ...buckets,
+      keys,
+      member: serviceAccount,
+      project,
+    }),
   ];
 };
