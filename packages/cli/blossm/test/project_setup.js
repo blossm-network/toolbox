@@ -8,8 +8,9 @@ import yaml from "yaml";
 
 import { apis, baseline, names } from "@blossm/gcp-project-contract";
 
-import { unattended } from "../src/project/gcloud.js";
-import { Refusal } from "../src/project/load.js";
+import reader, { unattended } from "../src/project/gcloud.js";
+import load, { Refusal } from "../src/project/load.js";
+import { code, slice } from "../src/project/setup/plan.js";
 import mutator, { spawned } from "../src/project/setup/gcloud.js";
 import { flags, setup, writeNumber } from "../src/project/setup/index.js";
 import { cliDir } from "./load.js";
@@ -42,7 +43,7 @@ import {
 } from "./project_setup_stand_in.js";
 
 // `blossm project setup` against a workspace `blossm init` wrote, with the
-// parent and the billing account filled in, and with gcloud stood in for by
+// parent and the billing account given as its flags, and with gcloud stood in for by
 // a made-up project that answers reads and takes changes. No test runs
 // gcloud: every one hands setup the stand-in, and while this file runs the
 // first `gcloud` on the PATH is one that only writes down that it was
@@ -82,6 +83,8 @@ const numberIn = (dir) =>
 
 // Everything setup said, in any test, to look through for what it must not.
 const said = [];
+// Every argument any test had it hand gcloud.
+const issued = [];
 // Every wait it asked for, in place of waiting.
 const slept = [];
 const ran = async (state, { cwd = workspace(), ...options } = {}) => {
@@ -92,11 +95,13 @@ const ran = async (state, { cwd = workspace(), ...options } = {}) => {
     env: "development",
     project: P,
     account: OPERATOR,
+    parent: PARENT,
+    billingAccount: BILLING,
     cwd,
     run: stand.run,
     sleep: async (time) => slept.push(time),
     ...options,
-  });
+  }).finally(() => issued.push(...stand.ran.flat()));
   said.push(result.text, JSON.stringify(result.rows));
   return {
     ...result,
@@ -112,6 +117,7 @@ const applied = (state, options = {}) =>
   ran(state, { apply: true, adopt: P, ...options });
 const READY = {
   [`project ${P}`]: "READY",
+  parent: "READY",
   billing: "READY",
   "billing account": "READY",
   APIs: "READY",
@@ -166,16 +172,6 @@ describe("blossm project setup", () => {
     );
     assert.equal(result.status, 0, result.stderr);
     starter = path.join(root, "starter");
-    const file = path.join(starter, "config.yaml");
-    const written = fs.readFileSync(file, "utf8");
-    const filled = written
-      .replace(/^( +parent:)$/m, `$1 ${PARENT}`)
-      .replace(/^( +billingAccount:)$/m, `$1 ${BILLING}`);
-    assert.equal(
-      filled.length,
-      written.length + PARENT.length + BILLING.length + 2,
-    );
-    fs.writeFileSync(file, filled);
   });
   after(() => {
     process.env.PATH = path_;
@@ -206,6 +202,15 @@ describe("blossm project setup", () => {
         },
       );
       assert.deepEqual(flags(["--plan"]), { plan: true });
+      // What the project is under and who pays, each as every time it was
+      // given, for one given twice to be refused.
+      assert.deepEqual(
+        flags(["--parent", PARENT, "--billing-account", BILLING]),
+        { parent: [PARENT], billingAccount: [BILLING] },
+      );
+      assert.deepEqual(flags(["--parent=a", "--parent", "b"]), {
+        parent: ["a", "b"],
+      });
     });
 
     it("refuses a flag it does not have, a word that is no flag and a flag with nothing after it", () => {
@@ -227,7 +232,7 @@ describe("blossm project setup", () => {
             error instanceof Refusal &&
             // What was typed is not said back: it can be an address.
             !error.message.includes(OPERATOR) &&
-            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> \[--plan \| --apply --adopt <project-id>\]\.$/.test(
+            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations\/<id>\|folders\/<id>> --billing-account <id> \[--plan \| --apply --adopt <project-id>\]\.$/.test(
               error.message,
             ),
           args.join(" "),
@@ -255,11 +260,17 @@ describe("blossm project setup", () => {
           env: "development",
           project: P,
           account: OPERATOR,
+          parent: PARENT,
+          billingAccount: BILLING,
           cwd: cwd ?? workspace(),
           run: stand.run,
           ...options,
         }),
-        (error) => error instanceof Refusal && message.test(error.message),
+        (error) =>
+          error instanceof Refusal &&
+          message.test(error.message) &&
+          !error.message.includes(BILLING) &&
+          !error.message.includes(PARENT.split("/")[1]),
         `${message}`,
       );
       assert.deepEqual(stand.ran, []);
@@ -305,33 +316,109 @@ describe("blossm project setup", () => {
       );
     });
 
-    it("refuses a workspace that does not say what the project is under or who pays", async () => {
+    it("refuses, before it reads, without what the project is under and who pays, each given once and in its form", async () => {
+      const NAME =
+        /^Name what the project is under and the account that pays for it: --parent <organizations\/<id>\|folders\/<id>> --billing-account <id>\.$/;
+      for (const [given, message] of [
+        [{ parent: undefined }, NAME],
+        [{ billingAccount: undefined }, NAME],
+        [{ parent: undefined, billingAccount: undefined }, NAME],
+        [{ parent: [] }, NAME],
+        [
+          { parent: "" },
+          /^--parent must be organizations\/<id> or folders\/<id>\.$/,
+        ],
+        [{ parent: "projects/123" }, /^--parent must be/],
+        [{ parent: [PARENT, PARENT] }, /^--parent is given once\.$/],
+        [
+          { billingAccount: "" },
+          /^--billing-account must be a billing account id\.$/,
+        ],
+        [
+          { billingAccount: `billingAccounts/${BILLING}` },
+          /^--billing-account must be/,
+        ],
+        [
+          { billingAccount: [BILLING, "9F8E7D-6C5B4A-392817"] },
+          /^--billing-account is given once\.$/,
+        ],
+      ])
+        for (const mode of [{}, { plan: true }, { apply: true, adopt: P }]) {
+          const stand = gcloud(made());
+          await assert.rejects(
+            setup({
+              target: store,
+              env: "development",
+              project: P,
+              account: OPERATOR,
+              parent: PARENT,
+              billingAccount: BILLING,
+              cwd: workspace(),
+              run: stand.run,
+              ...mode,
+              ...given,
+            }),
+            (error) =>
+              error instanceof Refusal &&
+              message.test(error.message) &&
+              // What was given is not said back.
+              !/123|0A1B2C|9F8E7D|987654321098/.test(error.message),
+            JSON.stringify(given),
+          );
+          assert.deepEqual(stand.ran, []);
+        }
+    });
+
+    it("would change nothing, and exit 3, were a parent or an account ever left to a person: which needing both rules out", async () => {
+      // Past setup's own refusal, at what it plans from.
+      for (const given of [
+        { parent: null, billingAccount: BILLING },
+        { parent: PARENT, billingAccount: null },
+      ]) {
+        const loaded = load({
+          target: store,
+          env: "development",
+          project: P,
+          cwd: numbered(),
+        });
+        const found = await slice({
+          ...loaded,
+          ...given,
+          account: OPERATOR,
+          ...reader({ projects: [P], run: gcloud(done()).run }),
+        });
+        assert.deepEqual(
+          found.blocking.map(({ status }) => status),
+          ["EXTERNAL"],
+        );
+        assert.equal(code(found), 3);
+        // With something to change as well, it still changes nothing.
+        const unmade = await slice({
+          ...load({ target: store, env: "development", cwd: workspace() }),
+          ...given,
+          account: OPERATOR,
+          ...reader({ projects: [P], run: gcloud(made()).run }),
+        });
+        assert.deepEqual(unmade.actions, []);
+        assert.notDeepEqual(unmade.planned, []);
+      }
+    });
+
+    it("refuses a config.yaml that says what the project is under or who pays, and one that is malformed", async () => {
       const setupOf = (change) =>
         configured((gcp) => change(gcp.projectSetup.development, gcp));
       for (const [change, message] of [
         [
+          (choices) => (choices.parent = PARENT),
+          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.parent is not a choice project setup has\.$/,
+        ],
+        [
           (choices) => (choices.parent = null),
-          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.parent is not set\.$/,
+          /projectSetup\.development\.parent is not a choice project setup has\.$/,
         ],
         [
-          (choices) => (choices.billingAccount = null),
-          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.billingAccount is not set\.$/,
-        ],
-        [
-          (choices, gcp) => delete gcp.projectSetup,
-          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development is not set\.$/,
-        ],
-        [
-          (choices, gcp) => (gcp.projectSetup = { production: choices }),
-          /projectSetup\.development is not set\.$/,
-        ],
-        [
-          (choices) => (choices.parent = "projects/123"),
-          /projectSetup\.development\.parent must be organizations\/<id> or folders\/<id>\.$/,
-        ],
-        [
-          (choices) => (choices.billingAccount = "billingAccounts/x"),
-          /projectSetup\.development\.billingAccount must be a billing account id\.$/,
+          (choices) => (choices.billingAccount = BILLING),
+          /projectSetup\.development\.billingAccount is not a choice project setup has\.$/,
         ],
         [
           (choices) => (choices.force = true),
@@ -343,9 +430,15 @@ describe("blossm project setup", () => {
         ],
       ])
         await nothingAsked({ apply: true, adopt: P }, message, setupOf(change));
-      // The database's choices may wait: they are another step's.
+      // The database's choices may wait: they are another step's. And with
+      // nothing said of the project's making at all there is nothing to
+      // refuse: setup reads none of it.
       const result = await ran(made());
       assert.equal(result.code, 1);
+      const unsaid = await ran(made(), {
+        cwd: configured((gcp) => delete gcp.projectSetup),
+      });
+      assert.equal(unsaid.code, 1);
     });
 
     it("refuses a registry that is not the one it would make, in name, place or kind", async () => {
@@ -421,8 +514,9 @@ describe("blossm project setup", () => {
       assert.equal(
         result.text,
         `MISSING  project ${P}  config.yaml's computeUrlIds.development is not written
+READY    parent                               under the parent given
 READY    billing
-READY    billing account                      linked to the configured account
+READY    billing account                      linked to the account given
 MISSING  APIs                                 not enabled: ${apis.baseline
           .filter((name) => !state.apis.includes(name))
           .join(", ")}
@@ -704,13 +798,11 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
         const result = await heldBack(
           "parent",
           (state) => (state.project.parent = parent),
-          { [`project ${P}`]: "DRIFT" },
+          { parent: "DRIFT" },
           1,
         );
-        assert.equal(
-          result.by[`project ${P}`].detail,
-          "its parent is not config.yaml's projectSetup.development.parent",
-        );
+        assert.equal(result.by.parent.detail, "under a different parent");
+        assert(!result.text.includes("111111111111"));
       }
       // A number config.yaml already holds, which is not this project's.
       const other = await heldBack(
@@ -793,8 +885,9 @@ Nothing was changed. To make these changes: --apply --adopt ${P}`,
   done     write the project's number to config.yaml
 
 READY  project ${P}
+READY  parent                               under the parent given
 READY  billing
-READY  billing account                      linked to the configured account
+READY  billing account                      linked to the account given
 READY  APIs
 READY  registry blossm
 READY  setup authority
@@ -1630,6 +1723,7 @@ vendors:
     const named = [
       ...["-e", "development", "--for", store],
       ...["--project", P, "--account", OPERATOR],
+      ...["--parent", PARENT, "--billing-account", BILLING],
     ];
 
     it("plans for a project with no API on, applies, and then has nothing left to do", () => {
@@ -1671,6 +1765,15 @@ vendors:
         { ...done(), apis: [...apis.baseline].sort() },
       );
       const calls = lines();
+      // What the project is under and who pays went to no gcloud and into
+      // no file.
+      for (const id of [BILLING, PARENT.split("/")[1]]) {
+        assert(!JSON.stringify(calls).includes(id));
+        assert(
+          !fs.readFileSync(path.join(cwd, "config.yaml"), "utf8").includes(id),
+        );
+        assert(!(plan.stdout + apply.stdout + apply.stderr).includes(id));
+      }
       assert.deepEqual(
         calls.map(({ args }) => args.join(" ")),
         [
@@ -1725,6 +1828,61 @@ vendors:
           /^Refused: Name the environment, the procedure, the project and the account/,
         ],
         [
+          named.slice(0, 8),
+          /^Refused: Name what the project is under and the account that pays for it: /,
+        ],
+        [
+          [...named.slice(0, 8), "--parent", PARENT],
+          /^Refused: Name what the project is under/,
+        ],
+        [
+          [
+            ...named.slice(0, 8),
+            "--billing-account",
+            BILLING,
+            "--apply",
+            "--adopt",
+            P,
+          ],
+          /^Refused: Name what the project is under/,
+        ],
+        [
+          [...named, "--parent", PARENT],
+          /^Refused: --parent is given once\.\n$/,
+        ],
+        [
+          [...named, "--billing-account", BILLING, "--apply", "--adopt", P],
+          /^Refused: --billing-account is given once\.\n$/,
+        ],
+        [
+          [
+            ...named.slice(0, 8),
+            "--parent",
+            "projects/123",
+            "--billing-account",
+            BILLING,
+          ],
+          /^Refused: --parent must be organizations\/<id> or folders\/<id>\.\n$/,
+        ],
+        [
+          [...named.slice(0, 8), "--parent=", "--billing-account", BILLING],
+          /^Refused: --parent must be/,
+        ],
+        [
+          [
+            ...named.slice(0, 8),
+            "--parent",
+            PARENT,
+            "--billing-account",
+            "0a1b2c",
+          ],
+          /^Refused: --billing-account must be a billing account id\.\n$/,
+        ],
+        [
+          [...named.slice(0, 8), "--parent", PARENT, "--billing-account"],
+          /^Refused: blossm project setup takes: /,
+        ],
+        [
           ["--for", store, "--project", P, "--account", OPERATOR],
           /^Refused: Name the environment/,
         ],
@@ -1735,6 +1893,7 @@ vendors:
             "another-project",
             "--account",
             OPERATOR,
+            ...named.slice(8),
           ],
           /^Refused: config\.yaml's development project is not another-project\.\n$/,
         ],
@@ -1743,6 +1902,9 @@ vendors:
         assert.equal(refused.status, 64, args.join(" "));
         assert.match(refused.stderr, message);
         assert.equal(refused.stdout, "");
+        assert(
+          !/0A1B2C|0a1b2c|987654321098|projects\/123/.test(refused.stderr),
+        );
       }
       assert.deepEqual(lines(), []);
       assert.deepEqual(held(), made());
@@ -1760,7 +1922,7 @@ vendors:
       );
       assert.match(
         unknown.stdout,
-        /\n\nNothing is changed while these are not READY: project example-network-development, billing, billing account, APIs, registry blossm, setup authority\.\n$/,
+        /\n\nNothing is changed while these are not READY: project example-network-development, parent, billing, billing account, APIs, registry blossm, setup authority\.\n$/,
       );
       // The registry is not read where the APIs could not be.
       assert.equal(lines().length, 4);
@@ -1805,8 +1967,13 @@ vendors:
         "ALREADY_EXISTS",
         "INTERNAL",
         PARENT.split("/")[1],
+        PARENT,
       ])
         assert(!all.includes(never), never);
+      // Nor was what the project is under or who pays handed to gcloud.
+      assert(issued.length > 1000);
+      for (const never of [BILLING, PARENT, PARENT.split("/")[1]])
+        assert(!issued.some((arg) => arg.includes(never)), never);
       // The commands a plan shows stand the account's place in.
       assert(all.includes("--account=<selected-account>"));
       assert(!/--account=(?!<selected-account>)/.test(all));

@@ -152,7 +152,8 @@ export default async ({
   project,
   region,
   env,
-  setup,
+  parent,
+  billingAccount,
   account,
   read,
   shown,
@@ -166,12 +167,13 @@ export default async ({
     project,
     env,
     number: gcp.computeUrlIds?.[env],
-    parent: setup?.parent,
-    billingAccount: setup?.billingAccount,
+    parent,
+    billingAccount,
   };
   const described = await read(baseline.rows.project.read(facts));
   const number = described.value?.projectNumber;
   await told(report, baseline.rows.project, facts);
+  await told(report, baseline.rows.parent, facts);
   await told(report, baseline.rows.billing, facts);
   await told(report, baseline.rows.billingAccount, facts);
 

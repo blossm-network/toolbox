@@ -131,14 +131,6 @@ const whole = (value) => Number.isSafeInteger(value) && value > 0;
 const like = (pattern) => (value) =>
   typeof value == "string" && pattern.test(value);
 const setupChoices = {
-  parent: [
-    like(/^(organizations|folders)\/[0-9]+$/),
-    "organizations/<id> or folders/<id>",
-  ],
-  billingAccount: [
-    like(/^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$/),
-    "a billing account id",
-  ],
   cloudSql: {
     cpu: [whole, "a whole number of cores"],
     memory: [like(/^[1-9][0-9]*(MiB|GiB)$/), "a size such as 7680MiB"],
@@ -177,6 +169,37 @@ export const projectSetup = (
   };
   return read(value, setupChoices, path);
 };
+
+// What a project is under and the account that pays for it, as whoever
+// runs `blossm project check` or `blossm project setup` gives them with
+// --parent and --billing-account. config.yaml never holds either, and
+// nothing else is a source for them: a workspace can be public, and these
+// are not said in it or in anything these commands print. Each is taken as
+// it was given, or as every time its flag was given, and answered as the
+// one value or as null for none. One given twice, or not in its one form,
+// is refused, and what was given is never said back.
+const expected = {
+  parent: [
+    "--parent",
+    like(/^(organizations|folders)\/[0-9]+$/),
+    "organizations/<id> or folders/<id>",
+  ],
+  billingAccount: [
+    "--billing-account",
+    like(/^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$/),
+    "a billing account id",
+  ],
+};
+export const expectations = (given) =>
+  Object.fromEntries(
+    Object.entries(expected).map(([key, [flag, valid, form]]) => {
+      const values = given[key] === undefined ? [] : [given[key]].flat();
+      if (values.length > 1) throw new Error(`${flag} is given once.`);
+      if (values.length && !valid(values[0]))
+        throw new Error(`${flag} must be ${form}.`);
+      return [key, values[0] ?? null];
+    }),
+  );
 
 // The APIs a project has enabled. `vpc` and `loadBalancer` are for a project
 // whose config.yaml names a connector or a load balancer.
@@ -340,6 +363,7 @@ export const capabilities = Object.fromEntries([
     "loadBalancerEntries",
   ]),
   ...owned("external", [
+    "parent",
     "billingAccount",
     "dnsDelegation",
     "domainVerification",
@@ -735,22 +759,12 @@ export const baseline = {
       capability: "project",
       what: ({ project }) => `project ${project}`,
       read: ({ project }) => ["projects", "describe", project],
-      // What it is under is config.yaml's to say, as `projectSetup` reads
-      // it. Its number is not: a number not yet written is only missing,
-      // and one written that is another project's conflicts.
-      decide: (found, { env, number, parent }) => {
+      // Its number is config.yaml's: one not yet written is only missing,
+      // and one written that is another project's conflicts. What it is
+      // under is the next row's.
+      decide: (found, { env, number }) => {
         if (found.lifecycleState != "ACTIVE")
           return ["DRIFT", "it is not ACTIVE"];
-        if (parent == null)
-          return [
-            "MISSING",
-            unnamed(`vendors.cloud.gcp.projectSetup.${env}.parent`),
-          ];
-        if (`${found.parent?.type}s/${found.parent?.id}` != parent)
-          return [
-            "DRIFT",
-            `its parent is not config.yaml's projectSetup.${env}.parent`,
-          ];
         if (number == null)
           return [
             "MISSING",
@@ -764,6 +778,25 @@ export const baseline = {
           ];
       },
     },
+    // What the project is under, from the same read, against the parent
+    // `expectations` gives. Only whether it is that one is said: neither
+    // parent ever is. With none given there is nothing to compare, and it
+    // is a person's to confirm.
+    parent: {
+      capability: "parent",
+      what: () => "parent",
+      read: ({ project }) => ["projects", "describe", project],
+      decide: (found, { parent }) => {
+        if (parent == null)
+          return [
+            "EXTERNAL",
+            "confirm what it is under, or give --parent to have it compared",
+          ];
+        return `${found.parent?.type}s/${found.parent?.id}` == parent
+          ? ["READY", "under the parent given"]
+          : ["DRIFT", "under a different parent"];
+      },
+    },
     billing: {
       capability: "project",
       what: () => "billing",
@@ -771,22 +804,23 @@ export const baseline = {
       decide: (found) =>
         found.billingEnabled ? [] : ["MISSING", "billing is off"],
     },
-    // Which account pays, from the same read. Only whether it is the one
-    // config.yaml names is said: the account itself never is.
+    // Which account pays, from the same read, against the account
+    // `expectations` gives. Only whether it is that one is said: the
+    // account itself never is. No account linked is missing whoever asks.
     billingAccount: {
       capability: "billingAccount",
       what: () => "billing account",
       read: ({ project }) => ["billing", "projects", "describe", project],
-      decide: (found, { env, billingAccount }) => {
-        if (billingAccount == null)
-          return [
-            "MISSING",
-            unnamed(`vendors.cloud.gcp.projectSetup.${env}.billingAccount`),
-          ];
+      decide: (found, { billingAccount }) => {
         if (!found.billingAccountName)
           return ["MISSING", "no account is linked"];
+        if (billingAccount == null)
+          return [
+            "EXTERNAL",
+            "confirm which account pays, or give --billing-account to have it compared",
+          ];
         return found.billingAccountName == `billingAccounts/${billingAccount}`
-          ? ["READY", "linked to the configured account"]
+          ? ["READY", "linked to the account given"]
           : ["DRIFT", "linked to a different account"];
       },
     },

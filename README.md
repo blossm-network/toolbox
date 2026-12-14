@@ -289,7 +289,7 @@ The `config.yaml` init writes is for one environment and one way of running it:
 Three things init cannot know are left empty for you to fill in:
 
 * `vendors.cloud.gcp.computeUrlIds`, the project's number. `blossm project setup` writes it once the project is made, or you can.
-* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: its parent, its billing account and the size of its database. `blossm project check` and `blossm project setup` compare the parent and the billing account with the project's, and setup asks for both before it does anything. Nothing reads the size of the database yet.
+* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: the size of its database, which nothing reads yet. What the project is under and the account that pays for it are not written here or anywhere in **config.yaml**: you give them to `blossm project check` and `blossm project setup` when you run them, and a `projectSetup` that holds either is refused.
 * For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `blossm secret create` under the `secretName` beside it.
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
@@ -390,6 +390,14 @@ To see whether a project is ready for a procedure's first deployment, run this f
 blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
 ```
 
+To have it compare what the project is under and the account that pays for it as well, give it either or both, from shell variables so that neither is typed into the command or kept in your history:
+
+```
+blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+```
+
+`--parent` is `organizations/<id>` or `folders/<id>`, and `--billing-account` is the account's id alone. Neither is read from **config.yaml**, from the environment or from any file, neither is handed to `gcloud`, and neither is printed.
+
 It reads the project your **config.yaml** names for the environment and changes nothing. It reads no secret, and refuses a project that **config.yaml** does not name. It checks for the procedure you name and for every procedure its deployment calls, and theirs, and prints one row per thing those deployments rely on:
 
 | Status | Meaning |
@@ -402,9 +410,9 @@ It reads the project your **config.yaml** names for the environment and changes 
 
 It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity, the VPC connector choice and each procedure's own runtime identity, and 70 when it stopped on a fault of its own and proved nothing.
 
-The project's row compares what the project is under with `projectSetup.<env>.parent`, and its number with `computeUrlIds.<env>`: a number that is not written yet is `MISSING`, and one that is another project's is in `DRIFT`. The billing account's row says only whether the account linked is the one `projectSetup.<env>.billingAccount` names, as `linked to the configured account` or `linked to a different account`, and never which account either is. A parent or an account **config.yaml** leaves empty is `MISSING`, and a `projectSetup` that says something it cannot mean is refused before anything is read.
+The project's row compares its number with `computeUrlIds.<env>`: a number that is not written yet is `MISSING`, and one that is another project's is in `DRIFT`. The parent's row says only whether the project is under the parent `--parent` gives, as `under the parent given` or `under a different parent`, and the billing account's row only whether the account linked is the one `--billing-account` gives, as `linked to the account given` or `linked to a different account`. Neither row ever says which parent or account either is. Without its flag a row is `EXTERNAL`, yours to confirm, once the read it would be compared with has been made: so a project that is otherwise ready and is given neither flag ends at exit 3. A project with no account linked is `MISSING` with or without the flag, and a read that was refused is `UNKNOWN`. A flag given twice, empty or not in its form is refused before anything is read, without the value being said back, and so is a `projectSetup` that says something it cannot mean or that holds a parent or a billing account.
 
-One row stays `EXTERNAL` however ready the project is: what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
+One more row stays `EXTERNAL` however ready the project is: what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
 
 The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on the project with the others, and the account that deploys needs `roles/cloudquotas.viewer` on it. It reads the limit with `gcloud beta quotas info list`, so install the beta commands first. Reads of its organization policy are charged to the project, which takes `roles/serviceusage.serviceUsageConsumer`.
 
@@ -426,21 +434,23 @@ A read that is refused in any other way is `UNKNOWN`, and setup changes nothing 
 
 You make the project and link its billing account yourself. Setup makes no project, links no account and grants no role. Before you run it:
 
-* Write what the project is under and the account that pays into **config.yaml**, as `vendors.cloud.gcp.projectSetup.<env>.parent` (`organizations/<id>` or `folders/<id>`) and `.billingAccount`. The size of the database can wait.
+* Know what the project is under, as `organizations/<id>` or `folders/<id>`, and the id of the account that pays for it. Setup takes both as `--parent` and `--billing-account` every time it is run, to plan as to apply, and changes nothing unless the project is under that parent and paid by that account. Keep them out of **config.yaml**, which may be public: put them in shell variables, as below, so that the commands you type and keep in your history hold only the variables' names.
 * Hold these three roles on the project yourself, each granted to your account directly and without a condition: `roles/browser`, `roles/serviceusage.serviceUsageAdmin` and `roles/artifactregistry.admin`. A role held through a group, or under a condition, is not counted. An account that is the project's Owner or Editor holds setup back, as it is `DRIFT` in the check, and whoever makes a project is its Owner: grant the three roles and remove that one first.
 
 From your workspace, see what it would do:
 
 ```
-blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com
+read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
+read "BILLING_ACCOUNT?Billing account id: "
+blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
 
-That is a plan, which is what you get unless you ask for more. It reads the project, prints a row for the project, its billing, its billing account, its APIs, its registry and what you hold, in the statuses of the check, and then lists each change it would make with the `gcloud` command it would run. Your address is not printed: the commands show `--account=<selected-account>` in its place. Nothing is changed.
+That is a plan, which is what you get unless you ask for more. It reads the project, prints a row for the project, its parent, its billing, its billing account, its APIs, its registry and what you hold, in the statuses of the check, and then lists each change it would make with the `gcloud` command it would run. Your address is not printed: the commands show `--account=<selected-account>` in its place. The parent and the billing account are not printed either, are in none of those commands and are never written to **config.yaml**. Nothing is changed.
 
 To make the changes, name the project once more:
 
 ```
-blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --apply --adopt example-network-development
+blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
 ```
 
 `--adopt` must be exactly the project `--project` and **config.yaml** name. There is no flag that skips it, and none that forces anything. Setup then runs, in this order and only for what is missing:
@@ -455,7 +465,7 @@ Setup changes something only for a row that is `MISSING` in one of three ways: t
 
 Every `gcloud` it runs is given `--account` and the project, no input, one minute and no `--quiet`, so a question `gcloud` would ask stops the command instead of being answered for you.
 
-It exits 0 when there is nothing to change or everything applied and every row is `READY`, 1 when a plan has something to change or something is `MISSING` or in `DRIFT`, 2 when a read or the result of a change proved nothing, 64 when it refused before reading anything, and 70 when it stopped on a fault of its own or could not write **config.yaml**. It refuses before reading anything when a flag is missing or is not one of its own, when `--plan` and `--apply` or `--adopt` without `--apply` are given, when the project is not the one **config.yaml** names, when `projectSetup` leaves the parent or the billing account empty, when the registry in **config.yaml** is not `<region>-docker.pkg.dev/<project>/blossm`, and for everything the check refuses.
+It exits 0 when there is nothing to change or everything applied and every row is `READY`, 1 when a plan has something to change or something is `MISSING` or in `DRIFT`, 2 when a read or the result of a change proved nothing, 64 when it refused before reading anything, and 70 when it stopped on a fault of its own or could not write **config.yaml**. It refuses before reading anything when a flag is missing or is not one of its own, when `--plan` and `--apply` or `--adopt` without `--apply` are given, when the project is not the one **config.yaml** names, when `--parent` or `--billing-account` is missing, given twice, empty or not in its form, when the registry in **config.yaml** is not `<region>-docker.pkg.dev/<project>/blossm`, and for everything the check refuses.
 
 1. [Compute](#compute)
 2. [Databases](#databases)

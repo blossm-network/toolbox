@@ -102,8 +102,9 @@ describe("blossm project check", () => {
       });
       assert.deepEqual(statusOf(result), {
         [`project ${P}`]: "READY",
+        parent: "EXTERNAL",
         billing: "READY",
-        "billing account": "READY",
+        "billing account": "EXTERNAL",
         APIs: "READY",
         "Google's service agent for run": "READY",
         "Google's service agent for scheduler": "READY",
@@ -143,21 +144,36 @@ describe("blossm project check", () => {
         result.text,
         /\nPROJECT READY; EXTERNAL CONFIRMATIONS REMAIN$/,
       );
-      // The only things left to a person: the SQL login, and whether what
-      // is already in use leaves room under the CPU limit.
+      // The only things left to a person: what the project is under and
+      // who pays for it, which nothing given says, the SQL login, and
+      // whether what is already in use leaves room under the CPU limit.
       assert.deepEqual(
         result.rows
           .filter(({ status }) => status == "EXTERNAL")
           .map(({ capability }) => capability),
-        ["sqlRoles", "quota"],
+        ["parent", "billingAccount", "sqlRoles", "quota"],
       );
-      // Which account pays is compared and never said, and the login is
+      // Given both, they are compared and never said, and the login is
       // never listed.
+      const given = await checked(`${session}/event_store`, {
+        account: OPERATOR,
+        parent: PARENT,
+        billingAccount: BILLING,
+      });
+      assert.deepEqual(statusOf(given), {
+        ...statusOf(result),
+        parent: "READY",
+        "billing account": "READY",
+      });
+      assert.equal(given.by.parent.detail, "under the parent given");
       assert.equal(
-        result.by["billing account"].detail,
-        "linked to the configured account",
+        given.by["billing account"].detail,
+        "linked to the account given",
       );
-      assert(!(result.text + JSON.stringify(result.rows)).includes(BILLING));
+      assert.equal(exitCode(given.rows), 3);
+      for (const { text, rows, issued } of [result, given])
+        for (const id of [BILLING, PARENT, PARENT.split("/")[1]])
+          assert(!(text + JSON.stringify([rows, issued])).includes(id));
       assert(!result.issued.flat().includes("users"));
       // Every row is owned by someone.
       for (const row of result.rows)
@@ -681,7 +697,7 @@ describe("blossm project check", () => {
 
   describe("the project's parent, number and billing account", () => {
     const store = `${session}/event_store`;
-    const project = async (change, cwd) => {
+    const project = async (change, cwd, given = {}) => {
       const answers = ready();
       const billing = `billing projects describe ${P}`;
       change({
@@ -689,7 +705,12 @@ describe("blossm project check", () => {
         billing: answers[billing],
         without: (line) => delete answers[line == "billing" ? billing : line],
       });
-      const result = await checked(store, { answers, cwd, account: OPERATOR });
+      const result = await checked(store, {
+        answers,
+        cwd,
+        account: OPERATOR,
+        ...given,
+      });
       return {
         ...result,
         of: (what) => [result.by[what].status, result.by[what].detail],
@@ -716,63 +737,105 @@ describe("blossm project check", () => {
       ]);
     });
 
-    it("is DRIFT for a project under another parent, of either kind", async () => {
-      for (const parent of [
-        { type: "organization", id: "111111111111" },
-        { type: "folder", id: "987654321098" },
-        undefined,
-      ]) {
-        const { of } = await project(({ project }) => {
-          project.parent = parent;
-        });
-        assert.deepEqual(of(`project ${P}`), [
-          "DRIFT",
-          "its parent is not config.yaml's projectSetup.development.parent",
-        ]);
-      }
-      const cwd = configured(
-        (gcp) => (gcp.projectSetup.development.parent = "folders/333333333333"),
-      );
-      const { of } = await project(({ project }) => {
-        project.parent = { type: "folder", id: "333333333333" };
-      }, cwd);
-      assert.deepEqual(of(`project ${P}`), ["READY", ""]);
-      // A project that is not ACTIVE is said to be that, whatever it is under.
+    it("is not held back by a parent that was not given: the project's state and number are still checked", async () => {
+      const cwd = configured((gcp) => (gcp.computeUrlIds.development = null));
+      const unwritten = await project(() => {}, cwd);
+      assert.equal(unwritten.of("parent")[0], "EXTERNAL");
+      assert.equal(unwritten.of(`project ${P}`)[0], "MISSING");
+      const other = await project(({ project }) => {
+        project.projectNumber = "210987654321";
+        project.parent = undefined;
+      });
+      assert.equal(other.of(`project ${P}`)[0], "DRIFT");
       const deleted = await project(({ project }) => {
         project.lifecycleState = "DELETE_REQUESTED";
-        project.parent = undefined;
       });
       assert.deepEqual(deleted.of(`project ${P}`), [
         "DRIFT",
         "it is not ACTIVE",
       ]);
+      assert.equal(deleted.of("parent")[0], "EXTERNAL");
     });
 
-    it("says whether the account that pays is the configured one, and never which it is", async () => {
-      const OTHER = "9F8E7D-6C5B4A-392817";
-      const other = await project(({ billing }) => {
-        billing.billingAccountName = `billingAccounts/${OTHER}`;
+    it("compares the parent given with what the project is under, of either kind, and never says either", async () => {
+      const given = (parent, change = () => {}) =>
+        project(change, undefined, { parent });
+      assert.deepEqual((await given(PARENT)).of("parent"), [
+        "READY",
+        "under the parent given",
+      ]);
+      for (const parent of [
+        { type: "organization", id: "111111111111" },
+        { type: "folder", id: "987654321098" },
+        undefined,
+      ]) {
+        const result = await given(PARENT, ({ project }) => {
+          project.parent = parent;
+        });
+        assert.deepEqual(result.of("parent"), [
+          "DRIFT",
+          "under a different parent",
+        ]);
+        // The project itself is as it was: only its parent conflicts.
+        assert.deepEqual(result.of(`project ${P}`), ["READY", ""]);
+        assert.equal(exitCode(result.rows), 1);
+        const shown = result.text + JSON.stringify(result.rows);
+        for (const id of ["987654321098", "111111111111", "organizations/"])
+          assert(!shown.includes(id), id);
+      }
+      const folder = await given("folders/333333333333", ({ project }) => {
+        project.parent = { type: "folder", id: "333333333333" };
       });
+      assert.equal(folder.of("parent")[0], "READY");
+      // Each is given or left out on its own.
+      assert.equal(folder.of("billing account")[0], "EXTERNAL");
+      const paid = await project(() => {}, undefined, {
+        billingAccount: BILLING,
+      });
+      assert.equal(paid.of("billing account")[0], "READY");
+      assert.equal(paid.of("parent")[0], "EXTERNAL");
+    });
+
+    it("says whether the account that pays is the one given, and never which it is", async () => {
+      const OTHER = "9F8E7D-6C5B4A-392817";
+      const given = { billingAccount: BILLING };
+      const other = await project(
+        ({ billing }) => {
+          billing.billingAccountName = `billingAccounts/${OTHER}`;
+        },
+        undefined,
+        given,
+      );
       assert.deepEqual(other.of("billing account"), [
         "DRIFT",
         "linked to a different account",
       ]);
       assert.deepEqual(other.of("billing"), ["READY", ""]);
       assert.equal(exitCode(other.rows), 1);
-      const none = await project(({ billing }) => {
-        billing.billingEnabled = false;
-        billing.billingAccountName = "";
+      // No account linked is MISSING, whether or not one was given.
+      for (const said of [given, {}]) {
+        const none = await project(
+          ({ billing }) => {
+            billing.billingEnabled = false;
+            billing.billingAccountName = "";
+          },
+          undefined,
+          said,
+        );
+        assert.deepEqual(none.of("billing"), ["MISSING", "billing is off"]);
+        assert.deepEqual(none.of("billing account"), [
+          "MISSING",
+          "no account is linked",
+        ]);
+      }
+      const unsaid = await project(({ billing }) => {
+        billing.billingAccountName = `billingAccounts/${OTHER}`;
       });
-      assert.deepEqual(none.of("billing"), ["MISSING", "billing is off"]);
-      assert.deepEqual(none.of("billing account"), [
-        "MISSING",
-        "no account is linked",
+      assert.deepEqual(unsaid.of("billing account"), [
+        "EXTERNAL",
+        "confirm which account pays, or give --billing-account to have it compared",
       ]);
-      const refused = await checked(store, {
-        answers: { ...ready(), [`billing projects describe ${P}`]: denied },
-      });
-      assert.equal(refused.by["billing account"].status, "UNKNOWN");
-      for (const { text, rows } of [other, none, refused]) {
+      for (const { text, rows } of [other, unsaid]) {
         const shown = text + JSON.stringify(rows);
         assert(!shown.includes(BILLING));
         assert(!shown.includes(OTHER));
@@ -785,37 +848,71 @@ describe("blossm project check", () => {
       );
     });
 
-    it("is MISSING, with where to say it, for a parent or an account config.yaml leaves empty", async () => {
-      for (const change of [
-        (gcp) => {
-          gcp.projectSetup.development.parent = null;
-          gcp.projectSetup.development.billingAccount = null;
-        },
-        (gcp) => delete gcp.projectSetup,
-      ]) {
-        const { of, rows } = await project(() => {}, configured(change));
-        assert.deepEqual(of(`project ${P}`), [
-          "MISSING",
-          "config.yaml names none: vendors.cloud.gcp.projectSetup.development.parent",
-        ]);
-        assert.deepEqual(of("billing account"), [
-          "MISSING",
-          "config.yaml names none: vendors.cloud.gcp.projectSetup.development.billingAccount",
-        ]);
-        assert.equal(exitCode(rows), 1);
+    it("is UNKNOWN, given or not, where the read it is compared with was refused", async () => {
+      for (const said of [{}, { parent: PARENT, billingAccount: BILLING }]) {
+        const refused = await checked(store, {
+          answers: { ...ready(), [BILLED]: denied, [DESCRIBE]: denied },
+          ...said,
+        });
+        assert.equal(refused.by["billing account"].status, "UNKNOWN");
+        assert.equal(refused.by.parent.status, "UNKNOWN");
+        assert.equal(exitCode(refused.rows), 2);
+        const shown = refused.text + JSON.stringify(refused.rows);
+        assert(!shown.includes(BILLING) && !shown.includes("987654321098"));
       }
-      assert.equal(PARENT, "organizations/987654321098");
     });
 
-    it("is refused, with nothing read, for a projectSetup that is malformed", async () => {
-      for (const [change, message] of [
+    it("is refused, with nothing read and nothing said back, for a parent or an account given twice or not in its form", async () => {
+      for (const [said, message] of [
         [
-          (setup) => (setup.parent = "projects/123"),
-          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.parent must be organizations\/<id> or folders\/<id>\.$/,
+          { parent: "projects/123" },
+          /^--parent must be organizations\/<id> or folders\/<id>\.$/,
+        ],
+        [{ parent: "" }, /^--parent must be/],
+        [
+          { parent: [], billingAccount: [""] },
+          /^--billing-account must be a billing account id\.$/,
+        ],
+        [{ parent: [PARENT, PARENT] }, /^--parent is given once\.$/],
+        [
+          { billingAccount: "not-an-account" },
+          /^--billing-account must be a billing account id\.$/,
         ],
         [
-          (setup) => (setup.billingAccount = "not-an-account"),
-          /projectSetup\.development\.billingAccount must be a billing account id\.$/,
+          { billingAccount: `billingAccounts/${BILLING}` },
+          /^--billing-account must be/,
+        ],
+        [
+          { billingAccount: [BILLING, "9F8E7D-6C5B4A-392817"] },
+          /^--billing-account is given once\.$/,
+        ],
+      ]) {
+        const { run, ran } = stand(ready());
+        await assert.rejects(
+          check({ target: store, env: "development", cwd: dia, run, ...said }),
+          (error) =>
+            error instanceof Refusal &&
+            message.test(error.message) &&
+            !/123|0A1B2C|9F8E7D|not-an-account/.test(error.message),
+          JSON.stringify(said),
+        );
+        assert.deepEqual(ran, []);
+      }
+    });
+
+    it("is refused, with nothing read, for a config.yaml that says what the project is under or who pays, or is malformed", async () => {
+      for (const [change, message] of [
+        [
+          (setup) => (setup.parent = PARENT),
+          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.parent is not a choice project setup has\.$/,
+        ],
+        [
+          (setup) => (setup.parent = null),
+          /projectSetup\.development\.parent is not a choice project setup has\.$/,
+        ],
+        [
+          (setup) => (setup.billingAccount = BILLING),
+          /projectSetup\.development\.billingAccount is not a choice project setup has\.$/,
         ],
         [
           (setup) => (setup.owner = "someone"),
@@ -829,8 +926,20 @@ describe("blossm project check", () => {
         const cwd = configured((gcp) => change(gcp.projectSetup.development));
         const { run, ran } = stand(ready());
         await assert.rejects(
-          check({ target: store, env: "development", cwd, run }),
-          (error) => error instanceof Refusal && message.test(error.message),
+          // Given on the command line as well: config.yaml is still refused.
+          check({
+            target: store,
+            env: "development",
+            cwd,
+            run,
+            parent: PARENT,
+            billingAccount: BILLING,
+          }),
+          (error) =>
+            error instanceof Refusal &&
+            message.test(error.message) &&
+            !error.message.includes(BILLING) &&
+            !error.message.includes("987654321098"),
         );
         assert.deepEqual(ran, []);
       }
@@ -1633,6 +1742,53 @@ describe("blossm project check", () => {
       /^Refused: config\.yaml's development project is not another-project\.\n$/,
     );
     assert.equal(fs.readFileSync(asked, "utf8"), "");
+    // The same for a parent or an account given twice, empty or not in its
+    // form: refused before anything is asked, and never said back.
+    for (const [flags, message] of [
+      [
+        ["--parent", "projects/123"],
+        /^Refused: --parent must be organizations\/<id> or folders\/<id>\.\n$/,
+      ],
+      [["--parent="], /^Refused: --parent must be/],
+      [
+        ["--parent", PARENT, "--parent", PARENT],
+        /^Refused: --parent is given once\.\n$/,
+      ],
+      [
+        ["--billing-account", "not-an-account"],
+        /^Refused: --billing-account must be a billing account id\.\n$/,
+      ],
+      [["--billing-account="], /^Refused: --billing-account must be/],
+      [
+        ["--billing-account", BILLING, "--billing-account", BILLING],
+        /^Refused: --billing-account is given once\.\n$/,
+      ],
+    ]) {
+      const wrong = blossm(
+        ...["-e", "development", "--for", `${session}/event_store`],
+        ...flags,
+      );
+      assert.equal(wrong.status, 64, flags.join(" "));
+      assert.match(wrong.stderr, message);
+      assert.equal(wrong.stdout, "");
+      assert(!/123|0A1B2C|not-an-account/.test(wrong.stderr));
+      assert.equal(fs.readFileSync(asked, "utf8"), "");
+    }
+    // Given rightly they are read as any other flag, and are never handed
+    // to gcloud.
+    const given = blossm(
+      ...["-e", "development", "--for", `${session}/event_store`],
+      ...["--parent", PARENT, "--billing-account", BILLING],
+    );
+    assert.equal(given.status, 2, given.stderr);
+    for (const id of [BILLING, "987654321098"])
+      assert(
+        !(
+          given.stdout +
+          given.stderr +
+          fs.readFileSync(asked, "utf8")
+        ).includes(id),
+      );
 
     // A gcloud that answers what no read expects: the check stops on a
     // fault of its own, says only its kind, and does not call it a refusal.
