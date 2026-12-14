@@ -383,14 +383,21 @@ describe("blossm project check", () => {
     };
     it("is DRIFT: a bucket that is not private, a zone without DNSSEC, a database that takes plain connections", async () => {
       await drift(
-        `storage buckets describe gs://${P}-secrets --project=${P}`,
-        (found) => ({ ...found, public_access_prevention: "inherited" }),
+        `storage buckets describe gs://${P}-secrets --raw --project=${P}`,
+        (found) => ({
+          ...found,
+          iamConfiguration: {
+            ...found.iamConfiguration,
+            publicAccessPrevention: "inherited",
+          },
+        }),
         `secrets bucket ${P}-secrets`,
         /public access is not prevented/,
       );
       await drift(
-        `storage buckets describe gs://${P}-roles --project=${P}`,
+        `storage buckets describe gs://${P}-roles --raw --project=${P}`,
         () => ({
+          projectNumber: N,
           location: "US",
           iamConfiguration: {
             uniformBucketLevelAccess: { enabled: false },
@@ -1681,7 +1688,7 @@ describe("blossm project check", () => {
 
   describe("what every project holds after the baseline", () => {
     const store = `${session}/event_store`;
-    const SOURCE = `storage buckets describe gs://${P}_cloudbuild --project=${P}`;
+    const SOURCE = `storage buckets describe gs://${P}_cloudbuild --raw --project=${P}`;
     const HELD = `storage buckets get-iam-policy gs://${P}_cloudbuild --project=${P}`;
     const BUILD = `iam service-accounts describe blossm-build@${P}.iam.gserviceaccount.com --project=${P}`;
     const ACTS = `iam service-accounts get-iam-policy blossm-build@${P}.iam.gserviceaccount.com --project=${P}`;
@@ -1695,27 +1702,49 @@ describe("blossm project check", () => {
     };
     const said = ({ by }, what) => [by[what].status, by[what].detail];
 
-    it("is DRIFT for a bucket that is another project's, in either shape a bucket is read in", async () => {
+    it("is DRIFT for a bucket that is another project's, and UNKNOWN for one the answer does not say is anyone's", async () => {
       const source = `source bucket ${P}_cloudbuild`;
+      assert.deepEqual(
+        said(
+          await changed(SOURCE, (found) => ({
+            ...found,
+            projectNumber: "210987654321",
+          })),
+          source,
+        ),
+        ["DRIFT", "not this project's"],
+      );
+      // One that does not say whose it is is not taken for this project's,
+      // and not for another's.
       for (const change of [
-        (found) => ({ ...found, project_number: "210987654321" }),
-        ({ project_number, ...found }) => ({
-          ...found,
-          projectNumber: "210987654321",
-        }),
-        // One that does not say whose it is is not taken for this one's.
-        ({ project_number, ...found }) => found,
-      ])
-        assert.deepEqual(said(await changed(SOURCE, change), source), [
-          "DRIFT",
-          "not this project's",
+        ({ projectNumber, ...found }) => found,
+        ({ projectNumber, ...found }) => ({ ...found, project_number: N }),
+      ]) {
+        const unsaid = await changed(SOURCE, change);
+        assert.deepEqual(said(unsaid, source), [
+          "UNKNOWN",
+          "the answer does not say whose project it is in",
         ]);
-      // The other shape, and a number that is not text.
-      for (const change of [
-        ({ project_number, ...found }) => ({ ...found, projectNumber: N }),
-        (found) => ({ ...found, project_number: Number(N) }),
-      ])
-        assert.equal(said(await changed(SOURCE, change), source)[0], "READY");
+        assert.equal(exitCode(unsaid.rows), 2);
+      }
+      // A number that is not text.
+      assert.equal(
+        said(
+          await changed(SOURCE, (found) => ({
+            ...found,
+            projectNumber: Number(N),
+          })),
+          source,
+        )[0],
+        "READY",
+      );
+      // It is asked for as the API has it.
+      const { ran } = await changed(SOURCE, (found) => found);
+      const described = ran.filter(
+        (args) => args.slice(0, 3).join(" ") == "storage buckets describe",
+      );
+      assert.equal(described.length, 3);
+      for (const args of described) assert(args.includes("--raw"));
       // Against the number the project's own read gave, and not config.yaml's.
       const other = await changed(DESCRIBE, (found) => ({
         ...found,
@@ -1727,6 +1756,132 @@ describe("blossm project check", () => {
         "UNKNOWN",
         "the project's number could not be read",
       ]);
+    });
+
+    // With an API off, as the read of the project's APIs says: nothing of
+    // it is asked for, the thing is still to make, and what is held on it
+    // is not held.
+    for (const [api, things, held] of [
+      [
+        "iam.googleapis.com",
+        ["build identity", "push identity"],
+        // The operator acts as the build identity through the project's
+        // policy here, whatever the identity's own would say.
+        ["build identity acts as the push identity"],
+      ],
+      [
+        "storage.googleapis.com",
+        [
+          `source bucket ${P}_cloudbuild`,
+          `secrets bucket ${P}-secrets`,
+          `roles bucket ${P}-roles`,
+        ],
+        [
+          "build identity on the source bucket",
+          "build identity on the secrets bucket",
+          "build identity on the roles bucket",
+          "operator uploads a build's source",
+          "operator stores a secret",
+        ],
+      ],
+      [
+        "cloudkms.googleapis.com",
+        ["key ring secrets-bucket"],
+        ["operator makes and uses a secret's key"],
+      ],
+    ])
+      it(`reads nothing of ${api} while it is off, and takes its things as still to make`, async () => {
+        const answers = ready();
+        answers[SERVICES] = answers[SERVICES].filter(
+          ({ config }) => config.name != api,
+        );
+        // Whatever would be asked of it is refused, as an API that is off
+        // refuses.
+        const words = {
+          "iam.googleapis.com": "iam service-accounts ",
+          "storage.googleapis.com": "storage buckets ",
+          "cloudkms.googleapis.com": "kms keyrings ",
+        }[api];
+        for (const line of Object.keys(answers))
+          if (line.startsWith(words)) answers[line] = denied;
+        const result = await checked(store, { answers, account: OPERATOR });
+        const asked = result.ran.map((args) => args.join(" "));
+        assert(!asked.some((line) => line.startsWith(words)), api);
+        for (const what of things)
+          assert.deepEqual(
+            [result.by[what].status, result.by[what].detail],
+            ["MISSING", `not read: ${api} is not enabled`],
+            what,
+          );
+        for (const what of held) {
+          assert.equal(result.by[what].status, "MISSING", what);
+          assert.match(result.by[what].detail, /^lacks roles\//, what);
+        }
+        // The other two are read as ever.
+        for (const [other, row] of [
+          ["iam.googleapis.com", "build identity"],
+          ["storage.googleapis.com", `roles bucket ${P}-roles`],
+          ["cloudkms.googleapis.com", "key ring secrets-bucket"],
+        ])
+          if (other != api) assert.equal(result.by[row].status, "READY", row);
+        assert.equal(result.by.APIs.detail, `not enabled: ${api}`);
+        // None of it is UNKNOWN on that API's account, and it is exit 1.
+        assert(
+          ![...things, ...held].some(
+            (what) => result.by[what].status == "UNKNOWN",
+          ),
+        );
+      });
+
+    it("reads them all the same while the read of the project's APIs proves nothing", async () => {
+      const result = await checked(store, {
+        answers: { ...ready(), [SERVICES]: denied },
+        account: OPERATOR,
+      });
+      assert.equal(result.by.APIs.status, "UNKNOWN");
+      for (const what of [
+        "build identity",
+        `source bucket ${P}_cloudbuild`,
+        "key ring secrets-bucket",
+        "operator stores a secret",
+      ])
+        assert.equal(result.by[what].status, "READY", what);
+    });
+
+    it("shows no address in a command it gives to run, where the address is the argument or inside a flag", () => {
+      const { shown } = reader({ projects: [P], run: async () => "{}" });
+      assert.equal(
+        shown([
+          "iam",
+          "service-accounts",
+          "describe",
+          `blossm-build@${P}.iam.gserviceaccount.com`,
+        ]),
+        `gcloud iam service-accounts describe <address> --project=${P} --format=json`,
+      );
+      assert.equal(
+        shown([
+          "iam",
+          "service-accounts",
+          "describe",
+          "--filter=email=private-sentinel@example.test",
+        ]),
+        `gcloud iam service-accounts describe --filter=email=<address> --project=${P} --format=json`,
+      );
+      assert.equal(
+        shown([
+          "iam",
+          "service-accounts",
+          "get-iam-policy",
+          "--member=user:private-sentinel@example.test,serviceAccount:other@example.test",
+        ]),
+        `gcloud iam service-accounts get-iam-policy --member=user:<address>,serviceAccount:<address> --project=${P} --format=json`,
+      );
+      // What is no address is as it was.
+      assert.equal(
+        shown(["storage", "buckets", "describe", `gs://${P}-roles`, "--raw"]),
+        `gcloud storage buckets describe gs://${P}-roles --raw --project=${P} --format=json`,
+      );
     });
 
     it("is DRIFT for an identity that is another project's or disabled, and for a key ring that is not this project's", async () => {

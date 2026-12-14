@@ -50,11 +50,14 @@ export const policy = (...bindings) => ({
   bindings: bindings.flat(2),
   etag: "etag",
 });
+// As the Cloud Storage API has a bucket, which `--raw` asks for.
 const bucket = {
   location: R.toUpperCase(),
-  uniform_bucket_level_access: true,
-  public_access_prevention: "enforced",
-  project_number: N,
+  iamConfiguration: {
+    uniformBucketLevelAccess: { enabled: true },
+    publicAccessPrevention: "enforced",
+  },
+  projectNumber: `${N}`,
 };
 const account = { email: "some-account", projectId: P, disabled: false };
 
@@ -96,20 +99,21 @@ export const ready = () => ({
   [`iam service-accounts describe ${BUILD} --project=${P}`]: account,
   [`artifacts repositories get-iam-policy blossm --location=${R} --project=${P}`]:
     policy(bind(builder, grants.build.repository)),
-  [`storage buckets describe gs://${P}_cloudbuild --project=${P}`]: bucket,
+  [`storage buckets describe gs://${P}_cloudbuild --raw --project=${P}`]:
+    bucket,
   [`storage buckets get-iam-policy gs://${P}_cloudbuild --project=${P}`]:
     policy(
       bind(builder, grants.build.sourceBucket),
       bind(`user:${OPERATOR}`, grants.operator.sourceBucket),
     ),
-  [`storage buckets describe gs://${P}-secrets --project=${P}`]: bucket,
+  [`storage buckets describe gs://${P}-secrets --raw --project=${P}`]: bucket,
   [`storage buckets get-iam-policy gs://${P}-secrets --project=${P}`]: policy(
     bind(builder, grants.build.secretsBucket),
     bind(`user:${OPERATOR}`, grants.operator.secretsBucket),
   ),
   [RING]: policy(bind(`user:${OPERATOR}`, grants.operator.secretsRing)),
   [QUOTA]: quota("20000"),
-  [`storage buckets describe gs://${P}-roles --project=${P}`]: bucket,
+  [`storage buckets describe gs://${P}-roles --raw --project=${P}`]: bucket,
   [`storage buckets get-iam-policy gs://${P}-roles --project=${P}`]: policy(
     bind(builder, grants.build.rolesBucket),
   ),
