@@ -182,13 +182,6 @@ describe("Gateway keys", () => {
       assert.deepEqual(of(builder), [0, 1]);
       assert.equal(of(runtime).length, 2);
       assert(of(runtime).every((n) => n > deploy));
-      // And none at all for a runtime that is not named.
-      const unnamed = steps({ ...options, cloudRun: {} });
-      assert.equal(
-        indexes(unnamed, /keys add-iam-policy-binding hmac|gs:\/\/secrets/)
-          .length,
-        2,
-      );
     });
 
     it("leaves a store's grants where they were", () => {

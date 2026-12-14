@@ -1,6 +1,5 @@
 import databaseName from "../database_name.js";
 import { postgresBindings, postgresRun } from "./postgres_runtime.js";
-import runtimeIdentity from "./steps/runtime_identity.js";
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import yarnInstall from "./steps/yarn_install.js";
 import unitTests from "./steps/unit_tests.js";
@@ -24,7 +23,7 @@ import createQueue from "./steps/create_queue.js";
 import updateQueue from "./steps/update_queue.js";
 
 export default ({
-  cloudRun,
+  cloudRun = {},
   postgres,
   region,
   name,
@@ -69,9 +68,8 @@ export default ({
 }) => {
   // The store's own database, or its own PostgreSQL schema within one.
   const database = databaseName({ procedure: "view-store", context, name });
-  // On PostgreSQL the identity is named, so the grants below match the
-  // revision. Read only when a deployment is described.
-  const runtime = runtimeIdentity(cloudRun);
+  // The identity the store alone runs as, which the grants below are made to.
+  const runtime = cloudRun.serviceAccount;
   const onPostgres = () => postgresRun({ postgres, namespace: database });
   return [
     yarnInstall,
@@ -120,9 +118,7 @@ export default ({
               )
             : []),
           deployRun({
-            cloudRun: postgres
-              ? { ...cloudRun, serviceAccount: runtime }
-              : cloudRun,
+            cloudRun,
             serviceName,
             extension: imageExtension,
             region,

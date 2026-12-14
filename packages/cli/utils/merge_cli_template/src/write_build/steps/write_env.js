@@ -37,15 +37,15 @@ export default ({
   // An unset value is left out: written as text it would reach the service as
   // the string "undefined". Deliberate "", 0, false and null are kept.
   const values = Object.fromEntries(
-    Object.entries(all).filter(([, value]) => value !== undefined)
+    Object.entries(all).filter(([, value]) => value !== undefined),
   );
   const filename = format === "json" ? ".blossm-cloud-run-env.json" : ".env";
   const data =
     format === "json"
       ? JSON.stringify(
           Object.fromEntries(
-            Object.entries(values).map(([key, value]) => [key, String(value)])
-          )
+            Object.entries(values).map(([key, value]) => [key, String(value)]),
+          ),
         )
       : Object.entries(values)
           .map(([key, value]) => `${key}=${value}\n`)
@@ -56,7 +56,7 @@ export default ({
     args: [
       "-e",
       `require('fs').writeFileSync(${JSON.stringify(
-        filename
+        filename,
       )}, Buffer.from(process.argv[1], 'base64'))`,
       Buffer.from(data).toString("base64"),
     ],

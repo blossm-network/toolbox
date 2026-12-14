@@ -1,8 +1,12 @@
 import { isIPv4 } from "node:net";
 
-// Reads and validates the optional deployment profile in config.yaml. Every
-// omitted field keeps the generator's historical behavior. Invalid values
-// throw here, before a build description is written or submitted.
+import { repositoryOf } from "@blossm/gcp-project-contract";
+
+// Reads and validates the deployment profile in config.yaml. There is one
+// profile: a named build identity, an Artifact Registry repository, a VPC
+// connector that is named or said to be none, and a runtime identity of each
+// procedure's own. Nothing stands in for one that is left out. Invalid
+// values throw here, before a build description is written or submitted.
 const fail = (path, expectation, file = "config.yaml") => {
   throw new Error(`${file} ${path} must be ${expectation}.`);
 };
@@ -98,31 +102,36 @@ const cpus = (value) =>
   typeof value == "number" &&
   ((value >= 0.08 && value < 1) || [1, 2, 4, 6, 8].includes(value));
 
+// What the profile cannot be without.
+const required = (config, key, env, valid, expectation) => {
+  const value = config.vendors.cloud.gcp[key]?.[env];
+  if (!valid(value)) fail(`vendors.cloud.gcp.${key}.${env}`, expectation);
+  return value;
+};
+
 export const registry = ({ env, config }) =>
-  optional(
+  required(
     config,
     "registries",
     env,
-    (value) =>
-      typeof value == "string" && /^[a-z0-9][a-z0-9./_-]*$/.test(value),
-    "a container registry path",
+    repositoryOf,
+    "an Artifact Registry path, <location>-docker.pkg.dev/<project>/<repository>",
   );
 
 export const buildServiceAccount = ({ env, config }) =>
-  optional(
+  required(
     config,
     "buildServiceAccounts",
     env,
     account,
-    "a service account email",
+    "the email of the service account builds run as",
   );
 
-// A procedure's blossm.yaml may name its own runtime identity per environment.
-// A configured map must be complete and valid: an empty, null or malformed
-// override fails instead of falling back to the broader config.yaml account.
-// Only an environment the map does not name uses that default.
+// A procedure's blossm.yaml names the identity it alone runs as, per
+// environment. The map must be whole and valid, and must name the
+// environment being deployed: config.yaml has no account for procedures to
+// share.
 const procedureAccount = ({ env, procedure }) => {
-  if (!Object.hasOwn(procedure, "runtimeServiceAccounts")) return undefined;
   const accounts = procedure.runtimeServiceAccounts;
   const path = "runtimeServiceAccounts";
   const entries =
@@ -134,7 +143,13 @@ const procedureAccount = ({ env, procedure }) => {
   for (const [key, value] of entries)
     if (!account(value))
       fail(`${path}.${key}`, "a service account email", "blossm.yaml");
-  return Object.hasOwn(accounts, env) ? accounts[env] : undefined;
+  if (!Object.hasOwn(accounts, env))
+    fail(
+      `${path}.${env}`,
+      "the email of the service account this procedure alone runs as",
+      "blossm.yaml",
+    );
+  return accounts[env];
 };
 
 const resourceName = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/;
@@ -177,19 +192,21 @@ const loadBalancer = ({ env, config }) => {
   return { urlMap, certificateMap, securityPolicy, address };
 };
 
-// Cloud Run options. An undefined entry lets the deploy step keep its default.
-// `vpcConnector: null` is an explicit request for no connector, which the
-// deploy step enforces with `--clear-vpc-connector`. `procedure` is the parsed
-// blossm.yaml of the procedure being deployed.
+// Cloud Run options. An undefined entry lets the deploy step keep Cloud
+// Run's own default. The VPC connector is always said: a name, or `null`
+// for none, which the deploy step enforces with `--clear-vpc-connector`.
+// `procedure` is the parsed blossm.yaml of the procedure being deployed.
 export const cloudRun = ({ env, config, procedure = {} }) => {
   const connectors = config.vendors.cloud.gcp.vpcConnectors;
   const vpcConnector =
     connectors && Object.hasOwn(connectors, env) ? connectors[env] : undefined;
   if (
-    vpcConnector != undefined &&
-    !(
-      typeof vpcConnector == "string" && /^[a-z][a-z0-9/-]*$/.test(vpcConnector)
-    )
+    vpcConnector === undefined ||
+    (vpcConnector != null &&
+      !(
+        typeof vpcConnector == "string" &&
+        /^[a-z][a-z0-9/-]*$/.test(vpcConnector)
+      ))
   )
     fail(`vendors.cloud.gcp.vpcConnectors.${env}`, "a connector name or null");
   const maxInstances = optional(
@@ -214,15 +231,7 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
       "no greater than maxInstances",
     );
   return {
-    serviceAccount:
-      procedureAccount({ env, procedure }) ??
-      optional(
-        config,
-        "runtimeServiceAccounts",
-        env,
-        account,
-        "a service account email",
-      ),
+    serviceAccount: procedureAccount({ env, procedure }),
     vpcConnector,
     vpcNetwork: procedureNetwork({ env, procedure }),
     ingress: optional(

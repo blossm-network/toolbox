@@ -36,17 +36,19 @@ const connection = (overrides) => ({
   passwordSecret: { name: "blossm-views-password", version: "3" },
   ...overrides,
 });
+// The view store deployed: it names the identity it alone runs as.
+const procedure = {
+  runtimeServiceAccounts: {
+    development:
+      "blossm-views@blossm-network-development.iam.gserviceaccount.com",
+  },
+};
 const profile = () => ({
   defaults: { viewStore: "postgres" },
   vendors: {
     viewStore: { postgres: { connections: { development: connection() } } },
     cloud: {
-      gcp: {
-        runtimeServiceAccounts: {
-          development:
-            "blossm-views@blossm-network-development.iam.gserviceaccount.com",
-        },
-      },
+      gcp: { vpcConnectors: { development: null } },
     },
   },
 });
@@ -148,7 +150,7 @@ describe("PostgreSQL view-store build", () => {
       ...store,
       strict: true,
       postgres: postgresConnection({ env, config, store: "viewStore" }),
-      cloudRun: cloudRun({ env, config }),
+      cloudRun: cloudRun({ env, config, procedure }),
       ...overrides,
     });
   };
@@ -204,14 +206,6 @@ describe("PostgreSQL view-store build", () => {
       step.args?.includes("add-iam-policy-binding"),
     );
     assert(flat.indexOf(last) < flat.indexOf(deploy));
-  });
-
-  it("names the default identity where none is configured, so the grants match the revision", () => {
-    const { flat, deploy } = deployment(generate({ cloudRun: {} }));
-    const [account] = flag(deploy, "--service-account");
-    assert.match(account, /-compute@developer\.gserviceaccount\.com$/);
-    for (const grant of grants(flat))
-      assert(grant.includes(account.split("=")[1]), grant);
   });
 
   it("touches no cloud resource in a test-only build", () => {

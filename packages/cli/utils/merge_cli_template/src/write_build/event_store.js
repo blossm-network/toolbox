@@ -15,7 +15,6 @@ import createKeyRing from "./steps/create_key_ring.js";
 import createSymmetricEncryptKey from "./steps/create_symmetric_encrypt_key.js";
 import createAsymmetricSignKey from "./steps/create_asymmetric_sign_key.js";
 import scheduleJob from "./steps/schedule_job.js";
-import runtimeIdentity from "./steps/runtime_identity.js";
 // import startDnsTransaction from "./steps/start_dns_transaction.js";
 // import addDnsTransaction from "./steps/add_dns_transaction.js";
 // import executeDnsTransaction from "./steps/execute_dns_transaction.js";
@@ -28,7 +27,7 @@ import updateQueue from "./steps/update_queue.js";
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 
 export default ({
-  cloudRun,
+  cloudRun = {},
   eventStoreKind,
   postgres,
   domain,
@@ -124,12 +123,10 @@ export default ({
   const topics = actions.map((action) =>
     createPubsubTopic({ action, domain, service, project }),
   );
-  // Cloud Run keeps a service's previous identity when none is passed, so the
-  // default is named explicitly and the grants below always match the
-  // revision. Builds are submitted to `project`, so Cloud Build substitutes
-  // its number into the default compute account Cloud Run would use.
-  // Task and Scheduler requests arrive with this same account's OIDC token.
-  const runtime = runtimeIdentity(cloudRun);
+  // The identity the store alone runs as, which the grants below are made
+  // to. Task and Scheduler requests arrive with this same account's OIDC
+  // token.
+  const runtime = cloudRun.serviceAccount;
   // Read only when a deployment is described, not for a test-only build.
   const onPostgres = () => postgresRun({ postgres, namespace: database });
   // Without a condition choice, gcloud will not add a binding non-interactively
@@ -218,7 +215,7 @@ export default ({
           ...topics,
           ...runtimeBindings,
           deployRun({
-            cloudRun: { ...cloudRun, serviceAccount: runtime },
+            cloudRun,
             serviceName,
             procedure,
             extension: imageExtension,

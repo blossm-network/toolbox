@@ -28,12 +28,11 @@ export default ({
     .find((arg) => typeof arg == "string" && arg.startsWith(prefix))
     ?.slice(prefix.length);
   const suffix = serviceAccount("", project);
-  // Another project's identity is not ours to make.
-  if (named && !named.endsWith(suffix)) return;
+  // A dry run deploys nothing, and another project's identity is not ours
+  // to make.
+  if (!named?.endsWith(suffix)) return;
   // The build grants this role on a queue only to a service that queues.
   const queues = args.includes("--role=roles/cloudtasks.enqueuer");
-  // A dry run deploys nothing.
-  if (!named && !queues) return;
 
   const run = (...args) =>
     execFileSync("gcloud", args, {
@@ -42,15 +41,7 @@ export default ({
     });
   const gcloud = (...args) =>
     run("iam", "service-accounts", ...args, `--project=${project}`);
-  // With no identity named, the service runs as the project's default one.
-  const runtime =
-    named ??
-    `${run(
-      "projects",
-      "describe",
-      project,
-      "--format=value(projectNumber)",
-    ).trim()}-compute@developer.gserviceaccount.com`;
+  const runtime = named;
   const actAs = (member) => [
     "add-iam-policy-binding",
     runtime,
@@ -72,19 +63,17 @@ export default ({
       }
   };
   let created;
-  if (named)
-    try {
-      gcloud("describe", runtime);
-    } catch (e) {
-      // Anything but a clear absence, such as no permission to look, is
-      // left for the build to report: it deploys as this identity.
-      if (/NOT_FOUND/.test(`${e.stderr}`)) {
-        gcloud("create", runtime.slice(0, -suffix.length), "--quiet");
-        created = runtime;
-        const buildIdentity = build.serviceAccount?.split("/").pop();
-        if (buildIdentity) grant(buildIdentity);
-      }
+  try {
+    gcloud("describe", runtime);
+  } catch (e) {
+    // Anything but a clear absence, such as no permission to look, is
+    // left for the build to report: it deploys as this identity.
+    if (/NOT_FOUND/.test(`${e.stderr}`)) {
+      gcloud("create", runtime.slice(0, -suffix.length), "--quiet");
+      created = runtime;
+      grant(build.serviceAccount.split("/").pop());
     }
+  }
   // Already in place on a redeploy, which then needs no authority over the
   // account. Not being able to tell counts as not in place.
   const actsAsItself = () => {

@@ -16,6 +16,8 @@ import writeBuild from "../src/write_build/index.js";
 // The generated gcloud steps run for real, but against the `gcloud` double
 // written below: PATH holds nothing else and Bash is named by absolute path.
 // Nothing here can reach the real gcloud or any cloud API.
+// The identity the store alone runs as.
+const custom = "blossm-session@blossm-dev.iam.gserviceaccount.com";
 const store = {
   procedure: "event-store",
   service: "core",
@@ -30,6 +32,7 @@ const store = {
   checkInSchedule: "0 6 * * *",
   checkInPath: "check-in",
   containerRegistery: "registry",
+  cloudRun: { serviceAccount: custom },
 };
 const postgres = {
   eventStoreKind: "postgres",
@@ -41,8 +44,6 @@ const postgres = {
     passwordSecret: "pg-password:1",
   },
 };
-const custom = "blossm-session@blossm-dev.iam.gserviceaccount.com";
-const compute = "123456-compute@developer.gserviceaccount.com";
 
 // Cloud Build replaces its built-in project number and then unescapes doubled
 // dollars. Any other bare dollar would be substituted away, so reject it.
@@ -168,52 +169,48 @@ exit 0
     ["PostgreSQL", postgres],
     ["Mongo", {}],
   ];
-  const identities = [
-    ["the default compute identity", undefined, compute],
-    ["an explicit identity", { serviceAccount: custom }, custom],
-  ];
+  const member = custom;
 
   for (const [adapter, options] of adapters)
-    for (const [identity, cloudRun, member] of identities)
-      it(`grants ${adapter} resources to ${identity} in deploy order`, () => {
-        const { status, calls } = build(
-          eventStore({ ...store, ...options, cloudRun, strict: true }),
-        );
-        assert.equal(status, 0);
-        const { before, after } = bindings(member, {
-          database: adapter == "PostgreSQL",
-        });
-        const iam = calls.filter((call) =>
-          call.includes("add-iam-policy-binding"),
-        );
-        // Exactly these grants: no other member, and on the project only the
-        // Cloud SQL role of a PostgreSQL store.
-        assert.deepEqual(iam, [...before, after]);
-        assert(!calls.some((call) => call.includes("set-iam-policy")));
-
-        const index = (text) => {
-          const found = calls.findIndex((call) => call.includes(text));
-          assert.notEqual(found, -1, text);
-          return found;
-        };
-        const deploy = index("run deploy us-east1-store-hash");
-        // The revision runs as the member that was granted.
-        assert(calls[deploy].includes(` --service-account=${member} `));
-        // Keys, topics and queues exist before they are granted, and every
-        // runtime grant lands before the service starts.
-        for (const created of [
-          "kms keys create private",
-          "kms keys create producer",
-          "pubsub topics create start.session.core",
-          "pubsub topics create end.session.core",
-          "tasks queues create event-store-core-session-create-block",
-        ])
-          assert(index(created) < calls.indexOf(before[0]), created);
-        for (const grant of before) assert(calls.indexOf(grant) < deploy);
-        // The store may invoke itself before Scheduler is pointed at the service.
-        assert(deploy < calls.indexOf(after));
-        assert(calls.indexOf(after) < index("scheduler jobs create"));
+    it(`grants ${adapter} resources to the store's own identity in deploy order`, () => {
+      const { status, calls } = build(
+        eventStore({ ...store, ...options, strict: true }),
+      );
+      assert.equal(status, 0);
+      const { before, after } = bindings(member, {
+        database: adapter == "PostgreSQL",
       });
+      const iam = calls.filter((call) =>
+        call.includes("add-iam-policy-binding"),
+      );
+      // Exactly these grants: no other member, and on the project only the
+      // Cloud SQL role of a PostgreSQL store.
+      assert.deepEqual(iam, [...before, after]);
+      assert(!calls.some((call) => call.includes("set-iam-policy")));
+
+      const index = (text) => {
+        const found = calls.findIndex((call) => call.includes(text));
+        assert.notEqual(found, -1, text);
+        return found;
+      };
+      const deploy = index("run deploy us-east1-store-hash");
+      // The revision runs as the member that was granted.
+      assert(calls[deploy].includes(` --service-account=${member} `));
+      // Keys, topics and queues exist before they are granted, and every
+      // runtime grant lands before the service starts.
+      for (const created of [
+        "kms keys create private",
+        "kms keys create producer",
+        "pubsub topics create start.session.core",
+        "pubsub topics create end.session.core",
+        "tasks queues create event-store-core-session-create-block",
+      ])
+        assert(index(created) < calls.indexOf(before[0]), created);
+      for (const grant of before) assert(calls.indexOf(grant) < deploy);
+      // The store may invoke itself before Scheduler is pointed at the service.
+      assert(deploy < calls.indexOf(after));
+      assert(calls.indexOf(after) < index("scheduler jobs create"));
+    });
 
   // blossm.yaml `isPublic` reaches the generator as parsed. The deployed
   // entrypoint encrypts unless `config.isPublic || false` is truthy, so any
@@ -225,7 +222,7 @@ exit 0
           eventStore({ ...store, ...options, isPublic, strict: true }),
         );
         assert.equal(status, 0);
-        const { before, after } = bindings(compute, {
+        const { before, after } = bindings(custom, {
           encrypts: false,
           database: adapter == "PostgreSQL",
         });
@@ -246,7 +243,7 @@ exit 0
           eventStore({ ...store, ...options, isPublic, strict: true }),
         );
         assert.equal(status, 0);
-        const { before, after } = bindings(compute, {
+        const { before, after } = bindings(custom, {
           database: adapter == "PostgreSQL",
         });
         assert.deepEqual(
@@ -305,6 +302,8 @@ exit 0
         operationName: "operation",
         operationHash: "hash",
         isPublic,
+        cloudRun: { serviceAccount: custom },
+        buildServiceAccount: "build@p.iam.gserviceaccount.com",
       });
       return readFileSync(path.join(root, "build.yaml"), "utf8");
     };
@@ -323,9 +322,10 @@ exit 0
       assert.equal(rendered, render(procedure, undefined), procedure);
       assert(yaml.parse(rendered).steps.length, procedure);
       assert(!rendered.includes("kms"), procedure);
-      // With no runtime identity configured, a private procedure holds only
-      // its own invoker grant. A projection that runs on no events is pushed
-      // nothing, so it has no push-invoker grant either.
+      // A private procedure that calls nothing holds only its own invoker
+      // grant, and a projection leave to queue its own play besides. A
+      // projection that runs on no events is pushed nothing, so it has no
+      // push-invoker grant either.
       const grants = yaml
         .parse(rendered)
         .steps.filter((step) => step.args.includes("add-iam-policy-binding"))
@@ -333,11 +333,9 @@ exit 0
       const gateway = procedure.endsWith("-gateway");
       assert.deepEqual(
         grants,
-        gateway
-          ? []
-          : [
-              "--member=serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com",
-            ],
+        Array(gateway ? 0 : procedure == "projection" ? 2 : 1).fill(
+          `--member=serviceAccount:${custom}`,
+        ),
         procedure,
       );
     }

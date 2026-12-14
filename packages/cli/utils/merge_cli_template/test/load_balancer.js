@@ -125,11 +125,23 @@ describe("Gateways behind a load balancer", () => {
   });
 
   it("reads a complete definition and refuses a partial or malformed one", () => {
+    const account = "gateway@target.iam.gserviceaccount.com";
     const config = (value) => ({
-      vendors: { cloud: { gcp: { loadBalancers: { development: value } } } },
+      vendors: {
+        cloud: {
+          gcp: {
+            vpcConnectors: { development: null, production: null },
+            loadBalancers: { development: value },
+          },
+        },
+      },
     });
     const read = (value, env = "development") =>
-      cloudRun({ env, config: config(value) }).loadBalancer;
+      cloudRun({
+        env,
+        config: config(value),
+        procedure: { runtimeServiceAccounts: { [env]: account } },
+      }).loadBalancer;
     assert.deepEqual(read({ ...loadBalancer, extra: 1 }), loadBalancer);
     assert.equal(read(loadBalancer, "production"), undefined);
     assert.equal(read(undefined), undefined);

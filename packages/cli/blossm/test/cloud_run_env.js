@@ -175,6 +175,9 @@ describe("Cloud Run environment file generation", () => {
         },
       },
       yaml: { stringify: (value) => value },
+      // The build identity's key and bucket grants, which are not under test.
+      keyBindings: () => [],
+      bucketBindings: () => [],
       command: () => [{ name: "before" }, [prepare, deploy], { name: "after" }],
     });
     writeBuild({

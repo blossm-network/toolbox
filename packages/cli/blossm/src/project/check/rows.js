@@ -173,8 +173,6 @@ export default async ({
 
   // What config.yaml sets for every service alike.
   const { vpcConnector: connector, loadBalancer } = procedures[0].run;
-  const stated =
-    gcp.vpcConnectors != null && Object.hasOwn(gcp.vpcConnectors, env);
 
   const needed = [
     ...apis.baseline,
@@ -226,14 +224,12 @@ export default async ({
 
   // The registry images are pushed to.
   const repository = repositoryOf(registryPath);
-  if (!registryPath)
-    absent("registry", "registry", `vendors.cloud.gcp.registries.${env}`);
-  else if (!repository || repository.project != project)
+  if (repository.project != project)
     say(
       "registry",
       "registry",
       "DRIFT",
-      "config.yaml's registry is not an Artifact Registry repository of this project",
+      "config.yaml's registry is not a repository of this project",
     );
   else
     await tell(
@@ -251,13 +247,7 @@ export default async ({
 
   // The build identity and everything it holds.
   const builder = `serviceAccount:${build}`;
-  if (!build)
-    absent(
-      "buildIdentity",
-      "build identity",
-      `vendors.cloud.gcp.buildServiceAccounts.${env}`,
-    );
-  else if (!build.endsWith(`@${project}.iam.gserviceaccount.com`))
+  if (!build.endsWith(`@${project}.iam.gserviceaccount.com`))
     say("buildIdentity", "build identity", "DRIFT", "of another project");
   else {
     await tell(
@@ -314,14 +304,13 @@ export default async ({
       ["storage", "buckets", "describe", url],
       private_(region),
     );
-    if (build)
-      await granted(
-        grant,
-        `build identity on the ${what}`,
-        ["storage", "buckets", "get-iam-policy", url],
-        builder,
-        role,
-      );
+    await granted(
+      grant,
+      `build identity on the ${what}`,
+      ["storage", "buckets", "get-iam-policy", url],
+      builder,
+      role,
+    );
   };
   await bucket({
     capability: "sourceBucket",
@@ -362,21 +351,22 @@ export default async ({
     ["iam", "service-accounts", "describe", push],
     (found) => (found.disabled ? ["DRIFT", "disabled"] : []),
   );
-  if (build)
-    await granted(
-      "buildActsAsPush",
-      "build identity acts as the push identity",
-      ["iam", "service-accounts", "get-iam-policy", push],
-      builder,
-      grants.build.pushIdentity,
-    );
+  await granted(
+    "buildActsAsPush",
+    "build identity acts as the push identity",
+    ["iam", "service-accounts", "get-iam-policy", push],
+    builder,
+    grants.build.pushIdentity,
+  );
 
   if (uncalled.length)
     say(
       "service",
       "procedures it calls",
-      "UNKNOWN",
-      `not in this workspace, so not checked for: ${uncalled
+      // Another network's are never looked for here, so one not found is one
+      // this workspace does not have.
+      "MISSING",
+      `not in this workspace: ${uncalled
         .map(({ procedure, name, domain, service, context }) =>
           [procedure, name, domain, service, context].filter(Boolean).join(" "),
         )
@@ -384,13 +374,7 @@ export default async ({
     );
 
   // A network every service reaches through.
-  if (!stated)
-    absent(
-      "vpcConnector",
-      "VPC connector",
-      `vendors.cloud.gcp.vpcConnectors.${env}, which is null for none`,
-    );
-  else if (connector == null)
+  if (connector == null)
     say("vpcConnector", "VPC connector", "READY", "none, as config.yaml says");
   else
     await tell(
@@ -413,20 +397,12 @@ export default async ({
   for (const { procedure, at, run, postgres } of procedures) {
     const kind = procedure.procedure;
     // Its own runtime identity. Its deployment creates it.
-    if (!procedure.runtimeServiceAccounts?.[env])
-      say(
-        "runtimeIdentity",
-        `runtime identity of ${at}`,
-        "MISSING",
-        `its blossm.yaml names none: runtimeServiceAccounts.${env}`,
-      );
-    else
-      say(
-        "runtimeIdentity",
-        `runtime identity of ${at}`,
-        "READY",
-        "named, and made by its first deployment",
-      );
+    say(
+      "runtimeIdentity",
+      `runtime identity of ${at}`,
+      "READY",
+      "named, and made by its first deployment",
+    );
 
     // PostgreSQL, for a store kept in it.
     if (postgres) {
@@ -490,7 +466,7 @@ export default async ({
         ["secrets", "versions", "describe", version, `--secret=${secret}`],
         (found) => (found.state == "ENABLED" ? [] : ["DRIFT", "not enabled"]),
       );
-      if (build) {
+      {
         await granted(
           "buildSecretAdmin",
           `build identity grants the password secret ${secret}`,
@@ -546,16 +522,14 @@ export default async ({
     // The keys the procedure declares, and the secret a command gateway reads.
     const keys = [
       ...(procedure.keys ?? []),
-      ...(build && procedure.runtimeServiceAccounts?.[env]
-        ? gatewayKeys({
-            procedure: kind,
-            env,
-            runtimeServiceAccounts: procedure.runtimeServiceAccounts,
-            buildServiceAccount: build,
-            secretBucketKeyRing: secretsRing.name,
-            secretBucketKeyLocation: secretsRing.location,
-          })
-        : []),
+      ...gatewayKeys({
+        procedure: kind,
+        env,
+        runtimeServiceAccounts: procedure.runtimeServiceAccounts,
+        buildServiceAccount: build,
+        secretBucketKeyRing: secretsRing.name,
+        secretBucketKeyLocation: secretsRing.location,
+      }),
     ];
     for (const { ring, name, location = "global", use } of keys) {
       const expected = expectedKey(use);
@@ -605,14 +579,13 @@ export default async ({
             if (wrong.length) return ["DRIFT", wrong.join(", ")];
           },
         );
-        if (build)
-          await granted(
-            "buildZoneAdmin",
-            "build identity administers the zone",
-            ["dns", "managed-zones", "get-iam-policy", zone],
-            builder,
-            grants.build.zone,
-          );
+        await granted(
+          "buildZoneAdmin",
+          "build identity administers the zone",
+          ["dns", "managed-zones", "get-iam-policy", zone],
+          builder,
+          grants.build.zone,
+        );
       }
       say(
         "dnsDelegation",
@@ -642,14 +615,13 @@ export default async ({
           "describe",
           certificateMap,
         ]);
-        if (build)
-          await granted(
-            "buildLoadBalancerRoles",
-            "build identity adds to the load balancer",
-            projectPolicy,
-            builder,
-            grants.build.loadBalancer,
-          );
+        await granted(
+          "buildLoadBalancerRoles",
+          "build identity adds to the load balancer",
+          projectPolicy,
+          builder,
+          grants.build.loadBalancer,
+        );
       } else
         await tell(
           "domainVerification",
@@ -756,7 +728,7 @@ export default async ({
         if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
       },
     );
-    if (build?.endsWith(`@${project}.iam.gserviceaccount.com`)) {
+    if (build.endsWith(`@${project}.iam.gserviceaccount.com`)) {
       // Held on the build identity, or on the whole project.
       const [role] = grants.operator.buildIdentity;
       const onProject = await read(projectPolicy);
@@ -828,7 +800,7 @@ export default async ({
         "DRIFT",
         "config.yaml's core registry is not an Artifact Registry repository",
       );
-    else if (build)
+    else
       await granted(
         "coreRegistryRead",
         "build identity reads the core registry",

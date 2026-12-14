@@ -13,7 +13,6 @@ const buildIdentity = `build@${project}.iam.gserviceaccount.com`;
 const run = ({
   account = runtime,
   describe,
-  withBuildIdentity = true,
   queues = false,
   refuseSelfGrant = false,
   unknownFor = 0,
@@ -48,9 +47,7 @@ const run = ({
             ]
           : []),
       ],
-      ...(withBuildIdentity && {
-        serviceAccount: `projects/${project}/serviceAccounts/${buildIdentity}`,
-      }),
+      serviceAccount: `projects/${project}/serviceAccounts/${buildIdentity}`,
     }),
   );
   const calls = [];
@@ -101,13 +98,6 @@ describe("Runtime identity before a deployment", () => {
         `iam service-accounts add-iam-policy-binding ${runtime} --member=serviceAccount:${buildIdentity} --role=roles/iam.serviceAccountUser --condition=None --quiet --project=${project}`,
       ],
     );
-  });
-
-  it("only creates it when the build uses the project's default identity", () => {
-    assert.deepEqual(run({ describe: "NOT_FOUND", withBuildIdentity: false }), [
-      describeCall,
-      createCall,
-    ]);
   });
 
   it("changes nothing when it cannot tell whether the identity exists", () => {
@@ -176,13 +166,8 @@ describe("Runtime identity before a deployment", () => {
     assert(!run({ describe: "NOT_FOUND" }).includes(selfGrant));
   });
 
-  it("makes that grant for the project's default identity when none is named", () => {
-    const fallback = "1234-compute@developer.gserviceaccount.com";
-    assert.deepEqual(run({ account: null, queues: true }), [
-      `projects describe ${project} --format=value(projectNumber)`,
-      `iam service-accounts get-iam-policy ${fallback} --format=json --project=${project}`,
-      `iam service-accounts add-iam-policy-binding ${fallback} --member=serviceAccount:${fallback} --role=roles/iam.serviceAccountUser --condition=None --quiet --project=${project}`,
-    ]);
+  it("grants nothing where the build names no identity, queues or not", () => {
+    assert.deepEqual(run({ account: null, queues: true }), []);
   });
 
   it("still makes it when it cannot tell whether the identity exists", () => {

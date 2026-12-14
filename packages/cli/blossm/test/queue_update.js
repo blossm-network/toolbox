@@ -131,7 +131,12 @@ describe("Generated build steps", () => {
         normalize: async () => ({ env: "development", region: "us-east1" }),
         roboSay: (value) => value,
         fs: {
-          readFileSync: () => yaml.stringify({ ...config, procedure: "job" }),
+          readFileSync: () =>
+            yaml.stringify({
+              ...config,
+              procedure: "job",
+              runtimeServiceAccounts: { development: "own@project" },
+            }),
         },
         rootDir: {
           config: () => ({
@@ -140,7 +145,6 @@ describe("Generated build steps", () => {
                 gcp: {
                   projects: { development: "project" },
                   computeUrlIds: { development: "id" },
-                  runtimeServiceAccounts: { development: "own@project" },
                 },
               },
             },

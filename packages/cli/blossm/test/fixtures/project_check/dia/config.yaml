@@ -21,8 +21,6 @@ vendors:
         development: us-east1-docker.pkg.dev/example-network-development/blossm
       buildServiceAccounts:
         development: blossm-build@example-network-development.iam.gserviceaccount.com
-      runtimeServiceAccounts:
-        development: blossm-session@example-network-development.iam.gserviceaccount.com
       vpcConnectors:
         development: null
       ingress:
