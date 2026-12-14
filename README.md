@@ -406,7 +406,9 @@ The project's row compares what the project is under with `projectSetup.<env>.pa
 
 One row stays `EXTERNAL` however ready the project is: what a database login may do, which only SQL shows. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
 
-The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on the project with the others, and the account that deploys needs `roles/cloudquotas.viewer` on it. It reads the limit with `gcloud beta quotas info list`, so install the beta commands first. Reads of the project itself and of its organization policy are charged to the project, which takes `roles/serviceusage.serviceUsageConsumer`.
+The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on the project with the others, and the account that deploys needs `roles/cloudquotas.viewer` on it. It reads the limit with `gcloud beta quotas info list`, so install the beta commands first. Reads of its organization policy are charged to the project, which takes `roles/serviceusage.serviceUsageConsumer`.
+
+The check, like setup, makes its first four reads one at a time: the project's enabled APIs, then the project, its billing and its policy. The reads of the project and of its policy are charged to the project only when the first read shows both the Service Usage and Cloud Resource Manager APIs on, and then take that same role. Until then they are charged to the project `gcloud` shares among everyone, as the other two always are. A read charged to that shared project that is refused for asking too often is made once more after a minute, and is `UNKNOWN` if it is refused again. If the first read is refused with words that say the Service Usage API is off on this project, every API is reported as not enabled. Any other refusal is `UNKNOWN`.
 
 A row whose read was refused names the role that would let it be read, and the last line lists every such role. Without `--account` it uses the account `gcloud` is signed in as, and cannot say what the person deploying holds.
 
@@ -414,7 +416,13 @@ A row whose read was refused names the role that would let it be read, and the l
 
 `blossm project setup` does the first part of what the check asks for, and only that part: it enables the baseline APIs, creates the Artifact Registry repository `blossm` and writes the project's number to **config.yaml**. The identities, buckets, database, DNS zone and keys the check also reports are not its to make yet.
 
-It has been tested against a stand-in for `gcloud` only. It has never been run against a real project, so nothing here is a record of what Google Cloud does with it. In particular, a project that was just made may refuse the read of its registry until the Artifact Registry API is on, or the reads of the project itself until the Cloud Resource Manager API is: that has not been tried. A read that is refused is `UNKNOWN`, and setup changes nothing while a row is.
+It has been tested against a stand-in for `gcloud` only. It has never been run against a real project, so nothing here is a record of what Google Cloud does with it. The stand-in models a project with no API on: its APIs, the project, its billing and its policy are read without being charged to it, the registry is not read until the Artifact Registry API is on, and once setup has enabled the APIs it reads the whole project again, charged to the project by then, before it goes on. Three things in that model are assumptions until someone runs it against a real project that was just made:
+
+* The words `gcloud` prints when the Service Usage API is off. Setup and the check take a refusal that contains `SERVICE_DISABLED`, `serviceusage.googleapis.com` and the project's id to mean the project's APIs are off. If the real words differ, the row is `UNKNOWN` and nothing is changed.
+* That `gcloud services enable` works on a project with the Service Usage API off.
+* That reads of a project and of its policy succeed, uncharged to the project, before it has the Cloud Resource Manager API on.
+
+A read that is refused in any other way is `UNKNOWN`, and setup changes nothing while a row is.
 
 You make the project and link its billing account yourself. Setup makes no project, links no account and grants no role. Before you run it:
 
@@ -438,10 +446,10 @@ blossm project setup -e development --for services/animals/domains/bird/event_st
 `--adopt` must be exactly the project `--project` and **config.yaml** name. There is no flag that skips it, and none that forces anything. Setup then runs, in this order and only for what is missing:
 
 1. `gcloud services enable` with all sixteen baseline APIs in one command.
-2. `gcloud artifacts repositories create blossm --repository-format=docker` in your region, only when a read has shown there is no such repository.
-3. The project's number, written to `vendors.cloud.gcp.computeUrlIds.<env>`. Only those characters of **config.yaml** change, and a number that is already there is never written over.
+2. `gcloud artifacts repositories create blossm --repository-format=docker` in your region, only when a read has shown there is no such repository, or could not be made because the Artifact Registry API was off.
+3. The project's number, written to `vendors.cloud.gcp.computeUrlIds.<env>`. Only those characters of **config.yaml** change, and a number that is already there is never written over. Where the environment has no line there yet, it is added after the last environment that has one, and no other line changes. If `computeUrlIds` has no environment on a line of its own, add `<env>:` by hand first.
 
-It stops at the first of these that fails, undoes nothing, and reads the project again: the rows it prints last are what is there, whatever each command answered. Run it again to go on from there. Once everything is there a plan says `No changes.` and no longer asks for the three roles, though each of its reads still has to be allowed.
+After each command it reads the whole project again, and what it then finds decides what comes next. A row it cannot mend, or a read that proves nothing, stops it. A repository found there once its API is on is left as it is, shown as `already`. If creating the repository fails, because another made it first or `gcloud` gave no answer in time, and the read straight after shows the Docker repository there, setup takes it as made and goes on to the number in the same run. Otherwise it stops at the first command that fails and undoes nothing: the rows it prints last are what is there. Run it again to go on from there. Once everything is there a plan says `No changes.` and no longer asks for the three roles, though each of its reads still has to be allowed.
 
 Setup changes something only for a row that is `MISSING` in one of three ways: the number is not written, an API is off, or the repository is not there. A project that is not there, is not `ACTIVE` or is under another parent, billing that is off or paid by another account, a repository that is not Docker, a number that is another project's, and any read that was refused all hold it back, and it says which rows did.
 

@@ -33,7 +33,32 @@ export const slice = async ({
     repository: repositoryOf(registry),
   };
   const { authority, ...resources } = baseline.rows;
-  for (const row of Object.values(resources)) await told(report, row, facts);
+  // A row that needs an API is read only once the project is known to have
+  // it on. Until then the thing is taken to be still to make, and is read
+  // when the project is looked at again with its APIs on.
+  const services = await read(resources.apis.read(facts));
+  for (const row of Object.values(resources))
+    if (
+      !row.needs ||
+      services.value?.some?.((service) => service?.config?.name == row.needs)
+    )
+      await told(report, row, facts);
+    else if (services.value)
+      report.say(
+        row.capability,
+        row.what(facts),
+        "MISSING",
+        `not read: ${row.needs} is not enabled`,
+        undefined,
+        row.absent,
+      );
+    else
+      report.say(
+        row.capability,
+        row.what(facts),
+        "UNKNOWN",
+        "not read: the project's APIs could not be read",
+      );
   const planned = Object.keys(baseline.actions).filter((id) =>
     report.rows.some((row) => row.action == id),
   );
@@ -45,6 +70,8 @@ export const slice = async ({
   return {
     rows: report.rows,
     actions: blocking.length ? [] : planned,
+    // The same, whether or not anything holds them back.
+    planned,
     blocking,
     // The project's own number, as it was read.
     number: (await read(baseline.rows.project.read(facts))).value
@@ -91,8 +118,8 @@ export const changed = (applied, { rows, actions, blocking }) =>
   [
     "Changed:",
     ...applied.map(
-      ({ id, failed, skipped }) =>
-        `  ${(failed ? "failed" : skipped ? "not run" : "done").padEnd(7)}  ${baseline.actions[id].does}${failed ? `: ${failed}` : ""}`,
+      ({ id, failed, skipped, already }) =>
+        `  ${(failed ? "failed" : skipped ? "not run" : already ? "already" : "done").padEnd(7)}  ${baseline.actions[id].does}${failed ? `: ${failed}` : ""}`,
     ),
     "",
     ...lines(rows),

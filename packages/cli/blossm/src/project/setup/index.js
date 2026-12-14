@@ -58,7 +58,9 @@ export const flags = (args) => {
 
 // The project's number, written to config.yaml where it says none: only
 // those characters change, so every comment, every other environment and
-// the file's mode are as they were. The whole file is written beside the
+// the file's mode are as they were. Where the environment has no place
+// yet, it is given a line of its own after the last environment that has
+// one, and no other line is touched. The whole file is written beside the
 // old one and takes its place at once. A number that is already there is
 // never written over.
 export const writeNumber = ({ file, env, number }) => {
@@ -75,15 +77,29 @@ export const writeNumber = ({ file, env, number }) => {
     if (`${held}` == `${number}`) return;
     throw new Error("config.yaml holds another number.");
   }
-  // Where the empty value is, or would be were it written.
+  const unwritable = () =>
+    new Error("config.yaml could not be written to as it is laid out.");
+  // Where the empty value is, if the environment has a place.
   const [from, to] = document.getIn(at, true)?.range ?? [];
+  let next;
+  if (from !== undefined)
+    next = `${text.slice(0, from)}${from == to ? " " : ""}${number}${text.slice(to)}`;
+  else {
+    // ponytail: only after an environment written on a line of its own.
+    // One written by hand in braces, or none at all, is the owner's to lay
+    // out: add the line by hand.
+    const map = document.getIn(at.slice(0, -1), true);
+    const last = yaml.isMap(map) && !map.flow && map.items.at(-1);
+    if (!last || !/^[A-Za-z0-9_-]+$/.test(env)) throw unwritable();
+    const start = map.items[0].key.range[0];
+    const indent = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+    const end = (last.value ?? last.key).range[1];
+    const eol = text.indexOf("\n", end);
+    const cut = eol == -1 ? text.length : eol + 1;
+    next = `${text.slice(0, cut)}${eol == -1 ? "\n" : ""}${indent}${env}: ${number}\n${text.slice(cut)}`;
+  }
   document.setIn(at, Number(number));
-  const next =
-    from === undefined
-      ? document.toString({ lineWidth: 0 })
-      : `${text.slice(0, from)}${from == to ? " " : ""}${number}${text.slice(to)}`;
-  if (!isDeepStrictEqual(yaml.parse(next), document.toJS()))
-    throw new Error("config.yaml could not be written to as it is laid out.");
+  if (!isDeepStrictEqual(yaml.parse(next), document.toJS())) throw unwritable();
   const beside = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(beside, next, { flag: "wx" });
@@ -167,16 +183,37 @@ export const setup = async ({
 
   // In the contract's order, stopping at the first that fails. Nothing that
   // was done is undone: what is left is planned again by the next run.
+  // After each command the whole project is read afresh, and what is then
+  // found decides what comes next: a row that is not READY and is not
+  // setup's to mend stops it, and an action whose row has become READY is
+  // not run. A registry found there and right after its making failed is
+  // taken as made, since another may have made it or the answer been lost.
+  // APIs whose enabling failed stop it whatever is then read.
   const applied = [];
+  let now = found;
+  let wrote = false;
   let unwritten = false;
   for (const id of found.actions) {
-    if (applied.some(({ failed }) => failed))
+    if (applied.some(({ failed }) => failed) || now.blocking.length)
       applied.push({ id, skipped: true });
-    else if (baseline.actions[id].argv)
-      applied.push({ id, ...(await change.apply(id)) });
-    else
+    else if (!now.planned.includes(id)) applied.push({ id, already: true });
+    else if (baseline.actions[id].argv) {
+      const { failed } = await change.apply(id);
+      now = await inspect();
+      // An action and the row it mends share a name in the contract.
+      const left = now.rows.some(
+        (row) => row.capability == id && row.status != "READY",
+      );
+      applied.push({
+        id,
+        ...((left || (failed && id != "registry")) && {
+          failed: failed ?? "not shown by what was read afterwards",
+        }),
+      });
+    } else {
+      wrote = true;
       try {
-        write({ file: loaded.file, env, number: found.number });
+        write({ file: loaded.file, env, number: now.number });
         applied.push({ id });
       } catch (error) {
         unwritten = true;
@@ -186,9 +223,10 @@ export const setup = async ({
           failed: `config.yaml could not be written${typeof error?.code == "string" ? ` (${error.code})` : ""}`,
         });
       }
+    }
   }
-  // What is there now decides, whatever each command answered.
-  const after = await inspect();
+  // config.yaml is read again once it has been written to.
+  const after = wrote ? await inspect() : now;
   return {
     ...after,
     applied,
