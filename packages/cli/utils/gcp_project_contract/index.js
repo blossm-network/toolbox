@@ -761,8 +761,10 @@ export const agentsOf = ({ procedure, events }) => [
 // A row that is MISSING names the actions that would make it READY, in the
 // order they are done, as a third answer or as `absent` for a thing a read
 // shows is not there. Only those are setup's to change, and each action
-// names the `row` that says whether it is done. A project that is not there, billing that is
-// off and anything in DRIFT name none, and are never changed.
+// names the `row` that says whether it is done, and its `kind`: `gcloud`
+// for a command, and `write-number` for the project's number written to
+// config.yaml. A project that is not there, billing that is off and
+// anything in DRIFT name none, and are never changed.
 const repositoryFormat = "docker";
 // What is said of a thing config.yaml does not name, with where to name it.
 export const unnamed = (path) => `config.yaml names none: ${path}`;
@@ -805,6 +807,24 @@ const things = {
     secretsRing.name,
     `--location=${secretsRing.location}`,
   ],
+  instance:
+    (verb) =>
+    ({ sql }) => ["sql", "instances", verb, sql.instance],
+  // What one kind of store has: `eventStore` or `viewStore`.
+  database:
+    (store) =>
+    (verb) =>
+    ({ sql, stores }) => [
+      "sql",
+      "databases",
+      verb,
+      stores[store].database,
+      `--instance=${sql.instance}`,
+    ],
+  secret:
+    (store) =>
+    (verb) =>
+    ({ stores }) => ["secrets", verb, stores[store].secret],
 };
 // What a person holds for setup to change anything: asked for only while
 // something is to be changed.
@@ -939,6 +959,7 @@ export const baseline = {
   actions: {
     // Every baseline API in one command, which enabling again does not fail.
     apis: {
+      kind: "gcloud",
       does: "enable the baseline APIs",
       row: "apis",
       argv: () => ["services", "enable", ...apis.baseline],
@@ -946,6 +967,7 @@ export const baseline = {
     // Not a command to run twice: it is run only for a repository a read
     // has shown is not there.
     registry: {
+      kind: "gcloud",
       does: `create the registry ${names.repository}`,
       row: "registry",
       argv: ({ region }) => [
@@ -959,6 +981,7 @@ export const baseline = {
     },
     // No command: the project's number, written to config.yaml.
     number: {
+      kind: "write-number",
       does: "write the project's number to config.yaml",
       row: "project",
     },
@@ -1329,6 +1352,7 @@ const gives = (id) => {
   return roles.map((role) => [
     `${id}:${role}`,
     {
+      kind: "gcloud",
       does: `give ${called[who]} ${role} on ${where ? held[where].on : "the project"}`,
       row: id,
       who,
@@ -1343,7 +1367,7 @@ const gives = (id) => {
     },
   ]);
 };
-const made = (id, does, argv) => [id, { does, row: id, argv }];
+const made = (id, does, argv) => [id, { kind: "gcloud", does, row: id, argv }];
 const kept = (which) =>
   made(`${which}Bucket`, `create the ${which} bucket`, (facts) => [
     ...things.bucket(which)("create")(facts),
@@ -1443,6 +1467,130 @@ export const standing = {
   ),
 };
 
-// Everything setup may do to a project, in the order it does it: the
-// baseline first.
-export const changes = { ...baseline.actions, ...standing.actions };
+// What a project that keeps a store in PostgreSQL holds for it: the one
+// Cloud SQL instance, and for each kind of store its database, its login
+// and the secret that holds the login's password, with what the build
+// identity holds to grant them, as the rows `blossm project check` reads
+// them by. Each is worked out from the instance as `sql`, with its name,
+// its connection and its region, and from what each of the `stores` has:
+// its `database`, its `user`, its `secret` and the `version` of it that is
+// bound. Nothing here is setup's to make yet.
+const stored = (store) => ({
+  [`${store}Database`]: {
+    store,
+    capability: "sqlDatabases",
+    what: ({ stores }) => `database ${stores[store].database}`,
+    read: things.database(store)("describe"),
+    decide: () => [],
+  },
+  // A login is made in SQL, and only SQL shows what it may do.
+  [`${store}Login`]: {
+    store,
+    capability: "sqlRoles",
+    what: ({ stores }) => `database login ${stores[store].user}`,
+    decide: (found, { stores }) => [
+      "EXTERNAL",
+      `confirm in SQL that it is a plain login with CONNECT and CREATE on ${stores[store].database}`,
+    ],
+  },
+  [`${store}Secret`]: {
+    store,
+    capability: "passwordSecrets",
+    what: ({ stores }) => `password secret ${stores[store].secret}`,
+    read: things.secret(store)("describe"),
+    decide: (found, { region }) => {
+      const locations = (found.replication?.userManaged?.replicas ?? []).map(
+        ({ location }) => location,
+      );
+      if (locations.length != 1 || locations[0] != region)
+        return ["DRIFT", `not kept in ${region} alone`];
+    },
+  },
+  // Its state says it can be bound. What it holds is never read.
+  [`${store}Password`]: {
+    store,
+    capability: "passwordSecrets",
+    what: ({ stores }) =>
+      `password secret ${stores[store].secret}, version ${stores[store].version}`,
+    read: ({ stores }) => [
+      "secrets",
+      "versions",
+      "describe",
+      stores[store].version,
+      `--secret=${stores[store].secret}`,
+    ],
+    decide: (found) =>
+      found.state == "ENABLED" ? [] : ["DRIFT", "not enabled"],
+  },
+  [`${store}SecretAdmin`]: {
+    store,
+    capability: "buildSecretAdmin",
+    what: ({ stores }) =>
+      `build identity grants the password secret ${stores[store].secret}`,
+    read: things.secret(store)("get-iam-policy"),
+    decide: (policy, facts) => {
+      const missing = lacking(
+        policy,
+        members.build(facts),
+        grants.build.passwordSecret,
+      );
+      if (missing.length) return ["MISSING", `lacks ${missing.join(", ")}`];
+    },
+  },
+});
+export const postgres = {
+  rows: identified({
+    sqlInstance: {
+      capability: "sqlInstance",
+      what: ({ sql }) => `Cloud SQL instance ${sql.instance}`,
+      read: things.instance("describe"),
+      decide: (found, { sql }) => {
+        const wrong = [
+          found.connectionName != sql.connection &&
+            "not the connection config.yaml names",
+          found.region != sql.region && `not in ${sql.region}`,
+          !`${found.databaseVersion}`.startsWith("POSTGRES_") &&
+            "not PostgreSQL",
+          found.settings?.connectorEnforcement != "REQUIRED" &&
+            "connections outside a connector are allowed",
+          found.settings?.ipConfiguration?.sslMode != "ENCRYPTED_ONLY" &&
+            "unencrypted connections are allowed",
+        ].filter(Boolean);
+        if (wrong.length) return ["DRIFT", wrong.join(", ")];
+        if (found.state != "RUNNABLE") return ["MISSING", "not running"];
+      },
+    },
+    ...stored("eventStore"),
+    ...stored("viewStore"),
+    buildGrantsSqlClient: {
+      capability: "buildGrantsSqlClient",
+      what: () => "build identity grants the Cloud SQL client role",
+      read: things.project("get-iam-policy"),
+      decide: (policy, facts) => {
+        const { role, condition } = grants.build.projectIam;
+        const bindings = (policy.bindings ?? []).filter(
+          (binding) =>
+            binding.role == role &&
+            (binding.members ?? []).includes(members.build(facts)),
+        );
+        if (!bindings.length) return ["MISSING", `lacks ${role}`];
+        if (bindings.some((binding) => !heldToSqlClient(binding)))
+          return [
+            "DRIFT",
+            `holds ${role} without the ${condition.title} condition`,
+          ];
+      },
+    },
+  }),
+  actions: {},
+};
+
+// Everything these commands know of a project, in the order setup sees to
+// it: the baseline first.
+export const slices = { baseline, standing, postgres };
+
+// Everything setup may do to a project, in the order it does it.
+export const changes = Object.assign(
+  {},
+  ...Object.values(slices).map(({ actions }) => actions),
+);

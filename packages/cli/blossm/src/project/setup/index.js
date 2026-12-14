@@ -237,7 +237,7 @@ export const setup = async ({
     if (applied.some(({ failed }) => failed) || now.blocking.length)
       applied.push({ id, skipped: true });
     else if (!now.planned.includes(id)) applied.push({ id, already: true });
-    else if (changes[id].argv) {
+    else if (changes[id].kind == "gcloud") {
       const { failed } = await change.apply(id);
       now = await inspect();
       const row = now.rows.find((row) => row.id == changes[id].row);
