@@ -75,7 +75,7 @@ const cpuQuota = "run.googleapis.com/cpu_allocation";
 export const table = ({ project, read, shown }) => {
   const rows = [];
   // Two procedures that rely on one thing share its row.
-  const say = (capability, what, status, detail = "", roles) =>
+  const say = (capability, what, status, detail = "", roles, action) =>
     rows.some((row) => row.capability == capability && row.what == what) ||
     rows.push({
       status,
@@ -85,12 +85,16 @@ export const table = ({ project, read, shown }) => {
       detail,
       // What would let a refused read be made.
       ...(roles && { roles }),
+      // What `blossm project setup` would do to make it READY.
+      ...(action && { action }),
     });
   const absent = (capability, what, path) =>
     say(capability, what, "MISSING", unnamed(path));
   // A row decided by one read. `decide` gets what was read and answers a
-  // status and a detail, or nothing for READY.
-  const tell = async (capability, what, args, decide, of = project) => {
+  // status and a detail, or nothing for READY, and for what setup can make
+  // READY the action that would. `fix` is that action for a thing the read
+  // shows is not there.
+  const tell = async (capability, what, args, decide, of = project, fix) => {
     const answer = await read(args, of);
     if (answer.unknown)
       return say(
@@ -104,9 +108,10 @@ export const table = ({ project, read, shown }) => {
             : answer.unknown,
         answer.roles,
       );
-    if (answer.missing) return say(capability, what, "MISSING", "not there");
-    const [status = "READY", detail] = decide?.(answer.value) ?? [];
-    say(capability, what, status, detail);
+    if (answer.missing)
+      return say(capability, what, "MISSING", "not there", undefined, fix);
+    const [status = "READY", detail, action] = decide?.(answer.value) ?? [];
+    say(capability, what, status, detail, undefined, action);
   };
   const granted = (capability, what, args, member, roles, of) =>
     tell(
@@ -124,8 +129,19 @@ export const table = ({ project, read, shown }) => {
 
 // A row the project contract describes, decided from what is known of the
 // project: `facts` is what its read and its meaning are worked out from.
-export const told = ({ tell }, { capability, what, read, decide }, facts) =>
-  tell(capability, what(facts), read(facts), (found) => decide(found, facts));
+export const told = (
+  { tell },
+  { capability, what, read, decide, absent },
+  facts,
+) =>
+  tell(
+    capability,
+    what(facts),
+    read(facts),
+    (found) => decide(found, facts),
+    undefined,
+    absent,
+  );
 
 export default async ({
   config,

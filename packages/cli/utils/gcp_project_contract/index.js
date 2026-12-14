@@ -717,6 +717,11 @@ export const agentsOf = ({ procedure, events }) => [
 // in the order it does them. Nothing here runs anything: the arguments are
 // gcloud's, without the project and the account, which whoever runs them
 // adds.
+//
+// A row that is MISSING names the action that would make it READY, as a
+// third answer or as `absent` for a thing a read shows is not there. Only
+// those are setup's to change. A project that is not there, billing that is
+// off and anything in DRIFT name none, and are never changed.
 const repositoryFormat = "docker";
 // What is said of a thing config.yaml does not name, with where to name it.
 export const unnamed = (path) => `config.yaml names none: ${path}`;
@@ -746,6 +751,7 @@ export const baseline = {
           return [
             "MISSING",
             `config.yaml's computeUrlIds.${env} is not written`,
+            "number",
           ];
         if (`${number}` != `${found.projectNumber}`)
           return [
@@ -791,7 +797,8 @@ export const baseline = {
         const off = [...new Set(needed)].filter(
           (name) => !enabled.includes(name),
         );
-        if (off.length) return ["MISSING", `not enabled: ${off.join(", ")}`];
+        if (off.length)
+          return ["MISSING", `not enabled: ${off.join(", ")}`, "apis"];
       },
     },
     // Of a repository as `repositoryOf` gives it.
@@ -809,6 +816,28 @@ export const baseline = {
         found.format == repositoryFormat.toUpperCase()
           ? []
           : ["DRIFT", "not Docker"],
+      absent: "registry",
+    },
+    // What the person running setup holds, for setup alone: the check has
+    // its own rows for what a person deploying holds. The roles are asked
+    // for only while something is to be changed. Owner and Editor conflict
+    // whether or not anything is.
+    authority: {
+      capability: "operatorRoles",
+      what: () => "setup authority",
+      read: ({ project }) => ["projects", "get-iam-policy", project],
+      decide: (policy, { account, changing }) => {
+        const member = `user:${account}`;
+        const broad = grants.operator.never.filter((role) =>
+          holds(policy, member, role),
+        );
+        if (broad.length) return ["DRIFT", `holds ${broad.join(", ")}`];
+        const missing = lacking(policy, member, baseline.roles);
+        if (missing.length)
+          return changing
+            ? ["MISSING", `lacks ${missing.join(", ")}`]
+            : ["READY", "not needed: there is nothing to change"];
+      },
     },
   },
   actions: {

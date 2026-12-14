@@ -99,6 +99,7 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
     const choices = config.vendors.cloud.gcp.projectSetup?.[env];
     return {
       config,
+      file: configFile,
       project,
       region,
       env,

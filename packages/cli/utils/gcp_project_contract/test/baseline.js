@@ -56,7 +56,7 @@ describe("What project setup sees to first", () => {
     ]);
   });
 
-  it("reads the project, its billing and who pays, its APIs and its registry", () => {
+  it("reads the project, its billing and who pays, its APIs, its registry and what the operator holds", () => {
     const facts = {
       project: "example-project",
       repository: { repository: "blossm", location: "us-east1" },
@@ -94,7 +94,115 @@ describe("What project setup sees to first", () => {
           "registry blossm",
           "artifacts repositories describe blossm --location=us-east1",
         ],
+        [
+          "authority",
+          "operatorRoles",
+          "setup authority",
+          "projects get-iam-policy example-project",
+        ],
       ],
+    );
+  });
+
+  it("names what setup may do about a row only where the row is its to mend", () => {
+    // A registry that is not there, an API that is off and a number that
+    // is not written. Nothing else that is said of a row names an action.
+    assert.equal(rows.registry.absent, "registry");
+    for (const [id, row] of Object.entries(rows))
+      assert.equal(row.absent, id == "registry" ? "registry" : undefined, id);
+    const named = [];
+    const facts = {
+      env: "development",
+      account: "operator@example.test",
+      changing: true,
+    };
+    const active = { lifecycleState: "ACTIVE", projectNumber: "123456789012" };
+    const under = { type: "folder", id: "333333333333" };
+    for (const [id, found, said] of [
+      ["project", {}, {}],
+      ["project", active, {}],
+      ["project", active, { parent: "folders/333333333333" }],
+      ["project", { ...active, parent: under }, { parent: "folders/1" }],
+      [
+        "project",
+        { ...active, parent: under },
+        { parent: "folders/333333333333", number: 1 },
+      ],
+      [
+        "project",
+        { ...active, parent: under },
+        { parent: "folders/333333333333" },
+      ],
+      ["billing", {}, {}],
+      ["billingAccount", {}, {}],
+      ["billingAccount", {}, { billingAccount: "0A1B2C-3D4E5F-6A7B8C" }],
+      [
+        "billingAccount",
+        { billingAccountName: "billingAccounts/9F8E7D-6C5B4A-392817" },
+        { billingAccount: "0A1B2C-3D4E5F-6A7B8C" },
+      ],
+      ["apis", [], {}],
+      ["registry", { format: "MAVEN" }, {}],
+      ["authority", {}, {}],
+      [
+        "authority",
+        {
+          bindings: [
+            { role: "roles/owner", members: ["user:operator@example.test"] },
+          ],
+        },
+        {},
+      ],
+    ]) {
+      const [status, , action] =
+        rows[id].decide(found, { ...facts, ...said }) ?? [];
+      assert.notEqual(status ?? "READY", "READY", id);
+      named.push([id, status, action]);
+    }
+    assert.deepEqual(
+      named.filter(([, , action]) => action),
+      [
+        ["project", "MISSING", "number"],
+        ["apis", "MISSING", "apis"],
+      ],
+    );
+    for (const [, , action] of named)
+      assert(action === undefined || action in actions);
+  });
+
+  it("asks the three roles of whoever changes something, and holds an Owner or an Editor back either way", () => {
+    const account = "operator@example.test";
+    const policy = (...held) => ({
+      bindings: held.map((role) => ({ role, members: [`user:${account}`] })),
+    });
+    const authority = (held, changing = true) =>
+      rows.authority.decide(policy(...held), { account, changing });
+    assert.equal(authority(roles), undefined);
+    for (const role of roles)
+      assert.deepEqual(authority(roles.filter((held) => held != role)), [
+        "MISSING",
+        `lacks ${role}`,
+      ]);
+    assert.deepEqual(authority([]), ["MISSING", `lacks ${roles.join(", ")}`]);
+    // With nothing to change, none of them is asked for.
+    assert.deepEqual(authority([], false), [
+      "READY",
+      "not needed: there is nothing to change",
+    ]);
+    assert.equal(authority(roles, false), undefined);
+    for (const broad of ["roles/owner", "roles/editor"])
+      for (const changing of [true, false])
+        assert.deepEqual(authority([...roles, broad], changing), [
+          "DRIFT",
+          `holds ${broad}`,
+        ]);
+    // Another's roles are not this account's.
+    assert.deepEqual(
+      rows.authority.decide(policy(...roles), {
+        account: "other@example.test",
+        changing: true,
+      }),
+      ["MISSING", `lacks ${roles.join(", ")}`],
     );
   });
 
@@ -103,7 +211,7 @@ describe("What project setup sees to first", () => {
     for (const off of apis.baseline)
       assert.deepEqual(
         rows.apis.decide(enabled(apis.baseline.filter((name) => name != off))),
-        ["MISSING", `not enabled: ${off}`],
+        ["MISSING", `not enabled: ${off}`, "apis"],
       );
     // And what a project's own configuration adds to them.
     assert.deepEqual(
@@ -113,6 +221,7 @@ describe("What project setup sees to first", () => {
       [
         "MISSING",
         "not enabled: compute.googleapis.com, vpcaccess.googleapis.com",
+        "apis",
       ],
     );
   });
@@ -163,6 +272,7 @@ describe("What project setup sees to first", () => {
       assert.deepEqual(project({}, { number }), [
         "MISSING",
         "config.yaml's computeUrlIds.development is not written",
+        "number",
       ]);
     assert.deepEqual(project({ projectNumber: "210987654321" }), [
       "DRIFT",
