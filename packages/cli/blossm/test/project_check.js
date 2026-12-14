@@ -576,6 +576,31 @@ describe("blossm project check", () => {
       assert(!issued.flat().some((arg) => arg.startsWith("gs://undefined")));
     });
 
+    it("is refused where config.yaml names an account for procedures to share", async () => {
+      const cwd = workspace(
+        (config) =>
+          (config.vendors.cloud.gcp.runtimeServiceAccounts = {
+            development: `shared-runtime@${P}.iam.gserviceaccount.com`,
+          }),
+      );
+      const { run, ran } = stand(ready());
+      await assert.rejects(
+        check({
+          target: `${session}/command_gateway`,
+          env: "development",
+          cwd,
+          run,
+        }),
+        (error) =>
+          error instanceof Refusal &&
+          // Said of config.yaml, not of any one procedure.
+          /^config\.yaml vendors\.cloud\.gcp\.runtimeServiceAccounts must be removed.*its own blossm\.yaml/.test(
+            error.message,
+          ),
+      );
+      assert.deepEqual(ran, []);
+    });
+
     // What no deployment does without is refused as the deployment refuses
     // it, in the same words, with nothing read.
     it("is refused where a deployment would be", async () => {

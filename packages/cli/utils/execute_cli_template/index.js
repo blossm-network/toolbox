@@ -6,6 +6,7 @@ import path from "path";
 import yaml from "yaml";
 import gcpQueue from "@blossm/gcp-queue";
 import { jobQueueName } from "@blossm/task-queue";
+import { runtimeAccount } from "@blossm/merge-cli-template/src/deployment_config.js";
 
 const envProject = ({ env, config }) => {
   switch (env) {
@@ -78,14 +79,12 @@ const execute = async (input, configFn) => {
 
     // The task is delivered as the procedure's own runtime identity, the one
     // caller its service always accepts. The operator needs leave to act as
-    // that account.
-    const serviceAccountEmail =
-      blossmConfig.runtimeServiceAccounts?.[input.env];
-
-    if (!serviceAccountEmail)
-      throw new Error(
-        `Name the account to deliver this as: set runtimeServiceAccounts.${input.env} in this procedure's blossm.yaml.`,
-      );
+    // that account. It is named as a deployment requires it to be.
+    const serviceAccountEmail = runtimeAccount({
+      env: input.env,
+      config: rootConfig,
+      procedure: blossmConfig,
+    });
 
     await gcpQueue.enqueue({
       serviceAccountEmail,

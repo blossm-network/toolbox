@@ -17,6 +17,7 @@
   "dependencies": {
     "@blossm/cli-root-dir": "^0.0.17",
     "@blossm/gcp-queue": "^0.0.40",
+    "@blossm/merge-cli-template": "^0.0.678",
     "@blossm/normalize-cli": "^0.0.23",
     "@blossm/robo-say": "^0.0.12",
     "@blossm/task-queue": "^0.0.2",

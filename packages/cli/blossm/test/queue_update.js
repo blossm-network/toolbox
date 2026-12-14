@@ -1,3 +1,4 @@
+import { runtimeAccount } from "../../utils/merge_cli_template/src/deployment_config.js";
 import assert from "assert";
 import path from "path";
 import { load } from "./load.js";
@@ -128,6 +129,7 @@ describe("Generated build steps", () => {
       // `blossm job execute`, with only what it reads and sends stood in.
       let executed;
       const execute = await load("utils/execute_cli_template/index.js", {
+        runtimeAccount,
         normalize: async () => ({ env: "development", region: "us-east1" }),
         roboSay: (value) => value,
         fs: {
@@ -135,7 +137,9 @@ describe("Generated build steps", () => {
             yaml.stringify({
               ...config,
               procedure: "job",
-              runtimeServiceAccounts: { development: "own@project" },
+              runtimeServiceAccounts: {
+                development: "own-identity@project.iam.gserviceaccount.com",
+              },
             }),
         },
         rootDir: {

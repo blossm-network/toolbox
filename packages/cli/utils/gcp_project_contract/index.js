@@ -5,6 +5,11 @@ import { createHash } from "node:crypto";
 // generates, `blossm secret create` and `blossm project` all read it from
 // here, so what a project is set up with is what a deployment asks for.
 
+// What Google takes as the name of a service account that is made: a lower
+// case letter, then letters, digits and dashes, 6 to 30 characters, not
+// ending in a dash.
+export const accountName = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+
 // A service account's address from its name in a project.
 export const serviceAccount = (name, project) =>
   `${name}@${project}.iam.gserviceaccount.com`;
@@ -77,16 +82,18 @@ export const names = {
   // procedure is in its workspace: `services/animals/domains/bird/commands/chirp`
   // is `bird-chirp-` and six characters of the path's hash. The words are for
   // a person to read, and the hash keeps two procedures from sharing a name.
-  // ponytail: a folder named with a leading digit gives a name Google
-  // refuses. Name the identity by hand in blossm.yaml then.
+  // Whatever the folders are called it is an `accountName`: words that do
+  // not start with a letter, or that hold none, follow a `p`.
   runtimeIdentity: (at) => {
-    const words = at
+    const said = at
       .split("/")
       .filter((part) => part && !grouping.includes(part))
       .slice(-2)
       .join("-")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const words = (/^[a-z]/.test(said) ? said : `p-${said}`)
       .slice(0, 23)
       .replace(/-$/, "");
     return `${words}-${createHash("sha256").update(at).digest("hex").slice(0, 6)}`;

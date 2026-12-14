@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { names, projectSetup, repositoryOf } from "../index.js";
+import { accountName, names, projectSetup, repositoryOf } from "../index.js";
 
 describe("The names a project's resources are given", () => {
   it("are said once, for init to write and setup and the check to read", () => {
@@ -66,8 +66,45 @@ describe("The names a project's resources are given", () => {
     ];
     const made = places.map(names.runtimeIdentity);
     assert.equal(new Set(made).size, places.length);
-    for (const name of made)
-      assert.match(name, /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
+    for (const name of made) assert.match(name, accountName);
+  });
+
+  it("name an identity Google takes whatever the folders are called", () => {
+    // Words that start with a digit, or hold no letter or digit, follow a p.
+    assert.equal(names.runtimeIdentity("services/1bird"), "p-1bird-11e506");
+    assert.equal(names.runtimeIdentity("9/9"), "p-9-9-7ec3d7");
+    assert.match(names.runtimeIdentity("services/---"), /^p-[0-9a-f]{6}$/);
+    assert.match(names.runtimeIdentity("services/_.!"), /^p-[0-9a-f]{6}$/);
+    assert.match(names.runtimeIdentity(""), /^p-[0-9a-f]{6}$/);
+    assert.match(names.runtimeIdentity("-bird-"), /^bird-[0-9a-f]{6}$/);
+    for (const at of [
+      "services/1bird",
+      "9/9",
+      "services/---",
+      "services/_.!",
+      "",
+      "-bird-",
+      "x",
+      "services/UPPER/Case",
+      `services/${"9".repeat(40)}`,
+      `services/${"a".repeat(40)}`,
+      `services/${"a".repeat(22)}-b`,
+      "services/été",
+    ])
+      assert.match(names.runtimeIdentity(at), accountName, at);
+    for (const [name, taken] of [
+      ["blossm-build", true],
+      ["abcdef", true],
+      ["abcde", false],
+      ["a".repeat(30), true],
+      ["a".repeat(31), false],
+      ["1bird-11e506", false],
+      ["-3dacda", false],
+      ["bird-chirp-", false],
+      ["Bird-chirp", false],
+      ["bird_chirp", false],
+    ])
+      assert.equal(accountName.test(name), taken, name);
   });
 });
 

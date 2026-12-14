@@ -1,5 +1,10 @@
 import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
-import { identities, names, repositoryOf } from "@blossm/gcp-project-contract";
+import {
+  accountName,
+  identities,
+  names,
+  repositoryOf,
+} from "@blossm/gcp-project-contract";
 
 // What `blossm init` is told, held to what Google and DNS accept before
 // anything is written: a name refused here would otherwise be found out by a
@@ -11,7 +16,6 @@ const regionName = /^[a-z]+-[a-z]+[0-9]+$/;
 // The names made from them, and what each kind of name may be.
 const zoneName = /^[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const bucketName = /^[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]$/;
-const accountId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 
 const refuse = (message) => {
   throw new Error(message);
@@ -80,11 +84,11 @@ export default (
     ["source bucket", names.sourceBucket(project), bucketName],
     ["secrets bucket", names.secretsBucket(project), bucketName],
     ["roles bucket", names.rolesBucket(project), bucketName],
-    ["build identity", identities.build, accountId],
+    ["build identity", identities.build, accountName],
     ...procedures.map((at) => [
       `runtime identity of ${at}`,
       names.runtimeIdentity(at),
-      accountId,
+      accountName,
     ]),
   ])
     if (!allowed.test(name))

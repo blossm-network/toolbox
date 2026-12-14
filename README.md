@@ -281,7 +281,7 @@ The session gateway's routes ask of a caller what the core's do. `save` asks for
 The `config.yaml` init writes is for one environment and one way of running it:
 
 * Builds run as the project's `blossm-build` identity, named under `buildServiceAccounts`.
-* Each procedure runs as an identity of its own, named under `runtimeServiceAccounts` in its `blossm.yaml`. **config.yaml** names none for them to share, and a procedure's first deployment makes its identity. The name is made from where the procedure is in the workspace, as `bird-chirp-811f26` for `services/animals/domains/bird/commands/chirp`, and every `blossm <procedure> init` writes one for each environment **config.yaml** names a project for. A deployment is refused for a procedure that names none.
+* Each procedure runs as an identity of its own, named under `runtimeServiceAccounts` in its `blossm.yaml`. **config.yaml** names none for them to share, and a procedure's first deployment makes its identity. The name is made from where the procedure is in the workspace, as `bird-chirp-811f26` for `services/animals/domains/bird/commands/chirp`, and every `blossm <procedure> init` writes one for each environment **config.yaml** names a project for. A deployment is refused for a procedure that names none, and for a **config.yaml** that still names one under `vendors.cloud.gcp.runtimeServiceAccounts`.
 * Images are kept in the project's Artifact Registry repository, `blossm`.
 * Events and views are kept in PostgreSQL, each in a database of its own with its own login and password secret.
 * There is no VPC connector: `vpcConnectors` says `null`.
