@@ -2134,6 +2134,121 @@ describe("blossm project check", () => {
       );
     });
 
+    it("is READY with the read a deployment gives the build identity on the secrets and roles buckets, held or not, and not with anything more there", async () => {
+      const read = "roles/storage.objectViewer";
+      const admin = "roles/storage.admin";
+      const KEEPS = `storage buckets get-iam-policy gs://${P}-secrets --project=${P}`;
+      const ROLES = `storage buckets get-iam-policy gs://${P}-roles --project=${P}`;
+      const builds = [
+        "build identity on the secrets bucket",
+        "build identity on the roles bucket",
+      ];
+      const rows = [...builds, "operator stores a secret"];
+      const reading = (line, more = {}) =>
+        ready()[line].bindings.filter(
+          ({ role, members, condition }) =>
+            role == read &&
+            members.includes(builder) &&
+            !condition == !more.condition,
+        ).length;
+      // A deployed project has it on both, as the real one has.
+      assert.deepEqual([reading(KEEPS), reading(ROLES)], [1, 1]);
+      const statuses = (result, among) =>
+        among.map((what) => result.by[what].status);
+      // All three with the operator's account, and the two that need none
+      // without it.
+      const deployed = await checked(store, { account: OPERATOR });
+      assert.deepEqual(statuses(deployed, rows), ["READY", "READY", "READY"]);
+      const unnamed = await checked(store);
+      assert.deepEqual(statuses(unnamed, builds), ["READY", "READY"]);
+      assert(!("operator stores a secret" in unnamed.by));
+      // Held on both, each way.
+      const both = async (change) => {
+        const answers = ready();
+        for (const line of [KEEPS, ROLES])
+          answers[line] = change(structuredClone(answers[line]));
+        return checked(store, { answers, account: OPERATOR });
+      };
+      const without = ({ bindings }, gone) => ({
+        bindings: bindings.filter(
+          ({ role, members }) => !(role == gone && members.includes(builder)),
+        ),
+      });
+      const condition = { title: "for a while", expression: "true" };
+      for (const change of [
+        // Before a first deployment.
+        (found) => without(found, read),
+        // Under a condition instead, or as well.
+        (found) => ({
+          bindings: [
+            ...without(found, read).bindings,
+            { role: read, members: [builder], condition },
+          ],
+        }),
+        (found) => ({
+          bindings: [
+            ...found.bindings,
+            { role: read, members: [builder], condition },
+          ],
+        }),
+      ])
+        assert.deepEqual(
+          statuses(await both(change), rows),
+          ["READY", "READY", "READY"],
+          String(change),
+        );
+      // It is not what setup gives: without that, only that is missing.
+      const lacks = await both((found) => without(found, admin));
+      for (const what of builds)
+        assert.deepEqual(said(lacks, what), ["MISSING", `lacks ${admin}`]);
+      assert.equal(lacks.by["operator stores a secret"].status, "READY");
+      assert.doesNotMatch(lacks.text, /objectViewer/);
+      // And no other role stands beside it.
+      const more = await both((found) => ({
+        bindings: [
+          ...found.bindings,
+          { role: "roles/storage.objectAdmin", members: [builder] },
+        ],
+      }));
+      for (const what of rows)
+        assert.deepEqual(said(more, what), [
+          "DRIFT",
+          "the build identity holds roles/storage.objectAdmin",
+        ]);
+      // Nor does it stand where a deployment does not give it.
+      for (const [line, what, detail] of [
+        [
+          RING,
+          "operator makes and uses a secret's key",
+          `the build identity holds ${read}`,
+        ],
+        [
+          PUSHED,
+          "build identity acts as the push identity",
+          `the build identity holds ${read}`,
+        ],
+        [
+          WRITES,
+          "build identity writes to the registry",
+          `the build identity holds ${read}`,
+        ],
+        [POLICY, "build identity's project roles", `holds ${read}`],
+      ])
+        assert.deepEqual(
+          said(
+            await changed(line, (found) => ({
+              bindings: [
+                ...(found.bindings ?? []),
+                { role: read, members: [builder] },
+              ],
+            })),
+            what,
+          ),
+          ["DRIFT", detail],
+          what,
+        );
+    });
+
     it("counts a role held under a condition, or through a group, as not held", async () => {
       const condition = { title: "for a while", expression: "true" };
       for (const held of [

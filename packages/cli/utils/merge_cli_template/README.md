@@ -287,6 +287,12 @@ it uses, worked out from what it already declares:
   privilege. That route looks the caller's roles up in the bucket.
 
 The build identity takes the same read for itself, like the key grants below.
+The role is the project contract's `grants.deploy.bucketRead`, said once
+there. The build identity's `roles/storage.objectViewer` on the secrets and
+roles buckets is deployment-owned optional state: setup never grants or
+removes it, its absence is not `MISSING`, its presence is not `DRIFT`, and
+every other unlisted build role remains `DRIFT`.
+
 To make these grants it needs leave to change the access of those two
 buckets, given once per environment:
 
