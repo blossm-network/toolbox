@@ -1,0 +1,180 @@
+import { apis, grants, serviceAgents } from "@blossm/gcp-project-contract";
+
+// A project as `blossm project check` reads it, for tests: gcloud is stood in
+// for by `run`, which is handed each command's arguments and answers from a
+// table of what a project holds. Every name is made up.
+export const P = "example-network-development";
+export const N = "123456789012";
+export const R = "us-east1";
+const BUILD = `blossm-build@${P}.iam.gserviceaccount.com`;
+const PUSH = `cloud-run-pubsub-invoker@${P}.iam.gserviceaccount.com`;
+export const OPERATOR = "operator@example.com";
+export const builder = `serviceAccount:${BUILD}`;
+export const BILLING = "0A1B2C-3D4E5F-6A7B8C";
+export const QUOTA = `beta quotas info list --service=run.googleapis.com --project=${P} --billing-project=${P}`;
+export const RING = `kms keyrings get-iam-policy secrets-bucket --location=global --project=${P}`;
+export const DESCRIBE = `projects describe ${P} --billing-project=${P}`;
+export const POLICY = `projects get-iam-policy ${P} --billing-project=${P}`;
+export const ORG = `resource-manager org-policies describe run.managed.requireInvokerIam --effective --project=${P} --billing-project=${P}`;
+// The region's CPU limit as the quota read gives it, in thousandths.
+export const quota = (value, region = R) => [
+  { metric: "run.googleapis.com/memory_allocation", dimensionsInfos: [] },
+  {
+    metric: "run.googleapis.com/cpu_allocation",
+    dimensionsInfos: [
+      { dimensions: { region: "elsewhere" }, details: { value: "1" } },
+      {
+        dimensions: { region },
+        details: { value },
+        applicableLocations: [region],
+      },
+    ],
+  },
+];
+
+export const bind = (member, roles) =>
+  roles.map((role) => ({ role, members: [member] }));
+export const policy = (...bindings) => ({
+  bindings: bindings.flat(2),
+  etag: "etag",
+});
+const bucket = {
+  location: R.toUpperCase(),
+  uniform_bucket_level_access: true,
+  public_access_prevention: "enforced",
+};
+const account = { email: "some-account", disabled: false };
+
+// A project that holds everything Dia's session event store asks for, as
+// the exact reads the check makes of it and what each answers.
+export const ready = () => ({
+  [DESCRIBE]: {
+    projectId: P,
+    projectNumber: N,
+    lifecycleState: "ACTIVE",
+  },
+  [`billing projects describe ${P}`]: {
+    billingEnabled: true,
+    billingAccountName: `billingAccounts/${BILLING}`,
+  },
+  [`services list --enabled --project=${P}`]: apis.baseline.map((name) => ({
+    config: { name },
+  })),
+  [POLICY]: policy(
+    Object.values(serviceAgents).map(({ member, role }) =>
+      bind(`serviceAccount:${member(N)}`, [role]),
+    ),
+    bind(builder, grants.build.project),
+    {
+      role: grants.build.projectIam.role,
+      members: [builder],
+      condition: grants.build.projectIam.condition,
+    },
+    bind(`user:${OPERATOR}`, [
+      ...grants.operator.project,
+      // As Dia's record has it: on the project, not on the build identity.
+      "roles/iam.serviceAccountUser",
+    ]),
+  ),
+  [`artifacts repositories describe blossm --location=${R} --project=${P}`]: {
+    format: "DOCKER",
+  },
+  [`iam service-accounts describe ${BUILD} --project=${P}`]: account,
+  [`artifacts repositories get-iam-policy blossm --location=${R} --project=${P}`]:
+    policy(bind(builder, grants.build.repository)),
+  [`storage buckets describe gs://${P}_cloudbuild --project=${P}`]: bucket,
+  [`storage buckets get-iam-policy gs://${P}_cloudbuild --project=${P}`]:
+    policy(
+      bind(builder, grants.build.sourceBucket),
+      bind(`user:${OPERATOR}`, grants.operator.sourceBucket),
+    ),
+  [`storage buckets describe gs://${P}-secrets --project=${P}`]: bucket,
+  [`storage buckets get-iam-policy gs://${P}-secrets --project=${P}`]: policy(
+    bind(builder, grants.build.secretsBucket),
+    bind(`user:${OPERATOR}`, grants.operator.secretsBucket),
+  ),
+  [RING]: policy(bind(`user:${OPERATOR}`, grants.operator.secretsRing)),
+  [QUOTA]: quota("20000"),
+  [`storage buckets describe gs://${P}-roles --project=${P}`]: bucket,
+  [`storage buckets get-iam-policy gs://${P}-roles --project=${P}`]: policy(
+    bind(builder, grants.build.rolesBucket),
+  ),
+  [`kms keyrings describe secrets-bucket --location=global --project=${P}`]: {
+    name: "ring",
+  },
+  [`iam service-accounts describe ${PUSH} --project=${P}`]: account,
+  [`iam service-accounts get-iam-policy ${PUSH} --project=${P}`]: policy(
+    bind(builder, grants.build.pushIdentity),
+  ),
+  [`sql instances describe blossm-pg --project=${P}`]: {
+    connectionName: `${P}:${R}:blossm-pg`,
+    region: R,
+    databaseVersion: "POSTGRES_17",
+    state: "RUNNABLE",
+    settings: {
+      connectorEnforcement: "REQUIRED",
+      ipConfiguration: { sslMode: "ENCRYPTED_ONLY" },
+    },
+  },
+  [`sql databases describe blossm --instance=blossm-pg --project=${P}`]: {
+    name: "blossm",
+  },
+  [`secrets describe blossm-postgres-password --project=${P}`]: {
+    replication: { userManaged: { replicas: [{ location: R }] } },
+  },
+  [`secrets versions describe 1 --secret=blossm-postgres-password --project=${P}`]:
+    { state: "ENABLED" },
+  [`secrets get-iam-policy blossm-postgres-password --project=${P}`]: policy(
+    bind(builder, grants.build.passwordSecret),
+  ),
+  [`iam service-accounts get-iam-policy ${BUILD} --project=${P}`]: policy(),
+});
+
+// What a gateway asks for besides, with the command it routes to.
+export const ACCESS = `kms keys describe access --keyring=jwt --location=global --project=${P}`;
+// Read for the project given, whatever the command's name suggests.
+export const VERIFIED = `domains list-user-verified --project=${P}`;
+export const gateway = () => ({
+  ...ready(),
+  [ACCESS]: {
+    purpose: "ASYMMETRIC_SIGN",
+    versionTemplate: { algorithm: "PQ_SIGN_ML_DSA_65" },
+  },
+  [`kms keys describe caller-hmac-key --keyring=secrets-bucket --location=global --project=${P}`]:
+    { purpose: "ENCRYPT_DECRYPT" },
+  [`dns managed-zones describe example-development --project=${P}`]: {
+    dnsName: "development.example.network.",
+    visibility: "public",
+    dnssecConfig: { state: "on" },
+  },
+  [`dns managed-zones get-iam-policy example-development --project=${P}`]:
+    policy(bind(builder, grants.build.zone)),
+  [VERIFIED]: [{ id: "example.network" }],
+  [ORG]: { constraint: "constraints/run.managed.requireInvokerIam" },
+});
+
+// What gcloud prints when it fails, with what must never be repeated.
+export const LEAK = "operator-address@example.com token-ya29.secret";
+export const failure = (stderr) =>
+  Object.assign(new Error("Command failed"), {
+    stderr: `ERROR: (gcloud) ${stderr} for ${LEAK}`,
+  });
+export const denied = failure(
+  "PERMISSION_DENIED: Permission denied on resource",
+);
+const notFound = failure("NOT_FOUND: Requested entity was not found");
+
+export const stand = (answers) => {
+  const ran = [];
+  const run = async (args) => {
+    ran.push(args);
+    const line = args
+      .filter((arg) => !/^--(format|account)=/.test(arg))
+      .join(" ");
+    const answer = answers[line];
+    if (answer === undefined) throw notFound;
+    if (answer instanceof Error) throw answer;
+    return JSON.stringify(answer);
+  };
+  return { run, ran };
+};
