@@ -162,8 +162,6 @@ export default async ({
   const { rows, say, absent, tell, granted } = report;
 
   // The project itself.
-  const described = await read(["projects", "describe", project]);
-  const number = described.value?.projectNumber;
   const facts = {
     project,
     env,
@@ -171,6 +169,8 @@ export default async ({
     parent: setup?.parent,
     billingAccount: setup?.billingAccount,
   };
+  const described = await read(baseline.rows.project.read(facts));
+  const number = described.value?.projectNumber;
   await told(report, baseline.rows.project, facts);
   await told(report, baseline.rows.billing, facts);
   await told(report, baseline.rows.billingAccount, facts);
@@ -190,7 +190,7 @@ export default async ({
   ];
   await told(report, baseline.rows.apis, { needed });
 
-  const projectPolicy = ["projects", "get-iam-policy", project];
+  const projectPolicy = baseline.rows.authority.read(facts);
   // Google makes each of its service agents when the service is first
   // used, so one that is not there yet is not a fault before a first
   // deployment. One that is there without its role is.
