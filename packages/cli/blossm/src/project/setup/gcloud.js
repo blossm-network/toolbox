@@ -49,7 +49,7 @@ export default ({ project, region, account, run = spawned }) => {
   };
   const command = (id, facts, member) => {
     const action = Object.hasOwn(changes, `${id}`) ? changes[id] : undefined;
-    if (typeof id != "string" || !action?.argv)
+    if (typeof id != "string" || action?.kind != "gcloud")
       throw new Error("That is not a change project setup makes.");
     return [
       ...action.argv(facts, member(action.who)),

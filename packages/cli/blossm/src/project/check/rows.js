@@ -4,8 +4,8 @@ import {
   apis,
   baseline,
   capabilities,
+  slices,
   grants,
-  heldToSqlClient,
   lacking,
   names,
   pushIdentity,
@@ -14,6 +14,7 @@ import {
   standing,
   unnamed,
 } from "@blossm/gcp-project-contract";
+import { storeKey } from "@blossm/merge-cli-template/src/deployment_config.js";
 import gatewayKeys from "@blossm/merge-cli-template/src/gateway_keys.js";
 import signingKey from "@blossm/merge-cli-template/src/write_build/steps/create_asymmetric_sign_key.js";
 import encryptionKey from "@blossm/merge-cli-template/src/write_build/steps/create_symmetric_encrypt_key.js";
@@ -150,7 +151,8 @@ export const told = (
   facts,
 ) => {
   const thing = of && rows.find((row) => row.id == of);
-  if (thing?.status == "MISSING" && thing.actions) {
+  // Nor is anything read for a row that no read decides.
+  if (!read || (thing?.status == "MISSING" && thing.actions)) {
     const [status = "READY", detail, actions] = decide(undefined, facts) ?? [];
     return say(capability, what(facts), status, detail, undefined, actions, id);
   }
@@ -175,7 +177,9 @@ export const told = (
 // for its detail and nothing read.
 export const toldOnce = (report, row, facts, services, unread) => {
   const needs =
-    row.needs ?? { ...baseline.rows, ...standing.rows }[row.of]?.needs;
+    row.needs ??
+    Object.assign({}, ...Object.values(slices).map(({ rows }) => rows))[row.of]
+      ?.needs;
   const on = services.value?.some?.(
     (service) => service?.config?.name == needs,
   );
@@ -374,91 +378,25 @@ export default async ({
       const { database, user, cloudSqlInstance, passwordSecret } = postgres;
       const [sqlProject, sqlRegion, instance] = cloudSqlInstance.split(":");
       const [secret, version] = passwordSecret.split(":");
+      const store = storeKey(kind);
+      const kept = {
+        ...facts,
+        sql: { instance, connection: cloudSqlInstance, region: sqlRegion },
+        stores: { [store]: { database, user, secret, version } },
+      };
+      const its = (name) =>
+        told(report, slices.postgres.rows[`${store}${name}`], kept);
       if (sqlProject != project)
         say("sqlInstance", "Cloud SQL instance", "DRIFT", "of another project");
       else {
-        await tell(
-          "sqlInstance",
-          `Cloud SQL instance ${instance}`,
-          ["sql", "instances", "describe", instance],
-          (found) => {
-            const wrong = [
-              found.connectionName != cloudSqlInstance &&
-                "not the connection config.yaml names",
-              found.region != sqlRegion && `not in ${sqlRegion}`,
-              !`${found.databaseVersion}`.startsWith("POSTGRES_") &&
-                "not PostgreSQL",
-              found.settings?.connectorEnforcement != "REQUIRED" &&
-                "connections outside a connector are allowed",
-              found.settings?.ipConfiguration?.sslMode != "ENCRYPTED_ONLY" &&
-                "unencrypted connections are allowed",
-            ].filter(Boolean);
-            if (wrong.length) return ["DRIFT", wrong.join(", ")];
-            if (found.state != "RUNNABLE") return ["MISSING", "not running"];
-          },
-        );
-        await tell("sqlDatabases", `database ${database}`, [
-          "sql",
-          "databases",
-          "describe",
-          database,
-          `--instance=${instance}`,
-        ]);
+        await told(report, slices.postgres.rows.sqlInstance, kept);
+        await its("Database");
       }
-      // A login is made in SQL, and only SQL shows what it may do.
-      say(
-        "sqlRoles",
-        `database login ${user}`,
-        "EXTERNAL",
-        `confirm in SQL that it is a plain login with CONNECT and CREATE on ${database}`,
-      );
-      await tell(
-        "passwordSecrets",
-        `password secret ${secret}`,
-        ["secrets", "describe", secret],
-        (found) => {
-          const locations = (
-            found.replication?.userManaged?.replicas ?? []
-          ).map(({ location }) => location);
-          if (locations.length != 1 || locations[0] != region)
-            return ["DRIFT", `not kept in ${region} alone`];
-        },
-      );
-      // Its state says it can be bound. What it holds is never read.
-      await tell(
-        "passwordSecrets",
-        `password secret ${secret}, version ${version}`,
-        ["secrets", "versions", "describe", version, `--secret=${secret}`],
-        (found) => (found.state == "ENABLED" ? [] : ["DRIFT", "not enabled"]),
-      );
-      {
-        await granted(
-          "buildSecretAdmin",
-          `build identity grants the password secret ${secret}`,
-          ["secrets", "get-iam-policy", secret],
-          builder,
-          grants.build.passwordSecret,
-        );
-        const { role, condition } = grants.build.projectIam;
-        await tell(
-          "buildGrantsSqlClient",
-          "build identity grants the Cloud SQL client role",
-          projectPolicy,
-          (policy) => {
-            const bindings = (policy.bindings ?? []).filter(
-              (binding) =>
-                binding.role == role &&
-                (binding.members ?? []).includes(builder),
-            );
-            if (!bindings.length) return ["MISSING", `lacks ${role}`];
-            if (bindings.some((binding) => !heldToSqlClient(binding)))
-              return [
-                "DRIFT",
-                `holds ${role} without the ${condition.title} condition`,
-              ];
-          },
-        );
-      }
+      await its("Login");
+      await its("Secret");
+      await its("Password");
+      await its("SecretAdmin");
+      await told(report, slices.postgres.rows.buildGrantsSqlClient, kept);
     }
 
     if (run.vpcNetwork)

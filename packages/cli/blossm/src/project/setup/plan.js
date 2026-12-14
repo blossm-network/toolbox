@@ -138,7 +138,7 @@ export const planned = ({ rows, actions, blocking, number }, how) =>
             "Plan:",
             ...actions.flatMap((id, index) => [
               `  ${index + 1}. ${changes[id].does}`,
-              `     ${changes[id].argv ? how.shown(id) : `${how.path}: ${number}`}`,
+              `     ${changes[id].kind == "gcloud" ? how.shown(id) : `${how.path}: ${number}`}`,
             ]),
             "",
             `Nothing was changed. To make these changes: --apply --adopt ${how.project}`,
