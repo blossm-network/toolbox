@@ -875,7 +875,7 @@ const configure = async (workingDir, configFn, env, strict) => {
               store: storeKey(procedure),
             })
           : undefined,
-      // A procedure may name its own runtime identity in blossm.yaml.
+      // Every procedure names its own runtime identity in blossm.yaml.
       cloudRun: cloudRun({ env, config: blossmConfig, procedure: config }),
       buildServiceAccount: buildServiceAccount({ env, config: blossmConfig }),
       computeUrlId,
