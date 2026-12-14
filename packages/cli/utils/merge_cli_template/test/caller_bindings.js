@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { grants } from "@blossm/gcp-project-contract";
 import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
 import directCallees, { readsRoles } from "../src/direct_callees.js";
@@ -270,7 +271,12 @@ describe("Caller bindings", () => {
           "buckets",
           "add-iam-policy-binding",
         ]);
-        assert(command.includes("--role=roles/storage.objectViewer"));
+        // The one role the project contract lets a build give itself there.
+        assert.equal(grants.deploy.bucketRead, "roles/storage.objectViewer");
+        assert.deepEqual(
+          command.filter((argument) => argument.startsWith("--role=")),
+          [`--role=${grants.deploy.bucketRead}`],
+        );
         return `${command[3]} ${command[4]}`;
       });
     const secret = { ring: "secrets-bucket", name: "hmac", use: "decrypt" };
