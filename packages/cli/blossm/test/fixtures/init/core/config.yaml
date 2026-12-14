@@ -1,0 +1,107 @@
+# Read by the Blossm CLI. Written by `blossm init` for the development
+# environment of a network that is its own core.
+network: example.network
+
+# Snapshots are taken on this schedule: once a day at 5 am.
+blockSchedule: "0 5 * * *"
+
+# The hostname prefix of each environment: development is dev.example.network.
+# A network and the core it is built around use the same prefixes.
+environmentPrefixes:
+  development: "dev."
+
+vendors:
+  cloud:
+    gcp:
+      projects:
+        development: example-network-development
+      # The project's number, used for the addresses of its services. It is
+      # not known until the project is made: write it here then.
+      computeUrlIds:
+        development:
+      # The Cloud DNS managed zone of dev.example.network.
+      dnsZone: dev-example-network
+      registries:
+        development: us-east1-docker.pkg.dev/example-network-development/blossm
+      # Runs every build. No procedure runs as it: each names the identity
+      # it alone runs as with runtimeServiceAccounts in its blossm.yaml.
+      buildServiceAccounts:
+        development: blossm-build@example-network-development.iam.gserviceaccount.com
+      # No VPC connector.
+      vpcConnectors:
+        development: null
+      # With no connector, services reach each other over the internet.
+      # Every service but a gateway still requires an authenticated caller.
+      ingress:
+        development: all
+      # The most and the fewest instances of each service.
+      maxInstances:
+        development: 1
+      minInstances:
+        development: 0
+      secretsBuckets:
+        development: example-network-development-secrets
+      rolesBuckets:
+        development: example-network-development-roles
+      defaults:
+        region: us-east1
+        timeout: 120s
+        memory: 512Mi
+      # What the project is to be made with. Nothing reads this yet: it is
+      # kept for project setup. Nothing here is a secret, and no size is
+      # chosen for you: the database is most of what an idle project costs.
+      projectSetup:
+        development:
+          # organizations/<id> or folders/<id>
+          parent:
+          billingAccount:
+          cloudSql:
+            # Whole cores.
+            cpu:
+            # Such as 7680MiB.
+            memory:
+            # zonal or regional
+            availability:
+            # In GB.
+            storageSize:
+            # HH:MM, UTC.
+            backupStartTime:
+  # Every event store shares one database, each under its own name there.
+  eventStore:
+    postgres:
+      connections:
+        development:
+          database: blossm
+          user: blossm_runtime
+          max: 2
+          cloudSqlInstance: example-network-development:us-east1:blossm-pg
+          # Bound by Cloud Run as the password. The value is never read by
+          # the CLI. A new secret's first version is 1: pin another here if
+          # the password is ever changed.
+          passwordSecret:
+            name: blossm-postgres-password
+            version: "1"
+  # Views are kept apart from events: a database, a login and a password of
+  # their own on the same instance.
+  viewStore:
+    postgres:
+      connections:
+        development:
+          database: blossm_views
+          user: blossm_views_runtime
+          max: 2
+          cloudSqlInstance: example-network-development:us-east1:blossm-pg
+          # Bound by Cloud Run as the password. The value is never read by
+          # the CLI. A new secret's first version is 1: pin another here if
+          # the password is ever changed.
+          passwordSecret:
+            name: blossm-views-postgres-password
+            version: "1"
+
+defaults:
+  eventStore: postgres
+  viewStore: postgres
+  cloud: gcp
+
+# The environment the CLI uses when no flag names one.
+defaultEnv: development

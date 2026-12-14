@@ -24,7 +24,7 @@
 
 ```javascript
 npm install -g @blossm/cli
-blossm init
+blossm init my-network --network example.network --kind core --project example-network-development --region us-east1
 ```
 
 # Overview
@@ -258,13 +258,37 @@ If you already use Node, the only thing you'll have to install is the Blossm CLI
 npm install -g @blossm/cli
 ```
 
-Then initialize a Blossm project:
+Then initialize a Blossm project. Say what the network is, whether it is its own core or is built around another's, and the Google Cloud project and region of the environment you are starting with:
 
-```javascript
-blossm init
+```
+blossm init my-network --network example.network --kind core --project example-network-development --region us-east1
 ```
 
-The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `contexts` folder is where you'll write your read-side procedures. 
+A network built around another network's core is a `satellite`, and names that core and the Artifact Registry path its images are pulled from:
+
+```
+blossm init my-network --network example.network --kind satellite --project example-network-development --region us-east1 --core-network core.network --core-registry us-east1-docker.pkg.dev/core-network-development/blossm
+```
+
+`--env` picks the environment, and is `development` unless you say otherwise. Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet.
+
+The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core.
+
+The `config.yaml` init writes is for one environment and one way of running it:
+
+* Builds run as the project's `blossm-build` identity, named under `buildServiceAccounts`.
+* Each procedure runs as an identity of its own, named under `runtimeServiceAccounts` in its `blossm.yaml`. **config.yaml** names none for them to share, and a procedure's first deployment makes its identity.
+* Images are kept in the project's Artifact Registry repository, `blossm`.
+* Events and views are kept in PostgreSQL, each in a database of its own with its own login and password secret.
+* There is no VPC connector: `vpcConnectors` says `null`.
+
+Three things init cannot know are left empty for you to fill in:
+
+* `vendors.cloud.gcp.computeUrlIds`, the project's number, once the project is made.
+* `vendors.cloud.gcp.projectSetup`, what the project is to be made with: its parent, its billing account and the size of its database. Nothing reads this yet.
+* For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `blossm secret create` under the `secretName` beside it.
+
+The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
 
 Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them:
 
@@ -354,6 +378,8 @@ blossm replay
 
 Make sure you've setup your CLI (previous section) before taking this on.
 
+The steps under [Compute](#compute) and [Databases](#databases) were written before `blossm init` wrote the configuration described above, and still describe the older ways of running a project where they differ: the default Cloud Build account, one runtime identity shared by every service, a VPC connector and MongoDB. For a workspace `blossm init` wrote, what a project has to hold is what the check below reports, row by row.
+
 To see whether a project is ready for a procedure's first deployment, run this from your workspace:
 
 ```
@@ -406,8 +432,8 @@ Within each GCP project, you'll be using:
 #### Web domains
 
 1. Get a domain where your network and websites can be accessed.
-    * Update the **config.yaml** file `network` property to your domain name.
-    * If you're planning on building on top of a Blossm core layer network, set core to the domain of the network running the core layer that your network will rely on, such as `sustainers.network`.
+    * This is the `--network` you give `blossm init`, written as the `network` property of **config.yaml**.
+    * If you're building on top of another network's Blossm core layer, that network's domain is the `--core-network` you give `blossm init`.
 
 2. Setup a [Google Workspace](https://workspace.google.com/) account for your domain and create an email address for yourself under this domain. 
     * Go through the steps to setup and verify your domain and setup a gMail account. Sometimes the verification process takes some time to work properly, the MX and TXT records take up to 12 hours to take effect.
@@ -419,7 +445,7 @@ You should now have access to GCP under your new Google account!
 1. Go to GCP. Create separate projects called "production", "sandbox", "staging", and "development" where each environment is contained within your domain’s organization. The project ID’s can be whatever.
     * Set the billing account for the projects when prompted.
 
-2. Update the blossm **config.yaml** file **vendors.cloud.gcp.projects** properties in the repo to point to your newly created project ids.
+2. Each project's id is the `--project` you give `blossm init` for that environment, written under **vendors.cloud.gcp.projects** in **config.yaml**. Write the project's number under **vendors.cloud.gcp.computeUrlIds**.
 
 #### CLI prereqs
 
