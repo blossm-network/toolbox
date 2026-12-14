@@ -1,6 +1,6 @@
 import { isIPv4 } from "node:net";
 
-import { repositoryOf } from "@blossm/gcp-project-contract";
+import { accountName, repositoryOf } from "@blossm/gcp-project-contract";
 
 // Reads and validates the deployment profile in config.yaml. There is one
 // profile: a named build identity, an Artifact Registry repository, a VPC
@@ -45,7 +45,12 @@ export const mongodbConfigured = ({ config, procedure }) => {
 };
 
 const identifier = /^[a-z_][a-z0-9_]{0,62}$/;
-const serviceAccount = /^[a-z0-9-]+@[a-z0-9.-]+\.gserviceaccount\.com$/;
+// A service account that was made: its name, as Google takes one, at its
+// project. A project's default accounts are not of this shape, and nothing
+// builds or runs as one.
+const serviceAccount = new RegExp(
+  `^${accountName.source.slice(1, -1)}@[a-z0-9.-]+\\.iam\\.gserviceaccount\\.com$`,
+);
 const ingresses = ["all", "internal", "internal-and-cloud-load-balancing"];
 
 // The password is never read here. Cloud Run binds the named Secret Manager
@@ -131,7 +136,21 @@ export const buildServiceAccount = ({ env, config }) =>
 // environment. The map must be whole and valid, and must name the
 // environment being deployed: config.yaml has no account for procedures to
 // share.
-const procedureAccount = ({ env, procedure }) => {
+//
+// A `vendors.cloud.gcp.runtimeServiceAccounts` in config.yaml would read as
+// the account every procedure runs as, and none does: it is refused, here
+// for a deployment, for `blossm <procedure> execute` and for the project
+// check alike.
+export const noSharedRuntimeAccount = (config) => {
+  if (
+    Object.hasOwn(config?.vendors?.cloud?.gcp ?? {}, "runtimeServiceAccounts")
+  )
+    throw new Error(
+      "config.yaml vendors.cloud.gcp.runtimeServiceAccounts must be removed: no procedure runs as an account config.yaml names. Each names the one it alone runs as under runtimeServiceAccounts in its own blossm.yaml.",
+    );
+};
+export const runtimeAccount = ({ env, config, procedure }) => {
+  noSharedRuntimeAccount(config);
   const accounts = procedure.runtimeServiceAccounts;
   const path = "runtimeServiceAccounts";
   const entries =
@@ -231,7 +250,7 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
       "no greater than maxInstances",
     );
   return {
-    serviceAccount: procedureAccount({ env, procedure }),
+    serviceAccount: runtimeAccount({ env, config, procedure }),
     vpcConnector,
     vpcNetwork: procedureNetwork({ env, procedure }),
     ingress: optional(

@@ -4,7 +4,6 @@ import operationShortName from "@blossm/operation-short-name";
 import directCallees, { readsRoles } from "../src/direct_callees.js";
 import callerBindings, {
   bucketBindings,
-  keyBindings,
 } from "../src/write_build/caller_bindings.js";
 
 const runtime = "blossm-start@blossm-dev.iam.gserviceaccount.com";

@@ -218,19 +218,30 @@ describe("PostgreSQL event-store deployment profile", () => {
     );
   });
 
-  it("refuses a procedure that names no identity for the environment, whatever config.yaml names", () => {
-    // An account in config.yaml is no procedure's: nothing reads it.
-    const shared = profile();
-    shared.vendors.cloud.gcp.runtimeServiceAccounts = { development: session };
-    for (const config of [profile(), shared]) {
-      assert.throws(
-        () => identity({}, config),
-        /blossm\.yaml runtimeServiceAccounts must be a map/,
-      );
-      assert.throws(
-        () => identity({ runtimeServiceAccounts: { production: own } }, config),
-        /blossm\.yaml runtimeServiceAccounts\.development must be the email of the service account this procedure alone runs as/,
-      );
+  it("refuses a procedure that names no identity for the environment", () => {
+    assert.throws(
+      () => identity({}),
+      /blossm\.yaml runtimeServiceAccounts must be a map/,
+    );
+    assert.throws(
+      () => identity({ runtimeServiceAccounts: { production: own } }),
+      /blossm\.yaml runtimeServiceAccounts\.development must be the email of the service account this procedure alone runs as/,
+    );
+  });
+
+  // It would read as the account every procedure runs as, and none does.
+  it("refuses a config.yaml that names an account for procedures to share, whatever it holds", () => {
+    for (const value of [{ development: session }, {}, null]) {
+      const shared = profile();
+      shared.vendors.cloud.gcp.runtimeServiceAccounts = value;
+      for (const procedure of [
+        {},
+        { runtimeServiceAccounts: { development: own } },
+      ])
+        assert.throws(
+          () => identity(procedure, shared),
+          /config\.yaml vendors\.cloud\.gcp\.runtimeServiceAccounts must be removed.*its own blossm\.yaml/,
+        );
     }
   });
 
@@ -243,6 +254,22 @@ describe("PostgreSQL event-store deployment profile", () => {
     ["empty entry", { development: "" }],
     ["public member", { development: "allUsers" }],
     ["non-service account", { development: "someone@example.com" }],
+    // A name Google makes no account under.
+    ["a name that starts with a digit", { development: `1${own}` }],
+    ["a name that starts with a dash", { development: `-${own}` }],
+    ["a name that ends with a dash", { development: own.replace("@", "-@") }],
+    [
+      "a name under six characters",
+      { development: own.replace(/^[^@]+/, "short") },
+    ],
+    [
+      "a name over thirty characters",
+      { development: own.replace(/^[^@]+/, "a".repeat(31)) },
+    ],
+    [
+      "a project's default account",
+      { development: "123456789012-compute@developer.gserviceaccount.com" },
+    ],
     // Every entry is checked, not only the selected environment.
     ["invalid other environment", { development: own, production: "" }],
   ]) {

@@ -14,6 +14,7 @@ import {
   deploy,
   deployment,
 } from "./postgres_deploy_fixture.js";
+import { runtimeAccount } from "../../utils/merge_cli_template/src/deployment_config.js";
 import environmentPrefix from "../../utils/cli_root_dir/environment_prefix.js";
 
 const mongoProfile = () => {
@@ -658,7 +659,7 @@ describe("PostgreSQL event-store deployment", function () {
 });
 
 describe("Task queue region", () => {
-  const rootDir = (region, account = "default@project") => ({
+  const rootDir = (region, account) => ({
     config: () => ({
       vendors: {
         cloud: {
@@ -710,6 +711,7 @@ describe("Task queue region", () => {
     it(`executes through a queue in ${expected} (configured ${configured}, flag ${flag})`, async () => {
       let queue, task;
       const execute = await load("utils/execute_cli_template/index.js", {
+        runtimeAccount,
         normalize: normalize({ region: flag }),
         roboSay: (value) => value,
         fs: {
@@ -719,7 +721,9 @@ describe("Task queue region", () => {
               service: "core",
               domain: "session",
               name: "start",
-              runtimeServiceAccounts: { development: "own@project" },
+              runtimeServiceAccounts: {
+                development: "own-identity@project.iam.gserviceaccount.com",
+              },
             }),
         },
         rootDir: rootDir(configured),
@@ -738,7 +742,10 @@ describe("Task queue region", () => {
         operationHash: "hash",
       }));
       assert.equal(queue.location, expected);
-      assert.equal(queue.serviceAccountEmail, "own@project");
+      assert.equal(
+        queue.serviceAccountEmail,
+        "own-identity@project.iam.gserviceaccount.com",
+      );
       assert.equal(queue.queue, "command-core-session-start");
       assert.equal(
         task.url,
@@ -750,6 +757,7 @@ describe("Task queue region", () => {
   const executeWith = async ({ procedure = {}, account }) => {
     let queue;
     const execute = await load("utils/execute_cli_template/index.js", {
+      runtimeAccount,
       normalize: normalize({}),
       roboSay: (value) => value,
       fs: {
@@ -782,17 +790,37 @@ describe("Task queue region", () => {
 
   it("delivers a task as the procedure's own identity, never one config.yaml names", async () => {
     const queue = await executeWith({
-      procedure: { runtimeServiceAccounts: { development: "own@project" } },
+      procedure: {
+        runtimeServiceAccounts: {
+          development: "own-identity@project.iam.gserviceaccount.com",
+        },
+      },
     });
-    assert.equal(queue.serviceAccountEmail, "own@project");
+    assert.equal(
+      queue.serviceAccountEmail,
+      "own-identity@project.iam.gserviceaccount.com",
+    );
   });
 
-  it("refuses to execute for a procedure that names no identity, whatever config.yaml names", async () => {
-    for (const account of [null, "default@project"])
-      await assert.rejects(
-        executeWith({ account }),
-        /runtimeServiceAccounts\.development in this procedure's blossm\.yaml/,
-      );
+  it("refuses to execute for a procedure that names no identity, as its deployment is refused", async () => {
+    await assert.rejects(
+      executeWith({ account: null }),
+      /blossm\.yaml runtimeServiceAccounts must be a map/,
+    );
+  });
+
+  it("refuses to execute where config.yaml names an account for procedures to share", async () => {
+    await assert.rejects(
+      executeWith({
+        procedure: {
+          runtimeServiceAccounts: {
+            development: "own-identity@project.iam.gserviceaccount.com",
+          },
+        },
+        account: "shared@project.iam.gserviceaccount.com",
+      }),
+      /config\.yaml vendors\.cloud\.gcp\.runtimeServiceAccounts must be removed.*its own blossm\.yaml/,
+    );
   });
 });
 

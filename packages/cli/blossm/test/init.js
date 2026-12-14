@@ -392,6 +392,30 @@ runtimeServiceAccounts:
         );
       });
 
+    it("names an identity Google takes for a folder that starts with a digit, or has no letter", () => {
+      const dir = started("core");
+      for (const [folder, name] of [
+        ["1bird", "p-1bird-11e506"],
+        ["---", names.runtimeIdentity("services/---")],
+      ]) {
+        const result = scaffold(path.join(dir, "services"), "command", folder);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(name, /^p-/);
+        const at = `services/${folder}`;
+        assert.deepEqual(
+          yaml.parse(fs.readFileSync(path.join(dir, at, "blossm.yaml"), "utf8"))
+            .runtimeServiceAccounts,
+          { development: `${name}@${P}.iam.gserviceaccount.com` },
+        );
+        // And a deployment takes it.
+        assert.equal(
+          load({ target: at, env: "development", cwd: dir }).procedures[0].run
+            .serviceAccount,
+          `${name}@${P}.iam.gserviceaccount.com`,
+        );
+      }
+    });
+
     it("is refused outside a workspace, and nothing is written", () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-init-"));
       roots.push(root);

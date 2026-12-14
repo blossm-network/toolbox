@@ -153,8 +153,12 @@ runtimeServiceAccounts:
 kind. The map must name the environment being deployed. One that is missing,
 null, empty, not a map, that holds any entry that is not a service account
 email, or that does not name the environment fails before a build is written
-or submitted. `config.yaml` names no account for procedures to share: a
-`vendors.cloud.gcp.runtimeServiceAccounts` there is not read.
+or submitted. An email is a name Google makes an account under, at its project: a lower
+case letter, then letters, digits and dashes, 6 to 30 characters, not ending
+in a dash. `config.yaml` names no account for procedures to share: a
+`vendors.cloud.gcp.runtimeServiceAccounts` there is refused, whatever it
+holds, by a deployment, by `blossm <procedure> execute` and by
+`blossm project check`.
 
 This is the only Cloud Run setting a procedure names for itself. The registry, build
 identity, connector, ingress and instance settings stay per environment in

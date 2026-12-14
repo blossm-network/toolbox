@@ -5,6 +5,7 @@ import yaml from "yaml";
 import {
   buildServiceAccount,
   cloudRun,
+  noSharedRuntimeAccount,
   postgresConnection,
   registry,
   storeKey,
@@ -83,6 +84,8 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
   // anything is read: what is malformed is refused with nothing asked of
   // the project.
   try {
+    // Said of config.yaml, before any one procedure is read.
+    noSharedRuntimeAccount(config);
     const root = path.dirname(configFile);
     const { found, absent } = closure({
       file,
