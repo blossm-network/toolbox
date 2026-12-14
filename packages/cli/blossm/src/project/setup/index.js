@@ -186,9 +186,9 @@ export const setup = async ({
   // After each command the whole project is read afresh, and what is then
   // found decides what comes next: a row that is not READY and is not
   // setup's to mend stops it, and an action whose row has become READY is
-  // not run. A registry found there and right after its making failed is
-  // taken as made, since another may have made it or the answer been lost.
-  // APIs whose enabling failed stop it whatever is then read.
+  // not run. A command that failed and whose row is READY when read again
+  // is taken as done, since another may have done it or the answer been
+  // lost: what the read shows is what is so.
   const applied = [];
   let now = found;
   let wrote = false;
@@ -206,7 +206,7 @@ export const setup = async ({
       );
       applied.push({
         id,
-        ...((left || (failed && id != "registry")) && {
+        ...(left && {
           failed: failed ?? "not shown by what was read afterwards",
         }),
       });

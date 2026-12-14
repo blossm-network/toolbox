@@ -1039,21 +1039,33 @@ Every row is READY.`,
       assert.equal(gone.code, 1);
       assert.equal(numberIn(gone.cwd), null);
 
-      // APIs whose enabling failed stop it, even if all are then on.
+      // APIs whose enabling failed and that are all on when read again are
+      // on: setup goes on in the same run.
       const lost = made();
       lost.faults[ENABLE] = (project, make) => {
         make();
         throw silent();
       };
-      const unsure = await applied(lost);
-      assert.deepEqual(unsure.changes(), [ENABLED]);
-      assert.equal(unsure.by.APIs.status, "READY");
-      assert.deepEqual(lost.repositories, {});
-      assert.equal(numberIn(unsure.cwd), null);
-      assert.equal(unsure.code, 1);
+      const sure = await applied(lost);
+      assert.deepEqual(sure.changes(), [ENABLED, CREATED]);
+      assert.deepEqual(sure.statuses, READY);
+      assert.equal(numberIn(sure.cwd), Number(N));
+      assert.equal(sure.code, 0);
       assert.match(
-        unsure.text,
-        /^Changed:\n {2}failed {3}enable the baseline APIs: gcloud gave no answer in a minute\n {2}not run {2}create/,
+        sure.text,
+        /^Changed:\n {2}done {5}enable the baseline APIs\n {2}done {5}create the registry blossm\n {2}done {5}write/,
+      );
+      // But not past another row that then holds it back.
+      const held = made();
+      held.repositories[`${R}/blossm`] = { format: "MAVEN" };
+      held.faults[ENABLE] = lost.faults[ENABLE];
+      const stopped = await applied(held);
+      assert.deepEqual(stopped.changes(), [ENABLED]);
+      assert.equal(stopped.code, 1);
+      assert.equal(numberIn(stopped.cwd), null);
+      assert.match(
+        stopped.text,
+        /^Changed:\n {2}done {5}enable the baseline APIs\n {2}not run {2}create/,
       );
 
       // APIs said to be enabled that are not on when read again.
