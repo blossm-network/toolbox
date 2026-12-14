@@ -565,10 +565,46 @@ describe("blossm project check", () => {
       assert.deepEqual(lines(off.ran).slice(0, 4), bootstrap.map(shared));
       assert.equal(off.by[`project ${P}`].status, "READY");
       assert(!off.rows.some(({ status }) => status == "UNKNOWN"));
+      // The same said of the project by its number, as the read of the
+      // project that follows gives it.
+      const numbered = await checked(store, {
+        answers: { ...ready(), [SERVICES]: usageOff(N) },
+        account: OPERATOR,
+      });
+      assert.deepEqual(
+        [numbered.by.APIs.status, numbered.by.APIs.detail],
+        ["MISSING", `not enabled: ${apis.baseline.join(", ")}`],
+      );
+      assert.deepEqual(lines(numbered.ran).slice(0, 4), bootstrap.map(shared));
+      // A number that read did not give is no one's: the read was refused.
+      const unread = await checked(store, {
+        answers: { ...ready(), [SERVICES]: usageOff(N), [DESCRIBE]: denied },
+        account: OPERATOR,
+      });
+      assert.equal(unread.by.APIs.status, "UNKNOWN");
+      const nameless = await checked(store, {
+        answers: {
+          ...ready(),
+          [SERVICES]: usageOff("undefined"),
+          [DESCRIBE]: denied,
+        },
+        account: OPERATOR,
+      });
+      assert.equal(nameless.by.APIs.status, "UNKNOWN");
       // Of another project, of another API, or a refusal that says neither.
       for (const refusal of [
         usageOff("another-project"),
         usageOff(`${P}-2`),
+        usageOff(`x-${P}`),
+        usageOff("210987654321"),
+        usageOff(`${N}9`),
+        usageOff(`9${N}`),
+        failure(
+          `PERMISSION_DENIED: reason: SERVICE_DISABLED service: xserviceusage.googleapis.com consumer: projects/${P}`,
+        ),
+        failure(
+          `PERMISSION_DENIED: reason: SERVICE_DISABLED service: serviceusage.googleapis.com.example.test consumer: projects/${N}`,
+        ),
         failure(
           `PERMISSION_DENIED: reason: SERVICE_DISABLED service: cloudresourcemanager.googleapis.com consumer: projects/${P}`,
         ),

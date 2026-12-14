@@ -206,16 +206,27 @@ const gcloud = (args) =>
 // Whether a refusal says Service Usage is off on this very project. That
 // alone is taken for a project whose APIs are off: a refusal that names
 // another API or another project, or that only says no, proves nothing.
-// The words looked for are an assumption of what gcloud prints, not yet
-// held against a real refusal.
-const usageOff = (error, project) => {
-  const stderr = typeof error?.stderr == "string" ? error.stderr : "";
-  return (
-    /SERVICE_DISABLED/.test(stderr) &&
-    stderr.includes(apis.quota[0]) &&
-    new RegExp(`(^|[^a-z0-9-])${project}([^a-z0-9-]|$)`).test(stderr)
+// `names` are what the project goes by: its id, and its number once the
+// read of the project has given it. Each is looked for as a whole word.
+// The forms are an assumption of what gcloud prints, not yet held against
+// a real refusal: another that is captured from one is added to `offForms`.
+const word = (name, inside) =>
+  new RegExp(
+    `(?<![a-z0-9${inside}])${name.replaceAll(".", "\\.")}(?![a-z0-9-]|\\.[a-z0-9])`,
   );
-};
+const offForms = [
+  (stderr, name) =>
+    /SERVICE_DISABLED/.test(stderr) &&
+    word(apis.quota[0], ".-").test(stderr) &&
+    word(name, "-").test(stderr),
+];
+const usageOff = (stderr, names) =>
+  names.some(
+    (name) =>
+      name != null &&
+      /^[a-z0-9-]+$/.test(`${name}`) &&
+      offForms.some((form) => form(stderr, `${name}`)),
+  );
 
 const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
@@ -265,8 +276,10 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
   };
   const shown = (args, project = projects[0]) =>
     `gcloud ${command(args, project).full.join(" ")}`;
-  // One read, run now. `first` marks one of the four first reads.
-  const once = async (args, project, first) => {
+  // One read, run now. `first` marks one of the four first reads, and
+  // `refused` is handed what gcloud printed when it failed, which goes no
+  // further than this reader.
+  const once = async (args, project, first, refused) => {
     const { role, own, full } = command(args, project);
     const attempt = () => {
       issued.push(full);
@@ -279,8 +292,7 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
           }
         },
         (error) => {
-          if (first && args[0] == "services" && usageOff(error, project))
-            return { value: [] };
+          refused?.(typeof error?.stderr == "string" ? error.stderr : "");
           const { denied, ...told } = outcome(error);
           return denied && role
             ? { ...told, roles: [role, ...(own ? [charged] : [])] }
@@ -306,7 +318,13 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
         project,
         (async () => {
           const [probe, ...rest] = firsts(project);
-          const services = await once(probe, project, true);
+          let refusal;
+          const services = await once(
+            probe,
+            project,
+            true,
+            (stderr) => (refusal = stderr),
+          );
           answers.set(key(probe, project), services);
           const enabled = Array.isArray(services.value)
             ? services.value.map((service) => service?.config?.name)
@@ -317,6 +335,17 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
           );
           for (const args of rest)
             answers.set(key(args, project), await once(args, project, true));
+          // A refused read of the APIs is taken for APIs that are off only
+          // now that the project has been read, and so its number is known.
+          const described = answers.get(
+            key(baseline.rows.project.read({ project }), project),
+          );
+          if (
+            refusal !== undefined &&
+            services.unknown &&
+            usageOff(refusal, [project, described.value?.projectNumber])
+          )
+            answers.set(key(probe, project), { value: [] });
         })(),
       );
     return started.get(project);

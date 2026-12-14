@@ -111,7 +111,9 @@ const answer = (state, args, line) => {
   if (line == DESCRIBE) return found(state.project);
   if (line == BILLED) return found(state.project && state.billing);
   if (line == SERVICES) {
-    if (!state.apis.includes(apis.quota[0])) throw usageOff();
+    // By its number, as Google documents the refusal.
+    if (!state.apis.includes(apis.quota[0]))
+      throw usageOff(state.project?.projectNumber);
     return found(state.apis.map((name) => ({ config: { name } })));
   }
   if (line == POLICY)
