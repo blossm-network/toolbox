@@ -1024,12 +1024,16 @@ const everyone = ["allUsers", "allAuthenticatedUsers"];
 const giving = (id, roles) => roles.map((role) => `${id}:${role}`);
 
 // One of the two fixed identities. It is the project's own and not
-// disabled: what it is shown as is of no account.
+// disabled: what it is shown as is of no account. An answer that does not
+// say whose it is proves nothing of it, before anything else it says: only
+// a project that is named and is another conflicts.
 const identity = (capability, what, who) => ({
   capability,
   what: () => what,
   read: things.account(who)("describe"),
   decide: (found, { project }) => {
+    if (found.projectId == null)
+      return ["UNKNOWN", "the answer does not say whose project it is in"];
     if (found.projectId != project) return ["DRIFT", "of another project"];
     if (found.disabled) return ["DRIFT", "disabled"];
   },

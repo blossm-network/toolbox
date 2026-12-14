@@ -473,7 +473,23 @@ describe("What every project holds after the baseline", () => {
         "DRIFT",
         "of another project",
       ]);
-      assert.deepEqual(decided(id, {}), ["DRIFT", "of another project"]);
+      // An answer that does not say whose it is proves nothing, whatever
+      // else it says: it is neither this project's nor another's.
+      for (const unsaid of [
+        {},
+        { projectId: null },
+        { projectId: undefined, disabled: true },
+        { disabled: true },
+      ])
+        assert.deepEqual(decided(id, unsaid), [
+          "UNKNOWN",
+          "the answer does not say whose project it is in",
+        ]);
+      // Another's that is disabled is another's first.
+      assert.deepEqual(decided(id, { projectId: "another", disabled: true }), [
+        "DRIFT",
+        "of another project",
+      ]);
       assert.equal(standing.rows[id].absent, id);
     }
   });
