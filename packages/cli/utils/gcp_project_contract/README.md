@@ -3,7 +3,9 @@ What a Google Cloud project holds before a Blossm procedure can be deployed to i
 Everything here is said once and read by the builds a deployment generates, by `blossm secret create` and by `blossm project check`:
 
 - `identities`, `pushIdentity`, `serviceAccount`, `serviceAgents`: the accounts every project has under the same name, and the ones Google makes.
-- `names`, `secretsRing`: the names of a project's own registry, buckets and secrets key ring.
+- `names`, `secretsRing`: the names of a project's own registry, buckets, secrets key ring, Cloud SQL instance, each store's database, login and password secret, DNS zone and node secret, and of the identity a procedure alone runs as. `blossm init` writes them into config.yaml.
+- `repositoryOf`: an Artifact Registry path as its parts.
+- `projectSetup`: the choices config.yaml holds for making a project, read and checked.
 - `apis`: the APIs a project has enabled.
 - `grants`: the roles the build identity and the person deploying hold, each on the narrowest resource that takes it.
 - `capabilities`: for each thing a deployment relies on, whether `bootstrap` (project setup), `deploy` (a procedure's own deployment) or `external` (a person) sees to it.
