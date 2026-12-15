@@ -1575,6 +1575,24 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
       });
       assert.equal(result.code, 0, result.text);
       assert.deepEqual(Object.keys(state.keys), [`us-east1/${ring}/producer`]);
+      // Only an event store has such a ring. One named as the command's
+      // own would be, were it a store, is no one's: the command signs there.
+      const own = names.blockRing(
+        names.service({
+          region: R,
+          operationName: operationShortName(["bird", "animals", "command"]),
+          operationHash: hash("bird", "animals", "command"),
+        }),
+      );
+      const free = based();
+      const signed = await applied(free, {
+        cwd: workspace({
+          keys: at([{ ring: own, name: "producer", use: "sign" }]),
+        }),
+        reach: { zone: ZONE, keys: [`global/${own}/producer`] },
+      });
+      assert.equal(signed.code, 0, signed.text);
+      assert.deepEqual(Object.keys(free.keys), [`global/${own}/producer`]);
       // With no event store among the procedures, the ring is reserved for
       // none: the gateway of views, which calls no store.
       const lone = await ran(based(), {
