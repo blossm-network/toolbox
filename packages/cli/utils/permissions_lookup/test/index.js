@@ -1,3 +1,4 @@
+import "./local_cache.js";
 import { expect } from "chai";
 import { replace, restore, useFakeTimers } from "sinon";
 import { writeFileSync } from "fs";
