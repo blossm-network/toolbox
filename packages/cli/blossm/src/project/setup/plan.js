@@ -23,9 +23,22 @@ import { table, told, toldOnce } from "../check/rows.js";
 // the passwords they are given once they are, holds nothing else back.
 //
 // `stores` are the kinds of store config.yaml keeps in PostgreSQL, and
-// `choices` what it chooses for the instance. `confirmed` is whether
+// `choices` what it chooses for the instance. `making` is whether this run
+// makes the instance: one it makes is held to those choices, and one that
+// was there is adopted as it is. `confirmed` is whether
 // whoever runs this says the logins are made, and `flow` how far this run
 // has got with each store's password.
+// The rows that hold every action back: those that are not READY and that
+// no action of setup's mends, but for a row of PostgreSQL's that waits on a
+// person.
+export const blockingOf = (rows) =>
+  rows.filter(
+    ({ id, status, actions }) =>
+      status != "READY" &&
+      !actions &&
+      !(status == "EXTERNAL" && Object.hasOwn(postgres.rows, `${id}`)),
+  );
+
 export const slice = async ({
   config,
   project,
@@ -37,6 +50,7 @@ export const slice = async ({
   account,
   stores = [],
   choices,
+  making,
   confirmed,
   flow,
   read,
@@ -54,6 +68,7 @@ export const slice = async ({
     billingAccount,
     loadBalancer: !!procedures[0].run.loadBalancer,
     choices,
+    making,
     confirmed,
     flow,
   };
@@ -122,12 +137,7 @@ export const slice = async ({
       ...facts,
       changing: planned.some((id) => Object.hasOwn(actions, id)),
     });
-  const blocking = report.rows.filter(
-    ({ id, status, actions }) =>
-      status != "READY" &&
-      !actions &&
-      !(status == "EXTERNAL" && Object.hasOwn(postgres.rows, `${id}`)),
-  );
+  const blocking = blockingOf(report.rows);
   return {
     rows: report.rows,
     actions: blocking.length ? [] : planned,
@@ -157,20 +167,46 @@ export const code = ({ rows = [], actions, blocking }) =>
 
 // The one row of the instance, read alone and afresh: what setup waits on
 // while an instance is made.
-export const instance = async ({ project, region, choices, read, shown }) => {
+export const instance = async ({
+  project,
+  region,
+  choices,
+  making,
+  read,
+  shown,
+}) => {
   const report = table({ project, read, shown });
   await told(report, postgres.rows.sqlInstance, {
     ...fixed({ project, region }),
     choices,
+    making,
   });
   return report.rows[0];
+};
+
+// What was found, with one row as it was last read alone: what holds
+// setup back is worked out again, and nothing else is read.
+export const holding = (found, row) => {
+  const rows = found.rows.map((old) => (old.id == row.id ? row : old));
+  const blocking = blockingOf(rows);
+  return {
+    ...found,
+    rows,
+    blocking,
+    actions: blocking.length ? [] : found.planned,
+  };
 };
 
 // What is said when only the logins are left: the SQL a person runs for
 // each store that is not yet paired, the query that says each login is as
 // it is to be, and how setup is then told. No password is in any of it.
 const handoff = ({ rows }, { project, region, stores }) => {
-  if (!rows.some(({ id }) => stores.some((store) => id == `${store}Login`)))
+  if (
+    !rows.some(
+      ({ id, status }) =>
+        status == "EXTERNAL" && stores.some((store) => id == `${store}Login`),
+    )
+  )
     return [];
   const facts = fixed({ project, region });
   const paired = (store) =>
@@ -178,6 +214,8 @@ const handoff = ({ rows }, { project, region, stores }) => {
   return [
     "",
     `Left to a person: the database logins. Setup makes none and reads none. For each database below, connect to it on ${facts.sql.instance} as an administrator, by a way of your own.`,
+    "",
+    "What this SQL does, and all it does: it makes each login with no password and none of a superuser's attributes, takes PUBLIC's privileges from that login's own database, and gives the login CONNECT and CREATE there. It does not close any other database on the instance to the login: PostgreSQL lets every login connect to, and make temporary tables in, each database PUBLIC still holds those on, `postgres` among them. Take those from PUBLIC yourself if the instance is to keep them apart.",
     ...stores.flatMap((store) => {
       const { database, create, verify } = postgres.handoff(store, facts);
       return [
@@ -238,8 +276,13 @@ export const declined = ({ rows }, accepting) =>
     `Nothing was changed: the instance was not accepted. It is accepted at a terminal, by typing exactly: ${accepting}`,
   ].join("\n");
 
-// What was done, and the rows as they were read afterwards.
-export const changed = (applied, found, how) =>
+// What is said where setup was told to stop before it did anything.
+const STOPPED = "Stopped: it was told to stop, and did nothing further.";
+export const stopped = ({ rows }) => [...lines(rows), "", STOPPED].join("\n");
+
+// What was done, and the rows as they were read afterwards. `halted` is
+// whether it was told to stop before it had done it all.
+export const changed = (applied, found, how, halted) =>
   [
     "Changed:",
     ...applied.map(
@@ -254,4 +297,5 @@ export const changed = (applied, found, how) =>
       : code(found) == 3
         ? ["Every row setup sees to is READY.", ...handoff(found, how)]
         : ["Every row is READY."]),
+    ...(halted ? ["", STOPPED] : []),
   ].join("\n");

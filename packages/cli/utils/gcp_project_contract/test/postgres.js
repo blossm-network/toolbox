@@ -16,6 +16,7 @@ import {
 
 const P = "example-project";
 const R = "us-east1";
+const N = "123456789012";
 const B = `serviceAccount:blossm-build@${P}.iam.gserviceaccount.com`;
 const choices = {
   cpu: 2,
@@ -27,6 +28,7 @@ const choices = {
 const facts = {
   ...fixed({ project: P, region: R }),
   account: "operator@example.test",
+  projectNumber: N,
   choices,
 };
 const E = "blossm-postgres-password";
@@ -45,6 +47,7 @@ const runnable = () => ({
   databaseVersion: "POSTGRES_17",
   state: "RUNNABLE",
   settings: {
+    activationPolicy: "ALWAYS",
     tier: "db-custom-2-7680",
     edition: "ENTERPRISE",
     availabilityType: "ZONAL",
@@ -162,7 +165,7 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
         id,
         action.kind,
         action.row,
-        action.argv?.(facts, M).join(" "),
+        action.argv?.(facts, M, "<etag>").join(" "),
       ]),
       [
         [
@@ -207,9 +210,9 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
         ...STORES.flatMap(([store, , user, secret]) => [
           [
             `${store}Password:writing`,
-            "gcloud",
+            "claim",
             `${store}Password`,
-            `secrets update ${secret} --update-labels=blossm-password-state=writing-v1`,
+            `secrets update ${secret} --update-labels=blossm-password-state=writing-v1 --etag=<etag>`,
           ],
           [
             `${store}Password:version`,
@@ -247,6 +250,19 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
         ["viewStorePassword:paired", "sql-set"],
       ],
     );
+    // The mark that a password is being given is made only on the secret
+    // as it was just read: what it reads first is the secret, and no more.
+    for (const [store, , , secret] of STORES)
+      assert.equal(
+        postgres.actions[`${store}Password:writing`].read(facts).join(" "),
+        `secrets describe ${secret}`,
+      );
+    assert.deepEqual(
+      Object.values(postgres.actions)
+        .filter(({ read }) => read)
+        .map(({ kind }) => kind),
+      ["claim", "claim"],
+    );
     // Nothing is patched, deleted or removed, no login is made, no secret
     // is read and no version disabled, and the one condition is the one.
     for (const { argv } of Object.values(postgres.actions)) {
@@ -280,6 +296,7 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       "gcloud",
       "write-number",
       "wait",
+      "claim",
       "password-version",
       "sql-password",
     ];
@@ -302,8 +319,10 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       [
         "number",
         "sqlInstanceRunning",
+        "eventStorePassword:writing",
         "eventStorePassword:version",
         "eventStorePassword:login",
+        "viewStorePassword:writing",
         "viewStorePassword:version",
         "viewStorePassword:login",
       ],
@@ -359,226 +378,358 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
     );
   });
 
-  it("takes an instance only as setup makes it: a setting that differs conflicts, and one that is not said proves nothing", () => {
-    const { decide, absent, needs } = postgres.rows.sqlInstance;
-    assert.deepEqual(absent, ["sqlInstance", "sqlInstanceRunning"]);
+  const set = (found, path, value) => {
+    const keys = path.split(".");
+    const within = keys.slice(0, -1).reduce((at, key) => at[key], found);
+    if (value === undefined) delete within[keys.at(-1)];
+    else within[keys.at(-1)] = value;
+    return found;
+  };
+  // What an instance must be whoever made it, and what is only how setup
+  // would make one: each as its field, what it is called, a value of the
+  // right kind that differs, and what is then said.
+  const HARD = {
+    connectionName: [
+      "connection",
+      "a:b:c",
+      "not the connection config.yaml names",
+    ],
+    region: ["region", "us-west1", `not in ${R}`],
+    databaseVersion: ["version", "POSTGRES_16", "not PostgreSQL 17"],
+    "settings.activationPolicy": [
+      "activation policy",
+      "NEVER",
+      "it is stopped: its activation policy is not ALWAYS",
+    ],
+    "settings.storageAutoResize": [
+      "automatic storage increase",
+      false,
+      "its storage does not increase by itself",
+    ],
+    "settings.backupConfiguration.enabled": [
+      "backups",
+      false,
+      "backups are off",
+    ],
+    "settings.backupConfiguration.pointInTimeRecoveryEnabled": [
+      "point-in-time recovery",
+      false,
+      "point-in-time recovery is off",
+    ],
+    "settings.deletionProtectionEnabled": [
+      "deletion protection",
+      false,
+      "deletion protection is off",
+    ],
+    "settings.connectorEnforcement": [
+      "connector enforcement",
+      "NOT_REQUIRED",
+      "connections outside a connector are allowed",
+    ],
+    "settings.ipConfiguration.sslMode": [
+      "encryption mode",
+      "TRUSTED_CLIENT_CERTIFICATE_REQUIRED",
+      "unencrypted connections are allowed",
+    ],
+    "settings.ipConfiguration.ipv4Enabled": [
+      "public address",
+      false,
+      "has no public IPv4 address",
+    ],
+  };
+  const PROFILE = {
+    "settings.edition": [
+      "edition",
+      "ENTERPRISE_PLUS",
+      "not the Enterprise edition",
+    ],
+    "settings.tier": [
+      "machine",
+      "db-custom-2-7681",
+      "not the machine config.yaml chooses",
+    ],
+    "settings.availabilityType": [
+      "availability",
+      "REGIONAL",
+      "not the availability config.yaml chooses",
+    ],
+    "settings.dataDiskType": ["disk type", "HYPERDISK_BALANCED", "not on SSD"],
+    "settings.dataDiskSizeGb": [
+      "disk size",
+      "19",
+      "smaller than the storage config.yaml chooses",
+    ],
+    "settings.backupConfiguration.startTime": [
+      "backup time",
+      "08:30",
+      "not backed up at the time config.yaml chooses",
+    ],
+  };
+  const advisory = (said) => [
+    "EXTERNAL",
+    `not as project setup would make it: ${said}. Setup leaves it as it is: confirm it is as intended`,
+  ];
+  const making = { ...facts, making: true };
+
+  it("holds any instance, whoever made it, to what keeps it safe: a setting that differs conflicts, and one that is not said or is malformed proves nothing", () => {
+    const { decide, needs } = postgres.rows.sqlInstance;
     assert.equal(needs, "sqladmin.googleapis.com");
-    assert.equal(decide(runnable(), facts), undefined);
-    // Memory chosen in GiB is the same machine, and a bigger disk is no
-    // smaller than was chosen.
-    const bigger = runnable();
-    bigger.settings.tier = "db-custom-4-16384";
-    bigger.settings.dataDiskSizeGb = "21";
-    assert.equal(
-      decide(bigger, {
-        ...facts,
-        choices: { ...choices, cpu: 4, memory: "16GiB" },
-      }),
-      undefined,
-    );
-    const paths = {
-      connectionName: [
-        "connection",
-        "a:b:c",
-        "not the connection config.yaml names",
-      ],
-      region: ["region", "us-west1", `not in ${R}`],
-      databaseVersion: ["version", "POSTGRES_18", "not PostgreSQL 17"],
-      "settings.edition": [
-        "edition",
-        "ENTERPRISE_PLUS",
-        "not the Enterprise edition",
-      ],
-      "settings.tier": [
-        "machine",
-        "db-custom-2-7681",
-        "not the machine config.yaml chooses",
-      ],
-      "settings.availabilityType": [
-        "availability",
-        "zonal",
-        "not the availability config.yaml chooses",
-      ],
-      "settings.dataDiskType": [
-        "disk type",
-        "HYPERDISK_BALANCED",
-        "not on SSD",
-      ],
-      "settings.dataDiskSizeGb": [
-        "disk size",
-        "19",
-        "smaller than the storage config.yaml chooses",
-      ],
-      "settings.storageAutoResize": [
-        "automatic storage increase",
-        false,
-        "its storage does not increase by itself",
-      ],
-      "settings.backupConfiguration.enabled": [
-        "backups",
-        false,
-        "backups are off",
-      ],
-      "settings.backupConfiguration.startTime": [
-        "backup time",
-        "7:30",
-        "not backed up at the time config.yaml chooses",
-      ],
-      "settings.backupConfiguration.pointInTimeRecoveryEnabled": [
-        "point-in-time recovery",
-        false,
-        "point-in-time recovery is off",
-      ],
-      "settings.deletionProtectionEnabled": [
-        "deletion protection",
-        false,
-        "deletion protection is off",
-      ],
-      "settings.connectorEnforcement": [
-        "connector enforcement",
-        "NOT_REQUIRED",
-        "connections outside a connector are allowed",
-      ],
-      "settings.ipConfiguration.sslMode": [
-        "encryption mode",
-        "TRUSTED_CLIENT_CERTIFICATE_REQUIRED",
-        "unencrypted connections are allowed",
-      ],
-      "settings.ipConfiguration.ipv4Enabled": [
-        "public address",
-        false,
-        "has no public IPv4 address",
-      ],
-    };
-    const set = (found, path, value) => {
-      const keys = path.split(".");
-      const within = keys.slice(0, -1).reduce((at, key) => at[key], found);
-      if (value === undefined) delete within[keys.at(-1)];
-      else within[keys.at(-1)] = value;
-      return found;
-    };
-    for (const [path, [name, other, said]] of Object.entries(paths)) {
+    for (const of_ of [facts, making, { ...facts, choices: undefined }]) {
+      assert.equal(decide(runnable(), of_), undefined);
+      for (const [path, [name, other, said]] of Object.entries(HARD)) {
+        assert.deepEqual(
+          decide(set(runnable(), path, other), of_),
+          ["DRIFT", said],
+          path,
+        );
+        // Not said, or said as something it cannot be: nothing is proved.
+        for (const nothing of [
+          undefined,
+          null,
+          1,
+          ["x"],
+          { a: 1 },
+          typeof other == "boolean" ? "true" : true,
+        ])
+          assert.deepEqual(
+            decide(set(runnable(), path, nothing), of_),
+            ["UNKNOWN", `the answer does not say its ${name}`],
+            `${path} ${JSON.stringify(nothing)}`,
+          );
+        // While it is on its way a setting that differs conflicts, and one
+        // not yet said is not asked for.
+        const pending = set(runnable(), path, other);
+        pending.state = "PENDING_CREATE";
+        assert.deepEqual(decide(pending, of_), ["DRIFT", said], path);
+        const quiet = set(runnable(), path, undefined);
+        quiet.state = "PENDING_CREATE";
+        assert.deepEqual(decide(quiet, of_), [
+          "MISSING",
+          "not RUNNABLE yet: it is PENDING_CREATE",
+          ["sqlInstanceRunning"],
+        ]);
+      }
+      // Networks: none listed, or no list, is none.
+      const ip = "settings.ipConfiguration.authorizedNetworks";
+      for (const none of [undefined, null, []])
+        assert.equal(decide(set(runnable(), ip, none), of_), undefined);
+      assert.deepEqual(
+        decide(set(runnable(), ip, [{ value: "10.0.0.0/8" }]), of_),
+        ["DRIFT", "networks are authorized to reach it"],
+      );
+      for (const malformed of ["all", {}, 0])
+        assert.deepEqual(decide(set(runnable(), ip, malformed), of_), [
+          "UNKNOWN",
+          "the answer does not say its authorized networks",
+        ]);
+      // Several at once are all said.
+      const several = runnable();
+      several.settings.deletionProtectionEnabled = false;
+      several.settings.activationPolicy = "NEVER";
+      assert.deepEqual(decide(several, of_), [
+        "DRIFT",
+        "it is stopped: its activation policy is not ALWAYS, deletion protection is off",
+      ]);
+      // Its state.
+      for (const state of ["PENDING_CREATE", "MAINTENANCE"])
+        assert.deepEqual(decide({ ...runnable(), state }, of_), [
+          "MISSING",
+          `not RUNNABLE yet: it is ${state}`,
+          ["sqlInstanceRunning"],
+        ]);
+      for (const state of ["FAILED", "SUSPENDED", "PENDING_DELETE"])
+        assert.deepEqual(decide({ ...runnable(), state }, of_), [
+          "DRIFT",
+          `it is ${state}`,
+        ]);
+      for (const state of [
+        undefined,
+        null,
+        "REPAIRING",
+        "SQL_INSTANCE_STATE_UNSPECIFIED",
+        "runnable",
+        ["RUNNABLE"],
+      ])
+        assert.deepEqual(decide({ ...runnable(), state }, of_), [
+          "UNKNOWN",
+          "the answer does not say it is RUNNABLE",
+        ]);
+      // An answer that is no instance, or says nothing, proves nothing,
+      // and nothing in it is reached into.
+      for (const nothing of [
+        {},
+        { state: "RUNNABLE" },
+        { ...runnable(), settings: null },
+        { ...runnable(), settings: "all" },
+        {
+          ...runnable(),
+          settings: { ...runnable().settings, backupConfiguration: null },
+        },
+        {
+          ...runnable(),
+          settings: { ...runnable().settings, ipConfiguration: 1 },
+        },
+        null,
+        [],
+        "instance",
+      ])
+        assert.equal(
+          decide(nothing, of_)[0],
+          "UNKNOWN",
+          JSON.stringify(nothing),
+        );
+    }
+  });
+
+  it("takes how an instance that is there was made as its owner's choice, and holds only one it makes itself to what config.yaml chooses", () => {
+    const { decide } = postgres.rows.sqlInstance;
+    for (const [path, [name, other, said]] of Object.entries(PROFILE)) {
+      // One that is there is adopted: a difference is a person's to
+      // confirm, and so is what is not said or cannot be read.
       assert.deepEqual(
         decide(set(runnable(), path, other), facts),
+        advisory(said),
+        path,
+      );
+      for (const nothing of [undefined, null, ["20"], [20], { a: 1 }, true])
+        assert.deepEqual(
+          decide(set(runnable(), path, nothing), facts),
+          advisory(`its ${name} is not said`),
+          `${path} ${JSON.stringify(nothing)}`,
+        );
+      // One this run makes is held to it.
+      assert.deepEqual(
+        decide(set(runnable(), path, other), making),
         ["DRIFT", said],
         path,
       );
-      for (const nothing of [undefined, null])
+      for (const nothing of [undefined, null, ["20"], [20], { a: 1 }, true])
         assert.deepEqual(
-          decide(set(runnable(), path, nothing), facts),
+          decide(set(runnable(), path, nothing), making),
           ["UNKNOWN", `the answer does not say its ${name}`],
           path,
         );
-      // Truthy is not true: a setting is what it is to be, or it is not.
-      if (other === false)
-        assert.deepEqual(decide(set(runnable(), path, "true"), facts), [
+      // Never before what keeps it safe, whoever made it: a hard
+      // mismatch, a stuck state and a setting that is not said are not
+      // softened by it.
+      for (const of_ of [facts, making]) {
+        const unsafe = set(runnable(), path, other);
+        unsafe.settings.deletionProtectionEnabled = false;
+        assert.equal(decide(unsafe, of_)[0], "DRIFT");
+        assert(decide(unsafe, of_)[1].includes("deletion protection is off"));
+        assert.equal(
+          decide({ ...set(runnable(), path, other), state: "FAILED" }, of_)[0],
           "DRIFT",
-          said,
-        ]);
-      // While it is on its way a setting that differs conflicts, and one
-      // not yet said is not asked for.
-      const pending = set(runnable(), path, other);
-      pending.state = "PENDING_CREATE";
-      assert.deepEqual(decide(pending, facts), ["DRIFT", said], path);
-      const quiet = set(runnable(), path, undefined);
-      quiet.state = "PENDING_CREATE";
-      assert.deepEqual(decide(quiet, facts), [
-        "MISSING",
-        "not RUNNABLE yet: it is PENDING_CREATE",
-        ["sqlInstanceRunning"],
-      ]);
+        );
+        const unsaid = set(runnable(), path, other);
+        delete unsaid.settings.backupConfiguration.enabled;
+        if (of_ == facts)
+          assert.deepEqual(decide(unsaid, of_), [
+            "UNKNOWN",
+            "the answer does not say its backups",
+          ]);
+        else assert.equal(decide(unsaid, of_)[0], "DRIFT");
+        assert.deepEqual(
+          decide({ ...set(runnable(), path, other), state: undefined }, facts),
+          ["UNKNOWN", "the answer does not say it is RUNNABLE"],
+        );
+      }
     }
-    // A disk size that is no number says nothing.
-    assert.deepEqual(
-      decide(set(runnable(), "settings.dataDiskSizeGb", "big"), facts),
-      ["UNKNOWN", "the answer does not say its disk size"],
-    );
-    // Networks: none listed, or no list, is none.
-    const ip = "settings.ipConfiguration.authorizedNetworks";
-    assert.equal(decide(set(runnable(), ip, undefined), facts), undefined);
-    for (const some of [[{ value: "10.0.0.0/8" }], "all", {}])
-      assert.deepEqual(decide(set(runnable(), ip, some), facts), [
-        "DRIFT",
-        "networks are authorized to reach it",
-      ]);
-    // Several at once are all said.
-    const several = runnable();
-    several.settings.deletionProtectionEnabled = false;
-    several.settings.edition = "ENTERPRISE_PLUS";
-    assert.deepEqual(decide(several, facts), [
-      "DRIFT",
-      "not the Enterprise edition, deletion protection is off",
-    ]);
-    // Its state.
-    for (const state of ["PENDING_CREATE", "MAINTENANCE"])
-      assert.deepEqual(decide({ ...runnable(), state }, facts), [
-        "MISSING",
-        `not RUNNABLE yet: it is ${state}`,
-        ["sqlInstanceRunning"],
-      ]);
-    for (const state of ["FAILED", "SUSPENDED", "PENDING_DELETE"])
-      assert.deepEqual(decide({ ...runnable(), state }, facts), [
-        "DRIFT",
-        `it is ${state}`,
-      ]);
-    for (const state of [
-      undefined,
-      null,
-      "REPAIRING",
-      "SQL_INSTANCE_STATE_UNSPECIFIED",
-      "runnable",
-    ])
-      assert.deepEqual(decide({ ...runnable(), state }, facts), [
-        "UNKNOWN",
-        "the answer does not say it is RUNNABLE",
-      ]);
-    // An answer that says nothing at all proves nothing.
-    assert.equal(decide({}, facts)[0], "UNKNOWN");
-    assert.equal(decide({ state: "RUNNABLE" }, facts)[0], "UNKNOWN");
-  });
-
-  it("leaves what config.yaml does not choose of an instance to a person, and compares the rest", () => {
-    const { decide } = postgres.rows.sqlInstance;
-    for (const none of [undefined, {}, { cpu: null }])
-      assert.deepEqual(decide(runnable(), { ...facts, choices: none }), [
-        "EXTERNAL",
-        "config.yaml chooses no cpu, memory, availability, storageSize, backupStartTime: confirm its size, or choose them for it to be compared",
-      ]);
-    assert.deepEqual(
-      decide(runnable(), { ...facts, choices: { ...choices, memory: null } }),
-      [
-        "EXTERNAL",
-        "config.yaml chooses no memory: confirm its size, or choose them for it to be compared",
-      ],
-    );
+    // Several are all said.
     const other = runnable();
     other.settings.tier = "db-f1-micro";
     other.settings.availabilityType = "REGIONAL";
-    assert.equal(
-      decide(other, { ...facts, choices: undefined })[0],
-      "EXTERNAL",
+    assert.deepEqual(
+      decide(other, facts),
+      advisory(
+        "not the machine config.yaml chooses, not the availability config.yaml chooses",
+      ),
     );
+    // Memory chosen in GiB is the same machine, and a disk that has
+    // grown, said as digits or as a number, is no smaller than chosen.
+    const bigger = runnable();
+    bigger.settings.tier = "db-custom-4-16384";
+    bigger.settings.dataDiskSizeGb = "21";
+    const more = { ...choices, cpu: 4, memory: "16GiB" };
+    assert.equal(decide(bigger, { ...making, choices: more }), undefined);
+    bigger.settings.dataDiskSizeGb = 250;
+    assert.equal(decide(bigger, { ...making, choices: more }), undefined);
+    for (const no of ["big", "20.5", "", " 20", -1, 20.5])
+      assert.deepEqual(
+        decide(set(runnable(), "settings.dataDiskSizeGb", no), making),
+        ["UNKNOWN", "the answer does not say its disk size"],
+      );
+    // What config.yaml does not choose is not compared with one that is
+    // there: an instance with no profile at all is taken as it is, but for
+    // the edition and the disk, which setup makes one way only.
+    for (const none of [undefined, {}, { cpu: null, memory: null }]) {
+      assert.equal(decide(other, { ...facts, choices: none }), undefined);
+      const plus = runnable();
+      plus.settings.edition = "ENTERPRISE_PLUS";
+      plus.settings.tier = "db-perf-optimized-N-2";
+      assert.deepEqual(
+        decide(plus, { ...facts, choices: none }),
+        advisory("not the Enterprise edition"),
+      );
+    }
     assert.deepEqual(
       decide(other, { ...facts, choices: { ...choices, memory: null } }),
-      ["DRIFT", "not the availability config.yaml chooses"],
+      advisory("not the availability config.yaml chooses"),
     );
-    other.settings.deletionProtectionEnabled = false;
-    assert.deepEqual(decide(other, { ...facts, choices: undefined }), [
-      "DRIFT",
-      "deletion protection is off",
-    ]);
   });
 
-  it("makes a database that is not there, and asks nothing more of one that is", () => {
-    for (const [store] of STORES) {
+  it("makes an instance that is not there only where config.yaml chooses all of it", () => {
+    const { absent, gone } = postgres.rows.sqlInstance;
+    assert.deepEqual(absent(facts), ["sqlInstance", "sqlInstanceRunning"]);
+    assert.equal(gone(facts), "not there");
+    for (const [none, names] of [
+      [undefined, "cpu, memory, availability, storageSize, backupStartTime"],
+      [{}, "cpu, memory, availability, storageSize, backupStartTime"],
+      [
+        { ...choices, memory: null, storageSize: undefined },
+        "memory, storageSize",
+      ],
+    ]) {
+      assert.equal(absent({ ...facts, choices: none }), undefined);
+      assert.equal(
+        gone({ ...facts, choices: none }),
+        `not there, and config.yaml chooses no ${names} for it: project setup makes an instance only as config.yaml chooses it`,
+      );
+    }
+  });
+
+  it("makes a database that is not there, and takes one that is only as the one asked for, on this instance, in this project", () => {
+    for (const [store, database] of STORES) {
       const row = postgres.rows[`${store}Database`];
-      assert.deepEqual(row.decide({ name: "any" }), []);
-      assert.deepEqual(row.decide(undefined), [
+      const there = { name: database, instance: "blossm-pg", project: P };
+      assert.deepEqual(row.decide(there, facts), []);
+      assert.deepEqual(row.decide({ ...there, charset: "UTF8" }, facts), []);
+      assert.deepEqual(row.decide(undefined, facts), [
         "MISSING",
         "not there",
         [`${store}Database`],
       ]);
       assert.equal(row.absent, `${store}Database`);
+      // Anything else that was answered is not that database.
+      for (const other of [
+        {},
+        { name: "any" },
+        { ...there, name: "another" },
+        { ...there, instance: "another" },
+        { ...there, project: "another" },
+        { name: database },
+        { ...there, name: [database] },
+        { ...there, instance: undefined },
+        [],
+        "blossm",
+        true,
+        null,
+      ])
+        assert.deepEqual(
+          row.decide(other, facts),
+          ["UNKNOWN", "the answer is not this database's"],
+          JSON.stringify(other),
+        );
     }
   });
 
@@ -606,9 +757,13 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       "MISSING",
       "confirmed before the instance and its database were READY: run setup without --confirm-sql-roles first",
     ];
-    for (const not of ["MISSING", "DRIFT", "EXTERNAL", undefined])
+    for (const not of ["MISSING", "DRIFT", undefined])
       for (const id of Object.keys(ready))
         assert.deepEqual(told({ ...ready, [id]: not }), early, `${id} ${not}`);
+    // An instance that is safe and was made another way is there to be
+    // used: only how it was made waits on a person.
+    assert.equal(told({ ...ready, sqlInstance: "EXTERNAL" })[0], "READY");
+    assert.deepEqual(told({ ...ready, viewStoreDatabase: "EXTERNAL" }), early);
     for (const id of Object.keys(ready))
       assert.deepEqual(told({ ...ready, [id]: "UNKNOWN" }), [
         "UNKNOWN",
@@ -621,32 +776,69 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
     );
   });
 
-  it("takes a secret kept in the instance's region alone", () => {
+  it("takes a secret kept in the instance's region alone, and only an answer that is this secret's", () => {
     const { decide, absent, needs } = postgres.rows.eventStoreSecret;
     assert.equal(absent, "eventStoreSecret");
     assert.equal(needs, "secretmanager.googleapis.com");
     const kept = (...locations) => ({
+      name: `projects/${N}/secrets/${E}`,
       replication: {
         userManaged: { replicas: locations.map((location) => ({ location })) },
       },
     });
     assert.equal(decide(kept(R), facts), undefined);
+    // Named under the project's id as under its number.
+    assert.equal(
+      decide({ ...kept(R), name: `projects/${P}/secrets/${E}` }, facts),
+      undefined,
+    );
     for (const elsewhere of [
       kept(),
       kept("us-west1"),
       kept(R, "us-west1"),
       kept(R, R),
-      { replication: { automatic: {} } },
-      { replication: { userManaged: {} } },
+      { ...kept(R), replication: { automatic: {} } },
+      { ...kept(R), replication: { userManaged: {} } },
     ])
       assert.deepEqual(decide(elsewhere, facts), [
         "DRIFT",
         `not kept in ${R} alone`,
       ]);
-    assert.deepEqual(decide({}, facts), [
-      "UNKNOWN",
-      "the answer does not say where it is kept",
-    ]);
+    for (const unsaid of [
+      { name: kept().name },
+      { ...kept(R), replication: null },
+      { ...kept(R), replication: "automatic" },
+      { ...kept(R), replication: { userManaged: null } },
+      { ...kept(R), replication: { userManaged: { replicas: [null] } } },
+      {
+        ...kept(R),
+        replication: { userManaged: { replicas: [{ location: [R] }] } },
+      },
+    ])
+      assert.deepEqual(
+        decide(unsaid, facts),
+        ["UNKNOWN", "the answer does not say where it is kept"],
+        JSON.stringify(unsaid),
+      );
+    // An answer that is another secret's, or no secret's, proves nothing.
+    for (const name of [
+      undefined,
+      null,
+      E,
+      `projects/${N}/secrets/${V}`,
+      `projects/another/secrets/${E}`,
+      `projects/${N}/secrets/${E}/versions/1`,
+      [`projects/${N}/secrets/${E}`],
+    ])
+      assert.deepEqual(decide({ ...kept(R), name }, facts), [
+        "UNKNOWN",
+        "the answer is not this secret's",
+      ]);
+    for (const none of [null, [], "secret", 1])
+      assert.deepEqual(decide(none, facts), [
+        "UNKNOWN",
+        "the answer is not this secret's",
+      ]);
     // In the instance's region, whatever the project's own.
     assert.equal(
       decide(kept("us-west1"), {
@@ -657,7 +849,7 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
     );
   });
 
-  it("gives a password only to a secret that is empty or was marked and never written, only once confirmed, and never twice", () => {
+  it("gives a password only to a secret this run has itself marked from empty, only once confirmed, and never twice", () => {
     assert.deepEqual(passwordState, {
       key: "blossm-password-state",
       empty: "empty",
@@ -669,20 +861,17 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
     const steps = ["writing", "version", "login", "paired"].map(
       (step) => `eventStorePassword:${step}`,
     );
-    const version = (number, state = "ENABLED") => ({
-      name: `projects/1/secrets/${E}/versions/${number}`,
+    const version = (number, state = "ENABLED", of_ = N) => ({
+      name: `projects/${of_}/secrets/${E}/versions/${number}`,
       state,
     });
     const one = [version(1)];
+    const secret = (label) => ({
+      name: `projects/${N}/secrets/${E}`,
+      labels: label === undefined ? undefined : { [passwordState.key]: label },
+    });
     const told = (label, versions, more = {}) =>
-      decide(
-        {
-          labels:
-            label === undefined ? undefined : { [passwordState.key]: label },
-        },
-        { ...facts, ...more },
-        { beside: versions },
-      );
+      decide(secret(label), { ...facts, ...more }, { beside: versions });
     const unsure = [
       "UNKNOWN",
       "a command that gives the password gave no sure answer: nothing shows whether the login has it, and it is not tried again",
@@ -695,15 +884,28 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       "UNKNOWN",
       "what was read does not show what this run did to it",
     ];
+    const marked = [
+      "MISSING",
+      "marked as being given a password, and holds none: another run may be at work. If none is, label it blossm-password-state=empty and run setup again",
+    ];
     const labelled = [
       "DRIFT",
       "its blossm-password-state label is not one setup gives",
     ];
     const alone = ["DRIFT", "it does not hold version 1 alone, enabled"];
+    const unlisted = [
+      "UNKNOWN",
+      "the answer does not say what its versions are",
+    ];
 
-    // Paired, and nothing is done whoever asks.
     for (const confirmed of [undefined, false, true]) {
+      // Paired, and nothing is done whoever asks.
       assert.deepEqual(told("paired-v1", one, { confirmed }), []);
+      // A version named under the project's id is the same one.
+      assert.deepEqual(
+        told("paired-v1", [version(1, "ENABLED", P)], { confirmed }),
+        [],
+      );
       // Never a new password while a version is held.
       assert.deepEqual(told("writing-v1", one, { confirmed }), stopped);
       assert.deepEqual(told("empty", one, { confirmed }), [
@@ -714,9 +916,41 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
         "DRIFT",
         "marked as paired without version 1",
       ]);
-      for (const label of [undefined, "", "paired", "paired-v2", "EMPTY", 1])
+      // One another run marked and has not written is never taken over:
+      // nothing shows that run has stopped.
+      assert.deepEqual(told("writing-v1", [], { confirmed }), marked);
+      // A label that is none of the three states, the label's own name
+      // among them, or no label at all, as a secret made by hand has.
+      for (const label of [
+        undefined,
+        "",
+        "paired",
+        "paired-v2",
+        "EMPTY",
+        "blossm-password-state",
+        "key",
+      ])
         for (const versions of [[], one])
-          assert.deepEqual(told(label, versions, { confirmed }), labelled);
+          assert.deepEqual(
+            told(label, versions, { confirmed }),
+            labelled,
+            `${label}`,
+          );
+      for (const labels of [
+        null,
+        "paired-v1",
+        ["paired-v1"],
+        { [passwordState.key]: ["paired-v1"] },
+        { [passwordState.key]: 1 },
+      ])
+        assert.deepEqual(
+          decide(
+            { ...secret(), labels },
+            { ...facts, confirmed },
+            { beside: one },
+          ),
+          labelled,
+        );
       for (const label of ["empty", "writing-v1", "paired-v1"])
         for (const versions of [
           [version(2)],
@@ -725,39 +959,56 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
           [version(2), version(1)],
           [version(1), version(1)],
           [version(2), version(1, "DESTROYED")],
-          [version("01")],
         ])
           assert.deepEqual(told(label, versions, { confirmed }), alone);
-      // A list that does not say what it lists proves nothing.
+      // A list that does not say what it lists, or lists what is not
+      // this secret's, proves nothing.
       for (const versions of [
         undefined,
         {},
         [{}],
         [{ state: "ENABLED" }],
-        [{ name: "a/1" }],
+        [{ name: "a/1", state: "ENABLED" }],
+        [{ name: "1", state: "ENABLED" }],
         [null],
+        [version("01")],
+        [version(0)],
+        [version(1, "ENABLED", "another")],
+        [{ ...version(1), name: `projects/${N}/secrets/${V}/versions/1` }],
+        [{ ...version(1), name: `projects/${N}/secrets/${E}/versions/1/more` }],
+        [{ ...version(1), name: [version(1).name] }],
+        [version(1, "enabled")],
+        [version(1, true)],
+        [version(1, null)],
+        [one[0], null],
       ])
-        assert.deepEqual(told("paired-v1", versions, { confirmed }), [
-          "UNKNOWN",
-          "the answer does not say what its versions are",
-        ]);
+        assert.deepEqual(
+          told("paired-v1", versions, { confirmed }),
+          unlisted,
+          JSON.stringify(versions),
+        );
+      // Nor does an answer that is not this secret's.
+      for (const name of [undefined, `projects/${N}/secrets/${V}`, 1])
+        assert.deepEqual(
+          decide(
+            { ...secret("paired-v1"), name },
+            { ...facts, confirmed },
+            { beside: one },
+          ),
+          ["UNKNOWN", "the answer is not this secret's"],
+        );
     }
-    // Empty, or marked and never written: a person's until confirmed.
-    for (const [label, from] of [
-      ["empty", 0],
-      ["writing-v1", 1],
-    ]) {
-      assert.deepEqual(told(label, []), ["MISSING", "holds no password yet"]);
-      assert.deepEqual(told(label, [], { confirmed: false }), [
-        "EXTERNAL",
-        "empty until its login is made and confirmed in SQL",
-      ]);
-      assert.deepEqual(told(label, [], { confirmed: true }), [
-        "MISSING",
-        "holds no password yet",
-        steps.slice(from),
-      ]);
-    }
+    // Empty: a person's until confirmed.
+    assert.deepEqual(told("empty", []), ["MISSING", "holds no password yet"]);
+    assert.deepEqual(told("empty", [], { confirmed: false }), [
+      "EXTERNAL",
+      "empty until its login is made and confirmed in SQL",
+    ]);
+    assert.deepEqual(told("empty", [], { confirmed: true }), [
+      "MISSING",
+      "holds no password yet",
+      steps,
+    ]);
     // A secret that is still to be made is empty.
     assert.deepEqual(decide(undefined, { ...facts, confirmed: true }, {}), [
       "MISSING",
@@ -770,6 +1021,11 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
     ]);
     // What this one run has done, which only it knows.
     const during = (stage) => ({ confirmed: true, flow: { [store]: stage } });
+    assert.deepEqual(told("writing-v1", [], during("claimed")), [
+      "MISSING",
+      "being paired with its login",
+      steps.slice(1),
+    ]);
     assert.deepEqual(told("writing-v1", one, during("version-added")), [
       "MISSING",
       "being paired with its login",
@@ -782,12 +1038,19 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
     ]);
     assert.deepEqual(told("paired-v1", one, during("sql-set")), []);
     for (const [label, versions, stage] of [
+      ["empty", [], "claimed"],
+      ["writing-v1", one, "claimed"],
+      ["paired-v1", one, "claimed"],
       ["writing-v1", [], "version-added"],
       ["writing-v1", [], "sql-set"],
       ["empty", [], "version-added"],
       ["paired-v1", one, "version-added"],
     ])
-      assert.deepEqual(told(label, versions, during(stage)), lost);
+      assert.deepEqual(
+        told(label, versions, during(stage)),
+        lost,
+        `${label} ${stage}`,
+      );
     // Another's meddling is still a conflict.
     assert.deepEqual(
       told("writing-v1", [version(2), version(1)], during("sql-set")),
@@ -809,18 +1072,25 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       }),
       stopped,
     );
+    assert.deepEqual(
+      told("writing-v1", [], {
+        confirmed: true,
+        flow: { viewStore: "claimed" },
+      }),
+      marked,
+    );
     // The only version there is, is 1.
     for (const pinned of ["2", 2, "01"])
       assert.deepEqual(
         decide(
-          {},
+          secret("paired-v1"),
           {
             ...facts,
             stores: {
               eventStore: { ...facts.stores.eventStore, version: pinned },
             },
           },
-          {},
+          { beside: one },
         ),
         [
           "DRIFT",
@@ -829,29 +1099,48 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       );
   });
 
-  it("holds the build identity's leave to grant to its one condition, by title and expression both", () => {
+  it("holds the build identity's leave to grant to its one condition, by what the condition enforces and not by what it is called", () => {
     const { role } = grants.build.projectIam;
     assert.equal(role, "roles/resourcemanager.projectIamAdmin");
     const right = { role, members: [B], condition: { ...grantsSqlClientOnly } };
     assert(heldToSqlClient(right));
+    // A title and a description say nothing of what it allows.
     for (const condition of [
-      undefined,
-      {},
-      { title: grantsSqlClientOnly.title },
       { expression: grantsSqlClientOnly.expression },
       { ...grantsSqlClientOnly, title: "another" },
-      { ...grantsSqlClientOnly, expression: "true" },
+      { ...grantsSqlClientOnly, title: undefined, description: "any" },
     ])
+      assert(heldToSqlClient({ ...right, condition }));
+    const wrong = [
+      undefined,
+      null,
+      {},
+      { title: grantsSqlClientOnly.title },
+      { ...grantsSqlClientOnly, expression: "true" },
+      {
+        ...grantsSqlClientOnly,
+        expression: `${grantsSqlClientOnly.expression} `,
+      },
+      { ...grantsSqlClientOnly, expression: [grantsSqlClientOnly.expression] },
+    ];
+    for (const condition of wrong)
       assert(!heldToSqlClient({ ...right, condition }));
-    // A description is nothing to it.
-    assert(
-      heldToSqlClient({
-        ...right,
-        condition: { ...grantsSqlClientOnly, description: "any" },
-      }),
-    );
     const { decide } = postgres.rows.buildGrantsSqlClient;
     assert.equal(decide({ bindings: [right] }, facts), undefined);
+    assert.equal(
+      decide(
+        {
+          bindings: [
+            {
+              ...right,
+              condition: { ...right.condition, title: "made-by-hand" },
+            },
+          ],
+        },
+        facts,
+      ),
+      undefined,
+    );
     for (const none of [
       {},
       { bindings: [] },
@@ -867,15 +1156,11 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       "DRIFT",
       `holds ${role} without the grant-cloudsql-client-only condition`,
     ];
-    const { condition, ...outright } = right;
-    for (const wrong of [
-      outright,
-      { ...right, condition: { ...condition, title: "another" } },
-      { ...right, condition: { ...condition, expression: "true" } },
-    ]) {
-      assert.deepEqual(decide({ bindings: [wrong] }, facts), drift);
-      assert.deepEqual(decide({ bindings: [right, wrong] }, facts), drift);
-      assert.deepEqual(decide({ bindings: [wrong, right] }, facts), drift);
+    for (const condition of wrong) {
+      const other = { ...right, condition };
+      assert.deepEqual(decide({ bindings: [other] }, facts), drift);
+      assert.deepEqual(decide({ bindings: [right, other] }, facts), drift);
+      assert.deepEqual(decide({ bindings: [other, right] }, facts), drift);
     }
   });
 

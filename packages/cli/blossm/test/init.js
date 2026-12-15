@@ -120,8 +120,9 @@ const project = (network) => {
     ),
     [`domains list-user-verified --project=${P}`]: [{ id: network }],
     [`sql databases describe blossm_views --instance=blossm-pg --project=${P}`]:
-      { name: "blossm_views" },
+      { name: "blossm_views", instance: "blossm-pg", project: P },
     [`secrets describe ${views} --project=${P}`]: {
+      name: `projects/${N}/secrets/${views}`,
       replication: { userManaged: { replicas: [{ location: R }] } },
       labels: { "blossm-password-state": "paired-v1" },
     },

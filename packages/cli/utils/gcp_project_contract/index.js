@@ -1010,10 +1010,11 @@ const bucketSettings = (bucket) => ({
 });
 
 // Whether a binding of the build identity's leave to grant on the project
-// is held to its one condition: by its title and its expression both.
+// is held to its one condition: by its expression, which is what is
+// enforced. What a condition is called says nothing of what it allows, so
+// one made by hand under another title is the same condition.
 export const heldToSqlClient = (binding) =>
-  binding.condition?.title == grantsSqlClientOnly.title &&
-  binding.condition?.expression == grantsSqlClientOnly.expression;
+  binding.condition?.expression === grantsSqlClientOnly.expression;
 
 // What setup gives a project's own things for names, whatever config.yaml
 // says: the addresses of the two identities, the three buckets and the
@@ -1529,6 +1530,12 @@ export const passwordState = {
   writing: "writing-v1",
   paired: "paired-v1",
 };
+// The three states, and nothing else: the label's own name is none.
+const passwordStates = [
+  passwordState.empty,
+  passwordState.writing,
+  passwordState.paired,
+];
 // The only version a password secret ever has.
 const passwordVersion = "1";
 const databaseVersion = "POSTGRES_17";
@@ -1541,119 +1548,206 @@ const tier = ({ cpu, memory }) => `db-custom-${cpu}-${mebibytes(memory)}`;
 const passing = ["PENDING_CREATE", "MAINTENANCE"];
 const stuck = ["FAILED", "SUSPENDED", "PENDING_DELETE"];
 
-// Everything an instance is held to, each as what its describe is said not
-// to say when the field is not there, the value found, whether it is as it
-// is to be, and what is said when it is not. One with `chosen` is compared
-// with choices config.yaml makes, and is not compared while one of them is
-// not made.
+// What an answer says only as what it is to be: nothing is taken for
+// another kind of value than it is, and nothing is reached into that is
+// not there.
+const record = (value) =>
+  value != null && typeof value == "object" && !Array.isArray(value);
+const within = (value) => (record(value) ? value : {});
+const text = (value) => typeof value == "string";
+const flag = (value) => typeof value == "boolean";
+// A disk's size, which the API says as a string of digits.
+const size = (value) =>
+  (text(value) && /^[0-9]+$/.test(value)) ||
+  (Number.isInteger(value) && value >= 0);
+// Whether a name an answer carries is the one asked for, under the
+// project's id or its number: Google names a thing under either.
+const named = (name, { project, projectNumber }, path) =>
+  text(name) &&
+  [project, projectNumber]
+    .filter((of) => of != null)
+    .some((of) => name === `projects/${of}/${path}`);
+
+// Everything an instance is held to, each as its name, the value found,
+// the kind of value it is said as, whether it is as it is to be, and what
+// is said when it is not. A value that is not there, or is not of its
+// kind, says nothing.
+//
+// Those with no `profile` keep an instance safe and able to be recovered,
+// and hold for any instance, whoever made it. Those with one are how setup
+// makes an instance and no more than that: an instance that is there and
+// differs in one is its owner's choice. One with `chosen` is compared with
+// choices config.yaml makes, and is not compared while one is not made.
 const settings = (found, { sql, choices }) => {
-  const {
-    backupConfiguration: backup = {},
-    ipConfiguration: ip = {},
-    ...set
-  } = found.settings ?? {};
+  const set = within(found.settings);
+  const backup = within(set.backupConfiguration);
+  const ip = within(set.ipConfiguration);
   const is = (expected) => (value) => value === expected;
-  const size = Number(set.dataDiskSizeGb);
+  const hard = (name, value, kind, right, said) => ({
+    name,
+    value,
+    kind,
+    right,
+    said,
+  });
+  const profile = (name, value, kind, right, said, chosen = []) => ({
+    name,
+    value,
+    kind,
+    right,
+    said,
+    chosen,
+    profile: true,
+  });
   return [
-    [
+    hard(
       "connection",
       found.connectionName,
+      text,
       is(sql.connection),
       "not the connection config.yaml names",
-    ],
-    ["region", found.region, is(sql.region), `not in ${sql.region}`],
-    [
+    ),
+    hard("region", found.region, text, is(sql.region), `not in ${sql.region}`),
+    hard(
       "version",
       found.databaseVersion,
+      text,
       is(databaseVersion),
       "not PostgreSQL 17",
-    ],
-    ["edition", set.edition, is("ENTERPRISE"), "not the Enterprise edition"],
-    [
+    ),
+    // An instance its owner has stopped is still said to be RUNNABLE.
+    hard(
+      "activation policy",
+      set.activationPolicy,
+      text,
+      is("ALWAYS"),
+      "it is stopped: its activation policy is not ALWAYS",
+    ),
+    profile(
+      "edition",
+      set.edition,
+      text,
+      is("ENTERPRISE"),
+      "not the Enterprise edition",
+    ),
+    profile(
       "machine",
       set.tier,
+      text,
       (value) => value === tier(choices),
       "not the machine config.yaml chooses",
       ["cpu", "memory"],
-    ],
-    [
+    ),
+    profile(
       "availability",
       set.availabilityType,
+      text,
       (value) => value === choices.availability.toUpperCase(),
       "not the availability config.yaml chooses",
       ["availability"],
-    ],
-    ["disk type", set.dataDiskType, is("PD_SSD"), "not on SSD"],
-    [
+    ),
+    profile("disk type", set.dataDiskType, text, is("PD_SSD"), "not on SSD"),
+    profile(
       "disk size",
-      Number.isFinite(size) && set.dataDiskSizeGb != null ? size : undefined,
-      (value) => value >= choices.storageSize,
+      set.dataDiskSizeGb,
+      size,
+      (value) => Number(value) >= choices.storageSize,
       "smaller than the storage config.yaml chooses",
       ["storageSize"],
-    ],
-    [
+    ),
+    hard(
       "automatic storage increase",
       set.storageAutoResize,
+      flag,
       is(true),
       "its storage does not increase by itself",
-    ],
-    ["backups", backup.enabled, is(true), "backups are off"],
-    [
+    ),
+    hard("backups", backup.enabled, flag, is(true), "backups are off"),
+    profile(
       "backup time",
       backup.startTime,
+      text,
       (value) => value === choices.backupStartTime,
       "not backed up at the time config.yaml chooses",
       ["backupStartTime"],
-    ],
-    [
+    ),
+    hard(
       "point-in-time recovery",
       backup.pointInTimeRecoveryEnabled,
+      flag,
       is(true),
       "point-in-time recovery is off",
-    ],
-    [
+    ),
+    hard(
       "deletion protection",
       set.deletionProtectionEnabled,
+      flag,
       is(true),
       "deletion protection is off",
-    ],
-    [
+    ),
+    hard(
       "connector enforcement",
       set.connectorEnforcement,
+      text,
       is("REQUIRED"),
       "connections outside a connector are allowed",
-    ],
-    [
+    ),
+    hard(
       "encryption mode",
       ip.sslMode,
+      text,
       is("ENCRYPTED_ONLY"),
       "unencrypted connections are allowed",
-    ],
-    ["public address", ip.ipv4Enabled, is(true), "has no public IPv4 address"],
+    ),
+    hard(
+      "public address",
+      ip.ipv4Enabled,
+      flag,
+      is(true),
+      "has no public IPv4 address",
+    ),
     // A list that is not there authorizes no network, as one that is empty.
-    [
+    hard(
       "authorized networks",
       ip.authorizedNetworks ?? [],
-      (value) => Array.isArray(value) && !value.length,
+      Array.isArray,
+      (value) => !value.length,
       "networks are authorized to reach it",
-    ],
+    ),
   ];
 };
+// Whether a setting is said, and then whether it is as it is to be.
+const said = ({ value, kind }) => value != null && kind(value);
+const wrong = (setting) => said(setting) && !setting.right(setting.value);
+// The choices config.yaml does not make for an instance.
+const unchosen = ({ choices }) =>
+  Object.keys(setupChoices.cloudSql).filter((key) => choices?.[key] == null);
 
+// Whether an answer is the one secret's that was asked for.
+const ofSecret = (found, facts, store) =>
+  record(found) &&
+  named(found.name, facts, `secrets/${facts.stores[store].secret}`);
 // The versions of a secret as their numbers and states, or nothing where
-// the list does not say one of them.
-const versionsOf = (listed) => {
+// the list does not say one of them as a version of this very secret.
+const versionStates = ["ENABLED", "DISABLED", "DESTROYED"];
+const versionsOf = (listed, facts, store) => {
   if (!Array.isArray(listed)) return undefined;
-  const versions = listed.map((version) => ({
-    number:
-      typeof version?.name == "string"
+  const versions = listed.map((version) => {
+    const number =
+      record(version) && text(version.name)
         ? version.name.split("/").pop()
-        : undefined,
-    state: version?.state,
-  }));
-  return versions.every(({ number, state }) => number && state)
-    ? versions
-    : undefined;
+        : undefined;
+    return /^[1-9][0-9]*$/.test(number ?? "") &&
+      named(
+        version.name,
+        facts,
+        `secrets/${facts.stores[store].secret}/versions/${number}`,
+      ) &&
+      versionStates.includes(version.state)
+      ? { number, state: version.state }
+      : undefined;
+  });
+  return versions.every(Boolean) ? versions : undefined;
 };
 
 // The four steps that give a login its password, by store, in their order.
@@ -1670,8 +1764,15 @@ const stored = (store) => ({
     what: ({ stores }) => `database ${stores[store].database}`,
     read: things.database(store)("describe"),
     of: "sqlInstance",
-    decide: (found) =>
-      found ? [] : ["MISSING", "not there", [`${store}Database`]],
+    decide: (found, { project, sql, stores }) =>
+      found === undefined
+        ? ["MISSING", "not there", [`${store}Database`]]
+        : record(found) &&
+            found.name === stores[store].database &&
+            found.instance === sql.instance &&
+            found.project === project
+          ? []
+          : ["UNKNOWN", "the answer is not this database's"],
     absent: `${store}Database`,
   },
   // A login is made in SQL, and only SQL shows what it may do: no read
@@ -1690,9 +1791,12 @@ const stored = (store) => ({
           "EXTERNAL",
           `made and confirmed in SQL by a person: run the verification query \`blossm project setup\` prints for ${stores[store].database}, and every value must be true`,
         ];
-      const waits = ["sqlInstance", `${store}Database`]
-        .map(status)
-        .filter((held) => held != "READY");
+      // An instance that was adopted is there to be used: how it was
+      // made is all that waits on a person.
+      const waits = [
+        status("sqlInstance") == "EXTERNAL" ? "READY" : status("sqlInstance"),
+        status(`${store}Database`),
+      ].filter((held) => held != "READY");
       if (!waits.length)
         return ["READY", "confirmed by whoever runs this, for this run alone"];
       return waits.includes("UNKNOWN")
@@ -1708,16 +1812,24 @@ const stored = (store) => ({
     capability: "passwordSecrets",
     what: ({ stores }) => `password secret ${stores[store].secret}`,
     read: things.secret(store)("describe"),
-    decide: (found, { sql }) => {
-      const replicas = found.replication?.userManaged?.replicas;
-      if (!found.replication)
-        return ["UNKNOWN", "the answer does not say where it is kept"];
+    decide: (found, facts) => {
+      if (!ofSecret(found, facts, store))
+        return ["UNKNOWN", "the answer is not this secret's"];
+      const unsaid = ["UNKNOWN", "the answer does not say where it is kept"];
+      const elsewhere = ["DRIFT", `not kept in ${facts.sql.region} alone`];
+      const { replication } = found;
+      if (!record(replication)) return unsaid;
+      // Kept wherever Google chooses.
+      if (!("userManaged" in replication)) return elsewhere;
+      if (!record(replication.userManaged)) return unsaid;
+      const replicas = replication.userManaged.replicas ?? [];
       if (
         !Array.isArray(replicas) ||
-        replicas.length != 1 ||
-        replicas[0]?.location != sql.region
+        replicas.some((replica) => !record(replica) || !text(replica.location))
       )
-        return ["DRIFT", `not kept in ${sql.region} alone`];
+        return unsaid;
+      if (replicas.length != 1 || replicas[0].location != facts.sql.region)
+        return elsewhere;
     },
     absent: `${store}Secret`,
     needs: api("secretmanager"),
@@ -1739,7 +1851,8 @@ const stored = (store) => ({
       stores[store].secret,
     ],
     of: `${store}Secret`,
-    decide: (secret, { stores, confirmed, flow }, { beside } = {}) => {
+    decide: (secret, facts, { beside } = {}) => {
+      const { stores, confirmed, flow } = facts;
       if (`${stores[store].version}` != passwordVersion)
         return [
           "DRIFT",
@@ -1751,14 +1864,16 @@ const stored = (store) => ({
           "UNKNOWN",
           "a command that gives the password gave no sure answer: nothing shows whether the login has it, and it is not tried again",
         ];
+      if (secret !== undefined && !ofSecret(secret, facts, store))
+        return ["UNKNOWN", "the answer is not this secret's"];
       // A secret that is still to be made is empty.
       const label = secret
-        ? secret.labels?.[passwordState.key]
+        ? within(secret.labels)[passwordState.key]
         : passwordState.empty;
-      const versions = secret ? versionsOf(beside) : [];
+      const versions = secret ? versionsOf(beside, facts, store) : [];
       if (!versions)
         return ["UNKNOWN", "the answer does not say what its versions are"];
-      if (!Object.values(passwordState).includes(label))
+      if (!passwordStates.includes(label))
         return [
           "DRIFT",
           `its ${passwordState.key} label is not one setup gives`,
@@ -1772,7 +1887,12 @@ const stored = (store) => ({
           "DRIFT",
           `it does not hold version ${passwordVersion} alone, enabled`,
         ];
-      // What this run has done so far, which only it knows.
+      // What this run has done so far, which only it knows. Only the run
+      // that marked a secret from empty goes on to give it a version.
+      if (stage == "claimed")
+        return label == passwordState.writing && !versions.length
+          ? ["MISSING", "being paired with its login", pairing(store, 1)]
+          : ["UNKNOWN", "what was read does not show what this run did to it"];
       if (stage == "version-added" || stage == "sql-set") {
         if (label == passwordState.writing && one)
           return [
@@ -1802,12 +1922,18 @@ const stored = (store) => ({
         return one
           ? ["DRIFT", "holds a version it is not marked as holding"]
           : waiting(0);
+      // Marked by another run. With a version, nothing shows whether the
+      // login was given it. With none, nothing shows that run has stopped:
+      // were it taken over, both could store a version.
       return one
         ? [
             "UNKNOWN",
             "a run stopped while it gave the password: nothing shows whether the login has it, and it is not tried again",
           ]
-        : waiting(1);
+        : [
+            "MISSING",
+            `marked as being given a password, and holds none: another run may be at work. If none is, label it ${passwordState.key}=${passwordState.empty} and run setup again`,
+          ];
     },
   },
 });
@@ -1825,40 +1951,58 @@ const postgresRows = identified({
     capability: "sqlInstance",
     what: ({ sql }) => `Cloud SQL instance ${sql.instance}`,
     read: things.instance("describe"),
+    // `making` is whether this run of setup makes the instance, or was
+    // about to: one it makes is held to everything config.yaml chooses.
+    // One that was there is adopted as it is, so long as it is safe.
     decide: (found, facts) => {
-      // A choice config.yaml does not make is not compared.
       const choices = facts.choices ?? {};
-      const unchosen = (keys = []) =>
-        keys.filter((key) => choices[key] == null);
-      const held = settings(found, { ...facts, choices }).filter(
-        ([, , , , chosen]) => !unchosen(chosen).length,
+      const instance = within(found);
+      // A choice config.yaml does not make is not compared.
+      const all = settings(instance, { ...facts, choices }).filter(
+        ({ chosen = [] }) => chosen.every((key) => choices[key] != null),
       );
-      const wrong = held
-        .filter(([, value, right]) => value != null && !right(value))
-        .map(([, , , said]) => said);
-      if (stuck.includes(found.state)) wrong.push(`it is ${found.state}`);
-      if (wrong.length) return ["DRIFT", wrong.join(", ")];
-      if (passing.includes(found.state))
+      const held = all.filter(({ profile }) => !profile || facts.making);
+      const conflicts = held.filter(wrong).map((setting) => setting.said);
+      if (stuck.includes(instance.state))
+        conflicts.push(`it is ${instance.state}`);
+      if (conflicts.length) return ["DRIFT", conflicts.join(", ")];
+      if (passing.includes(instance.state))
         return [
           "MISSING",
-          `not RUNNABLE yet: it is ${found.state}`,
+          `not RUNNABLE yet: it is ${instance.state}`,
           ["sqlInstanceRunning"],
         ];
-      if (found.state != "RUNNABLE")
+      if (instance.state !== "RUNNABLE")
         return ["UNKNOWN", "the answer does not say it is RUNNABLE"];
       const unsaid = held
-        .filter(([, value]) => value == null)
-        .map(([name]) => name);
+        .filter((setting) => !said(setting))
+        .map(({ name }) => name);
       if (unsaid.length)
         return ["UNKNOWN", `the answer does not say its ${unsaid.join(", ")}`];
-      const open = unchosen(Object.keys(setupChoices.cloudSql));
-      if (open.length)
+      // How it was made, where it was not made here: never a conflict,
+      // and never said before anything above.
+      const doubts = all
+        .filter((setting) => !held.includes(setting))
+        .filter((setting) => !said(setting) || wrong(setting))
+        .map((setting) =>
+          said(setting) ? setting.said : `its ${setting.name} is not said`,
+        );
+      if (doubts.length)
         return [
           "EXTERNAL",
-          `config.yaml chooses no ${open.join(", ")}: confirm its size, or choose them for it to be compared`,
+          `not as project setup would make it: ${doubts.join(", ")}. Setup leaves it as it is: confirm it is as intended`,
         ];
     },
-    absent: ["sqlInstance", "sqlInstanceRunning"],
+    // Made only as config.yaml chooses it: with a choice not made, it is
+    // not setup's to make.
+    absent: (facts) =>
+      unchosen(facts).length
+        ? undefined
+        : ["sqlInstance", "sqlInstanceRunning"],
+    gone: (facts) =>
+      unchosen(facts).length
+        ? `not there, and config.yaml chooses no ${unchosen(facts).join(", ")} for it: project setup makes an instance only as config.yaml chooses it`
+        : "not there",
     needs: api("sqladmin"),
   },
   ...Object.fromEntries(
@@ -1978,6 +2122,7 @@ export const postgres = {
   // Everything setup may do for PostgreSQL, in the order it does it. Each
   // `kind` beside `gcloud` is done another way:
   //   wait              reads the instance again until it is RUNNABLE
+  //   claim             a command run on a secret only as it was just read
   //   password-version  a command given a password made here, as its input
   //   sql-password      a command given the same password and a new line
   // A password is 64 characters made for the one run, and is in no
@@ -2066,10 +2211,28 @@ export const postgres = {
           [
             writing,
             {
-              kind: "gcloud",
-              does: `mark ${passwordSecret} as being given its password`,
+              // Made on the secret as it was just read, and refused if
+              // it has changed since: of two runs, one makes it.
+              kind: "claim",
+              store,
+              does: `mark ${passwordSecret} as being given its password, if it is still as it was read`,
               row,
-              argv: labelled(store, passwordState.writing),
+              read: things.secret(store)("describe"),
+              // The etag of a secret that was read as this one, empty,
+              // or nothing: an etag is taken only as the kind of thing
+              // one is, since it becomes an argument.
+              etag: (found, facts) =>
+                ofSecret(found, facts, store) &&
+                within(found.labels)[passwordState.key] ===
+                  passwordState.empty &&
+                text(found.etag) &&
+                /^"?[A-Za-z0-9+/=_-]+"?$/.test(found.etag)
+                  ? found.etag
+                  : undefined,
+              argv: (facts, member, etag) => [
+                ...labelled(store, passwordState.writing)(facts),
+                `--etag=${etag}`,
+              ],
             },
           ],
           [

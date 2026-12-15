@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   apis,
   baseline,
@@ -57,10 +55,14 @@ import {
 // password secrets, each with where it is kept, its labels, its versions
 // and its policy; and the logins a person made in SQL, which nothing here
 // makes. The two commands a password is handed to are given it as their
-// input. Of that it keeps only what cannot say the password: how many
-// bytes came, whether they were all lower case hexadecimal, where the new
-// lines were, and a digest, so that what a secret was given and what a
-// login was given can be held against each other.
+// input. Of that it keeps only what cannot say the password, and nothing
+// made from it: how many bytes came, whether they were all lower case
+// hexadecimal, where the new lines were, and whether what a login was
+// given was, byte for byte, what its secret had been given. For that last
+// it holds, outside the project and only until the login is given it, the
+// very buffer setup handed over, which setup clears: it copies nothing.
+// A secret carries an etag that changes whenever its labels do, and a
+// label is changed under an etag only while that is still the secret's.
 export const OPERATOR = "setup-operator@example.test";
 export const member = `user:${OPERATOR}`;
 // The two identities every project has, as a policy names the first.
@@ -250,8 +252,10 @@ export const POSTGRES = [
   `projects add-iam-policy-binding ${P} --member=${member} --role=roles/cloudsql.viewer --condition=None`,
   `projects add-iam-policy-binding ${P} --member=${member} --role=roles/secretmanager.viewer --condition=None`,
 ];
+// The first of them is made under the etag of a secret setup made and
+// nothing has changed since.
 export const PAIRING = Object.values(STORES).flatMap(({ login, secret }) => [
-  `secrets update ${secret} --update-labels=${LABEL}=writing-v1`,
+  `secrets update ${secret} --update-labels=${LABEL}=writing-v1 --etag="e1"`,
   `secrets versions add ${secret} --data-file=-`,
   `sql users set-password ${login} --instance=${PG} --prompt-for-password`,
   `secrets update ${secret} --update-labels=${LABEL}=paired-v1`,
@@ -388,6 +392,7 @@ export const instance = () => ({
   sslMode: "ENCRYPTED_ONLY",
   ipv4: true,
   networks: [],
+  activation: "ALWAYS",
   state: "RUNNABLE",
   pending: 0,
 });
@@ -400,6 +405,7 @@ export const provisioned = (state) => {
     state.secrets[secret] = {
       locations: [R],
       labels: { [LABEL]: "empty" },
+      etag: 1,
       versions: [],
       bindings: [{ role: "roles/secretmanager.admin", members: [builder] }],
     };
@@ -422,17 +428,18 @@ export const logged = (state) => {
     state.logins[`${PG}/${login}`] = { set: 0 };
   return state;
 };
-// And each given its password, as setup would leave it. The digests are
-// of nothing: no password was ever here.
+// And each given its password, as setup would leave it.
 export const paired = (state) => {
   for (const { login, secret } of Object.values(STORES)) {
-    const digest = createHash("sha256").update(secret).digest("hex");
-    state.logins[`${PG}/${login}`] = { set: 1, digest };
+    state.logins[`${PG}/${login}`] = { set: 1, same: true };
     state.secrets[secret].labels[LABEL] = "paired-v1";
-    state.secrets[secret].versions = [{ number: 1, state: "ENABLED", digest }];
+    state.secrets[secret].etag = 3;
+    state.secrets[secret].versions = [{ number: 1, state: "ENABLED" }];
   }
   return state;
 };
+// A secret's etag as its describe says it, quotes and all.
+export const etag = (secret) => `"e${secret.etag}"`;
 
 // A read refused so many times for asking too often, and then answered.
 export const limited = (times) => (state, make, usual) => {
@@ -460,6 +467,9 @@ export const instanceExists = failure(
 );
 export const databaseExists = failure("HTTPError 400: database already exists");
 export const secretExists = failure("ALREADY_EXISTS: Secret already exists");
+export const stale = failure(
+  "FAILED_PRECONDITION: the etag provided does not match the current etag",
+);
 export const accountExists = failure(
   "ALREADY_EXISTS: Service account already exists within project",
 );
@@ -591,6 +601,7 @@ const answer = (state, args, line) => {
         databaseVersion: made.version,
         state: said,
         settings: {
+          activationPolicy: made.activation,
           tier: made.tier,
           edition: made.edition,
           availabilityType: made.availability,
@@ -632,6 +643,7 @@ const answer = (state, args, line) => {
       if (args[1] == "describe")
         return found({
           name: path,
+          etag: etag(secret),
           replication: secret.locations
             ? {
                 userManaged: {
@@ -738,16 +750,22 @@ const given = (state, args, thing, needs) => {
 
 // What is known of an input a command was handed, which cannot say what
 // the input was.
+const hexadecimal = (byte) =>
+  (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102);
 const known = (line, input) => ({
   line,
   bytes: input.length,
-  hexadecimal: /^[0-9a-f]*\n?$/.test(input.toString("latin1")),
+  hexadecimal: input.every(
+    (byte, at) => hexadecimal(byte) || (byte == 10 && at == input.length - 1),
+  ),
   // Where its new lines are, counted from its end.
   newlines: [...input.entries()]
     .filter(([, byte]) => byte == 10)
     .map(([at]) => at - input.length),
 });
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+// The buffer each secret was handed, by project and then by secret, until
+// its login is handed one to hold against it.
+const handed = new WeakMap();
 
 // The changes, each as what it does to the project. `input` is what the
 // command was handed to read, where it was handed anything.
@@ -906,6 +924,7 @@ const database = (state, args, line, input) => {
         sslMode: flag(args, "ssl-mode") ?? "ALLOW_UNENCRYPTED_AND_ENCRYPTED",
         ipv4: args.includes("--assign-ip"),
         networks: [],
+        activation: "ALWAYS",
         state: "PENDING_CREATE",
         pending: state.creating,
       };
@@ -942,17 +961,26 @@ const database = (state, args, line, input) => {
           locations: (flag(args, "locations") ?? "").split(","),
         }),
         labels: key ? { [key]: value } : {},
+        etag: 1,
         versions: [],
         bindings: [],
       };
     };
-  // Assumed: one label set, and every other left as it was.
-  if (args[1] == "update" && !input && takes(args, "update-labels"))
+  // Assumed: one label set, and every other left as it was. Given an
+  // etag, only while it is the secret's own, and the secret then has
+  // another. A secret is marked as being written only under one.
+  if (args[1] == "update" && !input && takes(args, "update-labels", "etag"))
     return () => {
       needs(SECRETMANAGER);
-      if (!state.secrets[secret]) throw noSecret;
+      const held = state.secrets[secret];
+      if (!held) throw noSecret;
       const [key, value] = flag(args, "update-labels").split("=");
-      state.secrets[secret].labels[key] = value;
+      const under = flag(args, "etag");
+      if (value == "writing-v1" && under === undefined)
+        throw new Error("The stand-in was asked wrongly: a mark with no etag");
+      if (under !== undefined && under != etag(held)) throw stale;
+      held.labels[key] = value;
+      held.etag++;
     };
   if (args[1] == "add-iam-policy-binding" && !input)
     return given(state, args, () => state.secrets[secret], SECRETMANAGER);
@@ -969,8 +997,9 @@ const database = (state, args, line, input) => {
       state.secrets[secret].versions.push({
         number: state.secrets[secret].versions.length + 1,
         state: "ENABLED",
-        digest: digest(input),
       });
+      if (!handed.has(state)) handed.set(state, {});
+      handed.get(state)[secret] = input;
     };
   // Assumed: asked for a password, gcloud takes what it is handed up to
   // the first new line, of a login that is there: it makes none.
@@ -985,7 +1014,16 @@ const database = (state, args, line, input) => {
       const login = state.logins[`${flag(args, "instance")}/${name}`];
       if (!login) throw failure("HTTPError 404: the user does not exist");
       const end = input.indexOf(10);
-      login.digest = digest(end == -1 ? input : input.subarray(0, end));
+      const { secret: its } = Object.values(STORES).find(
+        (store) => store.login == name,
+      );
+      // Whether it is what the secret was handed, and still is.
+      const kept = handed.get(state)?.[its];
+      login.same =
+        !!kept &&
+        kept.some((byte) => byte != 0) &&
+        kept.equals(end == -1 ? input : input.subarray(0, end));
+      delete handed.get(state)?.[its];
       login.set++;
     };
 };

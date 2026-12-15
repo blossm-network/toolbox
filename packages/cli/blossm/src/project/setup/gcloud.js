@@ -26,22 +26,40 @@ import { outcome, unattended } from "../gcloud.js";
 // It is handed to two commands as their input, and is in no argument, no
 // environment, no file and nothing said. It is cleared once the login has
 // been given it, when either command fails, and when `forget` is called.
+//
+// Of two runs at once, one at most stores a version. A secret is marked as
+// being given its password only as this run has itself just read it,
+// empty, and under the etag that read gave, so that a mark made on a
+// secret another run has marked since is refused. Only the run whose mark
+// was made goes on to store a version, and it does so once.
 
 // gcloud, run as the reads are: given a minute, and made to ask its
 // questions, so that one it would ask stops it and is never answered with
 // its default. No command is given `--quiet`. It is given no input, but
 // for the two commands a password is handed to: `input` is all they read.
+//
+// A command that was handed input and did not take all of it has failed,
+// whatever it then says of itself: a pipe that broke, or was never written
+// to its end, is a password that did not arrive.
 export const spawned = (args, exec = execFile, input) =>
   new Promise((resolve, reject) => {
+    let written = !input;
+    let broken = false;
     const { stdin } = exec(
       "gcloud",
       args,
       unattended(),
       (error, stdout, stderr) =>
-        error ? reject(Object.assign(error, { stderr })) : resolve(stdout),
+        error
+          ? reject(Object.assign(error, { stderr }))
+          : broken || !written
+            ? reject(new Error("The command's input was not written whole."))
+            : resolve(stdout),
     );
-    // A command that stops before it reads is told of by its own failure.
-    if (input) stdin.on("error", () => {});
+    if (input) {
+      stdin.on("error", () => (broken = true));
+      stdin.on("finish", () => (written = true));
+    }
     stdin.end(input);
   });
 
@@ -67,38 +85,46 @@ const hexadecimal = (bytes) => {
   return characters;
 };
 // The kinds of action that are a command.
-const commands = ["gcloud", "password-version", "sql-password"];
+const commands = ["gcloud", "claim", "password-version", "sql-password"];
 
 // `apply(id)` runs one action and answers `{}`, or `{ failed }` with why.
 // `shown(id)` is its command as a line for a plan, with the places of the
 // account and of the two identities stood in for: no address and no member
 // of a policy is ever in it. `flow()` is how far this run has got with
-// each store's password, by store, and holds no password: `version-added`,
-// `sql-set`, or `unsure` once a command a password was handed to failed,
+// each store's password, by store, and holds no password: `claimed` once
+// its mark is made, `version-added`, `sql-set`, or `unsure` once a command
+// a password was handed to failed,
 // after which nothing is known of where the password went. `forget()`
 // clears every password still held. `random` stands in for the source of
-// random bytes in tests.
+// random bytes in tests. `number` is the project's number, which a secret
+// may be named under.
 export default ({
   project,
   region,
   account,
+  number,
   choices,
   run = (args, input) => spawned(args, execFile, input),
   random = randomBytes,
 }) => {
-  const real = { ...fixed({ project, region }), account, choices };
+  const real = {
+    ...fixed({ project, region }),
+    account,
+    projectNumber: number,
+    choices,
+  };
   const symbolic = {
     ...real,
     build: "<build-identity>",
     push: "<push-identity>",
     account: "<selected-account>",
   };
-  const command = (id, facts, member) => {
+  const command = (id, facts, member, etag) => {
     const action = Object.hasOwn(changes, `${id}`) ? changes[id] : undefined;
     if (typeof id != "string" || !commands.includes(action?.kind))
       throw new Error("That is not a change project setup makes.");
     return [
-      ...action.argv(facts, member(action.who)),
+      ...action.argv(facts, member(action.who), etag),
       // Unless the project is the command's own argument.
       ...(action.named ? [] : [`--project=${project}`]),
       `--account=${facts.account}`,
@@ -110,6 +136,7 @@ export default ({
       id,
       symbolic,
       (who) => ({ build: symbolic.build, operator: symbolic.account })[who],
+      "<etag-as-read>",
     )
       // As a shell takes an argument with a space in it, or with quotes.
       .map((arg) =>
@@ -133,10 +160,34 @@ export default ({
     // The mark that a login has its password is made only by the run that
     // gave it.
     if (after && flow.stage != after) throw order();
+    if (kind == "claim") {
+      if (flow.stage) throw order();
+      try {
+        const etag = changes[id].etag(
+          JSON.parse(
+            await run([
+              ...changes[id].read(real),
+              `--project=${project}`,
+              `--account=${account}`,
+              "--format=json",
+            ]),
+          ),
+          real,
+        );
+        if (etag === undefined)
+          return { failed: "it is not as empty as it was read" };
+        await run(command(id, real, () => undefined, etag));
+        flow.stage = "claimed";
+        return {};
+      } catch (error) {
+        return { failed: why(error) };
+      }
+    }
     let input;
     if (kind == "password-version") {
-      // Once: a password is never made twice by one run.
-      if (flow.stage) throw order();
+      // Once, and only by the run whose mark was made: a password is
+      // never made twice by one run, and never by two.
+      if (flow.stage != "claimed") throw order();
       input = flow.password = hexadecimal(random(32));
     }
     if (kind == "sql-password") {

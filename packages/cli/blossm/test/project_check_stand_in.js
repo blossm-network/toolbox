@@ -136,6 +136,7 @@ export const ready = () => ({
     databaseVersion: "POSTGRES_17",
     state: "RUNNABLE",
     settings: {
+      activationPolicy: "ALWAYS",
       tier: "db-custom-2-7680",
       edition: "ENTERPRISE",
       availabilityType: "ZONAL",
@@ -158,8 +159,11 @@ export const ready = () => ({
   },
   [`sql databases describe blossm --instance=blossm-pg --project=${P}`]: {
     name: "blossm",
+    instance: "blossm-pg",
+    project: P,
   },
   [`secrets describe blossm-postgres-password --project=${P}`]: {
+    name: `projects/${N}/secrets/blossm-postgres-password`,
     replication: { userManaged: { replicas: [{ location: R }] } },
     labels: { "blossm-password-state": "paired-v1" },
   },
