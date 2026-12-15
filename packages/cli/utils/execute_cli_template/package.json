@@ -1,6 +1,6 @@
 {
   "name": "@blossm/execute-cli-template",
-  "version": "0.0.88",
+  "version": "0.0.89",
   "description": "Queues a procedure for execution.",
   "main": "index.js",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/cli-root-dir": "^0.0.17",
     "@blossm/gcp-queue": "^0.0.40",
-    "@blossm/merge-cli-template": "^0.0.684",
+    "@blossm/merge-cli-template": "^0.0.685",
     "@blossm/normalize-cli": "^0.0.23",
     "@blossm/robo-say": "^0.0.12",
     "@blossm/task-queue": "^0.0.2",
