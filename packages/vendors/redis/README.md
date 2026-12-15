@@ -22,8 +22,9 @@ There is no plaintext or unauthenticated mode.
 
 While no connection is ready, the same API answers from a process-local cache
 with the same TTLs. A connection is retired, never reused, when it fails, is
-not ready (TCP, TLS and AUTH together) within five seconds, or leaves a reply
-unanswered for a second, so nothing sent on it can run later. A new one is
+not ready (TCP, TLS and AUTH together) within five seconds, leaves a reply
+unanswered for a second, or rejects a command, so nothing sent on it can run
+later and a read never misses what a failed write cached locally. A new one is
 tried after a wait that doubles from half a second up to thirty seconds. The
 fallback is not shared between instances, and entries written during an outage
 are not copied into Redis when it returns. Cache functions do not throw for a

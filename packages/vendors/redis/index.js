@@ -161,8 +161,10 @@ const remotely = async (command) => {
     ]);
     return true;
   } catch (error) {
-    if (error.code === "ETIMEDOUT") retireUsed(error);
-    else unavailable(error);
+    // Whatever failed, the local cache answers now, and must go on answering
+    // until a new connection is ready: a read sent to this one would not see
+    // what was just cached locally.
+    retireUsed(error);
     return false;
   } finally {
     clearTimeout(timer);

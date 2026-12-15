@@ -417,6 +417,23 @@ describe("Redis cache", () => {
       assert.equal(server.entries.get("after").value, JSON.stringify(value));
       assert.deepEqual(await cache.readObject("after"), value);
     });
+    it("reads back a value whose write Redis rejected", async () => {
+      const server = await serve();
+      const cache = await connect(server);
+      server.behaviour.rejectOn = "SET";
+      await cache.writeObject("key", value, { seconds: 60 });
+      assert.deepEqual(await cache.readObject("key"), value);
+      assert.equal(server.entries.size, 0);
+      assert.ok(!server.commands.includes("GET"));
+      assert.equal(clients[0].isOpen, false);
+      assert.deepEqual(lines.slice(1), [
+        "Redis unavailable, caching locally (SimpleError)",
+      ]);
+      server.behaviour.rejectOn = undefined;
+      await logged("Redis ready", 2);
+      await cache.writeObject("after", value, { seconds: 60 });
+      assert.equal(server.entries.get("after").value, JSON.stringify(value));
+    });
     // Only the server holds this, so reading it proves a Redis round trip.
     const held = (server, key) =>
       server.entries.set(key, {
