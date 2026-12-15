@@ -491,24 +491,25 @@ describe("Redis cache", () => {
       assert.ok(!server.commands.includes("GET"));
       assert.equal(clients[0].isOpen, false);
     });
-    it("retires a connection whose server turns read-only, then reconnects", async () => {
-      const server = await serve();
-      const cache = await connect(server);
-      server.behaviour.readOnly = true;
-      await cache.writeObject("key", value, { seconds: 60 });
-      assert.deepEqual(await cache.readObject("key"), value);
-      assert.equal(server.entries.size, 0);
-      assert.ok(!server.commands.includes("GET"));
-      assert.equal(clients[0].isOpen, false);
-      assert.deepEqual(lines.slice(1), [
-        "Redis unavailable, caching locally (SimpleError)",
-      ]);
-      server.behaviour.readOnly = false;
-      await logged("Redis ready", 2);
-      assert.equal(clients.length, 2);
-      await cache.writeObject("after", value, { seconds: 60 });
-      assert.equal(server.entries.get("after").value, JSON.stringify(value));
-    });
+    for (const reply of ["READONLY", "OOM"])
+      it(`retires a connection whose server refuses writes with ${reply}, then reconnects`, async () => {
+        const server = await serve();
+        const cache = await connect(server);
+        server.behaviour.refuseWrites = reply;
+        await cache.writeObject("key", value, { seconds: 60 });
+        assert.deepEqual(await cache.readObject("key"), value);
+        assert.equal(server.entries.size, 0);
+        assert.ok(!server.commands.includes("GET"));
+        assert.equal(clients[0].isOpen, false);
+        assert.deepEqual(lines.slice(1), [
+          "Redis unavailable, caching locally (SimpleError)",
+        ]);
+        server.behaviour.refuseWrites = undefined;
+        await logged("Redis ready", 2);
+        assert.equal(clients.length, 2);
+        await cache.writeObject("after", value, { seconds: 60 });
+        assert.equal(server.entries.get("after").value, JSON.stringify(value));
+      });
     it("keeps the connection when Redis answers one key with an error", async () => {
       const server = await serve();
       const cache = await connect(server);
