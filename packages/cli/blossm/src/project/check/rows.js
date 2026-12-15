@@ -381,6 +381,9 @@ export default async ({
   // The zone and the signing keys the procedures share, as the project
   // contract describes them for these.
   const reach = dnsAndKeys(shared);
+  // In the order setup sees to them, whichever procedure asks for which:
+  // the zone, what is held on it, and each ring with its keys after it.
+  for (const row of Object.values(reach.rows)) await held(row);
 
   // What each procedure asks for itself.
   const seen = new Set();
@@ -457,12 +460,9 @@ export default async ({
       if (seen.has(id)) continue;
       seen.add(id);
       const stored = ring == secretsRing.name;
-      // A key that signs is one setup makes, with its ring: read by the
-      // rows setup reads it by.
-      if (expected == keyShapes.sign) {
-        for (const row of reach.of({ ring, name, location })) await held(row);
-        continue;
-      }
+      // A key that signs is one setup makes, with its ring: read above,
+      // by the rows setup reads it by.
+      if (expected == keyShapes.sign) continue;
       await tell(
         stored ? "secretKeys" : "applicationKeys",
         stored ? `stored secret ${name}` : `key ${ring}/${name}`,
@@ -488,11 +488,7 @@ export default async ({
 
     // What only a gateway needs: a name the world can reach it by.
     if (gateways.includes(kind)) {
-      // The zone and what the build identity holds on it, as setup reads
-      // them.
       const { domain } = shared.zone;
-      await held(reach.rows["dns:zone"]);
-      await held(reach.rows["dns:zoneAdmin"]);
       say(
         "dnsDelegation",
         "DNS delegation",

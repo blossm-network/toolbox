@@ -10,6 +10,7 @@ import {
   fixed,
   gateways,
   keyShapes,
+  names,
   sharedKeys,
   slices,
   withRole,
@@ -152,19 +153,19 @@ describe("What procedures share by name: a zone and the keys they sign with", ()
             { ring: "jwt", name: "access", use: "sign" },
             { name: "b", use: "sign" },
           ],
-          "at: keys[1].ring must be 1 to 63 letters, digits, dashes and underscores.",
+          "at: keys[1].ring must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.",
         ],
         [
           [{ ring: SAID, name: "access", use: "sign" }],
-          "at: keys[0].ring must be 1 to 63 letters, digits, dashes and underscores.",
+          "at: keys[0].ring must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.",
         ],
         [
           [{ ring: "jwt", name: "a".repeat(64), use: "sign" }],
-          "at: keys[0].name must be 1 to 63 letters, digits, dashes and underscores.",
+          "at: keys[0].name must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.",
         ],
         [
           [{ ring: "jwt", name: ["access"], use: "sign" }],
-          "at: keys[0].name must be 1 to 63 letters, digits, dashes and underscores.",
+          "at: keys[0].name must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.",
         ],
         [
           [{ ring: "jwt", name: "access", location: "US", use: "sign" }],
@@ -297,6 +298,66 @@ describe("What procedures share by name: a zone and the keys they sign with", ()
               error.message ==
               "one: keys[0].ring is secrets-bucket, which holds the keys of stored secrets alone: a key that signs or verifies is kept in another ring.",
           );
+      // Nor in the ring a deployment makes for an event store among them,
+      // whatever the key is called: its keys are the deployment's.
+      const store = names.blockRing(
+        names.service({
+          region: R,
+          operationName: "bird-animals-event-store",
+          operationHash: "abc123",
+        }),
+      );
+      assert.equal(
+        store,
+        "us-east1-bird-animals-event-store-abc123-blockchain",
+      );
+      for (const name of ["producer", "private", "another"])
+        for (const use of ["sign", "verify"])
+          assert.throws(
+            () =>
+              sharedKeys(
+                [
+                  {
+                    at: "one",
+                    keys: [{ ring: "jwt", name: "a", use: "sign" }],
+                  },
+                  { at: "two", keys: [{ ring: store, name, use }] },
+                ],
+                { reserved: ["other-blockchain", store] },
+              ),
+            (error) =>
+              error.message ==
+              "two: keys[0].ring is the key ring a deployment makes for an event store's own keys: a key that signs or verifies is kept in another ring.",
+          );
+      // A ring of that name elsewhere than `global` is another ring, one
+      // that encrypts there is the deployment's, and with no such store
+      // among the procedures the ring is anyone's.
+      assert.deepEqual(
+        sharedKeys(
+          [
+            {
+              at: "one",
+              keys: [
+                {
+                  ring: store,
+                  name: "producer",
+                  location: "us-east1",
+                  use: "sign",
+                },
+                { ring: store, name: "private", use: "encrypt" },
+              ],
+            },
+          ],
+          { reserved: [store] },
+        ),
+        [{ location: "us-east1", ring: store, name: "producer" }],
+      );
+      assert.deepEqual(
+        sharedKeys([
+          { at: "one", keys: [{ ring: store, name: "producer", use: "sign" }] },
+        ]),
+        [{ location: "global", ring: store, name: "producer" }],
+      );
       // What is malformed is refused before anything else is said of it.
       assert.throws(
         () => sharedKeys([{ at: "one", keys: [{ ring: "jwt", name: "a" }] }]),
@@ -395,13 +456,6 @@ describe("What procedures share by name: a zone and the keys they sign with", ()
       assert.equal(
         rows["kms:key:global/jwt/access"].absent,
         "kms:key:global/jwt/access",
-      );
-      // The rows of one key.
-      assert.deepEqual(
-        all()
-          .of(keys[2])
-          .map(({ id }) => id),
-        ["kms:ring:us-east1/audit", "kms:key:us-east1/audit/access"],
       );
     });
 

@@ -248,7 +248,7 @@ describe("Caller bindings", () => {
     ])
       assert.throws(
         () => rendered({ procedure: "fact", keys: [key] }),
-        /keys needs/,
+        /^Error: blossm\.yaml: keys\[0\]\.(ring|use) must be /,
       );
     // Every use the project contract knows a key's shape for is one a
     // deployment grants, and there is no other.
@@ -260,14 +260,16 @@ describe("Caller bindings", () => {
         }).some((line) => line.startsWith("kms keys global/jwt/access ")),
         use,
       );
-    assert.throws(
-      () =>
-        rendered({
-          procedure: "fact",
-          keys: [{ ring: "jwt", name: "access", use: "sign" }, {}],
-        }),
-      new RegExp(`a use of ${Object.keys(keyShapes).join(", ")}\\.$`),
-    );
+    // What goes into a command is a name of its kind and nothing else.
+    for (const key of [
+      { ring: "--project=another", name: "access", use: "sign" },
+      { ring: "jwt", name: "a b", use: "sign" },
+      { ring: "jwt", name: "access", location: "global --quiet", use: "sign" },
+    ])
+      assert.throws(
+        () => rendered({ procedure: "fact", keys: [key] }),
+        /^Error: blossm\.yaml: keys\[0\]\.(ring|name|location) must be /,
+      );
   });
 
   it("grants read of the buckets a procedure uses, and no other", () => {
