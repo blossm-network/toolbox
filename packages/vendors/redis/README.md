@@ -22,11 +22,18 @@ There is no plaintext or unauthenticated mode.
 
 While no connection is ready, the same API answers from a process-local cache
 with the same TTLs. A connection is retired, never reused, when it fails, is
-not ready (TCP, TLS and AUTH together) within five seconds, leaves a reply
-unanswered for a second, or rejects a command, so nothing sent on it can run
-later and a read never misses what a failed write cached locally. A new one is
+not ready (TCP, TLS and AUTH together) within five seconds, or leaves a reply
+unanswered for a second, so nothing sent on it can run later. A new one is
 tried after a wait that doubles from half a second up to thirty seconds. The
 fallback is not shared between instances, and entries written during an outage
-are not copied into Redis when it returns. Cache functions do not throw for a
-Redis failure. Logs say only that Redis is ready or unavailable, with the
-error's code or class.
+are not copied into Redis when it returns. Logs say only that Redis is ready,
+unavailable or refused a command, with the error's code or class.
+
+## Errors
+
+- A Redis outage never throws: the local cache answers.
+- An error reply from Redis, or a stored value this cache did not write, is
+  about one key. The connection stays, a read is a miss, a write or touch is
+  skipped, and nothing is cached locally for that key.
+- A value that is not JSON-serializable, or a TTL that is not a positive
+  integer, throws a `TypeError` to the caller, with or without Redis.
