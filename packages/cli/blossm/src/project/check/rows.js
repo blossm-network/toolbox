@@ -10,6 +10,7 @@ import {
   keyShapes,
   lacking,
   names,
+  procedureSubnet,
   pushIdentity,
   repositoryOf,
   satelliteAttachment,
@@ -434,22 +435,7 @@ export default async ({
     }
 
     if (run.vpcNetwork)
-      await tell(
-        "vpcNetwork",
-        `subnet ${run.vpcNetwork.subnet}`,
-        [
-          "compute",
-          "networks",
-          "subnets",
-          "describe",
-          run.vpcNetwork.subnet,
-          `--region=${region}`,
-        ],
-        (found) =>
-          `${found.network}`.split("/").pop() == run.vpcNetwork.network
-            ? []
-            : ["DRIFT", `not of the network ${run.vpcNetwork.network}`],
-      );
+      await told(report, procedureSubnet(run.vpcNetwork), facts);
 
     // The keys the procedure declares, and the secret a command gateway reads.
     const keys = [
