@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import yaml from "yaml";
 
+import { noLegacyNetworking } from "../../utils/merge_cli_template/src/deployment_config.js";
+
 const generator = readFileSync(
   new URL("../../utils/merge_cli_template/index.js", import.meta.url),
   "utf8",
@@ -20,10 +22,6 @@ const registry = new Function(
   "containerRegistery",
   `${registryFn}${selection}; return baseContainerRegistery;`,
 );
-
-const readers = new Function(
-  `${generator.slice(generator.indexOf("const envRedisHost ="), generator.indexOf("const envPublicKeyUrl ="))}; return { envRedisHost, envRedisPort };`,
-)();
 
 // What `blossm init` writes for a network built around another's core:
 // test/init.js holds init to this file exactly.
@@ -50,20 +48,13 @@ describe("Starter configuration contracts", () => {
       ])
         assert.equal(registry(config, env, "local-registry"), "local-registry");
   });
-  it("names no cache, which the generator reads as none", () => {
+  it("names no cache, no connector and no service network, which a deployment reads as none", () => {
     const config = starter();
     assert(!("cache" in config.vendors) && !("cache" in config.defaults));
-    const args = { config, env: "development" };
-    assert.equal(readers.envRedisHost(args), undefined);
-    assert.equal(readers.envRedisPort(args), undefined);
-    config.vendors.cache = {
-      redis: {
-        host: { development: "redis.example.test" },
-        port: { development: 6379 },
-      },
-    };
-    assert.equal(readers.envRedisHost(args), "redis.example.test");
-    assert.equal(readers.envRedisPort(args), 6379);
+    assert(!("vpcConnectors" in config.vendors.cloud.gcp));
+    noLegacyNetworking(config);
+    const setup = config.vendors.cloud.gcp.projectSetup?.development ?? {};
+    assert(!("serviceNetworking" in setup));
   });
   for (const domain of ["session", "challenge"]) {
     it(`keeps the ${domain} gateway identity aligned with its directory`, () => {

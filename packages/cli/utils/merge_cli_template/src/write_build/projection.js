@@ -56,8 +56,6 @@ export default ({
   runIntegrationTests,
   runBaseIntegrationTests,
   dependencyKeyEnvironmentVariables,
-  redisHost,
-  redisPort,
   strict,
   checkInPath,
   checkInSchedule,
@@ -123,8 +121,6 @@ export default ({
             project,
             network,
             envUriSpecifier,
-            redisHost,
-            redisPort,
             env: {
               NAME: name,
               ...dependencyKeyEnvironmentVariables,

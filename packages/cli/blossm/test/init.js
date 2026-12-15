@@ -223,8 +223,8 @@ runtimeServiceAccounts:
             own.run.serviceAccount,
             `${name}@${P}.iam.gserviceaccount.com`,
           );
-          // Stated as none, which is not the same as not stated.
-          assert.equal(own.run.vpcConnector, null);
+          // Attached to nothing: init writes no switch of the cache.
+          assert.equal(own.run.redis, false);
           assert.equal(own.run.ingress, "all");
           if (/_store$/.test(at))
             assert.equal(

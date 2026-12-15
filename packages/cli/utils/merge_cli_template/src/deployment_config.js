@@ -1,11 +1,15 @@
 import { isIPv4 } from "node:net";
 
-import { accountName, repositoryOf } from "@blossm/gcp-project-contract";
+import {
+  accountName,
+  repositoryOf,
+  serviceNetwork,
+  serviceNetworkingOf,
+} from "@blossm/gcp-project-contract";
 
 // Reads and validates the deployment profile in config.yaml. There is one
-// profile: a named build identity, an Artifact Registry repository, a VPC
-// connector that is named or said to be none, and a runtime identity of each
-// procedure's own. Nothing stands in for one that is left out. Invalid
+// profile: a named build identity, an Artifact Registry repository and a
+// runtime identity of each procedure's own. Nothing stands in for one that is left out. Invalid
 // values throw here, before a build description is written or submitted.
 const fail = (path, expectation, file = "config.yaml") => {
   throw new Error(`${file} ${path} must be ${expectation}.`);
@@ -211,23 +215,50 @@ const loadBalancer = ({ env, config }) => {
   return { urlMap, certificateMap, securityPolicy, address };
 };
 
+// What config.yaml once said and no longer may: a VPC connector, which no
+// service is attached through, and where a cache is, which a service now
+// reads from the two secrets `blossm project setup` writes. Either would
+// read as still in force, so each is refused wherever it is, whatever it
+// says.
+export const noLegacyNetworking = (config) => {
+  if (Object.hasOwn(config?.vendors?.cloud?.gcp ?? {}, "vpcConnectors"))
+    throw new Error(
+      "config.yaml vendors.cloud.gcp.vpcConnectors must be removed: no service is attached through a VPC connector. A service reaches the cache over Direct VPC, with projectSetup.<env>.serviceNetworking.redis.",
+    );
+  if (Object.hasOwn(config?.vendors ?? {}, "cache"))
+    throw new Error(
+      "config.yaml vendors.cache must be removed: a service is told where the cache is by the secrets blossm project setup writes, with vendors.cloud.gcp.projectSetup.<env>.serviceNetworking.redis.",
+    );
+};
+
+// The variables a service is told of the cache with, and the two it once
+// was: none is a procedure's to set.
+const reserved = [
+  ...Object.values(serviceNetwork.redis.env),
+  "REDIS_HOST",
+  "REDIS_PORT",
+];
+export const reservedVariables = (maps) => {
+  for (const [key, map] of Object.entries(maps))
+    for (const name of reserved)
+      if (map && Object.hasOwn(map, name))
+        throw new Error(
+          `blossm.yaml ${key} must not set ${name}: a deployment sets what a service is told of the cache.`,
+        );
+};
+
 // Cloud Run options. An undefined entry lets the deploy step keep Cloud
-// Run's own default. The VPC connector is always said: a name, or `null`
-// for none, which the deploy step enforces with `--clear-vpc-connector`.
+// Run's own default. `redis` is whether the service is attached to the
+// cache: the switch is on, the procedure is of a kind that uses it, and it
+// names no network of its own, which always wins.
 // `procedure` is the parsed blossm.yaml of the procedure being deployed.
 export const cloudRun = ({ env, config, procedure = {} }) => {
-  const connectors = config.vendors.cloud.gcp.vpcConnectors;
-  const vpcConnector =
-    connectors && Object.hasOwn(connectors, env) ? connectors[env] : undefined;
-  if (
-    vpcConnector === undefined ||
-    (vpcConnector != null &&
-      !(
-        typeof vpcConnector == "string" &&
-        /^[a-z][a-z0-9/-]*$/.test(vpcConnector)
-      ))
-  )
-    fail(`vendors.cloud.gcp.vpcConnectors.${env}`, "a connector name or null");
+  noLegacyNetworking(config);
+  const vpcNetwork = procedureNetwork({ env, procedure });
+  const redis =
+    !vpcNetwork &&
+    serviceNetworkingOf(config, env)?.redis === true &&
+    serviceNetwork.redis.consumers.includes(procedure.procedure);
   const maxInstances = optional(
     config,
     "maxInstances",
@@ -251,8 +282,8 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
     );
   return {
     serviceAccount: runtimeAccount({ env, config, procedure }),
-    vpcConnector,
-    vpcNetwork: procedureNetwork({ env, procedure }),
+    vpcNetwork,
+    redis,
     ingress: optional(
       config,
       "ingress",

@@ -12,6 +12,7 @@ export const deployment = async ({
   execFileSync = () => {},
   testCliTemplate = async () => {},
   ensureRuntimeIdentity = () => {},
+  preflight,
 } = {}) => {
   const removed = [];
   const logs = [];
@@ -38,7 +39,11 @@ export const deployment = async ({
     console: { log: (...args) => logs.push(args) },
   });
   return {
-    run: () => deploy({ domain: "command", dir: "/templates" })([], () => ({})),
+    run: () =>
+      deploy({ domain: "command", dir: "/templates", preflight })(
+        [],
+        () => ({}),
+      ),
     removed,
     logs,
   };
@@ -121,5 +126,40 @@ describe("CLI deployment result", () => {
         line.includes("start@test.iam.gserviceaccount.com"),
       ),
     );
+  });
+  it("reads what the project must hold before either, in a dry run too, and a refusal changes nothing", async () => {
+    for (const input of [{}, { dryRun: true }]) {
+      const order = [];
+      const fixture = (preflight) =>
+        deployment({
+          input,
+          execFileSync: () => order.push("submit"),
+          ensureRuntimeIdentity: () => void order.push("identity"),
+          preflight,
+        });
+      const read = await fixture(async ({ config, env }) => {
+        assert.equal(config.vendors.cloud.gcp.projects[env], "test");
+        order.push("preflight");
+      });
+      await read.run();
+      assert.deepStrictEqual(order, ["preflight", "identity", "submit"]);
+      order.length = 0;
+      const refusal = new Error("Nothing was deployed");
+      const refused = await fixture(async () => {
+        throw refusal;
+      });
+      await assert.rejects(refused.run(), (error) => error === refusal);
+      assert.deepStrictEqual(order, []);
+      assert(refused.removed.includes("/fixture/build"));
+    }
+  });
+  it("reads nothing of the project for a build that only tests", async () => {
+    let read = false;
+    const fixture = await deployment({
+      input: { unitTest: true },
+      preflight: async () => (read = true),
+    });
+    await fixture.run();
+    assert.equal(read, false);
   });
 });

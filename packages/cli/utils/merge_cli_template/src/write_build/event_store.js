@@ -68,8 +68,6 @@ export default ({
   runIntegrationTests,
   runBaseIntegrationTests,
   dependencyKeyEnvironmentVariables,
-  redisHost,
-  redisPort,
   strict,
   checkInPath,
   checkInSchedule,
@@ -236,8 +234,6 @@ export default ({
             envUriSpecifier,
             network,
             nodeEnv: env,
-            redisHost,
-            redisPort,
             env: {
               DOMAIN: domain,
               SERVICE: service,

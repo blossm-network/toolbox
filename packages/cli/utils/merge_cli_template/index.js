@@ -44,6 +44,7 @@ import {
   registry,
   buildServiceAccount,
   cloudRun,
+  reservedVariables,
 } from "./src/deployment_config.js";
 
 const envDependencyKeyEnvironmentVariables = ({ env, config }) => {
@@ -95,48 +96,6 @@ const envProject = ({ env, config }) => {
       return "";
   }
 };
-const envRedisHost = ({ env, config }) => {
-  if (
-    !config.vendors.cache ||
-    !config.vendors.cache.redis ||
-    !config.vendors.cache.redis.host
-  )
-    return;
-  switch (env) {
-    case "production":
-      return config.vendors.cache.redis.host.production;
-    case "sandbox":
-      return config.vendors.cache.redis.host.sandbox;
-    case "staging":
-      return config.vendors.cache.redis.host.staging;
-    case "development":
-      return config.vendors.cache.redis.host.development;
-    default:
-      return "";
-  }
-};
-
-const envRedisPort = ({ env, config }) => {
-  if (
-    !config.vendors.cache ||
-    !config.vendors.cache.redis ||
-    !config.vendors.cache.redis.port
-  )
-    return;
-  switch (env) {
-    case "production":
-      return config.vendors.cache.redis.port.production;
-    case "sandbox":
-      return config.vendors.cache.redis.port.sandbox;
-    case "staging":
-      return config.vendors.cache.redis.port.staging;
-    case "development":
-      return config.vendors.cache.redis.port.development;
-    default:
-      return "";
-  }
-};
-
 // An environment of one network talks to the same environment of another, so
 // the core network takes this environment's prefix whether or not it is this
 // network.
@@ -768,6 +727,7 @@ const configure = async (workingDir, configFn, env, strict) => {
     const name = config.name;
     const envVars = config.env && config.env[env];
     const devEnvVars = config.devEnv && config.devEnv[env];
+    reservedVariables({ env: envVars, devEnv: devEnvVars });
 
     const dependencyKeyEnvironmentVariables =
       envDependencyKeyEnvironmentVariables({ env, config: blossmConfig });
@@ -775,9 +735,6 @@ const configure = async (workingDir, configFn, env, strict) => {
     const rolesBucket = envRolesBucket({ env, config: blossmConfig });
     const secretBucket = envSecretsBucket({ env, config: blossmConfig });
     const publicKeyUrl = envPublicKeyUrl({ env, config: blossmConfig });
-
-    const redisHost = envRedisHost({ env, config: blossmConfig });
-    const redisPort = envRedisPort({ env, config: blossmConfig });
 
     const secretBucketKeyLocation = secretsRing.location;
     const secretBucketKeyRing = secretsRing.name;
@@ -843,8 +800,6 @@ const configure = async (workingDir, configFn, env, strict) => {
       procedure,
       network,
       host,
-      redisHost,
-      redisPort,
       timeout: configTimeout({ config, blossmConfig }),
       memory: configMemory({ config, blossmConfig }),
       // A PostgreSQL store needs no Mongo connection settings.

@@ -284,7 +284,7 @@ The `config.yaml` init writes is for one environment and one way of running it:
 * Each procedure runs as an identity of its own, named under `runtimeServiceAccounts` in its `blossm.yaml`. **config.yaml** names none for them to share, and a procedure's first deployment makes its identity. The name is made from where the procedure is in the workspace, as `bird-chirp-811f26` for `services/animals/domains/bird/commands/chirp`, and every `blossm <procedure> init` writes one for each environment **config.yaml** names a project for. A deployment is refused for a procedure that names none, and for a **config.yaml** that still names one under `vendors.cloud.gcp.runtimeServiceAccounts`.
 * Images are kept in the project's Artifact Registry repository, `blossm`.
 * Events and views are kept in PostgreSQL, each in a database of its own with its own login and password secret.
-* There is no VPC connector: `vpcConnectors` says `null`.
+* No service is on a VPC network, and there is no cache: init writes no `projectSetup.<env>.serviceNetworking`. A **config.yaml** that names `vendors.cloud.gcp.vpcConnectors` or `vendors.cache`, whatever either says, is refused.
 
 Three things init cannot know are left empty for you to fill in:
 
@@ -818,6 +818,59 @@ None of this part has been run against a real project, and **no satellite has ye
 
 A first acceptance needs one real core and one real satellite: the role given by setup, a generated build that pulls a core dependency, the core application's own registration of the network, a forwarding gateway deployed, and a call that reaches the core through it. Until then the honest verdict is the one the check prints: `CORE ATTACHMENT UNPROVEN`.
 
+## The cache, and the network services reach it over
+
+Six kinds of procedure keep a connection token or a principal's permissions in a cache: `command`, `fact`, `projection`, `command-gateway`, `fact-gateway` and `view-gateway`. With nothing said, each instance keeps its own in memory. To have them share one in Redis, say so in **config.yaml**, under the environment's `projectSetup`:
+
+```yaml
+vendors:
+  cloud:
+    gcp:
+      projectSetup:
+        development:
+          serviceNetworking:
+            redis: true
+            fixedEgress: false
+```
+
+The block holds exactly these two switches, each `true` or `false`, or is left out. Left out, nothing here exists: no row, no read, no role and no action, and `blossm init` writes none. `fixedEgress: true` is refused before anything is read: a fixed outbound address is not in this release.
+
+### What setup makes
+
+With `redis: true`, `blossm project setup` plans every step at once and makes them in this order, reading the project again after each:
+
+1. The APIs `compute`, `redis` and `servicenetworking`, and the roles you need to read what follows: `roles/compute.networkViewer`, `roles/redis.viewer`, `roles/secretmanager.viewer` and `roles/servicenetworking.viewer`.
+2. The network `blossm-services`, in custom mode, and its subnet `blossm-services` in the region, with Private Google Access.
+3. The range `blossm-private-services`, a `/24` Google chooses, and the private services connection over it.
+4. Two egress rules for the tag `blossm-redis`: `blossm-redis-egress` allows TCP 6378 to that range, and `blossm-private-egress-deny` denies every other private destination.
+5. The secrets `blossm-redis-connection` and `blossm-redis-auth`, and `roles/secretmanager.admin` on each for the build identity.
+6. The instance `blossm-cache`: Redis 7.2, Basic tier, 1 GiB, AUTH and TLS required, no persistence.
+7. Version 1 of each secret, once the instance is ready: where it is and what verifies it, and its AUTH string.
+
+The subnet's range is yours to choose, and is given only on the run that makes the subnet:
+
+```
+blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
+```
+
+It must be a private range of `/26` or larger that nothing in the project uses: setup reads every subnet and reserved range first, and makes no subnet over one that overlaps. The range is never printed or written anywhere. The instance is billed from the moment it is made, so setup shows what it would make and makes it only once you type `CREATE blossm-cache IN <project>` at a terminal.
+
+Setup never deletes, updates, forces or replaces anything, and never reads what a secret holds. A thing that is there and is not as it would have made it is in `DRIFT`, and nothing is changed until you have dealt with it. A run that is interrupted is run again: it makes only what is left. What the two secrets hold is `EXTERNAL` in every later run, since only a service that connects with them shows they are right. No address, range, certificate, AUTH string or member appears in a row, a plan, a log or an error.
+
+### What a deployment does
+
+Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. A build that only tests reads nothing.
+
+Each of the six kinds is then deployed onto `blossm-services` with `--vpc-egress=private-ranges-only` and the tag `blossm-redis`, its runtime identity is given `roles/secretmanager.secretAccessor` on the two secrets alone, and the two are bound as `REDIS_CONNECTION` and `REDIS_PASSWORD`, each at version 1. Every other procedure, and every procedure with the switch off or the block left out, is deployed with `--clear-network` and both variables removed. A procedure that names a network of its own under `vpcEgress` in its **blossm.yaml** always keeps that network, and is never attached to the cache. A deployment adds and removes its own secret bindings by name, and leaves any other a service has. No procedure may set `REDIS_CONNECTION`, `REDIS_PASSWORD`, `REDIS_HOST` or `REDIS_PORT` under `env` or `devEnv`.
+
+### Turning it off
+
+`redis: false` changes new revisions only: deploy the six kinds again, and see that no old revision still takes traffic. Setup removes nothing. With the block there and the switch off, `blossm project check` and `blossm project setup` read only what may still be billed, the instance and the two secrets, and say `RETAINED RESOURCES MAY STILL BILL` while any is there. Deleting them is yours.
+
+### What is assumed about gcloud here
+
+None of this has been run against a real project. Every command and every answer was held against a stand-in for gcloud. A first real run shows whether each read answers in the form taken here, whether the private services connection is ready when its command returns, whether the instance says its persistence is off, and whether a service connects over TLS with what the secrets hold.
+
 1. [Compute](#compute)
 2. [Databases](#databases)
 
@@ -914,13 +967,7 @@ Once you own the domain, a Domain property for one of its subdomains, such as de
 
 #### VPC
 
-Create a private network for your serverless procedures to interact with one another through.
-
-1. In the `development` project:
-    * In **VPC network > Serverless VPC** access, enable Serverless VPC access API.
-    * Create a connector named **"us-central1-network"** in the us-central1 region under the default network with ip range **10.8.0.0/28**.
-
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
+No procedure needs a VPC network, and none is attached through a Serverless VPC Access connector. The one network Blossm makes is the one its services reach the cache over, which `blossm project setup` makes when you turn it on: see [The cache, and the network services reach it over](#the-cache-and-the-network-services-reach-it-over).
 
 
 #### Permissions

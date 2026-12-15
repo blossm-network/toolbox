@@ -45,8 +45,13 @@ describe("The project contract", () => {
       () => deploy("--add-volume=name=data"),
       /No one has said what `gcloud run deploy --add-volume` asks/,
     );
-    assert(!deploy("--region=r").includes("vpcConnector"));
-    assert(deploy("--vpc-connector=c").includes("vpcConnector"));
+    assert(!deploy("--network=n", "--subnet=s").includes("vpcNetwork"));
+    assert(deploy("--clear-network-tags").includes("vpcNetwork"));
+    assert(deploy("--network-tags=t").includes("redisCache"));
+    // No service is attached through a connector, or has its secrets
+    // replaced as a whole.
+    for (const flag of ["--vpc-connector=c", "--set-secrets=A=b:1"])
+      assert.throws(() => deploy(flag), /No one has said what/);
   });
 
   it("finds each command a step runs, however the step runs it", () => {

@@ -285,13 +285,11 @@ export default async ({
   await told(report, baseline.rows.billingAccount, facts);
 
   // What config.yaml sets for every service alike.
-  const { vpcConnector: connector, loadBalancer } = procedures[0].run;
+  const { loadBalancer } = procedures[0].run;
 
   const needed = [
     ...apis.baseline,
-    ...(connector || procedures.some(({ run }) => run.vpcNetwork)
-      ? apis.vpc
-      : []),
+    ...(procedures.some(({ run }) => run.vpcNetwork) ? apis.vpc : []),
     ...(loadBalancer &&
     procedures.some(({ procedure }) => gateways.includes(procedure.procedure))
       ? apis.loadBalancer
@@ -377,25 +375,6 @@ export default async ({
           [procedure, name, domain, service, context].filter(Boolean).join(" "),
         )
         .join(", ")}`,
-    );
-
-  // A network every service reaches through.
-  if (connector == null)
-    say("vpcConnector", "VPC connector", "READY", "none, as config.yaml says");
-  else
-    await tell(
-      "vpcConnector",
-      `VPC connector ${connector}`,
-      [
-        "compute",
-        "networks",
-        "vpc-access",
-        "connectors",
-        "describe",
-        connector.split("/").pop(),
-        `--region=${region}`,
-      ],
-      (found) => (found.state == "READY" ? [] : ["DRIFT", "not ready"]),
     );
 
   // The zone and the signing keys the procedures share, as the project

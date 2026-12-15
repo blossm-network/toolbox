@@ -702,8 +702,8 @@ describe("blossm project setup", () => {
           /registries\.development must be an Artifact Registry path/,
         ],
         [
-          (gcp) => delete gcp.vpcConnectors,
-          /vpcConnectors\.development must be a connector name or null/,
+          (gcp) => (gcp.vpcConnectors = { development: null }),
+          /vpcConnectors must be removed/,
         ],
       ])
         await nothingAsked(

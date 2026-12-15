@@ -54,8 +54,6 @@ export default ({
   runUnitTests,
   runBaseUnitTests,
   runIntegrationTests,
-  redisHost,
-  redisPort,
   runBaseIntegrationTests,
   dependencyKeyEnvironmentVariables,
   strict,
@@ -124,8 +122,6 @@ export default ({
             network,
             region,
             project,
-            redisHost,
-            redisPort,
             nodeEnv: env,
             env: {
               NAME: name,

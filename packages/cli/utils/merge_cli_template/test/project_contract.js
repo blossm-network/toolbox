@@ -83,19 +83,18 @@ const base = {
 };
 const cloudRun = { serviceAccount: runtime, maxInstances: 1, cpu: 1 };
 const profiles = {
-  "no VPC": { cloudRun: { ...cloudRun, vpcConnector: null } },
-  "a connector": { cloudRun: { ...cloudRun, vpcConnector: "connector" } },
+  "no VPC": { cloudRun },
+  // Given to the kinds that use the cache, as `cloudRun` gives it.
+  "the cache": { cloudRun: { ...cloudRun, redis: true } },
   "a direct VPC": {
     cloudRun: {
       ...cloudRun,
-      vpcConnector: null,
       vpcNetwork: { network: "network", subnet: "subnet" },
     },
   },
   "a load balancer": {
     cloudRun: {
       ...cloudRun,
-      vpcConnector: null,
       loadBalancer: {
         urlMap: "gateways",
         certificateMap: "gateways",
@@ -105,7 +104,7 @@ const profiles = {
     },
   },
   MongoDB: {
-    cloudRun: { ...cloudRun, vpcConnector: null },
+    cloudRun,
     eventStore: "mongodb",
     viewStore: "mongodb",
     postgres: undefined,
@@ -114,7 +113,7 @@ const profiles = {
     mongodbProtocol: "mongodb+srv",
   },
   "nothing declared": {
-    cloudRun: { ...cloudRun, vpcConnector: null },
+    cloudRun,
     events: undefined,
     keys: [],
     callees: [],
@@ -132,6 +131,12 @@ const procedures = [
   "command-gateway",
   "fact-gateway",
   "view-gateway",
+];
+
+// The kinds that use the cache, written out apart from the contract.
+const cached = [
+  ...["command", "fact", "projection"],
+  ...["command-gateway", "fact-gateway", "view-gateway"],
 ];
 
 describe("What a generated build asks of a project", () => {
@@ -152,12 +157,21 @@ describe("What a generated build asks of a project", () => {
       fs.readFileSync(path.join(workingDir, "build.yaml"), "utf8"),
     ).steps;
   };
+  // A profile for one kind: only a kind that uses the cache is attached.
+  const of = (options, procedure) => ({
+    ...options,
+    procedure,
+    cloudRun: {
+      ...options.cloudRun,
+      redis: !!options.cloudRun.redis && cached.includes(procedure),
+    },
+  });
   const everyBuild = () =>
     procedures.flatMap((procedure) =>
       Object.entries(profiles).map(([profile, options]) => ({
         procedure,
         profile,
-        steps: render({ ...options, procedure }),
+        steps: render(of(options, procedure)),
       })),
     );
 
@@ -276,7 +290,10 @@ describe("What a generated build asks of a project", () => {
   // How each profile changes what a kind relies on.
   const under = {
     "no VPC": (needs) => needs,
-    "a connector": (needs) => [...needs, "vpcConnector"],
+    "the cache": (needs, kind) =>
+      cached.includes(kind)
+        ? [...needs, "redisCache", "redisSecrets", "serviceNetwork"]
+        : needs,
     "a direct VPC": (needs) => [...needs, "vpcNetwork"],
     "a load balancer": (needs, kind) =>
       gateways.includes(kind)
@@ -303,7 +320,7 @@ describe("What a generated build asks of a project", () => {
     it(`relies on exactly what is expected of each kind of procedure, with ${profile}`, () => {
       for (const procedure of procedures)
         assert.deepEqual(
-          needsOf(render({ ...profiles[profile], procedure })).sort(),
+          needsOf(render(of(profiles[profile], procedure))).sort(),
           [...new Set(under[profile](expected[procedure], procedure))].sort(),
           procedure,
         );

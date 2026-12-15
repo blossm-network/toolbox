@@ -38,11 +38,10 @@ before a build is submitted if it is missing or invalid. `PG_HOST` is the
 `/cloudsql/<instance>` socket directory, and Cloud Run binds `PG_PASSWORD` from
 the pinned Secret Manager version. The password never enters the build
 description. `src/deployment_config.js` owns that validation and the
-`vendors.cloud.gcp` registry, identity, connector, ingress and instance
-settings. Four of them a deployment cannot be without, and it fails before a
-build is written when one is missing: `registries.<env>`, an Artifact
-Registry path; `buildServiceAccounts.<env>`, the identity builds run as;
-`vpcConnectors.<env>`, a connector's name or `null`; and
+`vendors.cloud.gcp` registry, identity, ingress and instance settings. Three
+of them a deployment cannot be without, and it fails before a build is
+written when one is missing: `registries.<env>`, an Artifact Registry path;
+`buildServiceAccounts.<env>`, the identity builds run as; and
 `runtimeServiceAccounts.<env>` in the procedure's own `blossm.yaml`. Nothing
 stands in for one that is left out.
 
@@ -87,10 +86,9 @@ event and view backends is supported.
 A store left on MongoDB with no `vendors.<store>.mongodb` settings fails
 before any build with a message naming what to configure.
 
-`vpcConnectors.<env>` is always said. A name attaches that connector with
-all egress. An explicit `null` deploys with
-`--clear-vpc-connector`, because Cloud Run otherwise keeps the connector of the
-previous revision.
+No service is attached through a VPC connector. A `config.yaml` that names
+`vendors.cloud.gcp.vpcConnectors` or `vendors.cache`, whatever either says,
+fails before a build is written.
 
 Local Compose ignores the deployment connection. It starts a disposable
 PostgreSQL 17 service with public fixture credentials, and the local entrypoint
@@ -131,11 +129,16 @@ before. A firewall rule in that network can then admit the subnet's range and
 nothing else. Cloud Run offers no narrower source to match on, so give each
 such procedure a subnet of its own.
 
-`cloudRun` in `src/deployment_config.js` owns the rule. A service has the
-procedure's network, else the environment's `vpcConnectors` connector, else
-neither, and every deploy clears whichever is not in use, because Cloud Run
-keeps both across deploys. An environment the map does not name uses the
-connector setting. A configured map that is null, empty, or that holds an
+`cloudRun` in `src/deployment_config.js` owns the rule, and
+`src/write_build/cloud_run_attachment.js` the arguments. A service has the
+procedure's network; else, for one of the six kinds that use the cache with
+`projectSetup.<env>.serviceNetworking.redis` on, the services' network under
+the cache's tag and the cache's two secrets; else neither. Every deploy says
+which, with `--clear-network`, `--clear-network-tags` and `--remove-secrets`
+for what is not in use, because Cloud Run keeps all of it across deploys. A
+procedure's own network always wins. Secrets are added and removed by name
+(`--update-secrets`, `--remove-secrets`), never replaced as a whole. An
+environment the map does not name is as one with no map. A configured map that is null, empty, or that holds an
 entry without a valid `network` and `subnet` fails before a build is
 submitted. The network, subnet and firewall are operator setup; the deployment
 creates none of them.

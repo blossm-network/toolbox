@@ -36,8 +36,6 @@ export default ({
   host,
   memory,
   env,
-  redisHost,
-  redisPort,
   rolesBucket,
   secretBucket,
   secretBucketKeyLocation,
@@ -115,8 +113,6 @@ export default ({
             region,
             project,
             network,
-            redisHost,
-            redisPort,
             envUriSpecifier,
             env: {
               ...dependencyKeyEnvironmentVariables,

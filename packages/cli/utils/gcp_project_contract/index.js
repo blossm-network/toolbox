@@ -374,7 +374,7 @@ export const apis = {
   // charged to it. Without both, such a read is charged to the project
   // gcloud shares among everyone.
   quota: ["serviceusage", "cloudresourcemanager"].map(api),
-  vpc: ["compute", "vpcaccess"].map(api),
+  vpc: ["compute"].map(api),
   loadBalancer: ["compute", "certificatemanager"].map(api),
 };
 
@@ -512,7 +512,6 @@ export const capabilities = Object.fromEntries([
     "serviceNetwork",
     "redisCache",
     "redisSecrets",
-    "vpcConnector",
     "loadBalancer",
     // Given by setup only where whoever runs it names the core's project.
     "coreRegistryRead",
@@ -707,8 +706,12 @@ export const operations = {
       "--cpu",
       "--env-vars-file",
       "--labels",
-      "--clear-vpc-connector",
       "--clear-network",
+      // Each names what it adds or takes away, and nothing else a service
+      // is bound to: what it adds is asked for by the flag it comes with.
+      "--update-secrets",
+      "--remove-secrets",
+      "--network",
       "--subnet",
       "--vpc-egress",
       "--no-allow-unauthenticated",
@@ -717,10 +720,18 @@ export const operations = {
     {
       "--image": ["registry"],
       "--service-account": ["runtimeIdentity", "buildActsAsRuntime"],
-      "--add-cloudsql-instances": ["sqlInstance", "sqlDatabases", "sqlRoles"],
-      "--set-secrets": ["passwordSecrets"],
-      "--vpc-connector": ["vpcConnector"],
-      "--network": ["vpcNetwork"],
+      // A store on PostgreSQL, which is also bound its password.
+      "--add-cloudsql-instances": [
+        "sqlInstance",
+        "sqlDatabases",
+        "sqlRoles",
+        "passwordSecrets",
+      ],
+      // A network is a procedure's own, which has no tag of the cache, or
+      // the services', which only a service attached to the cache is on,
+      // under the cache's tag.
+      "--clear-network-tags": ["vpcNetwork"],
+      "--network-tags": ["serviceNetwork", "redisCache", "redisSecrets"],
       // Anyone may call the service, which an organization can forbid.
       "--no-invoker-iam-check": ["organizationPolicy"],
     },
@@ -750,6 +761,14 @@ export const operations = {
   "gcloud secrets add-iam-policy-binding": operation(
     ["secretmanager"],
     ["buildSecretAdmin", "passwordSecrets"],
+  ),
+  // And the two a service attached to the cache is given: on a secret
+  // setup made, with the role on it that setup gave the build identity.
+  ...Object.fromEntries(
+    Object.values(serviceNetwork.redis.secrets).map((secret) => [
+      `gcloud secrets add-iam-policy-binding ${secret}`,
+      operation(["secretmanager"], ["redisSecrets"]),
+    ]),
   ),
 
   "gcloud storage buckets add-iam-policy-binding": operation(

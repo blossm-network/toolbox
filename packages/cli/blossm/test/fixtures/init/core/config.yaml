@@ -28,11 +28,8 @@ vendors:
       # it alone runs as with runtimeServiceAccounts in its blossm.yaml.
       buildServiceAccounts:
         development: blossm-build@example-network-development.iam.gserviceaccount.com
-      # No VPC connector.
-      vpcConnectors:
-        development: null
-      # With no connector, services reach each other over the internet.
-      # Every service but a gateway still requires an authenticated caller.
+      # Services reach each other over the internet. Every service but a
+      # gateway still requires an authenticated caller.
       ingress:
         development: all
       # The most and the fewest instances of each service.

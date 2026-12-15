@@ -13,6 +13,8 @@ import eventStore from "./event_store.js";
 import job from "./job.js";
 import fact from "./fact.js";
 import viewComposite from "./view_composite.js";
+import { redisBindings } from "./cloud_run_attachment.js";
+import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import { rolesUpload } from "./steps/upload_roles.js";
 import callerBindings, {
   bucketBindings,
@@ -51,8 +53,6 @@ const steps = ({
   host,
   env,
   context,
-  redisHost,
-  redisPort,
   localCoreNetwork,
   localNetwork,
   bootstrapContext,
@@ -108,8 +108,6 @@ const steps = ({
         operationHash,
         serviceName,
         coreNetwork,
-        redisHost,
-        redisPort,
         env,
         uri,
         rolesBucket,
@@ -138,8 +136,6 @@ const steps = ({
         project,
         network,
         context,
-        redisHost,
-        redisPort,
         localCoreNetwork,
         localNetwork,
         host,
@@ -184,8 +180,6 @@ const steps = ({
         procedure,
         network,
         host,
-        redisHost,
-        redisPort,
         computeUrlId,
         localCoreNetwork,
         localNetwork,
@@ -232,8 +226,6 @@ const steps = ({
         localCoreNetwork,
         localNetwork,
         computeUrlId,
-        redisHost,
-        redisPort,
         containerRegistery,
         mainContainerName,
         coreNetwork,
@@ -278,8 +270,6 @@ const steps = ({
         coreNetwork,
         dependencyKeyEnvironmentVariables,
         mainContainerName,
-        redisHost,
-        redisPort,
         envUriSpecifier,
         containerRegistery,
         operationHash,
@@ -331,8 +321,6 @@ const steps = ({
         env,
         serviceName,
         uri,
-        redisHost,
-        redisPort,
         rolesBucket,
         secretBucket,
         secretBucketKeyLocation,
@@ -373,8 +361,6 @@ const steps = ({
         operationHash,
         env,
         serviceName,
-        redisHost,
-        redisPort,
         uri,
         rolesBucket,
         secretBucket,
@@ -409,8 +395,6 @@ const steps = ({
         env,
         host,
         envVars,
-        redisHost,
-        redisPort,
         timeout,
         devEnvVars,
         computeUrlId,
@@ -450,8 +434,6 @@ const steps = ({
         computeUrlId,
         dnsZone,
         coreNetwork,
-        redisHost,
-        redisPort,
         memory,
         timeout,
         env,
@@ -489,8 +471,6 @@ const steps = ({
         dnsZone,
         timeout,
         host,
-        redisHost,
-        redisPort,
         memory,
         env,
         service,
@@ -566,8 +546,6 @@ export default ({
   procedure,
   memory,
   host,
-  redisHost,
-  redisPort,
   context,
   bootstrapContext,
   envUriSpecifier,
@@ -663,6 +641,17 @@ export default ({
             }),
           ])
         : []),
+      // The cache's two secrets, let to the runtime's identity ahead of
+      // the deploy that binds them.
+      ...(strict && cloudRun?.redis
+        ? redisBindings.map((binding) =>
+            addIamPolicyBinding({
+              ...binding,
+              member: cloudRun.serviceAccount,
+              project,
+            }),
+          )
+        : []),
       ...steps({
         cloudRun,
         eventStore: eventStoreKind,
@@ -693,8 +682,6 @@ export default ({
         timeout,
         env,
         host,
-        redisHost,
-        redisPort,
         blockSchedule,
         isPublic,
         coreNetwork,

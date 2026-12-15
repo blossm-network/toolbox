@@ -19,20 +19,17 @@ export default ({
   secretBucketKeyLocation,
   secretBucketKeyRing,
   computeUrlId,
-  redisHost,
-  redisPort,
   extension,
   nodeEnv,
   env = "",
   labels = "",
   allowUnauthenticated = false,
-  // An omitted ingress is internal. No connector clears any connector a
-  // previous revision attached, because Cloud Run otherwise preserves it
-  // across deploys.
+  // An omitted ingress is internal. `redis` is whether this service is
+  // one of those attached to the cache.
   cloudRun: {
     serviceAccount,
-    vpcConnector,
     vpcNetwork,
+    redis,
     ingress = "internal",
     loadBalancer,
     maxInstances,
@@ -55,8 +52,6 @@ export default ({
     SERVICE_NAME: serviceName,
     GCP_PROJECT: project,
     GCP_REGION: region,
-    ...(redisHost && { REDIS_HOST: redisHost }),
-    ...(redisPort && { REDIS_PORT: redisPort }),
     GCP_SECRET_BUCKET: secretBucket,
     GCP_ROLES_BUCKET: rolesBucket,
     GCP_KMS_SECRET_BUCKET_KEY_LOCATION: secretBucketKeyLocation,
@@ -83,7 +78,7 @@ export default ({
         "--platform=managed",
         `--memory=${memory}`,
         `--timeout=${timeout}`,
-        ...networkArguments({ vpcNetwork, vpcConnector }),
+        ...networkArguments({ vpcNetwork, redis }),
         // Reachable ingress is never public access: internal services always
         // require an authenticated invoker. A public service turns the invoker
         // check off instead of binding allUsers, which organizations with
@@ -118,7 +113,7 @@ export default ({
         ...(cloudSqlInstance
           ? [`--add-cloudsql-instances=${cloudSqlInstance}`]
           : []),
-        ...secretArguments(secrets),
+        ...secretArguments({ secrets, redis }),
         `--project=${project}`,
         `--region=${region}`,
         "--env-vars-file=.blossm-cloud-run-env.json",

@@ -1,0 +1,59 @@
+import {
+  baseline,
+  fixed,
+  redisNetworking,
+  serviceNetworkingOf,
+} from "@blossm/gcp-project-contract";
+
+import reader from "./gcloud.js";
+import { table, toldOnce } from "./check/rows.js";
+
+// What a deployment to a project reads before it changes anything there,
+// where config.yaml has the Redis switch on: the same rows `blossm project
+// check` reads of the network the services share and the cache on it. It
+// only reads. A row that is not READY refuses the deployment, by what it is
+// called and nothing it holds, but for the one that waits on what only a
+// running service shows. With the switch off or no switches at all, nothing
+// is read. `run` stands in for gcloud in tests.
+export default async ({ config, env, run, sleep }) => {
+  const networking = serviceNetworkingOf(config, env);
+  if (!networking?.redis) return;
+  const gcp = config.vendors.cloud.gcp;
+  const project = gcp.projects[env];
+  const { read, shown } = reader({
+    projects: [project],
+    ...(run && { run }),
+    ...(sleep && { sleep }),
+  });
+  const report = table({ project, read, shown });
+  const known = fixed({ project, region: gcp.defaults.region });
+  const facts = {
+    ...known,
+    build: gcp.buildServiceAccounts?.[env] ?? known.build,
+    projectNumber: gcp.computeUrlIds?.[env],
+  };
+  const services = await read(baseline.rows.apis.read(facts));
+  // What the operator holds to read these is shown by the reads themselves.
+  const {
+    rows: { operatorNetworkRoles: _, ...rows },
+    waits,
+  } = redisNetworking(networking);
+  for (const row of Object.values(rows))
+    await toldOnce(
+      report,
+      row,
+      facts,
+      services,
+      "the project's APIs could not be read",
+    );
+  const failing = report.rows.filter(
+    ({ id, status }) =>
+      status != "READY" && !(status == "EXTERNAL" && waits.includes(id)),
+  );
+  if (failing.length)
+    throw new Error(
+      `Nothing was deployed: config.yaml has the Redis switch on, and the project is not ready for it. ${failing
+        .map(({ what, status, detail }) => `${what} is ${status}: ${detail}`)
+        .join("; ")}. Run blossm project setup --apply, then deploy again.`,
+    );
+};

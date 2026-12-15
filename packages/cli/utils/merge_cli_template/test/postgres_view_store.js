@@ -48,7 +48,7 @@ const profile = () => ({
   vendors: {
     viewStore: { postgres: { connections: { development: connection() } } },
     cloud: {
-      gcp: { vpcConnectors: { development: null } },
+      gcp: {},
     },
   },
 });
@@ -160,8 +160,8 @@ describe("PostgreSQL view-store build", () => {
     assert.deepEqual(flag(deploy, "--add-cloudsql-instances"), [
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
     ]);
-    assert.deepEqual(flag(deploy, "--set-secrets"), [
-      "--set-secrets=PG_PASSWORD=blossm-views-password:3",
+    assert.deepEqual(flag(deploy, "--update-secrets"), [
+      "--update-secrets=PG_PASSWORD=blossm-views-password:3",
     ]);
     assert.deepEqual(flag(deploy, "--service-account"), [
       "--service-account=blossm-views@blossm-network-development.iam.gserviceaccount.com",
@@ -220,7 +220,7 @@ describe("PostgreSQL view-store build", () => {
     );
     assert.deepEqual(grants(flat), []);
     assert.deepEqual(flag(deploy, "--add-cloudsql-instances"), []);
-    assert.deepEqual(flag(deploy, "--set-secrets"), []);
+    assert.deepEqual(flag(deploy, "--update-secrets"), []);
     assert.equal(variables.MONGODB_DATABASE, "team_sessions");
     assert.equal(variables.MONGODB_USER, "mongo-user");
     assert(!Object.keys(variables).some((key) => key.startsWith("PG_")));
