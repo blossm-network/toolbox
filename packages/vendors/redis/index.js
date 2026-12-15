@@ -87,6 +87,7 @@ let client;
 let retire = () => {};
 let retirements = 0;
 let reported = false;
+let refusalReported = false;
 const unavailable = (error) => {
   if (reported) return;
   reported = true;
@@ -138,6 +139,7 @@ const connect = ({ host, port, ca, password }) => {
     clearTimeout(deadline);
     retirements = 0;
     reported = false;
+    refusalReported = false;
     console.log("Redis ready");
   });
   current.connect().catch(retireCurrent);
@@ -146,7 +148,18 @@ const connect = ({ host, port, ca, password }) => {
 const configured = configuration(process.env);
 if (configured) connect(configured);
 
-// Runs a command against Redis. False means the local cache must answer.
+// Redis answered, but not with what was asked for: an error reply, or a value
+// this cache did not write. That is about one key, not the connection, so the
+// connection stays and the key is simply not cached.
+const refused = (error) => {
+  if (refusalReported) return;
+  refusalReported = true;
+  console.error(`Redis refused a command, not caching it (${kind(error)})`);
+};
+
+// Runs a command against Redis. False means the local cache must answer:
+// there is no ready connection, or this one failed and has been retired. True
+// means Redis answered, whether or not it did what was asked.
 const remotely = async (command) => {
   if (!client?.isReady) return false;
   const retireUsed = retire;
@@ -161,7 +174,11 @@ const remotely = async (command) => {
     ]);
     return true;
   } catch (error) {
-    // Whatever failed, the local cache answers now, and must go on answering
+    if (error instanceof deps.redis.ErrorReply) {
+      refused(error);
+      return true;
+    }
+    // The connection failed. The local cache answers now and goes on answering
     // until a new connection is ready: a read sent to this one would not see
     // what was just cached locally.
     retireUsed(error);
@@ -181,8 +198,13 @@ const fallbackEntry = (key) => {
 const writeObject = async (key, object, { seconds }) => {
   if (!Number.isInteger(seconds) || seconds <= 0)
     throw new TypeError("A cached object needs a positive whole TTL.");
+  // A value that cannot be stored is the caller's to hear about, whichever
+  // cache would have held it.
+  const text = JSON.stringify(object);
+  if (text === undefined)
+    throw new TypeError("A cached object must be JSON-serializable.");
   const stored = await remotely(() =>
-    client.SET(key, JSON.stringify(object), {
+    client.SET(key, text, {
       expiration: { type: "EX", value: seconds },
     }),
   );
@@ -194,11 +216,16 @@ const writeObject = async (key, object, { seconds }) => {
 };
 
 const readObject = async (key) => {
-  let object;
-  const read = await remotely(async () => {
-    object = JSON.parse(await client.GET(key)) ?? undefined;
+  let text;
+  const answered = await remotely(async () => {
+    text = await client.GET(key);
   });
-  return read ? object : fallbackEntry(key)?.value;
+  if (!answered) return fallbackEntry(key)?.value;
+  try {
+    return JSON.parse(text ?? null) ?? undefined;
+  } catch (error) {
+    refused(error);
+  }
 };
 
 // Extends a live entry. Never creates or revives one.

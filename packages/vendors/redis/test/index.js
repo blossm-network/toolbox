@@ -14,7 +14,10 @@ const inert = {
   destroy: () => {},
 };
 let createClient;
-deps.redis = { createClient: (options) => createClient?.(options) ?? inert };
+deps.redis = {
+  ...deps.redis,
+  createClient: (options) => createClient?.(options) ?? inert,
+};
 
 const value = { some: "value" };
 const password = "stand-in-password";
@@ -135,6 +138,32 @@ describe("Redis cache", () => {
         );
       assert.equal(await cache.readObject("key"), undefined);
     });
+    const unserializable = {
+      "a value that refers to itself": () => {
+        const circular = {};
+        circular.self = circular;
+        return circular;
+      },
+      "a value JSON has no form for": () => ({ count: 1n }),
+      "no value": () => undefined,
+    };
+    for (const [name, make] of Object.entries(unserializable))
+      it(`lets the caller hear of ${name}, with or without Redis`, async () => {
+        const local = await load();
+        await assert.rejects(
+          local.writeObject("key", make(), { seconds: 60 }),
+          TypeError,
+        );
+        assert.equal(await local.readObject("key"), undefined);
+        configure();
+        const remote = await load();
+        await assert.rejects(
+          remote.writeObject("key", make(), { seconds: 60 }),
+          TypeError,
+        );
+        assert.equal(client.SET.callCount, 0);
+        assert.equal(client.destroy.callCount, 0);
+      });
     it("uses only the process-local cache with neither variable set", async () => {
       // The removed host and port variables select nothing.
       replace(process, "env", {
@@ -417,22 +446,44 @@ describe("Redis cache", () => {
       assert.equal(server.entries.get("after").value, JSON.stringify(value));
       assert.deepEqual(await cache.readObject("after"), value);
     });
-    it("reads back a value whose write Redis rejected", async () => {
+    it("reads back a value written while the connection failed", async () => {
       const server = await serve();
       const cache = await connect(server);
-      server.behaviour.rejectOn = "SET";
+      server.behaviour.dropOn = "SET";
       await cache.writeObject("key", value, { seconds: 60 });
       assert.deepEqual(await cache.readObject("key"), value);
       assert.equal(server.entries.size, 0);
       assert.ok(!server.commands.includes("GET"));
       assert.equal(clients[0].isOpen, false);
-      assert.deepEqual(lines.slice(1), [
-        "Redis unavailable, caching locally (SimpleError)",
+    });
+    it("keeps the connection when Redis answers one key with an error", async () => {
+      const server = await serve();
+      const cache = await connect(server);
+      server.behaviour.wrongTypeKey = "bad";
+      // The key is not cached anywhere, so nothing local can disagree with
+      // what Redis says of it later.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await cache.writeObject("bad", value, { seconds: 60 });
+        await cache.touch("bad", { seconds: 60 });
+        assert.equal(await cache.readObject("bad"), undefined);
+      }
+      server.entries.set("foreign", {
+        value: "not what this cache writes",
+        expiresAt: Date.now() + 60000,
+      });
+      assert.equal(await cache.readObject("foreign"), undefined);
+      await cache.writeObject("good", value, { seconds: 60 });
+      assert.deepEqual(await cache.readObject("good"), value);
+      assert.equal(server.entries.get("good").value, JSON.stringify(value));
+      assert.equal(clients.length, 1);
+      assert.equal(clients[0].isReady, true);
+      assert.deepEqual(lines, [
+        "Redis ready",
+        "Redis refused a command, not caching it (SimpleError)",
       ]);
-      server.behaviour.rejectOn = undefined;
-      await logged("Redis ready", 2);
-      await cache.writeObject("after", value, { seconds: 60 });
-      assert.equal(server.entries.get("after").value, JSON.stringify(value));
+      server.behaviour.wrongTypeKey = undefined;
+      await cache.writeObject("bad", value, { seconds: 60 });
+      assert.deepEqual(await cache.readObject("bad"), value);
     });
     // Only the server holds this, so reading it proves a Redis round trip.
     const held = (server, key) =>
