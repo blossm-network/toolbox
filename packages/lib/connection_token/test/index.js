@@ -211,3 +211,67 @@ describe("Connection token expiration", () => {
     });
   }
 });
+
+describe("Connection token cache", () => {
+  afterEach(restore);
+  const DAY = 24 * 60 * 60 * 1000;
+  const issuing = () => {
+    const issue = fake.returns({ body: { token: { value: token } } });
+    replace(deps, "command", () => ({ set: () => ({ issue }) }));
+    replace(deps, "decode", () => ({ claims: { exp } }));
+    replace(deps, "basicToken", () => basicToken);
+    return issue;
+  };
+  const credentialsFn = async () => ({ root, secret });
+  it("keeps a token for a week after its last use", async () => {
+    const clock = useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    try {
+      const issue = issuing();
+      const tokenFor = connectionToken({ credentialsFn });
+      const target = "sliding.example.test";
+      await tokenFor({ network: target });
+      // Each use within the week extends the entry by another week.
+      clock.tick(6 * DAY);
+      await tokenFor({ network: target });
+      clock.tick(6 * DAY);
+      await tokenFor({ network: target });
+      expect(issue.callCount).to.equal(1);
+      clock.tick(7 * DAY - 1);
+      await tokenFor({ network: target });
+      expect(issue.callCount).to.equal(1);
+      clock.tick(7 * DAY);
+      await tokenFor({ network: target });
+      expect(issue.callCount).to.equal(2);
+    } finally {
+      clock.restore();
+    }
+  });
+  it("keeps one entry for each target network", async () => {
+    const issue = issuing();
+    const tokenFor = connectionToken({ credentialsFn });
+    await tokenFor({ network: "one.example.test" });
+    await tokenFor({ network: "two.example.test" });
+    await tokenFor({ network: "one.example.test" });
+    expect(issue.callCount).to.equal(2);
+    expect(await deps.redis.readObject("_cToken.one.example.test")).to.include({
+      token,
+    });
+  });
+  it("lets a failed exchange reach the caller and caches nothing", async () => {
+    const failure = new Error("exchange failed");
+    const issue = stub().rejects(failure);
+    replace(deps, "command", () => ({ set: () => ({ issue }) }));
+    replace(deps, "basicToken", () => basicToken);
+    const tokenFor = connectionToken({ credentialsFn });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let thrown;
+      try {
+        await tokenFor({ network: "failing.example.test" });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).to.equal(failure);
+      expect(issue.callCount).to.equal(attempt);
+    }
+  });
+});
