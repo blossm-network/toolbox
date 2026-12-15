@@ -1248,42 +1248,120 @@ describe("blossm project check", () => {
   });
 
   describe("of a network that is not the core", () => {
-    const CORE = "core-project";
+    const CORE = "example-core-development";
+    const CORE_R = "europe-west4";
+    const ROOT = "Sentinel-Root";
+    const SECRET = "sentinel-secret-name";
     const satellite = (change = () => {}) =>
       workspace((config) => {
-        config.network = "satellite.network";
+        config.network = "satellite.test";
         config.core = {
-          network: "example.network",
-          registries: { development: `${R}-docker.pkg.dev/${CORE}/blossm` },
+          network: "core.test",
+          registries: {
+            development: `${CORE_R}-docker.pkg.dev/${CORE}/blossm`,
+          },
         };
         config.dependencies = {
-          "example.network": {
-            keys: {
-              development: { root: "some-root", secretName: "core-node-key" },
-            },
+          "core.test": {
+            keys: { development: { root: ROOT, secretName: SECRET } },
           },
         };
         change(config);
       });
-    const line = `artifacts repositories get-iam-policy blossm --location=${R} --project=${CORE}`;
-
-    it("reads the core's registry for the build identity's leave, and never calls the attachment proved", async () => {
-      const result = await checked(`${session}/event_store`, {
-        cwd: satellite(),
-        answers: {
-          ...ready(),
-          [line]: policy(bind(builder, grants.build.coreRepository)),
-        },
-        account: OPERATOR,
-      });
-      assert.equal(result.satellite, true);
-      assert.equal(
-        result.by["build identity reads the core registry"].status,
-        "READY",
+    const of = (verb) =>
+      `artifacts repositories ${verb} blossm --location=${CORE_R} --project=${CORE}`;
+    const [DESCRIBED, POLICIED] = [of("describe"), of("get-iam-policy")];
+    const repository = {
+      name: `projects/${CORE}/locations/${CORE_R}/repositories/blossm`,
+      format: "DOCKER",
+    };
+    // The core's repository as its owner made it, with what the core's own
+    // build identity and the core's owner hold on it.
+    const writer = bind(
+      `serviceAccount:blossm-build@${CORE}.iam.gserviceaccount.com`,
+      ["roles/artifactregistry.writer"],
+    );
+    const attached = (...more) => ({
+      ...ready(),
+      [DESCRIBED]: repository,
+      [POLICIED]: policy(
+        writer,
+        bind(builder, grants.build.coreRepository),
+        ...more,
+      ),
+    });
+    const REPOSITORY = "core repository";
+    const READS = "build identity reads the core registry";
+    const KEY = "core node key";
+    const NOT_READ = "not read until the core repository is READY";
+    const core = (result) =>
+      Object.fromEntries(
+        [REPOSITORY, READS, KEY].map((what) => [
+          what,
+          result.by[what] && [result.by[what].status, result.by[what].detail],
+        ]),
       );
-      assert.equal(result.by["core node key"].status, "EXTERNAL");
-      // The secret's name is said. What it holds is nowhere to be read.
-      assert.match(result.by["core node key"].detail, /core-node-key/);
+    // Every read made of the core's project, in the order it was made.
+    const foreign = ({ ran }) =>
+      ran
+        .map((args) => args.join(" "))
+        .filter((line) => line.includes(CORE))
+        .map((line) => line.replace(/ --format=json( --account=\S+)?$/, ""));
+    // Everything a check said, to look through for what it must not say.
+    const said = [];
+    const looked = async (options) => {
+      const result = await checked(`${session}/event_store`, {
+        account: OPERATOR,
+        ...options,
+      });
+      said.push(result.text, JSON.stringify(result.rows));
+      return result;
+    };
+
+    it("reads the core's repository and then its policy, each once, and never calls the attachment proved", async () => {
+      const result = await looked({ cwd: satellite(), answers: attached() });
+      assert.equal(result.satellite, true);
+      assert.deepEqual(core(result), {
+        [REPOSITORY]: ["READY", ""],
+        [READS]: ["READY", ""],
+        [KEY]: [
+          "EXTERNAL",
+          "config names a root and encrypted-secret reference; registration and stored bytes are not read",
+        ],
+      });
+      assert.deepEqual(foreign(result), [DESCRIBED, POLICIED]);
+      // Each as it is run: of the core's project, as the account given.
+      assert.deepEqual(
+        result.ran.filter((args) => args.join(" ").includes(CORE)),
+        [
+          [
+            ...["artifacts", "repositories", "describe", "blossm"],
+            `--location=${CORE_R}`,
+            `--project=${CORE}`,
+            "--format=json",
+            `--account=${OPERATOR}`,
+          ],
+          [
+            ...["artifacts", "repositories", "get-iam-policy", "blossm"],
+            `--location=${CORE_R}`,
+            `--project=${CORE}`,
+            "--format=json",
+            `--account=${OPERATOR}`,
+          ],
+        ],
+      );
+      // The three rows come last, in that order, and who sees to each is said.
+      assert.deepEqual(
+        result.rows
+          .slice(-3)
+          .map(({ what, capability, owner }) => [what, capability, owner]),
+        [
+          [REPOSITORY, "coreRegistry", "external"],
+          [READS, "coreRegistryRead", "bootstrap"],
+          [KEY, "nodeKey", "external"],
+        ],
+      );
+      assert.equal(exitCode(result.rows), 3);
       assert.match(
         result.text,
         /\nPROJECT READY; EXTERNAL CONFIRMATIONS REMAIN, CORE ATTACHMENT UNPROVEN$/,
@@ -1297,158 +1375,372 @@ describe("blossm project check", () => {
       assert.match(report(all), /\nREADY$/);
     });
 
-    it("is UNKNOWN when the core's owner has not let it be read, and MISSING when config.yaml names no core registry or key", async () => {
-      const refused = await checked(`${session}/event_store`, {
-        cwd: satellite(),
-        answers: { ...ready(), [line]: denied },
-      });
-      assert.equal(
-        refused.by["build identity reads the core registry"].status,
-        "UNKNOWN",
-      );
-      const unnamed = await checked(`${session}/event_store`, {
-        cwd: satellite((config) => {
-          delete config.core.registries;
-          delete config.dependencies;
-        }),
-      });
-      assert.equal(unnamed.by["core registry"].status, "MISSING");
-      assert.equal(unnamed.by["core node key"].status, "MISSING");
-      // With no core registry named, no other project may be read at all.
-      assert(!unnamed.issued.flat().some((arg) => arg.includes(CORE)));
+    it("reads nothing of another project where config.yaml names no core repository, or names what is no core's", async () => {
+      for (const [change, expected] of [
+        [
+          (config) => delete config.core.registries,
+          ["MISSING", "config.yaml names none: core.registries.development"],
+        ],
+        [
+          (config) => (config.core.registries.development = `gcr.io/${CORE}`),
+          [
+            "DRIFT",
+            "config.yaml's core registry is not the repository blossm of another project's Artifact Registry",
+          ],
+        ],
+        [
+          (config) =>
+            (config.core.registries.development = `${CORE_R}-docker.pkg.dev/${CORE}/images`),
+          [
+            "DRIFT",
+            "config.yaml's core registry is not the repository blossm of another project's Artifact Registry",
+          ],
+        ],
+        // This project's own registry is no core's.
+        [
+          (config) =>
+            (config.core.registries.development = `${R}-docker.pkg.dev/${P}/blossm`),
+          [
+            "DRIFT",
+            "config.yaml's core registry is not the repository blossm of another project's Artifact Registry",
+          ],
+        ],
+      ]) {
+        const result = await looked({
+          cwd: satellite(change),
+          answers: attached(),
+        });
+        assert.deepEqual(core(result)[REPOSITORY], expected);
+        assert.deepEqual(core(result)[READS], [expected[0], NOT_READ]);
+        assert.deepEqual(foreign(result), []);
+        // Every read was of this project, and each said so.
+        for (const args of result.ran)
+          assert(
+            args.includes(`--project=${P}`) || args.includes(P),
+            args.join(" "),
+          );
+        assert.equal(exitCode(result.rows), 1);
+        assert.match(result.text, /\nNOT READY$/);
+      }
     });
 
-    // What the rows of a core say, to the letter, and the one read made of
-    // it: held here so that where the rows are worked out can change and
-    // what is said cannot.
-    it("says of the core exactly these rows, from exactly this read", async () => {
-      const said = async (options) => {
-        const result = await checked(`${session}/event_store`, options);
-        return {
-          rows: result.rows
-            .filter(({ capability }) =>
-              ["coreRegistryRead", "nodeKey"].includes(capability),
-            )
-            .map(({ status, capability, owner, what, detail, roles }) => ({
-              status,
-              capability,
-              owner,
-              what,
-              detail,
-              ...(roles && { roles }),
-            })),
-          read: result.issued
-            .map((args) => args.join(" "))
-            .filter((read) => read.includes(CORE)),
-        };
-      };
-      const key = (status, detail) => ({
-        status,
-        capability: "nodeKey",
-        owner: "external",
-        what: "core node key",
-        detail,
-      });
-      const registry = (status, what, detail, roles) => ({
-        status,
-        capability: "coreRegistryRead",
-        owner: "external",
-        what,
-        detail,
-        ...(roles && { roles }),
-      });
-      const named = key(
-        "EXTERNAL",
-        "named. That the core registered it, and that core-node-key is stored, is not read",
-      );
-      const reads = "build identity reads the core registry";
-      assert.deepEqual(
-        await said({
+    it("is MISSING for a repository that is plainly not there, UNKNOWN for one that could not be read, and reads no policy of either", async () => {
+      const gone = await looked({ cwd: satellite(), answers: ready() });
+      assert.deepEqual(core(gone)[REPOSITORY], ["MISSING", "not there"]);
+      assert.equal(gone.by[REPOSITORY].actions, undefined);
+      assert.deepEqual(core(gone)[READS], ["MISSING", NOT_READ]);
+      assert.deepEqual(foreign(gone), [DESCRIBED]);
+      for (const [answer, detail, roles] of [
+        [
+          denied,
+          "permission denied, or the API is not enabled: roles/artifactregistry.reader would let it be read",
+          ["roles/artifactregistry.reader"],
+        ],
+        [
+          failure("SERVICE_DISABLED: Artifact Registry API is disabled"),
+          "permission denied, or the API is not enabled: roles/artifactregistry.reader would let it be read",
+          ["roles/artifactregistry.reader"],
+        ],
+        [
+          Object.assign(new Error("killed"), { killed: true, stderr: LEAK }),
+          "gcloud gave no answer in a minute",
+        ],
+        [
+          failure("INTERNAL: something else"),
+          // The command to run to see why, with a place for the project.
+          `the read failed for another reason: run \`gcloud artifacts repositories describe blossm --location=${CORE_R} --project=<core-project> --format=json\` to see why`,
+        ],
+      ]) {
+        const result = await looked({
           cwd: satellite(),
-          answers: {
-            ...ready(),
-            [line]: policy(bind(builder, grants.build.coreRepository)),
+          answers: { ...attached(), [DESCRIBED]: answer },
+        });
+        assert.deepEqual(core(result)[REPOSITORY], ["UNKNOWN", detail]);
+        assert.deepEqual(result.by[REPOSITORY].roles, roles);
+        assert.deepEqual(core(result)[READS], ["UNKNOWN", NOT_READ]);
+        assert.deepEqual(foreign(result), [DESCRIBED]);
+      }
+      // An answer that is not JSON at all.
+      const cut = stand(attached());
+      const result = await check({
+        target: `${session}/event_store`,
+        env: "development",
+        cwd: satellite(),
+        run: async (args) =>
+          args.join(" ").startsWith(`${DESCRIBED} `)
+            ? '{"name": "proj'
+            : cut.run(args),
+      });
+      assert.deepEqual(
+        [result.rows.at(-3).status, result.rows.at(-3).detail],
+        ["UNKNOWN", "the answer was incomplete"],
+      );
+      assert.equal(result.rows.at(-2).status, "UNKNOWN");
+    });
+
+    it("is UNKNOWN for an answer that is not that repository's, and DRIFT only for that repository in another format", async () => {
+      for (const [answer, expected] of [
+        [null, ["UNKNOWN", "the answer is not in the form expected"]],
+        [[repository], ["UNKNOWN", "the answer is not in the form expected"]],
+        [
+          { format: "DOCKER" },
+          ["UNKNOWN", "the answer is not in the form expected"],
+        ],
+        [
+          { name: repository.name },
+          ["UNKNOWN", "the answer is not in the form expected"],
+        ],
+        [
+          { ...repository, name: repository.name.replace(CORE, P) },
+          ["UNKNOWN", "the answer is not this repository's"],
+        ],
+        [
+          {
+            name: repository.name.replace(CORE_R, R),
+            format: "MAVEN",
           },
-        }),
-        {
-          rows: [registry("READY", reads, ""), named],
-          read: [`${line} --format=json`],
-        },
-      );
-      assert.deepEqual(
-        (await said({ cwd: satellite(), answers: { ...ready(), [line]: {} } }))
-          .rows,
-        [
-          registry("MISSING", reads, "lacks roles/artifactregistry.reader"),
-          named,
+          ["UNKNOWN", "the answer is not this repository's"],
         ],
-      );
-      assert.deepEqual((await said({ cwd: satellite() })).rows, [
-        registry("MISSING", reads, "not there"),
-        named,
-      ]);
-      assert.deepEqual(
-        (
-          await said({
-            cwd: satellite(),
-            answers: { ...ready(), [line]: denied },
-          })
-        ).rows,
+        [{ ...repository, format: "MAVEN" }, ["DRIFT", "not Docker"]],
+      ]) {
+        const result = await looked({
+          cwd: satellite(),
+          answers: { ...attached(), [DESCRIBED]: answer },
+        });
+        assert.deepEqual(core(result)[REPOSITORY], expected);
+        assert.deepEqual(core(result)[READS], [expected[0], NOT_READ]);
+        assert.deepEqual(foreign(result), [DESCRIBED]);
+      }
+    });
+
+    it("holds the build identity to the one role, held outright, and lets every other member's bindings stand", async () => {
+      const reader = grants.build.coreRepository;
+      const under = {
+        role: reader[0],
+        members: [builder],
+        condition: { title: "until", expression: "request.time < x" },
+      };
+      for (const [held, expected] of [
+        // What a core's own setup leaves, and nothing for this network.
+        [policy(writer), ["MISSING", `lacks ${reader[0]}`]],
+        [policy(writer, under), ["MISSING", `lacks ${reader[0]}`]],
+        [policy(writer, under, bind(builder, reader)), ["READY", ""]],
         [
-          registry(
-            "UNKNOWN",
-            reads,
-            "permission denied, or the API is not enabled: roles/artifactregistry.viewer would let it be read",
-            ["roles/artifactregistry.viewer"],
+          policy(
+            writer,
+            bind(builder, reader),
+            bind("user:someone-else@example.test", ["roles/owner"]),
           ),
-          named,
+          ["READY", ""],
         ],
-      );
-      assert.deepEqual(
-        await said({
-          cwd: satellite((config) => {
-            delete config.core.registries;
-            delete config.dependencies["example.network"].keys.development.root;
-          }),
-        }),
-        {
-          rows: [
-            registry(
-              "MISSING",
-              "core registry",
-              "config.yaml names none: core.registries.development",
-            ),
-            key(
-              "MISSING",
-              "config.yaml names none: dependencies.example.network.keys.development",
-            ),
+        [
+          policy(bind(builder, reader), bind("allUsers", reader)),
+          ["DRIFT", "its policy is open to the public"],
+        ],
+        [
+          policy(bind(builder, [...reader, "roles/artifactregistry.writer"])),
+          ["DRIFT", "the build identity holds roles/artifactregistry.writer"],
+        ],
+        [
+          policy(bind(builder, ["roles/artifactregistry.repoAdmin"])),
+          [
+            "DRIFT",
+            "the build identity holds roles/artifactregistry.repoAdmin",
           ],
-          read: [],
-        },
-      );
-      assert.deepEqual(
-        await said({
-          cwd: satellite((config) => {
-            config.core.registries.development = `gcr.io/${CORE}`;
+        ],
+        // A policy that does not say its bindings is not an empty one.
+        [
+          { etag: "etag" },
+          ["UNKNOWN", "the answer is not in the form expected"],
+        ],
+        [
+          { bindings: [{ role: reader[0], members: builder }] },
+          ["UNKNOWN", "the answer is not in the form expected"],
+        ],
+      ]) {
+        const result = await looked({
+          cwd: satellite(),
+          answers: { ...attached(), [POLICIED]: held },
+        });
+        assert.deepEqual(core(result)[REPOSITORY], ["READY", ""]);
+        assert.deepEqual(core(result)[READS], expected, JSON.stringify(held));
+        assert.deepEqual(foreign(result), [DESCRIBED, POLICIED]);
+      }
+      // A policy that is refused, or is not found beside a repository that
+      // is there, proves nothing: neither is taken for a role not held.
+      for (const [answer, detail] of [
+        [
+          denied,
+          "permission denied, or the API is not enabled: roles/artifactregistry.viewer would let it be read",
+        ],
+        [
+          undefined,
+          "its policy was not found, where nothing showed the thing missing",
+        ],
+      ]) {
+        const result = await looked({
+          cwd: satellite(),
+          answers: { ...attached(), [POLICIED]: answer },
+        });
+        assert.deepEqual(core(result)[READS], ["UNKNOWN", detail]);
+        assert.equal(exitCode(result.rows), 2);
+        assert.match(result.text, /\nNOT PROVEN(\n|$)/);
+      }
+    });
+
+    it("leaves the core's key to a person, and never says the core, the root or the secret it is kept under", async () => {
+      const key = (config) => config.dependencies["core.test"].keys;
+      for (const change of [
+        (config) => delete config.dependencies,
+        (config) => delete key(config).development,
+        (config) => (key(config).development.root = null),
+        (config) => delete key(config).development.secretName,
+      ]) {
+        const result = await looked({
+          cwd: satellite(change),
+          answers: attached(),
+        });
+        assert.deepEqual(core(result)[KEY], [
+          "MISSING",
+          "config.yaml names none: dependencies.<core-network>.keys.development",
+        ]);
+        assert.equal(result.by[KEY].actions, undefined);
+        assert.equal(exitCode(result.rows), 1);
+      }
+    });
+
+    it("refuses, with nothing read, a key that is not a root and a secret's name as text, and a core that is not a network", async () => {
+      const key = (config) => config.dependencies["core.test"].keys;
+      for (const [change, message] of [
+        [
+          (config) => (key(config).development = ROOT),
+          /^config\.yaml dependencies\.<core-network>\.keys\.development must hold a root and a secretName, each text where it is given\.$/,
+        ],
+        [
+          (config) => (key(config).development.root = 7),
+          /^config\.yaml dependencies\.<core-network>\.keys\.development must hold/,
+        ],
+        [
+          (config) => (key(config).development.secretName = [SECRET]),
+          /^config\.yaml dependencies\.<core-network>\.keys\.development must hold/,
+        ],
+        [
+          (config) => (config.core.network = "Sentinel.Test"),
+          /^config\.yaml's network and its core\.network must each be a domain name in lower case/,
+        ],
+        [
+          (config) => (config.core = "sentinel.test"),
+          /^config\.yaml's network and its core\.network must each be a domain name/,
+        ],
+      ]) {
+        const { run, ran } = stand(attached());
+        await assert.rejects(
+          check({
+            target: `${session}/event_store`,
+            env: "development",
+            cwd: satellite(change),
+            run,
           }),
-        }),
-        {
-          rows: [
-            registry(
-              "DRIFT",
-              "core registry",
-              "config.yaml's core registry is not an Artifact Registry repository",
-            ),
-            named,
-          ],
-          read: [],
-        },
+          (error) =>
+            error instanceof Refusal &&
+            message.test(error.message) &&
+            !/sentinel/i.test(error.message),
+        );
+        assert.deepEqual(ran, []);
+      }
+    });
+
+    it("can read no third project, whatever names it", async () => {
+      const { run, ran } = stand(attached());
+      const gcloud = reader({ projects: [P, CORE], run });
+      const describe_ = [
+        ...["artifacts", "repositories", "describe", "blossm"],
+        `--location=${CORE_R}`,
+      ];
+      await gcloud.read(describe_, CORE);
+      assert.throws(
+        () => gcloud.read(describe_, "example-third-development"),
+        /config\.yaml does not name the project/,
+      );
+      assert.throws(
+        () =>
+          gcloud.read(
+            [...describe_, "--project=example-third-development"],
+            CORE,
+          ),
+        /is of another project/,
+      );
+      assert.equal(ran.length, 1);
+      // A line shown of the core has a place for its project, and one of
+      // this project still names it.
+      assert.equal(
+        gcloud.shown(describe_, CORE),
+        `gcloud artifacts repositories describe blossm --location=${CORE_R} --project=<core-project> --format=json`,
+      );
+      assert.equal(
+        gcloud.shown(describe_),
+        `gcloud artifacts repositories describe blossm --location=${CORE_R} --project=${P} --format=json`,
       );
     });
 
-    it("asks nothing of a core for the core itself", async () => {
-      const { rows } = await checked(`${session}/event_store`);
-      assert(!rows.some(({ what }) => /^core |the core registry/.test(what)));
+    // Dia is its own core: config.yaml has no `core`, names no dependency
+    // and sets no VPC connector. Nothing of this part is said or read.
+    it("says and reads nothing of a core for a network that is its own, and leaves Dia's result as it was", async () => {
+      const config = yaml.parse(
+        fs.readFileSync(path.join(dia, "config.yaml"), "utf8"),
+      );
+      assert(!("core" in config) && !("dependencies" in config));
+      assert.equal(config.vendors.cloud.gcp.vpcConnectors.development, null);
+      const answers = ready();
+      const result = await checked(`${session}/event_store`, {
+        answers,
+        account: OPERATOR,
+      });
+      assert.equal(result.satellite, false);
+      for (const what of [REPOSITORY, READS, KEY, "core registry"])
+        assert(!(what in result.by), what);
+      assert(
+        !result.rows.some(({ id, capability }) =>
+          /^satellite:|^coreRegistry|^nodeKey$/.test(`${id} ${capability}`),
+        ),
+      );
+      // Every read is of the one project, and is one of the table's.
+      for (const args of result.ran) {
+        assert(
+          !args.join(" ").includes("artifacts repositories") ||
+            args.includes(`--project=${P}`),
+        );
+        assert(args.includes(`--project=${P}`) || args.includes(P));
+      }
+      assert.equal(result.ran.length, Object.keys(answers).length);
+      assert.equal(exitCode(result.rows), 3);
+      assert.equal(
+        result.text.split("\n").at(-1),
+        "PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN",
+      );
+    });
+
+    it("lets out nothing of the core, the key or an account in anything it says", () => {
+      const everything = said.join("\n");
+      assert(everything.includes(REPOSITORY) && everything.includes(KEY));
+      for (const never of [
+        CORE,
+        `${CORE_R}-docker`,
+        "docker.pkg.dev",
+        "core.test",
+        ROOT,
+        SECRET,
+        OPERATOR,
+        "serviceAccount:",
+        "user:",
+        "someone-else",
+        ...LEAK.split(" "),
+        '"bindings"',
+        '"etag"',
+        BILLING,
+        PARENT,
+      ])
+        assert(!everything.includes(never), never);
     });
   });
 
@@ -2905,10 +3197,12 @@ describe("blossm project check", () => {
           address: "203.0.113.7",
         },
       };
-      config.network = "satellite.network";
+      config.network = "satellite.test";
       config.core = {
-        network: "example.network",
-        registries: { development: `${R}-docker.pkg.dev/core-project/blossm` },
+        network: "core.test",
+        registries: {
+          development: `${R}-docker.pkg.dev/example-core-development/blossm`,
+        },
       };
       const file = path.join(dir, session, "commands/start/blossm.yaml");
       fs.writeFileSync(

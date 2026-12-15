@@ -34,7 +34,8 @@ import {
 
 // `blossm project setup -e <env> --for <procedure> --project <project-id>
 // --account <operator> --parent <parent> --billing-account <id>
-// [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>]`:
+// [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>]
+// [--core-project <core-project-id> [--adopt-core <core-project-id>]]`:
 // brings a project that is already made, under its parent and paid for, to
 // hold the baseline APIs and the registry, writes its number to
 // config.yaml, makes the two fixed identities, the three buckets and the
@@ -42,6 +43,14 @@ import {
 // they hold on each, and then, where config.yaml keeps a store in
 // PostgreSQL, makes the Cloud SQL instance, each store's database and its
 // empty password secret and gives the roles that go with them.
+//
+// For a network built around another's core it does one thing more, and
+// only when told the core's project with --core-project: it gives the
+// build identity leave to read the core's repository, on that repository
+// alone. Nothing else of a core is ever changed, and without the flag
+// nothing of one is read. It applies that only to a core named three times
+// over as well: by config.yaml's core registry, by --core-project and by
+// --adopt-core.
 //
 // It plans unless told to apply, and applies only to a project named three
 // times over: by config.yaml, by --project and by --adopt. It makes no
@@ -67,7 +76,7 @@ import {
 //   64  refused, with nothing read
 //   70  stopped on a fault of its own, or config.yaml could not be written
 const usage =
-  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>]";
+  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>] [--core-project <core-project-id> [--adopt-core <core-project-id>]]";
 const refuse = (message) => {
   throw new Refusal(message);
 };
@@ -80,6 +89,8 @@ export const flags = (args) => {
     const {
       "billing-account": billingAccount,
       "confirm-sql-roles": confirm,
+      "core-project": coreProject,
+      "adopt-core": adoptCore,
       ...values
     } = parseArgs({
       args,
@@ -95,6 +106,8 @@ export const flags = (args) => {
         apply: { type: "boolean" },
         adopt: { type: "string" },
         "confirm-sql-roles": { type: "string", multiple: true },
+        "core-project": { type: "string", multiple: true },
+        "adopt-core": { type: "string", multiple: true },
       },
       strict: true,
       allowPositionals: false,
@@ -103,6 +116,8 @@ export const flags = (args) => {
       ...values,
       ...(billingAccount && { billingAccount }),
       ...(confirm && { confirm }),
+      ...(coreProject && { coreProject }),
+      ...(adoptCore && { adoptCore }),
     };
   } catch {
     return refuse(`blossm project setup takes: ${usage}.`);
@@ -238,6 +253,9 @@ const HOUR = 3_600_000;
 // both are needed to plan as to apply. They are kept for every later look
 // at the project, and are never written anywhere or handed to gcloud.
 // `confirm` is the instance whose logins whoever runs this says are made.
+// `coreProject` is the project of the core a network is built around, and
+// `adoptCore` the same again to apply: neither is read from anywhere else,
+// and neither is said back or in anything setup prints.
 export const setup = async ({
   target,
   env,
@@ -249,6 +267,8 @@ export const setup = async ({
   apply,
   adopt,
   confirm,
+  coreProject,
+  adoptCore,
   cwd,
   run,
   sleep,
@@ -264,7 +284,16 @@ export const setup = async ({
     refuse(
       "Name the environment, the procedure, the project and the account: -e <env> --for <procedure> --project <project-id> --account <operator>.",
     );
-  const expected = given({ parent, billingAccount });
+  const {
+    coreProject: core,
+    adoptCore: adopted,
+    ...expected
+  } = given({
+    parent,
+    billingAccount,
+    coreProject,
+    adoptCore,
+  });
   if (expected.parent == null || expected.billingAccount == null)
     refuse(
       "Name what the project is under and the account that pays for it: --parent <organizations/<id>|folders/<id>> --billing-account <id>.",
@@ -275,6 +304,17 @@ export const setup = async ({
   if (apply && adopt !== project)
     refuse(
       "--apply changes a project only when --adopt names it too, exactly as --project does.",
+    );
+  // A core is another project, and is changed only when it is named again.
+  if (core != null && core === project)
+    refuse(
+      "--core-project is the core's project, which is another than --project.",
+    );
+  if (adopted != null && !(apply && core != null))
+    refuse("--adopt-core is given with --apply and --core-project only.");
+  if (apply && core != null && adopted !== core)
+    refuse(
+      "--apply gives a role in a core's project only when --adopt-core names it too, exactly as --core-project does.",
     );
   // Given once, and for the one instance there is. What was given instead
   // is not said back.
@@ -321,6 +361,20 @@ export const setup = async ({
       refuse(
         "--confirm-sql-roles is given only where config.yaml keeps a store in PostgreSQL.",
       );
+    // What the network leans on in its core, only where the core's project
+    // was named, and only where it is the one config.yaml's core registry
+    // is in. Neither is said back.
+    if (core != null) {
+      if (!loaded.satellite)
+        refuse(
+          "--core-project is for a network built around another's core: config.yaml names no core but its own.",
+        );
+      if (loaded.satellite.core?.project !== core)
+        refuse(
+          `--core-project must be the project of config.yaml's core.registries.${env}, which must be <region>-docker.pkg.dev/<project>/${names.repository} in another project than this one.`,
+        );
+    }
+    const satellite = core == null ? undefined : loaded.satellite;
     // A ring and a key are permanent, so every one the procedures ask for
     // is said, there already or not, before anything is asked of the
     // project and so before anything is changed.
@@ -330,19 +384,22 @@ export const setup = async ({
       listed = true;
     }
     const gcloud = reader({
-      projects: [loaded.project],
+      // The core's project is read only where it was named.
+      projects: [loaded.project, ...(satellite ? [core] : [])],
       account,
       ...(run && { run }),
       ...(sleep && { sleep }),
     });
     return {
       loaded,
+      satellite,
       sql,
       ...(await slice({
         ...loaded,
         ...expected,
         account,
         ...sql,
+        satellite,
         making,
         confirmed: !!confirmations.length,
         flow: change?.flow(),
@@ -352,18 +409,19 @@ export const setup = async ({
   };
 
   const found = await inspect();
-  const { loaded, sql } = found;
+  const { loaded, sql, satellite } = found;
   const { stores = [], choices } = sql;
   const here = { project: loaded.project, region: loaded.region };
   making = found.planned.includes("sqlInstance");
   // Everything setup may do to this project, for this workspace.
-  const changes = changesFor(loaded.shared);
+  const changes = changesFor(loaded.shared, satellite);
   change = mutator({
     ...here,
     account,
     number: found.number,
     choices,
     shared: loaded.shared,
+    satellite,
     ...(run && { run }),
     ...(random && { random }),
   });
@@ -371,6 +429,7 @@ export const setup = async ({
     ...here,
     stores,
     changes,
+    attaching: !!satellite,
     shown: change.shown,
     path: `vendors.cloud.gcp.computeUrlIds.${env}`,
     panel: making
@@ -556,6 +615,8 @@ export default async (args) => {
       apply: input.apply,
       adopt: input.adopt,
       confirm: input.confirm,
+      coreProject: input.coreProject,
+      adoptCore: input.adoptCore,
       log: console.log,
       signal: stopping.signal,
     });

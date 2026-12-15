@@ -21,7 +21,11 @@ import { outcome, unattended } from "../gcloud.js";
 // operator hold there. For the zone and the signing keys the procedures
 // share, as the contract works them out from `shared`, it can create the
 // zone, each key ring and each key, and give the build identity its one
-// role on the zone. It can do nothing else: it takes nothing from a
+// role on the zone. And for a network built around another's core, where
+// whoever runs setup named the core's project, it can give the build
+// identity its one role on the core's repository, as the contract works
+// it out from `satellite`: the one command of another project, which
+// names that project itself. It can do nothing else: it takes nothing from a
 // policy, and changes or removes nothing that is there. The names, the
 // members, the roles and the one condition are the contract's, worked out
 // here from the project, the account, what config.yaml chooses for the
@@ -126,7 +130,8 @@ const stood = {
 // random bytes in tests. `number` is the project's number, which a secret
 // may be named under. `shared` is the zone and the signing keys the
 // workspace has its procedures share, which the contract takes only as
-// names of their kind.
+// names of their kind, and `satellite` what the network leans on in its
+// core, only where setup was told the core's project.
 export default ({
   project,
   region,
@@ -134,10 +139,11 @@ export default ({
   number,
   choices,
   shared,
+  satellite,
   run = (args, input) => spawned(args, execFile, input),
   random = randomBytes,
 }) => {
-  const changes = changesFor(shared);
+  const changes = changesFor(shared, satellite);
   const real = {
     ...fixed({ project, region }),
     account,
@@ -151,13 +157,16 @@ export default ({
     account: "<selected-account>",
   };
   // `beside` is what only a run has for a command: an etag, or the place
-  // of a file.
-  const command = (id, facts, member, beside) => {
+  // of a file. `plan` is whether it is for a plan: an action that says how
+  // a plan words it is worded so.
+  const command = (id, facts, member, beside, plan) => {
     const action = Object.hasOwn(changes, `${id}`) ? changes[id] : undefined;
     if (typeof id != "string" || !commands.includes(action?.kind))
       throw new Error("That is not a change project setup makes.");
     return [
-      ...action.argv(facts, member(action.who), beside),
+      ...(plan && action.planned
+        ? action.planned()
+        : action.argv(facts, member(action.who), beside)),
       // Unless the project is the command's own argument.
       ...(action.named ? [] : [`--project=${project}`]),
       `--account=${facts.account}`,
@@ -170,6 +179,7 @@ export default ({
       symbolic,
       (who) => ({ build: symbolic.build, operator: symbolic.account })[who],
       stood[changes[id]?.kind],
+      true,
     )
       // As a shell takes an argument with a space in it, or with quotes.
       .map((arg) =>

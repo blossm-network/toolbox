@@ -276,7 +276,7 @@ Nothing is asked of Google Cloud: init only writes files, and the project does n
 
 The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `blossm projection init` once those services are in your workspace.
 
-The session gateway's routes ask of a caller what the core's do. `save` asks for a valid access token, so the build of that gateway tests it with a token made by the core's own session services. It pulls those from the core's registry, which is why the core's owner lets your build identity read it.
+The session gateway's routes ask of a caller what the core's do. `save` asks for a valid access token, so the build of that gateway tests it with a token made by the core's own session services. It pulls those from the core's registry, which is why your build identity is given leave to read it: by the core's owner, or by `blossm project setup` when you name the core's project, as [A network built around another's core](#a-network-built-around-anothers-core) says.
 
 The `config.yaml` init writes is for one environment and one way of running it:
 
@@ -484,7 +484,7 @@ blossm project setup -e development --for services/animals/domains/bird/event_st
 | you | `roles/storage.objectAdmin` | the secrets bucket |
 | you | `roles/cloudkms.admin`, `roles/cloudkms.cryptoKeyEncrypter` | the key ring `secrets-bucket` |
 
-Those twenty-two pairs, and the build identity's `roles/dns.admin` on the DNS zone [below](#a-zone-and-the-keys-procedures-sign-with), are every role setup can give, and "you" is the account `--account` names, as `user:<address>`. A role is only ever added to what a policy holds, for that one member, one command at a time. Setup sets no policy whole but the DNS zone's, which is set as it was just read with the build identity added, as [below](#a-zone-and-the-keys-procedures-sign-with). It takes no member or role out of one, and gives nothing to a service agent of Google's or to a procedure's own runtime identity, neither of which it makes. A role held only under a condition, or through a group, is not counted as held: the role itself is added and what was there is left. `roles/iam.serviceAccountAdmin` is one you hold already to run this part, so it is never left to give.
+Those twenty-two pairs, the build identity's `roles/dns.admin` on the DNS zone [below](#a-zone-and-the-keys-procedures-sign-with), and, for a satellite and only when you name its core's project, the build identity's `roles/artifactregistry.reader` on the core's repository, [further below](#a-network-built-around-anothers-core), are every role setup can give, and "you" is the account `--account` names, as `user:<address>`. A role is only ever added to what a policy holds, for that one member, one command at a time. Setup sets no policy whole but the DNS zone's, which is set as it was just read with the build identity added, as [below](#a-zone-and-the-keys-procedures-sign-with). It takes no member or role out of one, and gives nothing to a service agent of Google's or to a procedure's own runtime identity, neither of which it makes. A role held only under a condition, or through a group, is not counted as held: the role itself is added and what was there is left. `roles/iam.serviceAccountAdmin` is one you hold already to run this part, so it is never left to give.
 
 After each command it reads the whole project again, and what it then finds decides what comes next. A row it cannot mend, or a read that proves nothing, stops it. A repository found there once its API is on is left as it is, shown as `already`. If a command fails, because another did the same first, a policy was changed by someone else at the same moment or `gcloud` gave no answer in time, and the read straight after shows the thing there as it is to be or the role held, setup takes it as done and goes on in the same run. A command that says it succeeded is not taken as done either until that read shows it. Otherwise it stops at the first command that fails and undoes nothing: the rows it prints last are what is there. Run it again to go on from there: nothing that is done is done again. Once everything is there a plan says `No changes.` and no longer asks for the roles setup is run with, though each of its reads still has to be allowed.
 
@@ -734,6 +734,86 @@ No real project has been made for this, and nothing below has been run. It is th
 Two rows stay yours to confirm whatever setup has done. `DNS delegation` is `EXTERNAL` before the zone is made and after, since `gcloud` cannot see a registrar. `domain verification` is `MISSING` until your account's verified domains include the domain, and `EXTERNAL` after, since the build identity's ownership shows only in Search Console. With those the only rows not `READY`, the check exits 3.
 
 Also unproved until then: that `PQ_SIGN_ML_DSA_65` is offered in every location a workspace names, how long a new zone's DNSSEC keys take to appear, and that `--format=none` keeps `set-iam-policy` from printing the policy it set. Setup keeps nothing a `gcloud` command prints on success either way.
+
+## A network built around another's core
+
+A satellite's build tests its gateways against the core's own procedures, and pulls the images of those, and only those, from the repository **config.yaml** names under `core.registries.<env>`. Everything the build makes is pushed to, and deployed from, the satellite's own registry, and no generated build changes any repository's policy. So one thing is needed in the core's project: the satellite's build identity holds `roles/artifactregistry.reader` on the core's repository `blossm`.
+
+`blossm project check` always reads that for a satellite, and reports three more rows, last:
+
+| Row | What decides it |
+| --- | --- |
+| `core repository` | `gcloud artifacts repositories describe blossm --location=<core-location> --project=<core-project>`. `READY` only for an answer whose `name` is exactly `projects/<core-project>/locations/<core-location>/repositories/blossm` and whose `format` is `DOCKER`. |
+| `build identity reads the core registry` | `gcloud artifacts repositories get-iam-policy blossm --location=<core-location> --project=<core-project>`, made only once the repository is `READY`. |
+| `core node key` | **config.yaml** alone. Nothing is read. |
+
+For a network that is its own core, one whose **config.yaml** has no `core` or names itself there, none of the three is reported and nothing of another project is read.
+
+The repository is the core's. A satellite never makes it, changes it or mends it:
+
+* **config.yaml** names no `core.registries.<env>`: `MISSING`, and nothing of another project is read.
+* What it names is not `<region>-docker.pkg.dev/<project>/blossm`, or is a repository of the satellite's own project: `DRIFT`, and nothing is read.
+* The repository is plainly not there: `MISSING`. There is nothing setup can do about it.
+* The read is refused, cut short or unanswered, or its answer is not a record, leaves out `name` or `format`, or names another thing: `UNKNOWN`. An answer that is not that repository's proves nothing, so it is never `DRIFT`.
+* That repository, in a format that is not `DOCKER`: `DRIFT`.
+
+While the repository is not `READY` its policy is not read, and the second row says the same status with `not read until the core repository is READY`. Once it is read:
+
+* A policy that is not a record, does not say its `bindings`, or says a binding in any other form than a `role` as text, `members` as a list of text and, where it has one, a `condition` with its `expression` as text: `UNKNOWN`. A policy that says no bindings is not taken for an empty one.
+* `allUsers` or `allAuthenticatedUsers` anywhere in it: `DRIFT`.
+* The build identity holding any role there but `roles/artifactregistry.reader`, under a condition or not: `DRIFT`. Neither is ever mended.
+* The build identity holding `roles/artifactregistry.reader` only under a condition, or not at all: `MISSING` as `lacks roles/artifactregistry.reader`. A conditional binding is left as it is and does not count.
+* The build identity holding it outright: `READY`, whatever else every other member holds. The core's own build identity writes to that repository, and what it and anyone else hold there is the core's and is not judged.
+
+### The key the core gives
+
+`core node key` is `MISSING` while `dependencies.<core-network>.keys.<env>` in **config.yaml** does not name both a `root` and a `secretName`, and `EXTERNAL` once it does: `config names a root and encrypted-secret reference; registration and stored bytes are not read`. It is never `READY`. Registering the network with its core, proving its domain and capturing the key the core gives once are the core application's owner's workflow, in that application, and are not part of project setup. Toolbox never reads the secret, never looks for it in a bucket and never says the core's network, the root or the secret's name. A key entry that is not a record, or a `root` or `secretName` that is given and is not text, is refused before anything is read, with exit 64.
+
+A satellite whose every other row is `READY` is reported as `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN, CORE ATTACHMENT UNPROVEN`. The check proves what the project holds. It does not prove that the network is attached to its core or that a call sent on to the core succeeds.
+
+### Giving the build identity its role
+
+`blossm project setup` gives that one role, and only when you name the core's project. Without `--core-project` it reads and changes nothing outside the project it is run for, and has no row for the core. To plan:
+
+```
+blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
+```
+
+To apply, the core's project is named a third time: by **config.yaml**'s core registry, by `--core-project` and by `--adopt-core`:
+
+```
+blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
+```
+
+Neither flag is read from **config.yaml**, an environment variable or a file, and neither is said back. These are refused with exit 64 and nothing read: either flag given twice or not a project id, `--adopt-core` with a plan or without `--core-project`, an apply with `--core-project` and no `--adopt-core` that matches it exactly, a `--core-project` that is not the project of `core.registries.<env>` or is the project setup is run for, a core registry setup could not read as one, and `--core-project` for a network that is its own core.
+
+The plan shows the one change with nothing of the core in it:
+
+```
+gcloud artifacts repositories add-iam-policy-binding blossm --location=<core-location> --project=<core-project> --member=<satellite-build-member> --role=roles/artifactregistry.reader --condition=None --account=<selected-account> --format=none
+```
+
+It is the last change setup makes, after everything of the satellite's own project, the build identity among it. Setup only adds: it sets no policy of the core's whole, removes nothing from one, and makes no repository there. After the command it reads everything again, and the role counts as given only when the policy then shows it, whatever the command answered. If it does not, setup stops and does not try again.
+
+| Purpose | Member | Role | On | Condition |
+| --- | --- | --- | --- | --- |
+| the satellite's build pulls the core's images | the satellite project's `blossm-build` service account | `roles/artifactregistry.reader` | the core project's repository `blossm` | none |
+| you run this part of setup | your account, as `--account` names it | `roles/artifactregistry.admin` | that same repository | none |
+
+The second is yours to be given by the core's owner, on the repository itself, for as long as this takes, and theirs to take away afterwards. Setup never grants it. It is asked for only while the first is to be given, and counted only where the repository's own policy binds your account to it directly and without a condition: held on the core's project, through a group, as `roles/artifactregistry.repoAdmin`, as Owner or as Editor, it is not seen there and does not count. Lacking it, the row `slice 8 setup authority` is `MISSING` as `lacks roles/artifactregistry.admin on the core repository`, nothing at all is changed, and setup exits 1. A policy that could not be read, or is not one, is `UNKNOWN`, and setup exits 2 with nothing changed.
+
+### What is assumed about gcloud here
+
+None of this part has been run against a real project, and **no satellite has yet been accepted against two real projects**: everything above is proved against a stand-in for `gcloud` only. Each of these stays an assumption until someone runs it:
+
+* That `gcloud artifacts repositories describe --format=json` prints the repository's whole `name` under the project's id, and its `format` as `DOCKER`. A name under the project's number would read `UNKNOWN`.
+* That `gcloud artifacts repositories get-iam-policy --format=json` prints `bindings` whenever the policy holds one. A repository with no binding at all prints none, and reads `UNKNOWN` until its owner gives a role on it, the one you run this with among them.
+* That `roles/artifactregistry.admin` held on a repository alone lets its policy be read and added to.
+* That `add-iam-policy-binding` takes `--condition=None` and `--format=none` here, adds to what is there and leaves every other binding as it was.
+* That the role, once given, reaches Cloud Build, and that a build running as the satellite's build identity can pull an image from another project's repository with it.
+* That the core's repository holds the images a generated build asks for, under the names it asks for them by.
+
+A first acceptance needs one real core and one real satellite: the role given by setup, a generated build that pulls a core dependency, the core application's own registration of the network, a forwarding gateway deployed, and a call that reaches the core through it. Until then the honest verdict is the one the check prints: `CORE ATTACHMENT UNPROVEN`.
 
 1. [Compute](#compute)
 2. [Databases](#databases)
