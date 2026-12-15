@@ -1,7 +1,8 @@
 import {
   agentsOf,
   baseline,
-  changes,
+  changesFor,
+  dnsAndKeys,
   fixed,
   postgres,
   standing,
@@ -13,7 +14,8 @@ import { table, told, toldOnce } from "../check/rows.js";
 // What `blossm project setup` finds and what it would do about it: the rows
 // of the project contract's baseline, then of what every project holds
 // after it, then of what one that keeps a store in PostgreSQL holds for
-// it, and nothing more, read as `blossm project check` reads them.
+// it, then of the zone and the signing keys its procedures share, and
+// nothing more, read as `blossm project check` reads them.
 
 // The rows, the actions that would make the MISSING ones READY, and the rows
 // that hold every action back. An action is planned only for a row the
@@ -27,7 +29,8 @@ import { table, told, toldOnce } from "../check/rows.js";
 // makes the instance: one it makes is held to those choices, and one that
 // was there is adopted as it is. `confirmed` is whether
 // whoever runs this says the logins are made, and `flow` how far this run
-// has got with each store's password.
+// has got with each store's password. `shared` is the zone and the signing
+// keys the procedures share, as config.yaml and they say them.
 // The rows that hold every action back: those that are not READY and that
 // no action of setup's mends, but for a row of PostgreSQL's that waits on a
 // person.
@@ -49,6 +52,7 @@ export const slice = async ({
   billingAccount,
   account,
   stores = [],
+  shared,
   choices,
   making,
   confirmed,
@@ -84,7 +88,10 @@ export const slice = async ({
     { ...baseline, rows: resources },
     standing,
     ...(kept.length ? [{ ...postgres, rows: kept }] : []),
+    // Only where the procedures share a zone or a key.
+    ...[dnsAndKeys(shared)].filter(({ rows }) => Object.keys(rows).length),
   ];
+  const changes = changesFor(shared);
   const rows = descriptors.flatMap(({ rows }) => Object.values(rows));
   const services = await read(resources.apis.read(known));
   // With what the project's own reads say of it.
@@ -135,6 +142,7 @@ export const slice = async ({
     await told(report, asks, {
       ...facts,
       changing: planned.some((id) => Object.hasOwn(actions, id)),
+      planned,
     });
   const blocking = blockingOf(report.rows);
   return {
@@ -237,6 +245,7 @@ const handoff = ({ rows }, { project, region, stores }) => {
 // what it will be billed for.
 export const planned = (found, how) => {
   const { rows, actions, blocking, number } = found;
+  const { changes } = how;
   const line = (id) =>
     ({
       "write-number": () => `${how.path}: ${number}`,
@@ -286,7 +295,7 @@ export const changed = (applied, found, how, halted) =>
     "Changed:",
     ...applied.map(
       ({ id, failed, skipped, already }) =>
-        `  ${(failed ? "failed" : skipped ? "not run" : already ? "already" : "done").padEnd(7)}  ${changes[id].does}${failed ? `: ${failed}` : ""}`,
+        `  ${(failed ? "failed" : skipped ? "not run" : already ? "already" : "done").padEnd(7)}  ${how.changes[id].does}${failed ? `: ${failed}` : ""}`,
     ),
     "",
     ...lines(found.rows),

@@ -416,6 +416,8 @@ The project's row compares its number with `computeUrlIds.<env>`: a number that 
 
 One more row stays `EXTERNAL` however ready the project is: what a database login may do, which only SQL shows. The instance, each store's database, its password secret and that secret's one version are read as `blossm project setup` reads them, by the rules under [A store kept in PostgreSQL](#a-store-kept-in-postgresql): an instance is held to what keeps it safe, where a difference is `DRIFT` and a setting the answer leaves unsaid is `UNKNOWN`, and how it was made (its edition, machine, availability, disk and backup time) is compared with what **config.yaml** chooses only to tell you: a difference there is `EXTERNAL`, yours to confirm, and what **config.yaml** does not choose is not compared. The check makes no instance, so it holds none to its profile. The check reads the list of a secret's versions and never what one holds. The person deploying also holds `roles/cloudsql.viewer` and `roles/secretmanager.viewer` on the project. A service agent Google has not made yet is `EXTERNAL` before a first deployment. The CPU quota row holds the most CPU every service checked for can count, `cpu` times `maxInstances` each, against the region's limit. Over the limit it is `MISSING`. Within it the row is `EXTERNAL`, because the read gives the limit and not what is already in use: confirm that what is in use leaves room.
 
+The DNS zone, the build identity's role on it, and each key ring and key a procedure signs or verifies with are read as `blossm project setup` reads them, by the rules under [A zone and the keys procedures sign with](#a-zone-and-the-keys-procedures-sign-with), and a **config.yaml** or a `keys` entry setup refuses is refused by the check as well, before anything is read. A key a procedure encrypts or decrypts with is compared with what a deployment's own step makes, and is the deployment's to make.
+
 The identities, the buckets, the key ring and what the build identity and the person deploying hold on each are read as `blossm project setup` reads them, and what holds setup back is `DRIFT` here too: an identity that is disabled or another project's, a bucket that is not this project's by its number, not in the region or not closed to the public, a policy among them with `allUsers` or `allAuthenticatedUsers` in it, and the build identity holding a role there or on the project that is not its own. The build identity's `roles/storage.objectViewer` on the secrets and roles buckets is deployment-owned optional state: setup never grants or removes it, its absence is not `MISSING`, its presence is not `DRIFT`, and every other unlisted build role remains `DRIFT`. A generated build gives that read to itself and to a procedure's runtime identity, under a condition or not, so a project that has been deployed to holds it and one that has not does not. The policy of a thing that is not there is not read, and what would be held on it is `MISSING`. Where the read of the project's APIs shows the IAM, Cloud Storage or Cloud KMS API off, nothing of that API is read: its identities, buckets or key ring are `MISSING` as `not read: <api> is not enabled`, and what would be held on them is `MISSING` too, as setup has it. Where that read was refused, the check reads them all the same. A bucket is read with `--raw`, as the Cloud Storage API has it, and one whose answer does not say which project it is in is `UNKNOWN`, never `DRIFT`. The person deploying also holds `roles/storage.bucketViewer` on the project. A command the check suggests you run to see why a read failed shows `<address>` wherever an address goes, as an argument or inside a flag.
 
 The check needs the Cloud Quotas API, `cloudquotas.googleapis.com`, enabled on the project with the others, and the account that deploys needs `roles/cloudquotas.viewer` on it. It reads the limit with `gcloud beta quotas info list`, so install the beta commands first. Reads of its organization policy are charged to the project, which takes `roles/serviceusage.serviceUsageConsumer`.
@@ -426,7 +428,7 @@ A row whose read was refused names the role that would let it be read, and the l
 
 ## Setting up a project's APIs, registry, identities and buckets
 
-`blossm project setup` does the first parts of what the check asks for, and only those: it enables the baseline APIs, creates the Artifact Registry repository `blossm` and writes the project's number to **config.yaml**, and then makes the build identity, the push identity, the three buckets and the secrets key ring and gives the build identity and you the roles each holds on them. Where a store is kept in PostgreSQL it goes on to the database instance, each store's database and its password secret, as [A store kept in PostgreSQL](#a-store-kept-in-postgresql) says. The DNS zone, the shared keys, a connector and a load balancer, which the check also reports, are not its to make yet.
+`blossm project setup` does the first parts of what the check asks for, and only those: it enables the baseline APIs, creates the Artifact Registry repository `blossm` and writes the project's number to **config.yaml**, and then makes the build identity, the push identity, the three buckets and the secrets key ring and gives the build identity and you the roles each holds on them. Where a store is kept in PostgreSQL it goes on to the database instance, each store's database and its password secret, as [A store kept in PostgreSQL](#a-store-kept-in-postgresql) says. Where the procedure's deployments reach a gateway it goes on to the DNS zone of the environment's domain and the build identity's role on it, and where their procedures sign or verify with a key, to each key ring and signing key they name, as [A zone and the keys procedures sign with](#a-zone-and-the-keys-procedures-sign-with) says. A connector and a load balancer, which the check also reports, are not its to make yet.
 
 It has been tested against a stand-in for `gcloud` only. It has never been run against a real project, so nothing here is a record of what Google Cloud does with it. The stand-in models a project with no API on: its APIs, the project, its billing and its policy are read without being charged to it, the registry is not read until the Artifact Registry API is on, and once setup has enabled the APIs it reads the whole project again, charged to the project by then, before it goes on. Three things in that model are assumptions until someone runs it against a real project that was just made:
 
@@ -439,7 +441,7 @@ A read that is refused in any other way is `UNKNOWN`, and setup changes nothing 
 You make the project and link its billing account yourself. Setup makes no project, links no account and grants no role. Before you run it:
 
 * Know what the project is under, as `organizations/<id>` or `folders/<id>`, and the id of the account that pays for it. Setup takes both as `--parent` and `--billing-account` every time it is run, to plan as to apply, and changes nothing unless the project is under that parent and paid by that account. Keep them out of **config.yaml**, which may be public: put them in shell variables, as below, so that the commands you type and keep in your history hold only the variables' names.
-* Hold these roles on the project yourself, each granted to your account directly and without a condition. For the APIs and the registry: `roles/browser`, `roles/serviceusage.serviceUsageAdmin` and `roles/artifactregistry.admin`. For the identities, the buckets, the key ring and the roles given on them: `roles/browser`, `roles/artifactregistry.admin`, `roles/iam.serviceAccountAdmin`, `roles/storage.admin`, `roles/cloudkms.admin` and `roles/resourcemanager.projectIamAdmin`. A role held through a group, or under a condition, is not counted. For a store kept in PostgreSQL: `roles/browser`, `roles/cloudsql.admin`, `roles/secretmanager.admin` and `roles/resourcemanager.projectIamAdmin`. Each set is asked for only while something of its part is to change, in the rows `setup authority`, `slice 4 setup authority` and `slice 5 setup authority`. Setup neither grants nor takes away any of them: they are the project's administrator's to grant and, once every part of setup is done, to take away again. An account that is the project's Owner or Editor holds setup back, as it is `DRIFT` in the check, and whoever makes a project is its Owner: grant the roles and remove that one first.
+* Hold these roles on the project yourself, each granted to your account directly and without a condition. For the APIs and the registry: `roles/browser`, `roles/serviceusage.serviceUsageAdmin` and `roles/artifactregistry.admin`. For the identities, the buckets, the key ring and the roles given on them: `roles/browser`, `roles/artifactregistry.admin`, `roles/iam.serviceAccountAdmin`, `roles/storage.admin`, `roles/cloudkms.admin` and `roles/resourcemanager.projectIamAdmin`. A role held through a group, or under a condition, is not counted. For a store kept in PostgreSQL: `roles/browser`, `roles/cloudsql.admin`, `roles/secretmanager.admin` and `roles/resourcemanager.projectIamAdmin`. For a zone and signing keys: `roles/browser`, with `roles/dns.admin` while the zone or its policy is to change and `roles/cloudkms.admin` while a key ring or a key is. Each set is asked for only while something of its part is to change, in the rows `setup authority`, `slice 4 setup authority`, `slice 5 setup authority` and `slice 6 setup authority`. Setup neither grants nor takes away any of them: they are the project's administrator's to grant and, once every part of setup is done, to take away again. An account that is the project's Owner or Editor holds setup back, as it is `DRIFT` in the check, and whoever makes a project is its Owner: grant the roles and remove that one first.
 * Leave `buildServiceAccounts.<env>`, `secretsBuckets.<env>` and `rolesBuckets.<env>` in **config.yaml** as `blossm init` wrote them. Setup makes `blossm-build`, `<project>-secrets` and `<project>-roles` and no others, and refuses a **config.yaml** that names another, without saying back what it names.
 
 From your workspace, see what it would do:
@@ -482,7 +484,7 @@ blossm project setup -e development --for services/animals/domains/bird/event_st
 | you | `roles/storage.objectAdmin` | the secrets bucket |
 | you | `roles/cloudkms.admin`, `roles/cloudkms.cryptoKeyEncrypter` | the key ring `secrets-bucket` |
 
-Those twenty-two pairs are every role setup can give, and "you" is the account `--account` names, as `user:<address>`. A role is only ever added to what a policy holds, for that one member, one command at a time. Setup sets no policy whole, takes no member or role out of one, and gives nothing to a service agent of Google's or to a procedure's own runtime identity, neither of which it makes. A role held only under a condition, or through a group, is not counted as held: the role itself is added and what was there is left. `roles/iam.serviceAccountAdmin` is one you hold already to run this part, so it is never left to give.
+Those twenty-two pairs, and the build identity's `roles/dns.admin` on the DNS zone [below](#a-zone-and-the-keys-procedures-sign-with), are every role setup can give, and "you" is the account `--account` names, as `user:<address>`. A role is only ever added to what a policy holds, for that one member, one command at a time. Setup sets no policy whole but the DNS zone's, which is set as it was just read with the build identity added, as [below](#a-zone-and-the-keys-procedures-sign-with). It takes no member or role out of one, and gives nothing to a service agent of Google's or to a procedure's own runtime identity, neither of which it makes. A role held only under a condition, or through a group, is not counted as held: the role itself is added and what was there is left. `roles/iam.serviceAccountAdmin` is one you hold already to run this part, so it is never left to give.
 
 After each command it reads the whole project again, and what it then finds decides what comes next. A row it cannot mend, or a read that proves nothing, stops it. A repository found there once its API is on is left as it is, shown as `already`. If a command fails, because another did the same first, a policy was changed by someone else at the same moment or `gcloud` gave no answer in time, and the read straight after shows the thing there as it is to be or the role held, setup takes it as done and goes on in the same run. A command that says it succeeded is not taken as done either until that read shows it. Otherwise it stops at the first command that fails and undoes nothing: the rows it prints last are what is there. Run it again to go on from there: nothing that is done is done again. Once everything is there a plan says `No changes.` and no longer asks for the roles setup is run with, though each of its reads still has to be allowed.
 
@@ -617,6 +619,116 @@ None of this part has been run against a real project. Field names and flags wer
 * That `roles/cloudsql.admin`, `roles/secretmanager.admin` and `roles/resourcemanager.projectIamAdmin` are enough to make and give all of it.
 * What is printed for an instance, a database or a secret that is not there, by the same rule as above: the stand-in prints `NOT_FOUND`, and words that differ leave the row `UNKNOWN` with nothing changed.
 * That the SQL setup prints does what it says on Cloud SQL as its administrator. On a local PostgreSQL the block and the query were only parsed and the query run, by a login with no leave to create a role.
+
+## A zone and the keys procedures sign with
+
+For the procedure you name and every procedure its deployment calls, `blossm project setup` makes two more kinds of thing, and gives one more role.
+
+Where any of those procedures is a command, fact or view gateway, it makes **one public Cloud DNS zone, with DNSSEC on**. Its name is `vendors.cloud.gcp.dnsZone` in **config.yaml**, exactly as written, and it is the zone of the environment's domain: the environment's prefix and the network, such as `development.example.test`, with one dot after it. It then gives the build identity `roles/dns.admin` **on that zone alone**, without a condition. Setup publishes no record, verifies no domain and maps none: a deployment adds its own records to the zone, and you delegate the zone at your registrar and publish its DS record yourself.
+
+Where any of those procedures lists a key under `keys` in its **blossm.yaml** with the use `sign` or `verify`, setup makes the key ring and the key: an asymmetric signing key, purpose `ASYMMETRIC_SIGN`, algorithm `PQ_SIGN_ML_DSA_65`, in the entry's `location`, or `global` where it gives none. A key several entries name is made once, and the same ring and name in two locations are two keys. They are made in order of location, ring and name, each ring before its keys.
+
+Setup makes nothing else for a key and gives nothing on one. These stay a deployment's own, and setup never reads, makes or judges them:
+
+* a key a procedure uses to `encrypt` or `decrypt`, which a deployment's own step makes
+* a key in the ring `secrets-bucket`, which `blossm secret create` and a deployment make
+* an event store's own `<service>-blockchain` ring and its keys
+* every role on a key: a deployment gives each procedure's runtime identity, and the build identity, the roles its declared use takes
+
+**A key ring and a key can never be deleted.** So before it asks anything of the project, on every plan and every apply, there already or not, setup prints each one it is asked for:
+
+```
+Permanent KMS resources:
+  ring projects/example-network-development/locations/global/keyRings/jwt
+  key  projects/example-network-development/locations/global/keyRings/jwt/cryptoKeys/access purpose ASYMMETRIC_SIGN algorithm PQ_SIGN_ML_DSA_65
+```
+
+Read it before you apply. A name that is misspelled in a **blossm.yaml** becomes a ring or a key that stays in the project for good.
+
+### What is refused before anything is read
+
+Setup and the check both refuse these, with nothing read and nothing changed, and say where the entry is and never what it said:
+
+* `vendors.cloud.gcp.dnsZone` missing where there is a gateway, or not a Cloud DNS zone name: 1 to 63 lower case letters, digits and dashes, starting with a letter and ending with a letter or a digit.
+* A network that, after the environment's prefix, is not a domain name in lower case.
+* `keys` that is not a list, or an entry that is not a `ring`, a `name` and a `use`: the ring and the name 1 to 63 letters, digits, dashes and underscores, the `location`, where there is one, a Cloud KMS location such as `us-east1`, and the use one of `sign`, `verify`, `encrypt` and `decrypt`.
+* The same key, by location, ring and name, signed or verified with in one entry and encrypted or decrypted with in another. A key is of one purpose for good.
+* A key that signs or verifies in the ring `secrets-bucket`.
+
+### What holds it back
+
+A thing that is there is never changed to fit, made again or removed. These are `DRIFT`, yours to look into:
+
+* A zone by that name that is of another domain, is private, or has DNSSEC off or in transfer.
+* `allUsers` or `allAuthenticatedUsers` in the zone's policy.
+* The build identity holding any role on the zone but `roles/dns.admin`, under a condition or not. What other members hold there is theirs and is not judged.
+* A key ring or a key that is not this project's by its whole name, or a key whose purpose or algorithm is not the one above. A key of another kind under a name a procedure signs with stays `DRIFT`: name another key in **blossm.yaml**.
+
+`roles/dns.admin` held by the build identity only under a condition is not held: the row is `MISSING` and the role is given outright beside it. A field an answer leaves out, such as a zone with no `dnssecConfig`, is `UNKNOWN`, never `DRIFT`, and so is an answer or a policy that is not in the form expected. A read that is refused is `UNKNOWN`. Setup changes nothing while any row is `DRIFT` or `UNKNOWN`. The policy of a zone that is not there is not read, and neither is a key of a ring that is not.
+
+### The zone's policy is set whole
+
+Cloud DNS has no command that adds one member to a zone's policy, so this is the one policy setup sets, and it does it once per run at most:
+
+1. It reads the zone's policy again, straight before.
+2. If the build identity holds the role by then, it sets nothing.
+3. Otherwise it writes the policy as it was just read, with its `etag`, its `version`, its audit configuration, every condition and every other binding and member, and the build identity added once to the binding of `roles/dns.admin` that has no condition, or in a binding of its own where there is none.
+4. That goes into a file of its own, readable by you alone (mode 0600), in a folder made for it under the system's temporary directory and never in the workspace, and is handed to `gcloud dns managed-zones set-iam-policy <zone> --policy-file=<file>`.
+5. The file and its folder are removed whatever becomes of the command.
+
+A policy read with no `etag` is not set at all. If the policy changed between the read and the write, Cloud DNS is expected to refuse it by its etag: setup does not try again in that run, reads everything once more, takes the role as given if that read shows it, and otherwise stops. Run it again to read the policy as it now is. A plan shows the command with `<mode-0600-temporary-policy>` in place of the file, and no policy, etag or member is ever printed.
+
+### What you hold to run it
+
+`roles/browser` on the project, with `roles/dns.admin` while the zone or its policy is to change and `roles/cloudkms.admin` while a ring or a key is, each granted to your account directly and without a condition. What you hold on the key ring `secrets-bucket` does not count. Lacking one, the row `slice 6 setup authority` is `MISSING` as `lacks <roles>` and nothing is changed. Setup grants you none of them, and they are the project's administrator's to take away once setup is done. With nothing of this part to change, they are not asked for.
+
+### Every thing this part can make, and every role it can give
+
+| What | Command |
+| --- | --- |
+| the zone | `gcloud dns managed-zones create <zone> --dns-name=<domain>. --visibility=public --dnssec-state=on` |
+| a key ring | `gcloud kms keyrings create <ring> --location=<location>` |
+| a signing key | `gcloud kms keys create <key> --keyring=<ring> --location=<location> --purpose=asymmetric-signing --default-algorithm=pq-sign-ml-dsa-65` |
+
+| Who | Role | On |
+| --- | --- | --- |
+| the build identity | `roles/dns.admin` | the DNS zone |
+
+Each is run with `--project`, `--account` and `--format=none`. That is all of it: there is no command here that updates, deletes or replaces a zone, a record, a ring, a key or a key's version, and none that gives a role on a key, a ring or the project.
+
+### What is assumed about gcloud here
+
+None of this part has been run against a real project. The flags of the three create commands and of `set-iam-policy` were checked against Google's public `gcloud` reference, and each of these stays an assumption until someone runs it:
+
+* That `gcloud dns managed-zones create` needs no `--description`, which the reference lists as optional. Setup gives none. If Cloud DNS asks for one, the command fails and nothing is made.
+* That `gcloud dns managed-zones describe --format=json` prints the zone's `name`, its `dnsName` with one dot after it and in lower case, its `visibility` as `public` or `private`, and `dnssecConfig.state` as `on`, `off` or `transfer`. A zone whose answer leaves any of them out is `UNKNOWN`. If a zone made without DNSSEC carries no `dnssecConfig` at all, it reads `UNKNOWN` and not `DRIFT`.
+* That `gcloud dns managed-zones get-iam-policy --format=json` prints a policy in the form the other parts take one in, with its `etag` as text, and prints an `etag` even for a policy with no binding. One with no `etag` is never set.
+* That `gcloud dns managed-zones set-iam-policy --policy-file` takes a JSON file, replaces the zone's policy with it, and fails when the `etag` in the file is not the policy's current one. The reference does not say that it does. If it does not, a change someone else made between the read and the write, which are one command apart, would be lost. This is the whole of what keeps another's change from being overwritten.
+* That `gcloud kms keyrings describe` and `gcloud kms keys describe` print the whole `name`, as `projects/<project id>/locations/<location>/keyRings/<ring>` and that with `/cryptoKeys/<key>` after it, with the project's id and not its number, and that a key's answer carries `purpose` as `ASYMMETRIC_SIGN` and `versionTemplate.algorithm` as `PQ_SIGN_ML_DSA_65`. A name under the project's number would read `DRIFT`.
+* That `--default-algorithm=pq-sign-ml-dsa-65` is a value the installed `gcloud` takes with `--purpose=asymmetric-signing`. They are the flags a deployment's own key step has always used. An older `gcloud` refuses the command and no key is made.
+* That creating a key makes its first version without being asked, as the reference says a key not made with `--skip-initial-version-creation` does. Setup does not read a key's versions.
+* What is printed for a zone, a ring or a key that is not there, by the same rule as above. The stand-in prints `NOT_FOUND`. Words that differ leave the row `UNKNOWN` with nothing changed.
+* That no create command can be run twice: the stand-in fails a second with `ALREADY_EXISTS` or `409`. Setup relies on neither: it makes only what a read has shown is not there and reads again whatever the command answered.
+* That a zone, its policy, a ring and a key are readable straight after they are made. If not, setup stops with `not shown by what was read afterwards`, and run again it goes on.
+* That `roles/dns.admin` on the project lets a zone be made and its policy be read and set, and `roles/cloudkms.admin` a ring and a key be made and described, and that `roles/dns.admin` on a zone alone is enough for a build to read and add that zone's records.
+* That a zone's name is free. Cloud DNS zone names are the project's own, and a `dnsName` another project already serves may still be refused or given other name servers: setup reads the zone back and does not look at its name servers.
+
+### Trying it for the first time
+
+No real project has been made for this, and nothing below has been run. It is the procedure for whoever owns the first one, on a project the owner has approved, with the parts of setup before this one `READY` and the parent and the billing account held in shell variables as above:
+
+1. Have the project's administrator grant your account the roles under [What you hold to run it](#what-you-hold-to-run-it).
+2. Run a plan for a gateway whose procedures name the signing keys you mean to have. Expect exit 1, nothing changed, the zone's two changes and each ring and key in order, the list of permanent resources, and no address or id you gave.
+3. Read that list against the workspace's `keys`, then run the same command with `--apply --adopt <project>`. Expect exit 0.
+4. Run the plan again. Expect exit 0 and `No changes.`, with the list of permanent resources still printed.
+5. Run `blossm project check` for the same procedure. The zone, the build identity's role on it, and each ring and key are `READY`.
+6. At your registrar, or wherever the parent domain is served, publish the zone's name servers and the DS record of its key-signing key. `gcloud dns managed-zones describe` prints the name servers, and Google documents this for the DS record: `gcloud dns dns-keys list --zone=<zone> --filter='type=keySigning' --format='value(ds_record())' --project=<project> --account=<you>`.
+7. For a domain mapped straight to Cloud Run, verify the domain for your account and add the build identity as an owner in Search Console.
+8. Run the check once more, and have the roles of step 1 taken away once no later part of setup needs them.
+
+Two rows stay yours to confirm whatever setup has done. `DNS delegation` is `EXTERNAL` before the zone is made and after, since `gcloud` cannot see a registrar. `domain verification` is `MISSING` until your account's verified domains include the domain, and `EXTERNAL` after, since the build identity's ownership shows only in Search Console. With those the only rows not `READY`, the check exits 3.
+
+Also unproved until then: that `PQ_SIGN_ML_DSA_65` is offered in every location a workspace names, how long a new zone's DNSSEC keys take to appear, and that `--format=none` keeps `set-iam-policy` from printing the policy it set. Setup keeps nothing a `gcloud` command prints on success either way.
 
 1. [Compute](#compute)
 2. [Databases](#databases)

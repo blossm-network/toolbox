@@ -183,21 +183,32 @@ export const ready = () => ({
 export const ACCESS = `kms keys describe access --keyring=jwt --location=global --project=${P}`;
 // Read for the project given, whatever the command's name suggests.
 export const VERIFIED = `domains list-user-verified --project=${P}`;
-export const gateway = () => ({
-  ...ready(),
+// The ring that key is kept in, and both as Cloud KMS names them.
+export const JWT = `kms keyrings describe jwt --location=global --project=${P}`;
+export const jwt = `projects/${P}/locations/global/keyRings/jwt`;
+export const ZONE = `dns managed-zones describe example-development --project=${P}`;
+export const ZONE_POLICY = `dns managed-zones get-iam-policy example-development --project=${P}`;
+// What a command that signs asks for: its ring and its key.
+export const signing = () => ({
+  [JWT]: { name: jwt },
   [ACCESS]: {
+    name: `${jwt}/cryptoKeys/access`,
     purpose: "ASYMMETRIC_SIGN",
     versionTemplate: { algorithm: "PQ_SIGN_ML_DSA_65" },
   },
+});
+export const gateway = () => ({
+  ...ready(),
+  ...signing(),
   [`kms keys describe caller-hmac-key --keyring=secrets-bucket --location=global --project=${P}`]:
     { purpose: "ENCRYPT_DECRYPT" },
-  [`dns managed-zones describe example-development --project=${P}`]: {
+  [ZONE]: {
+    name: "example-development",
     dnsName: "development.example.network.",
     visibility: "public",
     dnssecConfig: { state: "on" },
   },
-  [`dns managed-zones get-iam-policy example-development --project=${P}`]:
-    policy(bind(builder, grants.build.zone)),
+  [ZONE_POLICY]: policy(bind(builder, grants.build.zone)),
   [VERIFIED]: [{ id: "example.network" }],
   [ORG]: { constraint: "constraints/run.managed.requireInvokerIam" },
 });

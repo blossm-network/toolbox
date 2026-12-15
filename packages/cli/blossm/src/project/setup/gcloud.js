@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-import { changes, fixed, members } from "@blossm/gcp-project-contract";
+import { changesFor, fixed, members } from "@blossm/gcp-project-contract";
 
 import { outcome, unattended } from "../gcloud.js";
 
@@ -15,11 +18,23 @@ import { outcome, unattended } from "../gcloud.js";
 // instance, create a store's database and its empty password secret, mark
 // that secret, give it one version and its login the same password, and
 // add to a policy a role the contract has the build identity or the
-// operator hold there. It can do nothing else: it sets no policy whole,
-// takes nothing from one, and changes or removes nothing that is there.
-// The names, the members, the roles and the one condition are the
-// contract's, worked out here from the project, the account and what
-// config.yaml chooses for the instance.
+// operator hold there. For the zone and the signing keys the procedures
+// share, as the contract works them out from `shared`, it can create the
+// zone, each key ring and each key, and give the build identity its one
+// role on the zone. It can do nothing else: it takes nothing from a
+// policy, and changes or removes nothing that is there. The names, the
+// members, the roles and the one condition are the contract's, worked out
+// here from the project, the account, what config.yaml chooses for the
+// instance and what the workspace says its procedures share.
+//
+// One policy is set whole, since Cloud DNS has no command that adds to
+// one: the zone's. It is read afresh, and set as it was read, under the
+// etag that read gave, with the build identity added to the one role, as
+// the contract merges it. What is set is written to a file of its own in a
+// folder made for it outside the workspace, which no one else can read,
+// and both are removed whatever becomes of the command. A policy that
+// has changed since it was read is refused by its etag, and is not set
+// again by this run.
 //
 // A password is made here and nowhere else: 32 random bytes written as 64
 // lower case hexadecimal characters into a buffer that is never a string.
@@ -85,7 +100,19 @@ const hexadecimal = (bytes) => {
   return characters;
 };
 // The kinds of action that are a command.
-const commands = ["gcloud", "claim", "password-version", "sql-password"];
+const commands = [
+  "gcloud",
+  "claim",
+  "password-version",
+  "sql-password",
+  "zone-policy",
+];
+// What stands in a plan for what only a run has: the etag a secret was
+// read with, and the place of the file a policy is set from.
+const stood = {
+  claim: "<etag-as-read>",
+  "zone-policy": "<mode-0600-temporary-policy>",
+};
 
 // `apply(id)` runs one action and answers `{}`, or `{ failed }` with why.
 // `shown(id)` is its command as a line for a plan, with the places of the
@@ -97,16 +124,20 @@ const commands = ["gcloud", "claim", "password-version", "sql-password"];
 // after which nothing is known of where the password went. `forget()`
 // clears every password still held. `random` stands in for the source of
 // random bytes in tests. `number` is the project's number, which a secret
-// may be named under.
+// may be named under. `shared` is the zone and the signing keys the
+// workspace has its procedures share, which the contract takes only as
+// names of their kind.
 export default ({
   project,
   region,
   account,
   number,
   choices,
+  shared,
   run = (args, input) => spawned(args, execFile, input),
   random = randomBytes,
 }) => {
+  const changes = changesFor(shared);
   const real = {
     ...fixed({ project, region }),
     account,
@@ -119,12 +150,14 @@ export default ({
     push: "<push-identity>",
     account: "<selected-account>",
   };
-  const command = (id, facts, member, etag) => {
+  // `beside` is what only a run has for a command: an etag, or the place
+  // of a file.
+  const command = (id, facts, member, beside) => {
     const action = Object.hasOwn(changes, `${id}`) ? changes[id] : undefined;
     if (typeof id != "string" || !commands.includes(action?.kind))
       throw new Error("That is not a change project setup makes.");
     return [
-      ...action.argv(facts, member(action.who), etag),
+      ...action.argv(facts, member(action.who), beside),
       // Unless the project is the command's own argument.
       ...(action.named ? [] : [`--project=${project}`]),
       `--account=${facts.account}`,
@@ -136,7 +169,7 @@ export default ({
       id,
       symbolic,
       (who) => ({ build: symbolic.build, operator: symbolic.account })[who],
-      "<etag-as-read>",
+      stood[changes[id]?.kind],
     )
       // As a shell takes an argument with a space in it, or with quotes.
       .map((arg) =>
@@ -181,6 +214,38 @@ export default ({
         return {};
       } catch (error) {
         return { failed: why(error) };
+      }
+    }
+    if (kind == "zone-policy") {
+      let folder;
+      try {
+        const merged = changes[id].merged(
+          JSON.parse(
+            await run([
+              ...changes[id].read(real),
+              `--project=${project}`,
+              `--account=${account}`,
+              "--format=json",
+            ]),
+          ),
+          members[changes[id].who](real),
+        );
+        if (!merged)
+          return { failed: "its policy was not read as one that can be set" };
+        // Given by another since the row was read: there is nothing to set.
+        if (merged.held) return {};
+        folder = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-zone-policy-"));
+        const file = path.join(folder, "policy.json");
+        fs.writeFileSync(file, JSON.stringify(merged.policy), {
+          flag: "wx",
+          mode: 0o600,
+        });
+        await run(command(id, real, () => undefined, file));
+        return {};
+      } catch (error) {
+        return { failed: why(error) };
+      } finally {
+        if (folder) fs.rmSync(folder, { recursive: true, force: true });
       }
     }
     let input;
