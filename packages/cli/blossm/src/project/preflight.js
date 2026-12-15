@@ -1,7 +1,7 @@
 import {
   baseline,
   fixed,
-  redisNetworking,
+  networkSlice,
   serviceNetworkingOf,
 } from "@blossm/gcp-project-contract";
 
@@ -46,7 +46,7 @@ export default async ({ config, env, account, run, sleep }) => {
   const {
     rows: { operatorNetworkRoles: _, ...rows },
     waits,
-  } = redisNetworking(networking);
+  } = networkSlice(networking);
   for (const row of Object.values(rows))
     await toldOnce(
       report,

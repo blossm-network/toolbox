@@ -713,9 +713,11 @@ export const operations = {
       // is bound to: what it adds is asked for by the flag it comes with.
       "--update-secrets",
       "--remove-secrets",
-      "--network",
       "--subnet",
       "--vpc-egress",
+      // Neither a procedure's own network nor the services' has a tag but
+      // the cache's.
+      "--clear-network-tags",
       "--no-allow-unauthenticated",
       "--invoker-iam-check",
     ],
@@ -729,11 +731,12 @@ export const operations = {
         "sqlRoles",
         "passwordSecrets",
       ],
-      // A network is a procedure's own, which has no tag of the cache, or
-      // the services', which only a service attached to the cache is on,
+      // A network is the services', which setup makes, or a procedure's
+      // own. On the services' network a service attached to the cache is
       // under the cache's tag.
-      "--clear-network-tags": ["vpcNetwork"],
-      "--network-tags": ["serviceNetwork", "redisCache", "redisSecrets"],
+      [`--network=${serviceNetwork.network}`]: ["serviceNetwork"],
+      "--network": ["vpcNetwork"],
+      "--network-tags": ["redisCache", "redisSecrets"],
       // Anyone may call the service, which an organization can forbid.
       "--no-invoker-iam-check": ["organizationPolicy"],
     },
@@ -841,18 +844,18 @@ export const operations = {
   ),
 };
 
-// The words a command begins with, before its first flag, and the names of
-// the flags it is given.
+// The words a command begins with, before its first flag, the names of the
+// flags it is given, and each flag as it is given, with its value.
 const command = (tool, args) => {
   const strings = args.filter((arg) => typeof arg == "string");
   const index = strings.findIndex((arg) => arg.startsWith("-"));
+  const given = strings.filter((arg) => arg.startsWith("--"));
   return {
     words: [tool, ...(index == -1 ? strings : strings.slice(0, index))].join(
       " ",
     ),
-    flags: strings
-      .filter((arg) => arg.startsWith("--"))
-      .map((arg) => arg.split("=")[0]),
+    flags: given.map((arg) => arg.split("=")[0]),
+    given,
   };
 };
 
@@ -890,8 +893,13 @@ export const stepCommands = ({ name = "", entrypoint, args = [] }) => {
 // command no entry above covers, or gives one a flag its entry does not
 // name, has no owner for what it needs and is refused: say what the new
 // command or flag needs, and who sees to it.
+// A flag asks what its entry says of it with the value it is given, where
+// there is such an entry, and else what its entry says of it whatever its
+// value: `--network=blossm-services` is the services' network, and any
+// other `--network` a procedure's own.
+const askedBy = (asks, flag) => asks[flag] ?? asks[flag.split("=")[0]] ?? [];
 export const prerequisites = (step) =>
-  stepCommands(step).map(({ words, flags }) => {
+  stepCommands(step).map(({ words, flags, given }) => {
     const key = Object.keys(operations)
       .filter((key) => words == key || words.startsWith(`${key} `))
       .sort((a, b) => b.length - a.length)[0];
@@ -901,7 +909,10 @@ export const prerequisites = (step) =>
       );
     const { apis: called, needs, flags: known, asks } = operations[key];
     const unknown = flags.filter(
-      (flag) => !plain.includes(flag) && !known.includes(flag) && !asks[flag],
+      (flag) =>
+        !plain.includes(flag) &&
+        !known.includes(flag) &&
+        !Object.keys(asks).some((key) => key.split("=")[0] == flag),
     );
     if (unknown.length)
       throw new Error(
@@ -911,7 +922,7 @@ export const prerequisites = (step) =>
       command: key,
       apis: called,
       needs: [
-        ...new Set([...needs, ...flags.flatMap((flag) => asks[flag] ?? [])]),
+        ...new Set([...needs, ...given.flatMap((flag) => askedBy(asks, flag))]),
       ],
     };
   });
@@ -3540,17 +3551,28 @@ const ruled = (found, facts, { name, priority, ranges, allowed, denied }) =>
     ["disabled", found?.disabled ?? false, flag, is(false), "it is disabled"],
   ]);
 
-export const redisNetworking = (switches) => {
-  if (!switches) return { rows: {}, actions: {}, roles: [], audits: [] };
-  const secrets = Object.values(cache.secrets);
+// Each action with the role whoever runs setup holds to take it.
+const asking = (role) => (entries) =>
+  entries.map(([id, action]) => [id, { ...action, asks: role }]);
+const made_ = (id, does, asks, argv, more) => [
+  id,
+  { kind: "gcloud", does, row: id, asks, argv, ...more },
+];
+// What is said of a thing an off switch may have left that is billed.
+const retainedDetail =
+  "it is retained while its switch is off, and may still be billed: remove it by hand once no revision uses it";
+
+// What every switch shares, in a block that is there: what the operator
+// holds to read it all, whichever way the switches are, since an off
+// switch still has what it left looked for, and, while a switch is on,
+// the APIs, the VPC network in custom mode and its one subnet.
+const sharedNetwork = (switches) => {
   const viewers = [
     ...grants.operator.network,
     "roles/redis.viewer",
     "roles/secretmanager.viewer",
     ...(switches.redis ? ["roles/servicenetworking.viewer"] : []),
   ];
-  // What the operator holds to read all of this, whichever way the switch
-  // is: an off switch still has what it left looked for.
   const reads = {
     [ids.viewers]: policied(
       onProject(
@@ -3562,92 +3584,14 @@ export const redisNetworking = (switches) => {
       ),
     ),
   };
-  const asking = (role) => (entries) =>
-    entries.map(([id, action]) => [id, { ...action, asks: role }]);
   const giveViewers = asking(networkRoles.viewers)(
     gives(identified(reads))(ids.viewers),
   );
-  const authority = (actions) =>
-    policied({
-      id: "serviceNetworkAuthority",
-      capability: "operatorRoles",
-      what: () => "slice 7 setup authority",
-      read: things.project("get-iam-policy"),
-      decide: (policy, { account, changing, planned = [] }) =>
-        asked(
-          policy,
-          `user:${account}`,
-          [
-            ...new Set(
-              planned
-                .filter((id) => Object.hasOwn(actions, id))
-                // One role, several or none.
-                .flatMap((id) => [actions[id].asks].flat()),
-            ),
-          ],
-          changing,
-        ),
-    });
-
-  if (!switches.redis) {
-    // What an off switch may have left that is billed.
-    const retained =
-      "it is retained while its switch is off, and may still be billed: remove it by hand once no revision uses it";
-    const rows = identified({
-      ...reads,
-      [ids.redis]: {
-        capability: "redisCache",
-        what: () => `Redis instance ${cache.instance}`,
-        read: reading.redis,
-        vacant: ["READY", "none, as its switch is off"],
-        decide: (found, facts) =>
-          record(found) &&
-          named(
-            found.name,
-            facts,
-            `locations/${facts.region}/instances/${cache.instance}`,
-          )
-            ? ["EXTERNAL", retained]
-            : ["UNKNOWN", "the answer is not this instance's"],
-      },
-      ...Object.fromEntries(
-        secrets.map((secret) => [
-          ids.secret(secret),
-          {
-            capability: "redisSecrets",
-            what: () => `Redis secret ${secret}`,
-            read: reading.secret(secret),
-            beside: reading.versions(secret),
-            vacant: ["READY", "none, as its switch is off"],
-            decide: (found, facts, { beside } = {}) => {
-              if (!secretNamed(found, facts, secret))
-                return ["UNKNOWN", "the answer is not this secret's"];
-              const versions = versionsNamed(beside, facts, secret);
-              if (!versions)
-                return [
-                  "UNKNOWN",
-                  "the answer does not say what its versions are",
-                ];
-              return versionOne(versions).empty
-                ? ["READY", "an empty secret, which is not billed"]
-                : ["EXTERNAL", `a version of ${retained}`];
-            },
-          },
-        ]),
-      ),
-    });
-    const actions = Object.fromEntries(giveViewers);
+  if (!switches.redis)
     return {
-      rows,
-      actions,
-      roles: Object.values(networkRoles),
-      authority: authority(actions),
-      // Every row but the operator's holds nothing back, whatever it says.
-      audits: [ids.redis, ...secrets.map(ids.secret)],
-      waits: [],
+      rows: identified(reads),
+      actions: Object.fromEntries(giveViewers),
     };
-  }
-
   const rows = identified({
     [ids.apis]: {
       capability: "apis",
@@ -3758,6 +3702,116 @@ export const redisNetworking = (switches) => {
       absent: ids.subnet,
       needs: api("compute"),
     },
+  });
+  const actions = Object.fromEntries([
+    made_(
+      ids.apis,
+      "enable the service network APIs",
+      networkRoles.apis,
+      () => ["services", "enable", ...networkApis],
+    ),
+    ...giveViewers,
+    made_(
+      ids.vpc,
+      `create the VPC network ${net.network}, in custom mode`,
+      networkRoles.network,
+      () => [
+        ...["compute", "networks", "create", net.network],
+        "--subnet-mode=custom",
+      ],
+    ),
+    // Made only with the range whoever runs setup gives, and only once
+    // every subnet and every range set apart for a service has been read
+    // and overlaps none of them.
+    made_(
+      ids.subnet,
+      `create the subnet ${net.subnet}, with the range given and Private Google Access`,
+      networkRoles.network,
+      ({ region }, member, range) => [
+        ...["compute", "networks", "subnets", "create", net.subnet],
+        `--network=${net.network}`,
+        `--region=${region}`,
+        `--range=${range}`,
+        "--enable-private-ip-google-access",
+      ],
+      {
+        kind: "checked",
+        stood: "<service-subnet-range>",
+        reads: () => [reading.subnets(), reading.addresses()],
+        given: ([subnets, addresses], { subnetRange: range }) => {
+          const asked = cidrOf(range);
+          if (!subnetSized(asked))
+            return { failed: "no range was given for it" };
+          const used = rangesInUse(subnets, addresses);
+          if (!used) return { failed: "the ranges in use could not be read" };
+          return clear(asked, used)
+            ? { beside: range }
+            : { failed: "the range given overlaps one in use" };
+        },
+      },
+    ),
+  ]);
+  return { rows, actions };
+};
+
+// The Redis switch's own part. Off, in a block that is there, only what
+// may still be billed is looked for, and nothing else is read: the
+// instance, and a version of either secret. One that is there is a
+// person's to remove, and none of those rows holds anything else back.
+const redisPart = (switches) => {
+  const secrets = Object.values(cache.secrets);
+  if (!switches.redis) {
+    const rows = identified({
+      [ids.redis]: {
+        capability: "redisCache",
+        what: () => `Redis instance ${cache.instance}`,
+        read: reading.redis,
+        vacant: ["READY", "none, as its switch is off"],
+        decide: (found, facts) =>
+          record(found) &&
+          named(
+            found.name,
+            facts,
+            `locations/${facts.region}/instances/${cache.instance}`,
+          )
+            ? ["EXTERNAL", retainedDetail]
+            : ["UNKNOWN", "the answer is not this instance's"],
+      },
+      ...Object.fromEntries(
+        secrets.map((secret) => [
+          ids.secret(secret),
+          {
+            capability: "redisSecrets",
+            what: () => `Redis secret ${secret}`,
+            read: reading.secret(secret),
+            beside: reading.versions(secret),
+            vacant: ["READY", "none, as its switch is off"],
+            decide: (found, facts, { beside } = {}) => {
+              if (!secretNamed(found, facts, secret))
+                return ["UNKNOWN", "the answer is not this secret's"];
+              const versions = versionsNamed(beside, facts, secret);
+              if (!versions)
+                return [
+                  "UNKNOWN",
+                  "the answer does not say what its versions are",
+                ];
+              return versionOne(versions).empty
+                ? ["READY", "an empty secret, which is not billed"]
+                : ["EXTERNAL", `a version of ${retainedDetail}`];
+            },
+          },
+        ]),
+      ),
+    });
+    return {
+      rows,
+      actions: {},
+      // Each holds nothing back, whatever it says.
+      audits: [ids.redis, ...secrets.map(ids.secret)],
+    };
+  }
+
+  const rows = identified({
     // The /24 set apart for Google's services, which Redis is given an
     // address in. Read with every other range in the project, none of
     // which it may overlap: Google chose it, and what was there may have
@@ -4084,10 +4138,6 @@ export const redisNetworking = (switches) => {
     },
   });
 
-  const made_ = (id, does, asks, argv, more) => [
-    id,
-    { kind: "gcloud", does, row: id, asks, argv, ...more },
-  ];
   const adding = (secret) => () => [
     "secrets",
     "versions",
@@ -4096,52 +4146,6 @@ export const redisNetworking = (switches) => {
     "--data-file=-",
   ];
   const actions = Object.fromEntries([
-    made_(
-      ids.apis,
-      "enable the service network APIs",
-      networkRoles.apis,
-      () => ["services", "enable", ...networkApis],
-    ),
-    ...giveViewers,
-    made_(
-      ids.vpc,
-      `create the VPC network ${net.network}, in custom mode`,
-      networkRoles.network,
-      () => [
-        ...["compute", "networks", "create", net.network],
-        "--subnet-mode=custom",
-      ],
-    ),
-    // Made only with the range whoever runs setup gives, and only once
-    // every subnet and every range set apart for a service has been read
-    // and overlaps none of them.
-    made_(
-      ids.subnet,
-      `create the subnet ${net.subnet}, with the range given and Private Google Access`,
-      networkRoles.network,
-      ({ region }, member, range) => [
-        ...["compute", "networks", "subnets", "create", net.subnet],
-        `--network=${net.network}`,
-        `--region=${region}`,
-        `--range=${range}`,
-        "--enable-private-ip-google-access",
-      ],
-      {
-        kind: "checked",
-        stood: "<service-subnet-range>",
-        reads: () => [reading.subnets(), reading.addresses()],
-        given: ([subnets, addresses], { subnetRange: range }) => {
-          const asked = cidrOf(range);
-          if (!subnetSized(asked))
-            return { failed: "no range was given for it" };
-          const used = rangesInUse(subnets, addresses);
-          if (!used) return { failed: "the ranges in use could not be read" };
-          return clear(asked, used)
-            ? { beside: range }
-            : { failed: "the range given overlaps one in use" };
-        },
-      },
-    ),
     made_(
       ids.range,
       `set apart the private services range ${net.psaRange}, a /24 Google chooses`,
@@ -4281,31 +4285,85 @@ export const redisNetworking = (switches) => {
   return {
     rows,
     actions,
-    roles: Object.values(networkRoles),
-    authority: authority(actions),
-    audits: [],
     // What may be left to a person without holding anything else back.
     waits: [ids.material],
     // What whoever runs setup types to accept the instance, which is
     // billed from the moment it is made, and what they are shown of it
     // first. No price is said: none is known here.
-    billed: ids.redis,
-    acceptance: ({ project }) => `CREATE ${cache.instance} IN ${project}`,
-    panel: ({ project, region }) => [
-      "Memorystore for Redis begins billing as soon as this instance is created, and bills until it is deleted.",
-      `Project: ${project}`,
-      `Instance: ${cache.instance}`,
-      `Region: ${region}`,
-      "Profile: Redis 7.2, Basic tier, 1 GiB, no persistence, no standby",
-      "Connectivity: private services access only; AUTH and TLS required",
-      `Apply will require: CREATE ${cache.instance} IN ${project}`,
+    billed: [
+      {
+        id: ids.redis,
+        acceptance: ({ project }) => `CREATE ${cache.instance} IN ${project}`,
+        panel: ({ project, region }) => [
+          "Memorystore for Redis begins billing as soon as this instance is created, and bills until it is deleted.",
+          `Project: ${project}`,
+          `Instance: ${cache.instance}`,
+          `Region: ${region}`,
+          "Profile: Redis 7.2, Basic tier, 1 GiB, no persistence, no standby",
+          "Connectivity: private services access only; AUTH and TLS required",
+          `Apply will require: CREATE ${cache.instance} IN ${project}`,
+        ],
+      },
     ],
+  };
+};
+
+// What setup asks of whoever runs it for the actions it plans of the
+// service network, and only those.
+const networkAuthority = (actions) =>
+  policied({
+    id: "serviceNetworkAuthority",
+    capability: "operatorRoles",
+    what: () => "slice 7 setup authority",
+    read: things.project("get-iam-policy"),
+    decide: (policy, { account, changing, planned = [] }) =>
+      asked(
+        policy,
+        `user:${account}`,
+        [
+          ...new Set(
+            planned
+              .filter((id) => Object.hasOwn(actions, id))
+              // One role, several or none.
+              .flatMap((id) => [actions[id].asks].flat()),
+          ),
+        ],
+        changing,
+      ),
+  });
+
+// What a project holds for the network its services may share, for the
+// switches config.yaml sets: what they share, then each switch's own part,
+// as one slice. `audits` are the rows that only say what an off switch has
+// left, `waits` those that wait on what only a running service shows, and
+// `billed` each thing that is billed from the moment it is made, with
+// what whoever runs setup is shown of it and types to accept it.
+export const networkSlice = (switches) => {
+  if (!switches)
+    return {
+      rows: {},
+      actions: {},
+      roles: [],
+      audits: [],
+      waits: [],
+      billed: [],
+    };
+  const parts = [sharedNetwork(switches), redisPart(switches)];
+  const actions = Object.assign({}, ...parts.map((part) => part.actions));
+  return {
+    rows: Object.assign({}, ...parts.map((part) => part.rows)),
+    actions,
+    roles: Object.values(networkRoles),
+    authority: networkAuthority(actions),
+    audits: parts.flatMap((part) => part.audits ?? []),
+    waits: parts.flatMap((part) => part.waits ?? []),
+    billed: parts.flatMap((part) => part.billed ?? []),
   };
 };
 // Whether any row found says an off switch has left something that may
 // still be billed.
 export const retained = (rows, switches) => {
-  const { audits } = redisNetworking(switches);
+  const { audits } = networkSlice(switches);
   return rows.some(
     ({ id, status }) => status == "EXTERNAL" && audits.includes(id),
   );
@@ -4380,6 +4438,6 @@ export const coreReads = (satellite) =>
 export const changesFor = (declared, satellite, switches) => ({
   ...changes,
   ...dnsAndKeys(declared).actions,
-  ...redisNetworking(switches).actions,
+  ...networkSlice(switches).actions,
   ...(satellite && satelliteAttachment(satellite).actions),
 });

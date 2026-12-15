@@ -13,7 +13,7 @@ import {
   procedureSubnet,
   retainedCacheAccess,
   pushIdentity,
-  redisNetworking,
+  networkSlice,
   repositoryOf,
   satelliteAttachment,
   secretsRing,
@@ -387,7 +387,7 @@ export default async ({
 
   // The network the services may share, only where config.yaml has its
   // switches: what the operator holds to read it comes with their roles.
-  const { operatorNetworkRoles, ...network } = redisNetworking(
+  const { operatorNetworkRoles, ...network } = networkSlice(
     setup?.serviceNetworking,
   ).rows;
   for (const row of Object.values(network)) await held(row);
