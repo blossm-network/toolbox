@@ -147,6 +147,56 @@ const connect = ({ host, port, ca, password }) => {
 const configured = configuration(process.env);
 if (configured) connect(configured);
 
+// What the cache is used for. A caller names one of these itself, as a fixed
+// word: never anything made from a key or a request, since it is logged.
+const USES = ["connection-token", "permissions"];
+const known = (use) => {
+  if (!USES.includes(use))
+    throw new TypeError(`A cache operation needs a use: ${USES.join(" or ")}.`);
+};
+
+// Counts since the last summary, and the summary: one line of JSON on standard
+// output, which is one structured entry in Cloud Logging in every environment
+// a service is deployed to. It carries counts and nothing else. It is written
+// after the first cache operation and then by the first one at least five
+// minutes after the last summary: there is no timer, so an idle or frozen
+// instance writes nothing, and one that shuts down loses its last counts.
+const SUMMARY_SECONDS = 300;
+const zeroes = () =>
+  Object.fromEntries(
+    USES.map((use) => [
+      use,
+      { hits: 0, misses: 0, writes: 0, touches: 0, fallbacks: 0, refusals: 0 },
+    ]),
+  );
+let counts = zeroes();
+let summarizedAt;
+const summarize = () => {
+  const now = Date.now();
+  // Never true before the first summary, which has no time to compare with.
+  if (now - summarizedAt < SUMMARY_SECONDS * 1000) return;
+  summarizedAt = now;
+  const line = JSON.stringify({
+    severity: "INFO",
+    message: "redis_cache_summary",
+    mode: configured ? "redis" : "local",
+    cadenceSeconds: SUMMARY_SECONDS,
+    uses: counts,
+  });
+  counts = zeroes();
+  try {
+    process.stdout.write(`${line}\n`);
+  } catch {
+    // A summary that cannot be written never fails the cache operation.
+  }
+};
+
+// The local cache answers although Redis was configured.
+const fallback = (use) => {
+  if (configured) counts[use].fallbacks++;
+  return false;
+};
+
 // Error replies that are about the server or the session, not the key: the
 // connection is no longer authenticated or allowed, or the server cannot serve
 // or accept writes just now. Staying on that connection would not get better,
@@ -170,7 +220,8 @@ const isKeyReply = (error) =>
 // Redis answered, but not with what was asked for: an error reply, or a value
 // this cache did not write. That is about one key, not the connection, so the
 // connection stays and the key is simply not cached.
-const refused = (error) => {
+const refused = (use, error) => {
+  counts[use].refusals++;
   if (refusalReported) return;
   refusalReported = true;
   console.error(`Redis refused a command, not caching it (${kind(error)})`);
@@ -179,8 +230,8 @@ const refused = (error) => {
 // Runs a command against Redis. False means the local cache must answer:
 // there is no ready connection, or this one failed and has been retired. True
 // means Redis answered, whether or not it did what was asked.
-const remotely = async (command) => {
-  if (!client?.isReady) return false;
+const remotely = async (use, command) => {
+  if (!client?.isReady) return fallback(use);
   const retireUsed = retire;
   let timer;
   try {
@@ -198,14 +249,14 @@ const remotely = async (command) => {
     return true;
   } catch (error) {
     if (isKeyReply(error)) {
-      refused(error);
+      refused(use, error);
       return true;
     }
     // The connection failed. The local cache answers now and goes on answering
     // until a new connection is ready: a read sent to this one would not see
     // what was just cached locally.
     retireUsed(error);
-    return false;
+    return fallback(use);
   } finally {
     clearTimeout(timer);
   }
@@ -224,14 +275,16 @@ const whole = (seconds) => {
     throw new TypeError("A cached object needs a positive whole TTL.");
 };
 
-const writeObject = async (key, object, { seconds }) => {
+const writeObject = async (key, object, { seconds, use } = {}) => {
+  known(use);
   whole(seconds);
   // A value that cannot be stored is the caller's to hear about, whichever
   // cache would have held it.
   const text = JSON.stringify(object);
   if (text === undefined)
     throw new TypeError("A cached object must be JSON-serializable.");
-  const stored = await remotely(() =>
+  counts[use].writes++;
+  const stored = await remotely(use, () =>
     client.SET(key, text, {
       expiration: { type: "EX", value: seconds },
     }),
@@ -241,27 +294,38 @@ const writeObject = async (key, object, { seconds }) => {
       value: object,
       expiresAt: Date.now() + seconds * 1000,
     });
+  summarize();
 };
 
-const readObject = async (key) => {
+const readObject = async (key, { use } = {}) => {
+  known(use);
   let text;
-  const answered = await remotely(async () => {
+  let value;
+  const answered = await remotely(use, async () => {
     text = await client.GET(key);
   });
-  if (!answered) return fallbackEntry(key)?.value;
-  try {
-    return JSON.parse(text ?? null) ?? undefined;
-  } catch (error) {
-    refused(error);
-  }
+  if (!answered) value = fallbackEntry(key)?.value;
+  else
+    try {
+      value = JSON.parse(text ?? null) ?? undefined;
+    } catch (error) {
+      refused(use, error);
+    }
+  counts[use][value === undefined ? "misses" : "hits"]++;
+  summarize();
+  return value;
 };
 
 // Extends a live entry. Never creates or revives one.
-const touch = async (key, { seconds }) => {
+const touch = async (key, { seconds, use } = {}) => {
+  known(use);
   whole(seconds);
-  if (await remotely(() => client.EXPIRE(key, seconds))) return;
-  const entry = fallbackEntry(key);
-  if (entry) entry.expiresAt = Date.now() + seconds * 1000;
+  counts[use].touches++;
+  if (!(await remotely(use, () => client.EXPIRE(key, seconds)))) {
+    const entry = fallbackEntry(key);
+    if (entry) entry.expiresAt = Date.now() + seconds * 1000;
+  }
+  summarize();
 };
 
 export default {

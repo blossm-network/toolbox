@@ -3,7 +3,7 @@ import * as chai from "chai";
 import sinonChai from "sinon-chai";
 chai.use(sinonChai);
 const { expect } = chai;
-import { restore, fake, replace, match, stub, useFakeTimers } from "sinon";
+import { restore, fake, replace, match, spy, stub, useFakeTimers } from "sinon";
 import deps from "../deps.js";
 import connectionToken from "../index.js";
 import { create } from "@blossm/jwt";
@@ -19,6 +19,20 @@ const source = "source.example.test";
 const keyFor = (target, keyRoot = root) =>
   `_cToken.${JSON.stringify([source, target, keyRoot])}`;
 const secretFn = async () => secret;
+const use = "connection-token";
+// The cache's summary lines are kept out of the test report.
+const { write } = process.stdout;
+beforeEach(() => {
+  process.stdout.write = function (chunk, ...rest) {
+    return (
+      String(chunk).includes("redis_cache_summary") ||
+      write.call(this, chunk, ...rest)
+    );
+  };
+});
+afterEach(() => {
+  process.stdout.write = write;
+});
 let previousSource;
 beforeEach(() => {
   previousSource = process.env.NETWORK;
@@ -85,14 +99,18 @@ describe("Connection token", () => {
     const anotherResult = await connectionToken({
       credentialsFn: credentialsFnFake,
     })({ network });
-    expect(readObjectFake).to.have.been.calledWith(keyFor(network));
-    expect(writeObjectFake).to.have.been.calledOnceWith(
+    expect(readObjectFake).to.have.always.been.calledWithExactly(
+      keyFor(network),
+      { use },
+    );
+    expect(writeObjectFake).to.have.been.calledOnceWithExactly(
       keyFor(network),
       { token, exp },
-      { seconds: 604800 },
+      { seconds: 604800, use },
     );
-    expect(touchFake).to.have.been.calledOnceWith(keyFor(network), {
+    expect(touchFake).to.have.been.calledOnceWithExactly(keyFor(network), {
       seconds: 604800,
+      use,
     });
     expect(commandFake).to.have.been.calledOnce;
     expect(anotherResult).to.deep.equal({ token, type: "Bearer" });
@@ -271,7 +289,9 @@ describe("Connection token cache", () => {
     await tokenFor({ network: "two.example.test" });
     await tokenFor({ network: "one.example.test" });
     expect(issue.callCount).to.equal(2);
-    expect(await deps.redis.readObject(keyFor("one.example.test"))).to.include({
+    expect(
+      await deps.redis.readObject(keyFor("one.example.test"), { use }),
+    ).to.include({
       token,
     });
   });
@@ -311,10 +331,14 @@ describe("Connection token cache", () => {
     expect((await tokenFor({ network: target })).token).to.equal("token-2");
     expect((await tokenFor({ network: target })).token).to.equal("token-2");
     expect(issued).to.deep.equal(["root-a", "root-b"]);
-    expect(await deps.redis.readObject(keyFor(target, "root-b"))).to.include({
+    expect(
+      await deps.redis.readObject(keyFor(target, "root-b"), { use }),
+    ).to.include({
       token: "token-2",
     });
-    expect(await deps.redis.readObject(keyFor(target, "root-a"))).to.include({
+    expect(
+      await deps.redis.readObject(keyFor(target, "root-a"), { use }),
+    ).to.include({
       token: "token-1",
     });
   });
@@ -328,6 +352,37 @@ describe("Connection token cache", () => {
     await tokenFor({ network: target });
     await tokenFor({ network: target });
     expect(secretFnFake.callCount).to.equal(1);
+  });
+  it("skips the secret and the exchange on a hit, and is counted as a connection token", async () => {
+    const issue = issuing();
+    const secretFnFake = fake.resolves(secret);
+    const credentialsFnFake = fake.resolves({ root, secretFn: secretFnFake });
+    const tokenFor = connectionToken({ credentialsFn: credentialsFnFake });
+    const target = "counted.example.test";
+    // The actual cache, which refuses any use it does not know.
+    const [readObject, writeObject, touch] = [
+      "readObject",
+      "writeObject",
+      "touch",
+    ].map((operation) => spy(deps.redis, operation));
+    await tokenFor({ network: target });
+    await tokenFor({ network: target });
+    await tokenFor({ network: target });
+    // The key's root is asked for every time, the rest only on the miss.
+    expect(credentialsFnFake.callCount).to.equal(3);
+    expect(secretFnFake.callCount).to.equal(1);
+    expect(issue.callCount).to.equal(1);
+    for (const operation of [readObject, writeObject, touch])
+      expect(operation.alwaysCalledWithMatch(keyFor(target))).to.be.true;
+    expect(readObject.alwaysCalledWithExactly(keyFor(target), { use })).to.be
+      .true;
+    expect(writeObject.args.map(([, , options]) => options)).to.deep.equal([
+      { seconds: 604800, use },
+    ]);
+    expect(touch.args.map(([, options]) => options)).to.deep.equal([
+      { seconds: 604800, use },
+      { seconds: 604800, use },
+    ]);
   });
   it("does not confuse a source and target that join to the same text", async () => {
     const issue = issuing();

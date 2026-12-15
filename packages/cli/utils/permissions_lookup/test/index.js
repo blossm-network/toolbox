@@ -1,6 +1,6 @@
 import "./local_cache.js";
 import { expect } from "chai";
-import { replace, restore, useFakeTimers } from "sinon";
+import { fake, replace, restore, spy, useFakeTimers } from "sinon";
 import { writeFileSync } from "fs";
 import redis from "@blossm/redis";
 import permissionsLookup from "../index.js";
@@ -10,6 +10,20 @@ const principal = { root: "user", service: "core", network: "example.test" };
 const contextA = { root: "A", service: "core", network: "example.test" };
 const contextB = { ...contextA, root: "B" };
 const permission = { service: "core", domain: "document", privilege: "read" };
+
+// The cache's summary lines are kept out of the test report.
+const { write } = process.stdout;
+beforeEach(() => {
+  process.stdout.write = function (chunk, ...rest) {
+    return (
+      String(chunk).includes("redis_cache_summary") ||
+      write.call(this, chunk, ...rest)
+    );
+  };
+});
+afterEach(() => {
+  process.stdout.write = write;
+});
 
 describe("Contextual permission cache", () => {
   let network;
@@ -93,6 +107,7 @@ describe("Permission cache lifetime", () => {
   let network;
   let held;
   let reads;
+  let facts;
   let failure;
   let lookup;
   beforeEach(() => {
@@ -100,11 +115,13 @@ describe("Permission cache lifetime", () => {
     process.env.NETWORK = "example.test";
     held = [{ id: "reader", subject: contextA }];
     reads = 0;
+    facts = 0;
     failure = undefined;
     replace(factDeps, "rpc", ({ operationNameComponents: [name] }) => ({
       get: () => ({
         in: () => ({
           with: async () => {
+            facts++;
             if (name === "roles") reads++;
             if (failure) throw failure;
             return { body: name === "roles" ? held : [permission] };
@@ -136,6 +153,29 @@ describe("Permission cache lifetime", () => {
     } finally {
       clock.restore();
     }
+  });
+  it("skips the roles files and every fact on a hit, and is counted as permissions", async () => {
+    const downloadFileFn = fake.resolves();
+    const counted = permissionsLookup({ downloadFileFn });
+    const subject = { ...principal, root: "counted" };
+    const args = { principal: subject, context: contextA };
+    // The actual cache, which refuses any use it does not know.
+    const readObject = spy(redis, "readObject");
+    const writeObject = spy(redis, "writeObject");
+    expect(await counted(args)).to.deep.equal([permission]);
+    // The principal's roles, and the permissions of the one role it holds.
+    expect([downloadFileFn.callCount, reads, facts]).to.deep.equal([1, 1, 2]);
+    expect(await counted(args)).to.deep.equal([permission]);
+    expect(await counted(args)).to.deep.equal([permission]);
+    expect([downloadFileFn.callCount, reads, facts]).to.deep.equal([1, 1, 2]);
+    const [[key]] = readObject.args;
+    expect(key).to.match(/^_permissions\./);
+    expect(readObject.args).to.deep.equal(
+      Array(3).fill([key, { use: "permissions" }]),
+    );
+    expect(
+      writeObject.args.map(([to, , options]) => [to, options]),
+    ).to.deep.equal([[key, { seconds: 300, use: "permissions" }]]);
   });
   it("lets a failed lookup reach the caller and caches nothing", async () => {
     const subject = { ...principal, root: "failing" };
