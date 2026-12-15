@@ -95,7 +95,7 @@ export const standIn = async ({ password, key, cert, port = 0 } = {}) => {
     silent: false,
     dropOn: undefined,
     wrongTypeKey: undefined,
-    readOnly: false,
+    refuseWrites: undefined,
   };
   const live = (name) => {
     const entry = entries.get(name);
@@ -115,8 +115,8 @@ export const standIn = async ({ password, key, cert, port = 0 } = {}) => {
     if (args[0] !== undefined && args[0] === behaviour.wrongTypeKey)
       return "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
     if (command === "CLIENT") return "+OK\r\n";
-    if (command === "SET" && behaviour.readOnly)
-      return "-READONLY You can't write against a read only replica.\r\n";
+    if (command === "SET" && behaviour.refuseWrites)
+      return `-${behaviour.refuseWrites} writes are refused\r\n`;
     if (command === "SET" && args[2] === "EX" && args.length === 4) {
       entries.set(args[0], {
         value: args[1],

@@ -160,6 +160,8 @@ const STATE_REPLIES = new Set([
   "MASTERDOWN",
   "CLUSTERDOWN",
   "MISCONF",
+  "OOM",
+  "NOREPLICAS",
 ]);
 const isKeyReply = (error) =>
   error instanceof deps.redis.ErrorReply &&

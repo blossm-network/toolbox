@@ -34,10 +34,18 @@ unavailable or refused a command, with the error's code or class.
 
 - A Redis outage never throws: the local cache answers.
 - An error reply about the server or the session (`NOAUTH`, `WRONGPASS`,
-  `NOPERM`, `LOADING`, `READONLY`, `MASTERDOWN`, `CLUSTERDOWN`, `MISCONF`)
+  `NOPERM`, `LOADING`, `READONLY`, `MASTERDOWN`, `CLUSTERDOWN`, `MISCONF`,
+  `OOM`, `NOREPLICAS`)
   counts as the connection failing.
 - Any other error reply from Redis, or a stored value this cache did not
   write, is about one key. The connection stays, a read is a miss, a write or touch is
   skipped, and nothing is cached locally for that key.
 - A value that is not JSON-serializable, or a TTL that is not a positive
   integer, throws a `TypeError` to the caller, with or without Redis.
+
+## Known limits
+
+While a server refuses writes but answers reads, a successful read starts the
+reconnect wait over, so the client may reconnect every half second for as long
+as the condition lasts. That is load only: results stay correct through the
+local cache.
