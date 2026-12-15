@@ -1,3 +1,4 @@
+import path from "path";
 import { isIPv4 } from "node:net";
 
 import {
@@ -175,6 +176,25 @@ export const runtimeAccount = ({ env, config, procedure }) => {
   return accounts[env];
 };
 
+// And it is its alone across the workspace: what a build gives one
+// procedure's identity, such as the reading of the cache's secrets, every
+// procedure that ran as it would hold too. `procedures` is every procedure
+// of the workspace at `root` with its file, as `procedureConfigs` gives
+// them. The two are named by where they are, and the account is not said.
+export const ownRuntimeAccounts = ({ env, root, procedures }) => {
+  const named = new Map();
+  for (const { config, file } of procedures) {
+    const account = config.runtimeServiceAccounts?.[env];
+    if (typeof account != "string") continue;
+    const at = path.relative(root, path.dirname(file)) || ".";
+    if (named.has(account))
+      throw new Error(
+        `${named.get(account)} and ${at} name the same runtime service account for ${env}. Each procedure names the one it alone runs as under runtimeServiceAccounts in its own blossm.yaml.`,
+      );
+    named.set(account, at);
+  }
+};
+
 const resourceName = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 // A procedure's blossm.yaml may send its private traffic into a VPC network,
@@ -255,9 +275,10 @@ export const reservedVariables = (maps) => {
 export const cloudRun = ({ env, config, procedure = {} }) => {
   noLegacyNetworking(config);
   const vpcNetwork = procedureNetwork({ env, procedure });
+  const switches = serviceNetworkingOf(config, env);
   const redis =
     !vpcNetwork &&
-    serviceNetworkingOf(config, env)?.redis === true &&
+    switches?.redis === true &&
     serviceNetwork.redis.consumers.includes(procedure.procedure);
   const maxInstances = optional(
     config,
@@ -284,6 +305,11 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
     serviceAccount: runtimeAccount({ env, config, procedure }),
     vpcNetwork,
     redis,
+    // The three states of a service and the cache: attached (`redis`),
+    // detached where config.yaml has the switches and it is not attached
+    // (`redisDetached`), and neither where config.yaml has no switches,
+    // which says nothing of the cache at all.
+    redisDetached: !!switches && !redis,
     ingress: optional(
       config,
       "ingress",

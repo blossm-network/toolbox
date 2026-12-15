@@ -4,7 +4,6 @@ import { once } from "node:events";
 import { write } from "../index.js";
 
 describe("Native response write boundaries", function () {
-  this.timeout(10000);
   for (const disconnect of [false, true]) {
     it(
       disconnect

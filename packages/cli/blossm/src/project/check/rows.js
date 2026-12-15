@@ -11,6 +11,7 @@ import {
   lacking,
   names,
   procedureSubnet,
+  retainedCacheAccess,
   pushIdentity,
   redisNetworking,
   repositoryOf,
@@ -432,6 +433,15 @@ export default async ({
 
     if (run.vpcNetwork)
       await told(report, procedureSubnet(run.vpcNetwork), facts);
+
+    // What it may still hold on the cache's secrets, where config.yaml has
+    // the switches and it is not attached.
+    if (run.redisDetached)
+      for (const row of retainedCacheAccess({
+        at,
+        account: run.serviceAccount,
+      }))
+        await told(report, row, facts);
 
     // The keys the procedure declares, and the secret a command gateway reads.
     const keys = [

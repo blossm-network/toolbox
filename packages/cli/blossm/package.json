@@ -5,7 +5,7 @@
   "main": "src/index.js",
   "type": "module",
   "scripts": {
-    "test": "mocha --timeout 20000 --recursive --ignore \"test/integration/**\"",
+    "test": "mocha --recursive --ignore \"test/integration/**\"",
     "test:integration": "mocha --timeout 60000 \"test/integration/*.js\""
   },
   "devDependencies": {

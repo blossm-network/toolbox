@@ -40,7 +40,6 @@ describe("Generated build steps", () => {
       [0, 7, updates ? 7 : 0],
     ]) {
       it(`${filename}: describe=${describeStatus}, write=${writeStatus}, expected=${expectedStatus}${described ? ", another target" : ""}`, async function () {
-        this.timeout(10000);
         const ensureResource = await load(
           `${buildDir}/steps/ensure_resource.js`,
         );

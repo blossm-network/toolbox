@@ -1,7 +1,7 @@
 Redis cache interactions.
 
-`writeObject(key, object, { seconds, use })` stores a JSON-serializable object
-with its TTL in one command, `readObject(key, { use })` reads it, and
+`writeObject(key, object, { seconds, use })` stores a JSON-serializable record
+(never a list, a number, text or null) with its TTL in one command, `readObject(key, { use })` reads it, and
 `touch(key, { seconds, use })` extends a live entry's TTL without creating or
 reviving one.
 

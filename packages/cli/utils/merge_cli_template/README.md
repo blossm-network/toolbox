@@ -134,9 +134,15 @@ such procedure a subnet of its own.
 procedure's network; else, for one of the six kinds that use the cache with
 `projectSetup.<env>.serviceNetworking.redis` on, the services' network under
 the cache's tag and the cache's two secrets; else neither. Every deploy says
-which, with `--clear-network`, `--clear-network-tags` and `--remove-secrets`
-for what is not in use, because Cloud Run keeps all of it across deploys. A
-procedure's own network always wins. Secrets are added and removed by name
+which network, with `--clear-network` and `--clear-network-tags` for what is
+not in use, because Cloud Run keeps all of it across deploys. A procedure's
+own network always wins. The cache has three states: attached (`redis`);
+detached (`redisDetached`), where config.yaml has the switches and the
+service is not attached, which unbinds the two secrets by name with
+`--remove-secrets`; and neither, where config.yaml has no switches and a
+deploy names nothing of the cache. No build removes what a runtime identity
+holds on the two secrets: `blossm project check` reports it for a detached
+procedure, and a person removes it once no old revision receives traffic. Secrets are added and removed by name
 (`--update-secrets`, `--remove-secrets`), never replaced as a whole. An
 environment the map does not name is as one with no map. A configured map that is null, empty, or that holds an
 entry without a valid `network` and `subnet` fails before a build is
@@ -145,7 +151,10 @@ creates none of them.
 
 ## Runtime identity per procedure
 
-Each procedure names the identity it alone runs as in its `blossm.yaml`:
+Each procedure names the identity it alone runs as in its `blossm.yaml`. No
+two procedures of a workspace may name the same one for an environment:
+`ownRuntimeAccounts` in `src/deployment_config.js` refuses that before
+anything is written, naming the two by where they are.
 
 ```yaml
 runtimeServiceAccounts:
@@ -164,7 +173,7 @@ holds, by a deployment, by `blossm <procedure> execute` and by
 `blossm project check`.
 
 This is the only Cloud Run setting a procedure names for itself. The registry, build
-identity, connector, ingress and instance settings stay per environment in
+identity, ingress and instance settings stay per environment in
 `config.yaml`. An event store's own grants in the next section follow whichever
 identity was selected. The build identity needs `iam.serviceAccounts.actAs` on
 each runtime identity it deploys.

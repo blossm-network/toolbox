@@ -23,6 +23,7 @@ import {
   registry,
   buildServiceAccount,
   cloudRun,
+  ownRuntimeAccounts,
   reservedVariables,
 } from "../src/deployment_config.js";
 
@@ -137,6 +138,30 @@ describe("PostgreSQL event-store deployment profile", () => {
     });
     assert.equal(secret.name, "some-secret");
   });
+  it("refuses two procedures of a workspace that run as one account, by where they are", () => {
+    const at = (dir, account) => ({
+      file: `/workspace/${dir}/blossm.yaml`,
+      config: { runtimeServiceAccounts: { [env]: account, other: "shared" } },
+    });
+    const own = (procedures) =>
+      ownRuntimeAccounts({ env, root: "/workspace", procedures });
+    // Another environment's is not this deployment's to refuse, and one
+    // that names none is refused where it is deployed.
+    assert.doesNotThrow(() =>
+      own([
+        at("a", "one"),
+        at("b", "two"),
+        { file: "/workspace/c", config: {} },
+      ]),
+    );
+    assert.throws(
+      () => own([at("a", "one"), at("b/c", "two"), at("d", "one")]),
+      {
+        message: `a and d name the same runtime service account for ${env}. Each procedure names the one it alone runs as under runtimeServiceAccounts in its own blossm.yaml.`,
+      },
+    );
+  });
+
   it("reads the development profile", () => {
     const config = profile();
     assert.equal(eventStoreKind(config), "postgres");
@@ -152,6 +177,7 @@ describe("PostgreSQL event-store deployment profile", () => {
         "blossm-session@blossm-network-development.iam.gserviceaccount.com",
       vpcNetwork: undefined,
       redis: false,
+      redisDetached: false,
       ingress: "all",
       maxInstances: 1,
       minInstances: 0,
@@ -398,14 +424,12 @@ describe("PostgreSQL event-store build", () => {
     assert.deepEqual(flag(deploy, "--add-cloudsql-instances"), [
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
     ]);
-    // Its password is added to what the service is bound, by name, and
-    // the cache's two secrets, which no store reads, are taken away.
+    // Its password is added to what the service is bound, by name. With
+    // no switches in config.yaml the cache's secrets are never named.
     assert.deepEqual(flag(deploy, "--update-secrets"), [
       "--update-secrets=PG_PASSWORD=blossm-postgres-password:1",
     ]);
-    assert.deepEqual(flag(deploy, "--remove-secrets"), [
-      "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
-    ]);
+    assert.deepEqual(flag(deploy, "--remove-secrets"), []);
     assert.deepEqual(flag(deploy, "--set-secrets"), []);
     assert.deepEqual(flag(deploy, "--service-account"), [
       "--service-account=blossm-session@blossm-network-development.iam.gserviceaccount.com",
@@ -496,9 +520,17 @@ describe("PostgreSQL event-store build", () => {
           : cleared,
         kind,
       );
-      // Off, or with no switches at all, every kind is as it was without.
-      for (const config of [switched(false), profile()])
-        assert.deepEqual(attached(run(config)), cleared, kind);
+      // Off, every kind has the cache's two secrets unbound by name. With
+      // no switches at all the cache is never named: absent is not off.
+      assert.deepEqual(attached(run(switched(false))), cleared, kind);
+      assert.deepEqual(attached(run(profile())), ["--clear-network"], kind);
+      // The three states: attached, detached where the switches are there,
+      // and neither where they are not.
+      const detached = (config) =>
+        cloudRun({ env, config, procedure: blossm(kind) }).redisDetached;
+      assert.equal(detached(switched(true)), !consumers.includes(kind), kind);
+      assert.equal(detached(switched(false)), true, kind);
+      assert.equal(detached(profile()), false, kind);
     }
   });
 
@@ -514,6 +546,11 @@ describe("PostgreSQL event-store build", () => {
           procedure: { ...blossm(kind), vpcEgress },
         });
         assert.equal(run.redis, false);
+        // Detached with the switches there, since its own network wins.
+        assert.equal(
+          run.redisDetached,
+          !!config.vendors.cloud.gcp.projectSetup,
+        );
         const { deploy, flat } = deployment(
           generate({ postgres: undefined, cloudRun: run }),
         );
@@ -523,7 +560,9 @@ describe("PostgreSQL event-store build", () => {
           "--subnet=some-subnet",
           "--vpc-egress=private-ranges-only",
           "--clear-network-tags",
-          "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
+          ...(run.redisDetached
+            ? ["--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD"]
+            : []),
         ]);
         assert(!JSON.stringify(flat).includes("blossm-redis"));
       }

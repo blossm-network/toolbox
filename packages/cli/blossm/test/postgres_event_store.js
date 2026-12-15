@@ -121,7 +121,6 @@ describe("PostgreSQL event-store deployment", function () {
       "--min-instances=0",
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
       "--update-secrets=PG_PASSWORD=blossm-postgres-password:1",
-      "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
       "--project=blossm-network-development",
       "--region=us-east1",
       "--env-vars-file=.blossm-cloud-run-env.json",

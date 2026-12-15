@@ -850,13 +850,18 @@ const answer = (state, args, line) => {
         return found({
           name: path,
           etag: etag(secret),
-          replication: secret.locations
-            ? {
-                userManaged: {
-                  replicas: secret.locations.map((location) => ({ location })),
-                },
-              }
-            : { automatic: {} },
+          // `replication` is for a test to say it any other way.
+          replication: secret.replication
+            ? secret.replication
+            : secret.locations
+              ? {
+                  userManaged: {
+                    replicas: secret.locations.map((location) => ({
+                      location,
+                    })),
+                  },
+                }
+              : { automatic: {} },
           ...(Object.keys(secret.labels ?? {}).length && {
             labels: secret.labels,
           }),

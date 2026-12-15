@@ -86,6 +86,8 @@ const profiles = {
   "no VPC": { cloudRun },
   // Given to the kinds that use the cache, as `cloudRun` gives it.
   "the cache": { cloudRun: { ...cloudRun, redis: true } },
+  // The switches there, and the cache off: no kind is attached.
+  "the cache off": { cloudRun: { ...cloudRun, redisDetached: true } },
   "a direct VPC": {
     cloudRun: {
       ...cloudRun,
@@ -139,7 +141,11 @@ const cached = [
   ...["command-gateway", "fact-gateway", "view-gateway"],
 ];
 
-describe("What a generated build asks of a project", () => {
+describe("What a generated build asks of a project", function () {
+  // Every kind of procedure is rendered under every profile, several times
+  // over, which outruns Mocha's 2s default on a loaded machine.
+  this.timeout(30000);
+
   const owners = ["bootstrap", "deploy", "external"];
   const knownApis = Object.values(apis).flat();
 
@@ -164,6 +170,10 @@ describe("What a generated build asks of a project", () => {
     cloudRun: {
       ...options.cloudRun,
       redis: !!options.cloudRun.redis && cached.includes(procedure),
+      // And a kind that is not attached is detached, with the switches.
+      redisDetached: options.cloudRun.redis
+        ? !cached.includes(procedure)
+        : !!options.cloudRun.redisDetached,
     },
   });
   const everyBuild = () =>
@@ -290,6 +300,8 @@ describe("What a generated build asks of a project", () => {
   // How each profile changes what a kind relies on.
   const under = {
     "no VPC": (needs) => needs,
+    // Taking a role back asks nothing of a project.
+    "the cache off": (needs) => needs,
     "the cache": (needs, kind) =>
       cached.includes(kind)
         ? [...needs, "redisCache", "redisSecrets", "serviceNetwork"]
@@ -325,6 +337,64 @@ describe("What a generated build asks of a project", () => {
           procedure,
         );
     });
+
+  // What a runtime identity holds on the cache's two secrets is given
+  // before the deploy that binds them, so that no revision starts unable
+  // to read them. No build takes it back: an older revision may still be
+  // serving as that identity, and what is left is the project check's to
+  // report and a person's to remove.
+  it("gives a runtime identity the cache's secrets before the deploy, and never takes them back", () => {
+    const secrets = ["blossm-redis-connection", "blossm-redis-auth"];
+    const at = (steps, verb) =>
+      steps.flatMap((step, index) =>
+        stepCommands(step).some(({ words }) =>
+          secrets.some((secret) => words == `gcloud secrets ${verb} ${secret}`),
+        )
+          ? [index]
+          : [],
+      );
+    for (const procedure of procedures) {
+      const attached = cached.includes(procedure);
+      const on = render(of(profiles["the cache"], procedure));
+      const gives = at(on, "add-iam-policy-binding");
+      assert.equal(gives.length, attached ? 2 : 0, procedure);
+      const deployed = on.findIndex(
+        ({ args }) => args?.[0] == "run" && args?.[1] == "deploy",
+      );
+      assert(
+        gives.every((index) => index < deployed),
+        procedure,
+      );
+      for (const index of gives)
+        assert.deepEqual(
+          on[index].args.slice(3),
+          [
+            "--condition=None",
+            `--member=serviceAccount:${runtime}`,
+            "--role=roles/secretmanager.secretAccessor",
+            `--project=${project}`,
+            "--quiet",
+          ],
+          procedure,
+        );
+      // Off, with no switches, and in a build that only tests: no step
+      // gives, reads or takes back anything on a secret of the cache's.
+      const builds = [
+        on,
+        render(of(profiles["the cache off"], procedure)),
+        render(of(profiles["no VPC"], procedure)),
+        render({ ...of(profiles["the cache"], procedure), strict: false }),
+      ];
+      for (const steps of builds.slice(1))
+        assert.deepEqual(at(steps, "add-iam-policy-binding"), [], procedure);
+      assert(
+        !/remove-iam-policy-binding|secrets["', ]+get-iam-policy/.test(
+          JSON.stringify(builds),
+        ),
+        procedure,
+      );
+    }
+  });
 
   it("fails for a step that comes to rely on something new under a command already declared", () => {
     const deploy = render({ ...profiles["no VPC"], procedure: "fact" }).find(

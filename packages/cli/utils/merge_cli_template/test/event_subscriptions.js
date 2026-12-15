@@ -336,7 +336,6 @@ exit 0
     );
 
   it("sets the delivery of a push subscription that is already there on the same topic and endpoint", function () {
-    this.timeout(10000);
     const [step] = projection({ ...built, events })
       .flat()
       .filter((step) => step.args?.includes("--max-delivery-attempts=20"));
@@ -360,7 +359,6 @@ exit 0
   });
 
   it("sets the retention and deadline of the dead letters' subscription that is already there", function () {
-    this.timeout(10000);
     const [step] = projection({ ...built, events })
       .flat()
       .filter((step) => step.args?.includes("--format=value(topic)"));
@@ -375,7 +373,6 @@ exit 0
   });
 
   it("creates a subscription that is not there, without an update", function () {
-    this.timeout(10000);
     for (const step of subscriptionSteps()) {
       const { status, calls } = run(step);
       assert.equal(status, 0);
@@ -385,7 +382,6 @@ exit 0
   });
 
   it("refuses a subscription on another topic or that pushes somewhere else, and leaves it as it is", function () {
-    this.timeout(10000);
     const steps = subscriptionSteps();
     // A projection's three, the command's one, and the dead letters' twice.
     assert.equal(steps.length, 6);

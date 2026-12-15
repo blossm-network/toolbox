@@ -16,6 +16,7 @@ import {
   buildServiceAccount,
   cloudRun,
   noSharedRuntimeAccount,
+  ownRuntimeAccounts,
   postgresConnection,
   registry,
   storeKey,
@@ -110,6 +111,8 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
     // Said of config.yaml, before any one procedure is read.
     noSharedRuntimeAccount(config);
     const root = path.dirname(configFile);
+    // And of the whole workspace: no two procedures run as one account.
+    ownRuntimeAccounts({ env, root, procedures: procedureConfigs(root) });
     // What a network that is not the core leans on in the one that is.
     // One that says it wrongly is refused here, as everything else is.
     const satellite = satelliteOf(config, { env, project });

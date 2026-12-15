@@ -30,20 +30,26 @@ const envProject = ({ env, config }) => {
 // `preflight` reads what the project must already hold, and throws before
 // anything there is changed: the runtime identity, or a build submitted. A
 // dry run submits a build too, and is read for the same.
-const build = async ({ workingDir, env, preflight }) => {
+// `account` is who all of it is done as, where `--account` names one: what
+// is read, the runtime identity and the build submitted alike, so that one
+// deployment never reads as one account and changes as another. Only with
+// none named is each left to whichever account gcloud is set to, and a
+// preflight that reads refuses that.
+const build = async ({ workingDir, env, preflight, account }) => {
   const blossmConfig = rootDir.config();
   const project = envProject({ config: blossmConfig, env });
+  // Every gcloud run here goes through this.
+  const execFileSync = account
+    ? (command, args, options) =>
+        deps.execFileSync(command, [...args, `--account=${account}`], options)
+    : deps.execFileSync;
 
-  await preflight?.({ config: blossmConfig, env });
+  await preflight?.({ config: blossmConfig, env, account });
 
-  const created = ensureRuntimeIdentity({
-    workingDir,
-    project,
-    execFileSync: deps.execFileSync,
-  });
+  const created = ensureRuntimeIdentity({ workingDir, project, execFileSync });
   if (created) console.log(roboSay(`Created the runtime identity ${created}.`));
 
-  deps.execFileSync(
+  execFileSync(
     "gcloud",
     [
       "beta",
@@ -87,6 +93,9 @@ export default ({ domain, dir, preflight }) =>
           short: "d",
           default: false,
         },
+        // The account every gcloud of the deployment is run as: as
+        // `blossm project check --account`.
+        { name: "account", short: "a", type: String },
       ],
     });
 
@@ -131,7 +140,12 @@ export default ({ domain, dir, preflight }) =>
               ),
             );
 
-            await build({ workingDir, env: e, preflight });
+            await build({
+              workingDir,
+              env: e,
+              preflight,
+              account: input.account,
+            });
             fs.removeSync(workingDir);
 
             console.log(roboSay(), green.bold("done"));

@@ -108,7 +108,6 @@ const bindings = (member, { encrypts = true, database = false } = {}) => {
 
 describe("Event-store deployment IAM", function () {
   // Each case spawns real shells, which outrun Mocha's 2s default under load.
-  this.timeout(10000);
 
   let root;
   beforeEach(() => {
