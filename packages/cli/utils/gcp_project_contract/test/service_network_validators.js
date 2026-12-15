@@ -329,3 +329,243 @@ describe("What each row of the service network holds an answer to", () => {
     );
   });
 });
+
+describe("What each row of fixed outbound holds an answer to", () => {
+  const on = networkSlice({ redis: false, fixedEgress: true });
+  const router = link(`regions/${region}/routers/blossm-egress`);
+  const egress = link(`regions/${region}/addresses/blossm-egress`);
+  const subnetwork = link(`regions/${region}/subnetworks/blossm-services`);
+  const gateway = link("global/gateways/default-internet-gateway");
+
+  it("the network's default route to the internet, which setup never makes", () => {
+    const decide = (routes) =>
+      on.rows["network:internet-route"].decide(routes, facts);
+    const route = {
+      name: "default-route-made-up",
+      network,
+      destRange: "0.0.0.0/0",
+      priority: 1000,
+      nextHopGateway: gateway,
+    };
+    // Another network's routes, and this one's to its subnet, are no matter.
+    const beside = [
+      { ...route, network: link("global/networks/another"), priority: 1 },
+      {
+        name: "subnet",
+        network,
+        destRange: "10.20.0.0/24",
+        priority: 0,
+        nextHopNetwork: network,
+      },
+    ];
+    assert.equal(status(decide([route, ...beside])), "READY");
+    // Not decided by a read while the network is still to be made: it
+    // comes with it.
+    assert.deepEqual(decide(undefined), [
+      "MISSING",
+      "made with the network",
+      "network:services-vpc",
+    ]);
+    for (const routes of [
+      [],
+      beside,
+      [{ ...route, tags: ["some-tag"] }],
+      [{ ...route, nextHopGateway: undefined, nextHopIp: "10.20.0.9" }],
+      // Another way out taken first, or as soon.
+      [route, { ...route, nextHopGateway: undefined, nextHopIp: "10.0.0.9" }],
+      [
+        route,
+        { ...route, nextHopGateway: undefined, nextHopIlb: "x", priority: 1 },
+      ],
+    ])
+      assert.equal(status(decide(routes)), "DRIFT", JSON.stringify(routes));
+    // Taken after the one to the internet, it is no matter.
+    assert.equal(
+      status(
+        decide([
+          route,
+          {
+            ...route,
+            nextHopGateway: undefined,
+            nextHopIp: "x",
+            priority: 2000,
+          },
+        ]),
+      ),
+      "READY",
+    );
+    for (const routes of [
+      null,
+      "text",
+      [null],
+      [{ ...route, network: 7 }],
+      [{ ...route, destRange: undefined }],
+      [{ ...route, priority: "1000" }],
+      [{ ...route, tags: "some-tag" }],
+      [{ ...route, nextHopGateway: 7 }],
+    ])
+      assert.equal(status(decide(routes)), "UNKNOWN", JSON.stringify(routes));
+  });
+
+  it("the router", () => {
+    const decide = (found) =>
+      on.rows["network:egress-router"].decide(found, facts);
+    mutated(
+      decide,
+      { name: "blossm-egress", selfLink: router, network },
+      {
+        name: "another",
+        selfLink: link(`regions/another-region/routers/blossm-egress`),
+        network: link("global/networks/another"),
+      },
+    );
+    assert.deepEqual(decide(undefined), [
+      "MISSING",
+      "not there",
+      "network:egress-router",
+    ]);
+  });
+
+  const address = {
+    name: "blossm-egress",
+    selfLink: egress,
+    address: "203.0.113.45",
+    addressType: "EXTERNAL",
+    ipVersion: "IPV4",
+    networkTier: "PREMIUM",
+    status: "RESERVED",
+  };
+
+  it("the address, which is never said", () => {
+    const decide = (found) =>
+      on.rows["network:egress-address"].decide(found, facts);
+    mutated(
+      decide,
+      address,
+      {
+        selfLink: link(`regions/${region}/addresses/another`),
+        address: "not an address",
+        addressType: "INTERNAL",
+        ipVersion: "IPV6",
+        networkTier: "STANDARD",
+        status: "DELETING",
+      },
+      ["ipVersion"],
+    );
+    // In use by the router alone, and by nothing while only reserved.
+    const used = { ...address, status: "IN_USE", users: [router] };
+    assert.equal(status(decide(used)), "READY");
+    for (const wrong of [
+      { ...used, users: [] },
+      { ...used, users: [link(`zones/${region}-b/instances/vm`)] },
+      { ...used, users: [router, link(`zones/${region}-b/instances/vm`)] },
+      { ...address, users: [router] },
+    ])
+      assert.equal(status(decide(wrong)), "DRIFT", JSON.stringify(wrong));
+    assert.equal(status(decide({ ...used, users: "text" })), "UNKNOWN");
+    assert.deepEqual(decide({ ...address, status: "RESERVING" }), [
+      "MISSING",
+      "not reserved yet: run setup again once it is",
+    ]);
+    for (const answer of [
+      decide({ ...address, address: "198.51.100.7" }),
+      decide({ ...address, networkTier: "STANDARD" }),
+    ])
+      assert(!/203\.0\.113|198\.51\.100/.test(`${JSON.stringify(answer)}`));
+  });
+
+  const nat = {
+    name: "blossm-egress",
+    type: "PUBLIC",
+    natIpAllocateOption: "MANUAL_ONLY",
+    natIps: [egress],
+    drainNatIps: [],
+    sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+    subnetworks: [{ name: subnetwork, sourceIpRangesToNat: ["ALL_IP_RANGES"] }],
+    endpointTypes: ["ENDPOINT_TYPE_VM"],
+    rules: [],
+    minPortsPerVm: 64,
+  };
+
+  it("the NAT", () => {
+    const decide = (found) =>
+      on.rows["network:egress-nat"].decide(found, facts);
+    mutated(
+      decide,
+      nat,
+      {
+        name: "another",
+        type: "PRIVATE",
+        natIpAllocateOption: "AUTO_ONLY",
+        natIps: [link(`regions/${region}/addresses/another`)],
+        drainNatIps: [egress],
+        sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+        subnetworks: [
+          { name: subnetwork, sourceIpRangesToNat: ["PRIMARY_IP_RANGE"] },
+        ],
+        endpointTypes: ["ENDPOINT_TYPE_SWG"],
+        rules: [{ ruleNumber: 1 }],
+        minPortsPerVm: 32,
+      },
+      ["type", "drainNatIps", "endpointTypes", "rules", "minPortsPerVm"],
+    );
+    for (const wrong of [
+      { natIps: [egress, link(`regions/${region}/addresses/another`)] },
+      { natIps: [] },
+      { subnetworks: [] },
+      {
+        subnetworks: [
+          ...nat.subnetworks,
+          {
+            name: link(`regions/${region}/subnetworks/another`),
+            sourceIpRangesToNat: ["ALL_IP_RANGES"],
+          },
+        ],
+      },
+      { endpointTypes: ["ENDPOINT_TYPE_VM", "ENDPOINT_TYPE_SWG"] },
+    ])
+      assert.equal(
+        status(decide({ ...nat, ...wrong })),
+        "DRIFT",
+        JSON.stringify(wrong),
+      );
+    // An empty list of endpoints is Google's default: VMs.
+    assert.equal(status(decide({ ...nat, endpointTypes: [] })), "READY");
+    // What a person may choose besides is said, and is theirs.
+    for (const chosen of [
+      { minPortsPerVm: 128 },
+      { logConfig: { enable: true } },
+    ])
+      assert.equal(status(decide({ ...nat, ...chosen })), "EXTERNAL");
+    assert.equal(
+      status(decide({ ...nat, logConfig: { enable: false } })),
+      "READY",
+    );
+    assert.deepEqual(on.waits, [
+      "network:egress-nat",
+      "network:egress-observation",
+    ]);
+  });
+
+  it("what is left while the switch is off, which is never held back on", () => {
+    const off = networkSlice({ redis: true, fixedEgress: false });
+    const address_ = off.rows["network:egress-address"];
+    const nat_ = off.rows["network:egress-nat"];
+    assert.deepEqual(address_.vacant, ["READY", "none, as its switch is off"]);
+    assert.deepEqual(nat_.vacant, ["READY", "none, as its switch is off"]);
+    assert.equal(status(address_.decide(address, facts)), "EXTERNAL");
+    assert.equal(status(nat_.decide(nat, facts)), "EXTERNAL");
+    for (const wrong of [null, "text", { ...address, selfLink: undefined }])
+      assert.equal(status(address_.decide(wrong, facts)), "UNKNOWN");
+    for (const wrong of [null, { ...nat, name: "another" }])
+      assert.equal(status(nat_.decide(wrong, facts)), "UNKNOWN");
+    assert.deepEqual(
+      off.audits.filter((id) => id.startsWith("network:egress")),
+      ["network:egress-address", "network:egress-nat"],
+    );
+    assert.deepEqual(
+      Object.keys(off.actions).filter((id) => /egress/.test(id)),
+      [],
+    );
+  });
+});

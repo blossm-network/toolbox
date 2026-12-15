@@ -174,6 +174,14 @@ export const serviceNetwork = {
       "view-gateway",
     ],
   },
+  // What the fixed outbound switch keeps on it: the router, the regional
+  // address every service attached to the network leaves by, and the NAT
+  // that sends it out through that address.
+  egress: {
+    router: "blossm-egress",
+    address: "blossm-egress",
+    nat: "blossm-egress",
+  },
 };
 
 // The folders a workspace groups its procedures under, which say nothing
@@ -514,6 +522,7 @@ export const capabilities = Object.fromEntries([
     "serviceNetwork",
     "redisCache",
     "redisSecrets",
+    "fixedEgress",
     "loadBalancer",
     // Given by setup only where whoever runs it names the core's project.
     "coreRegistryRead",
@@ -3273,17 +3282,23 @@ const linked =
 // the order setup sees to it. With no switches there is nothing: no row, no
 // read, no role and no action.
 //
-// With Redis on: the APIs, what the operator holds to read it all, the VPC
-// network in custom mode and its one subnet, the range set apart for
-// Google's services and the connection that peers it, the two rules that
-// let a service tagged for Redis reach Redis and no other private address,
-// the two secrets a service is given and the build identity's leave to
-// grant them, the Redis instance itself, and what the two secrets hold.
+// With either switch on: the APIs, what the operator holds to read it all,
+// and the VPC network in custom mode and its one subnet, which both share.
 //
-// With Redis off, in a block that is there, only what may still be billed
-// is looked for, and nothing else is read: the instance, and a version of
-// either secret. One that is there is a person's to remove, and none of
-// those rows holds anything else back.
+// With Redis on: the range set apart for Google's services and the
+// connection that peers it, the two rules that let a service tagged for
+// Redis reach Redis and no other private address, the two secrets a service
+// is given and the build identity's leave to grant them, the Redis instance
+// itself, and what the two secrets hold.
+//
+// With fixed outbound on: the network's default route to the internet, the
+// router, the regional address and the NAT that sends the subnet out
+// through it, and whether the address is seen in use.
+//
+// With a switch off, in a block that is there, only what it may have left
+// that is billed is looked for, and nothing else of it is read. One that is
+// there is a person's to remove, and none of those rows holds anything
+// else back.
 //
 // Nothing here changes, replaces or removes a thing that is there. Every
 // action makes one thing a read has shown is not there, or adds one role.
@@ -3291,10 +3306,18 @@ const linked =
 // secret holds: what a secret holds is never read at all.
 const net = serviceNetwork;
 const cache = net.redis;
+const egress = net.egress;
+// The fewest ports the NAT gives each instance, which is its default.
+const ports = 64;
 // The ranges no service tagged for Redis may reach but Redis itself: every
 // private, shared and reserved range.
 const privateDestinations = [...privateRanges, "100.64.0.0/10", "240.0.0.0/4"];
-const networkApis = ["compute", "redis", "servicenetworking"].map(api);
+// Either switch on enables the first two: the Redis API is read for what
+// an off Redis switch may have left. Private services access is Redis's.
+const networkApis = (switches) =>
+  ["compute", "redis", ...(switches.redis ? ["servicenetworking"] : [])].map(
+    api,
+  );
 // What whoever runs setup holds on the project, each outright, for the
 // actions that are planned and no others.
 const networkRoles = {
@@ -3331,6 +3354,11 @@ const ids = {
   ready: "cache:redis:ready",
   material: "cache:redis-material",
   version: (which) => `cache:redis-material:${which}`,
+  route: "network:internet-route",
+  router: "network:egress-router",
+  address: "network:egress-address",
+  nat: "network:egress-nat",
+  observation: "network:egress-observation",
 };
 const reading = {
   vpc: () => ["compute", "networks", "describe", net.network],
@@ -3349,6 +3377,20 @@ const reading = {
   ],
   secret: (secret) => () => ["secrets", "describe", secret],
   versions: (secret) => () => ["secrets", "versions", "list", secret],
+  routes: () => ["compute", "routes", "list"],
+  router: ({ region }) => [
+    ...["compute", "routers", "describe", egress.router],
+    `--region=${region}`,
+  ],
+  egressAddress: ({ region }) => [
+    ...["compute", "addresses", "describe", egress.address],
+    `--region=${region}`,
+  ],
+  nat: ({ region }) => [
+    ...["compute", "routers", "nats", "describe", egress.nat],
+    `--router=${egress.router}`,
+    `--region=${region}`,
+  ],
 };
 // The range set apart for Google's services, from the address that holds
 // it, or nothing for one that is not a private /24.
@@ -3587,7 +3629,7 @@ const sharedNetwork = (switches) => {
   const giveViewers = asking(networkRoles.viewers)(
     gives(identified(reads))(ids.viewers),
   );
-  if (!switches.redis)
+  if (!switches.redis && !switches.fixedEgress)
     return {
       rows: identified(reads),
       actions: Object.fromEntries(giveViewers),
@@ -3599,7 +3641,7 @@ const sharedNetwork = (switches) => {
       read: baseline.rows.apis.read,
       decide: (services) =>
         baseline.rows.apis
-          .decide(services, { needed: networkApis })
+          .decide(services, { needed: networkApis(switches) })
           ?.with(2, ids.apis),
     },
     ...reads,
@@ -3708,7 +3750,7 @@ const sharedNetwork = (switches) => {
       ids.apis,
       "enable the service network APIs",
       networkRoles.apis,
-      () => ["services", "enable", ...networkApis],
+      () => ["services", "enable", ...networkApis(switches)],
     ),
     ...giveViewers,
     made_(
@@ -4308,6 +4350,394 @@ const redisPart = (switches) => {
   };
 };
 
+// The fixed outbound switch's own part. On, after what the switches
+// share: the network's default route to the internet, which comes with the
+// network and is never made here, the router, the regional address every
+// service attached leaves by, and the Public NAT that sends the subnet's
+// traffic out through that address alone. Off, in a block that is there,
+// only the address and the NAT are looked for, which may still be billed:
+// one that is there is a person's to remove, and neither row holds
+// anything else back.
+const routerLink = ({ region }) => `regions/${region}/routers/${egress.router}`;
+const egressPart = (switches) => {
+  if (!switches.fixedEgress)
+    return {
+      rows: identified({
+        [ids.address]: {
+          capability: "fixedEgress",
+          what: () => `outbound address ${egress.address}`,
+          read: reading.egressAddress,
+          vacant: ["READY", "none, as its switch is off"],
+          decide: (found, facts) =>
+            record(found) &&
+            text(found.selfLink) &&
+            linked(
+              facts,
+              `regions/${facts.region}/addresses/${egress.address}`,
+            )(found.selfLink)
+              ? ["EXTERNAL", retainedDetail]
+              : ["UNKNOWN", "the answer is not this address's"],
+        },
+        [ids.nat]: {
+          capability: "fixedEgress",
+          what: () => `Cloud NAT ${egress.nat}`,
+          read: reading.nat,
+          vacant: ["READY", "none, as its switch is off"],
+          decide: (found) =>
+            record(found) && found.name === egress.nat
+              ? ["EXTERNAL", retainedDetail]
+              : ["UNKNOWN", "the answer is not this NAT's"],
+        },
+      }),
+      actions: {},
+      audits: [ids.address, ids.nat],
+    };
+  const network = (facts) => linked(facts, `global/networks/${net.network}`);
+  const rows = identified({
+    // A route is never made or changed here: a network made in custom
+    // mode has its own default route to the internet, and one that has
+    // none, or has another taken before it, is a person's to see to.
+    [ids.route]: {
+      capability: "fixedEgress",
+      what: () => `default route of ${net.network} to the internet`,
+      read: reading.routes,
+      of: ids.vpc,
+      decide: (routes, facts) => {
+        if (routes === undefined)
+          return ["MISSING", "made with the network", ids.vpc];
+        if (
+          !Array.isArray(routes) ||
+          !routes.every(
+            (route) =>
+              record(route) && text(route.network) && text(route.destRange),
+          )
+        )
+          return unformed;
+        const defaults = routes.filter(
+          (route) =>
+            network(facts)(route.network) && route.destRange === "0.0.0.0/0",
+        );
+        if (
+          !defaults.every(
+            (route) =>
+              whole_(route.priority) &&
+              (route.tags === undefined || texts(route.tags)) &&
+              (route.nextHopGateway === undefined ||
+                text(route.nextHopGateway)),
+          )
+        )
+          return unformed;
+        const internet = (route) =>
+          route.nextHopGateway !== undefined &&
+          linked(
+            facts,
+            "global/gateways/default-internet-gateway",
+          )(route.nextHopGateway);
+        const open = defaults.filter(
+          (route) => internet(route) && !route.tags?.length,
+        );
+        if (!open.length)
+          return [
+            "DRIFT",
+            "it has no untagged default route to the internet, which setup does not make",
+          ];
+        const first = Math.min(...open.map(({ priority }) => priority));
+        if (
+          defaults.some((route) => !internet(route) && route.priority <= first)
+        )
+          return [
+            "DRIFT",
+            "another default route is taken before the one to the internet",
+          ];
+      },
+      needs: api("compute"),
+    },
+    // Free: it holds the NAT and nothing else.
+    [ids.router]: {
+      capability: "fixedEgress",
+      what: () => `Cloud Router ${egress.router}`,
+      read: reading.router,
+      of: ids.vpc,
+      decide: (found, facts) =>
+        found === undefined
+          ? ["MISSING", "not there", ids.router]
+          : checked(found, [
+              [
+                "name",
+                found?.name,
+                text,
+                is(egress.router),
+                "not the router asked for",
+              ],
+              [
+                "self link",
+                found?.selfLink,
+                text,
+                linked(facts, routerLink(facts)),
+                "not this project's router in this region",
+              ],
+              [
+                "network",
+                found?.network,
+                text,
+                network(facts),
+                `not of the network ${net.network}`,
+              ],
+            ]),
+      absent: ids.router,
+      needs: api("compute"),
+    },
+    // Billed from the moment it is reserved. Its address is held to being
+    // one, and is never said.
+    [ids.address]: {
+      capability: "fixedEgress",
+      what: () => `outbound address ${egress.address}`,
+      read: reading.egressAddress,
+      decide: (found, facts) => {
+        if (found === undefined) return ["MISSING", "not there", ids.address];
+        const held = checked(found, [
+          [
+            "self link",
+            found?.selfLink,
+            text,
+            linked(
+              facts,
+              `regions/${facts.region}/addresses/${egress.address}`,
+            ),
+            "not this project's address in this region",
+          ],
+          [
+            "address type",
+            found?.addressType,
+            text,
+            is("EXTERNAL"),
+            "not an external address",
+          ],
+          [
+            "IP version",
+            found?.ipVersion ?? "IPV4",
+            text,
+            is("IPV4"),
+            "not an IPv4 address",
+          ],
+          [
+            "network tier",
+            found?.networkTier,
+            text,
+            is("PREMIUM"),
+            "not of the Premium tier",
+          ],
+          [
+            "address",
+            found?.address,
+            text,
+            (value) => isIPv4(value),
+            "it holds no IPv4 address",
+          ],
+          [
+            "status",
+            found?.status,
+            text,
+            (value) => ["RESERVING", "RESERVED", "IN_USE"].includes(value),
+            "it is neither reserved nor in use",
+          ],
+          [
+            "users",
+            found?.users ?? [],
+            texts,
+            (users) =>
+              users.every(linked(facts, routerLink(facts))) &&
+              (found?.status == "IN_USE") == !!users.length,
+            `it is not used by the router ${egress.router} alone, as its status says`,
+          ],
+        ]);
+        if (held) return held;
+        if (found.status == "RESERVING")
+          return ["MISSING", "not reserved yet: run setup again once it is"];
+      },
+      absent: ids.address,
+      needs: api("compute"),
+    },
+    // Public NAT for every range of the subnet, through that address
+    // alone. What a person may choose of it besides, logging and more
+    // ports for each instance, is said and holds nothing back.
+    [ids.nat]: {
+      capability: "fixedEgress",
+      what: () => `Cloud NAT ${egress.nat}`,
+      read: reading.nat,
+      of: ids.router,
+      decide: (found, facts) => {
+        if (found === undefined) return ["MISSING", "not there", ids.nat];
+        const held = checked(found, [
+          ["name", found?.name, text, is(egress.nat), "not the NAT asked for"],
+          [
+            "type",
+            found?.type ?? "PUBLIC",
+            text,
+            is("PUBLIC"),
+            "not a Public NAT",
+          ],
+          [
+            "address allocation",
+            found?.natIpAllocateOption,
+            text,
+            is("MANUAL_ONLY"),
+            "its addresses are not only those it is given",
+          ],
+          [
+            "addresses",
+            found?.natIps,
+            texts,
+            (value) =>
+              value.length == 1 &&
+              linked(
+                facts,
+                `regions/${facts.region}/addresses/${egress.address}`,
+              )(value[0]),
+            `its address is not ${egress.address} alone`,
+          ],
+          [
+            "draining addresses",
+            found?.drainNatIps ?? [],
+            texts,
+            (value) => !value.length,
+            "it drains an address",
+          ],
+          [
+            "subnets translated",
+            found?.sourceSubnetworkIpRangesToNat,
+            text,
+            is("LIST_OF_SUBNETWORKS"),
+            "it does not translate the subnets it lists alone",
+          ],
+          [
+            "subnets",
+            found?.subnetworks,
+            (value) =>
+              Array.isArray(value) &&
+              value.every(
+                (subnet) =>
+                  record(subnet) &&
+                  text(subnet.name) &&
+                  texts(subnet.sourceIpRangesToNat),
+              ),
+            (value) =>
+              value.length == 1 &&
+              linked(
+                facts,
+                `regions/${facts.region}/subnetworks/${net.subnet}`,
+              )(value[0].name) &&
+              sameSet(["ALL_IP_RANGES"])(value[0].sourceIpRangesToNat),
+            `it does not translate every range of ${net.subnet} alone`,
+          ],
+          [
+            "endpoint types",
+            found?.endpointTypes ?? [],
+            texts,
+            (value) => !value.length || sameSet(["ENDPOINT_TYPE_VM"])(value),
+            "its endpoints are not VMs alone",
+          ],
+          [
+            "rules",
+            found?.rules ?? [],
+            Array.isArray,
+            (value) => !value.length,
+            "it has rules of its own",
+          ],
+          [
+            "ports per instance",
+            found?.minPortsPerVm ?? ports,
+            whole_,
+            (value) => value >= ports,
+            `it gives each instance fewer than ${ports} ports`,
+          ],
+        ]);
+        if (held) return held;
+        const chosen = [
+          ...(found.minPortsPerVm > ports
+            ? [`more than ${ports} ports for each instance`]
+            : []),
+          ...(within(found.logConfig).enable === true ? ["logging"] : []),
+        ];
+        if (chosen.length)
+          return [
+            "EXTERNAL",
+            `${chosen.join(" and ")}: a person's choice, which setup does not make`,
+          ];
+      },
+      absent: ids.nat,
+      needs: api("compute"),
+    },
+    // Only a deployed service seen leaving through the address shows that
+    // it does. Nothing here reads that.
+    [ids.observation]: {
+      capability: "fixedEgress",
+      what: () => `outbound address ${egress.address} seen in use`,
+      decide: () => [
+        "EXTERNAL",
+        `only a deployed service seen leaving through ${egress.address} shows it: compare the source address a request of one arrives with with that address`,
+      ],
+    },
+  });
+  const actions = Object.fromEntries([
+    made_(
+      ids.router,
+      `create the Cloud Router ${egress.router} on ${net.network}, which is not billed`,
+      networkRoles.network,
+      ({ region }) => [
+        ...["compute", "routers", "create", egress.router],
+        `--region=${region}`,
+        `--network=${net.network}`,
+      ],
+    ),
+    // As late as it can be: billed from the moment it is made.
+    made_(
+      ids.address,
+      `reserve the outbound address ${egress.address}, regional and of the Premium tier, billed from then on`,
+      networkRoles.network,
+      ({ region }) => [
+        ...["compute", "addresses", "create", egress.address],
+        `--region=${region}`,
+        "--network-tier=PREMIUM",
+      ],
+    ),
+    made_(
+      ids.nat,
+      `create the Public NAT ${egress.nat} on ${egress.router}, for every range of ${net.subnet}, through ${egress.address} alone`,
+      networkRoles.network,
+      ({ region }) => [
+        ...["compute", "routers", "nats", "create", egress.nat],
+        `--router=${egress.router}`,
+        `--region=${region}`,
+        `--nat-external-ip-pool=${egress.address}`,
+        `--nat-custom-subnet-ip-ranges=${net.subnet}:ALL`,
+        "--endpoint-types=ENDPOINT_TYPE_VM",
+        `--min-ports-per-vm=${ports}`,
+      ],
+    ),
+  ]);
+  return {
+    rows,
+    actions,
+    // A NAT a person has chosen more of, and the address seen in use.
+    waits: [ids.nat, ids.observation],
+    billed: [
+      {
+        id: ids.address,
+        acceptance: ({ project }) => `CREATE ${egress.address} IN ${project}`,
+        panel: ({ project, region }) => [
+          "A regional external address begins billing as soon as it is reserved, and bills until it is released. Cloud NAT adds charges for what it serves.",
+          `Project: ${project}`,
+          `Address: ${egress.address}`,
+          `Region: ${region}`,
+          `Profile: one static external IPv4 address, Premium tier, for Public NAT on ${net.subnet}`,
+          `Apply will require: CREATE ${egress.address} IN ${project}`,
+        ],
+      },
+    ],
+  };
+};
+
 // What setup asks of whoever runs it for the actions it plans of the
 // service network, and only those.
 const networkAuthority = (actions) =>
@@ -4348,7 +4778,11 @@ export const networkSlice = (switches) => {
       waits: [],
       billed: [],
     };
-  const parts = [sharedNetwork(switches), redisPart(switches)];
+  const parts = [
+    sharedNetwork(switches),
+    redisPart(switches),
+    egressPart(switches),
+  ];
   const actions = Object.assign({}, ...parts.map((part) => part.actions));
   return {
     rows: Object.assign({}, ...parts.map((part) => part.rows)),

@@ -43,11 +43,16 @@ export default async ({ config, env, account, run, sleep }) => {
   };
   const services = await read(baseline.rows.apis.read(facts));
   // What the operator holds to read these is shown by the reads themselves.
+  // Nor what an off switch may have left, which is a person's to remove
+  // and never holds a deployment back.
   const {
     rows: { operatorNetworkRoles: _, ...rows },
     waits,
+    audits,
   } = networkSlice(networking);
-  for (const row of Object.values(rows))
+  for (const row of Object.values(rows).filter(
+    ({ id }) => !audits.includes(id),
+  ))
     await toldOnce(
       report,
       row,

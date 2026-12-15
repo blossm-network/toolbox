@@ -47,9 +47,12 @@ describe("the service network's switches", () => {
   });
 
   it("never names a connector, a delete, an update or a force in a command", () => {
-    const { actions } = networkSlice({ redis: true, fixedEgress: false });
     const facts = { project: "p", region: "r", subnetRange: "10.20.0.0/24" };
-    for (const action of Object.values(actions)) {
+    for (const action of [
+      { redis: true, fixedEgress: false },
+      { redis: false, fixedEgress: true },
+      { redis: true, fixedEgress: true },
+    ].flatMap((switches) => Object.values(networkSlice(switches).actions))) {
       const words = [
         ...(action.argv?.(facts, "m", "10.0.0.0/24") ?? []),
         ...(action.reads?.(facts) ?? []).flat(),
@@ -96,5 +99,135 @@ describe("the service network's switches", () => {
       retained([{ id: "cache:redis", status: "READY" }], off),
       false,
     );
+  });
+
+  // Written out here apart from the contract: each combination's rows and
+  // actions, in the order setup sees to them.
+  const shared = ["network:services-vpc", "network:services-subnet"];
+  const redisRows = [
+    "network:psa-range",
+    "network:psa-connection",
+    "network:redis-allow",
+    "network:private-deny",
+    "cache:redis-secret:blossm-redis-connection",
+    "cache:redis-secret:blossm-redis-auth",
+    "cache:redis-secret-admin:blossm-redis-connection",
+    "cache:redis-secret-admin:blossm-redis-auth",
+    "cache:redis",
+    "cache:redis-material",
+  ];
+  const redisAudit = [
+    "cache:redis",
+    "cache:redis-secret:blossm-redis-connection",
+    "cache:redis-secret:blossm-redis-auth",
+  ];
+  const egressRows = [
+    "network:internet-route",
+    "network:egress-router",
+    "network:egress-address",
+    "network:egress-nat",
+    "network:egress-observation",
+  ];
+  const egressAudit = ["network:egress-address", "network:egress-nat"];
+
+  it("has each switch's rows, on or as what an off one left, after what they share", () => {
+    const rows = (redis, fixedEgress) =>
+      Object.keys(networkSlice({ redis, fixedEgress }).rows);
+    assert.deepEqual(rows(false, false), [
+      "operatorNetworkRoles",
+      ...redisAudit,
+      ...egressAudit,
+    ]);
+    assert.deepEqual(rows(true, false), [
+      "network:apis",
+      "operatorNetworkRoles",
+      ...shared,
+      ...redisRows,
+      ...egressAudit,
+    ]);
+    assert.deepEqual(rows(false, true), [
+      "network:apis",
+      "operatorNetworkRoles",
+      ...shared,
+      ...redisAudit,
+      ...egressRows,
+    ]);
+    assert.deepEqual(rows(true, true), [
+      "network:apis",
+      "operatorNetworkRoles",
+      ...shared,
+      ...redisRows,
+      ...egressRows,
+    ]);
+    const audits = (redis, fixedEgress) =>
+      networkSlice({ redis, fixedEgress }).audits;
+    assert.deepEqual(audits(false, false), [...redisAudit, ...egressAudit]);
+    assert.deepEqual(audits(true, false), egressAudit);
+    assert.deepEqual(audits(false, true), redisAudit);
+    assert.deepEqual(audits(true, true), []);
+  });
+
+  it("makes fixed outbound as these commands, in this order, the address last but the NAT, and billed only once accepted", () => {
+    const facts = { project: "p", region: "r" };
+    const { actions, billed } = networkSlice({
+      redis: false,
+      fixedEgress: true,
+    });
+    const argv = (id) => actions[id].argv(facts).join(" ");
+    assert.deepEqual(Object.keys(actions), [
+      "network:apis",
+      "operatorNetworkRoles:roles/compute.networkViewer",
+      "operatorNetworkRoles:roles/redis.viewer",
+      "operatorNetworkRoles:roles/secretmanager.viewer",
+      "network:services-vpc",
+      "network:services-subnet",
+      "network:egress-router",
+      "network:egress-address",
+      "network:egress-nat",
+    ]);
+    assert.equal(
+      argv("network:apis"),
+      "services enable compute.googleapis.com redis.googleapis.com",
+    );
+    assert.equal(
+      argv("network:egress-router"),
+      "compute routers create blossm-egress --region=r --network=blossm-services",
+    );
+    assert.equal(
+      argv("network:egress-address"),
+      "compute addresses create blossm-egress --region=r --network-tier=PREMIUM",
+    );
+    assert.equal(
+      argv("network:egress-nat"),
+      "compute routers nats create blossm-egress --router=blossm-egress --region=r --nat-external-ip-pool=blossm-egress --nat-custom-subnet-ip-ranges=blossm-services:ALL --endpoint-types=ENDPOINT_TYPE_VM --min-ports-per-vm=64",
+    );
+    for (const id of ["router", "address", "nat"])
+      assert.equal(
+        actions[`network:egress-${id}`].asks,
+        "roles/compute.networkAdmin",
+      );
+    assert.deepEqual(
+      billed.map(({ id, acceptance }) => [id, acceptance(facts)]),
+      [["network:egress-address", "CREATE blossm-egress IN p"]],
+    );
+    // Both on: the cache's first, then the address's.
+    assert.deepEqual(
+      networkSlice({ redis: true, fixedEgress: true }).billed.map(
+        ({ id }) => id,
+      ),
+      ["cache:redis", "network:egress-address"],
+    );
+    assert.equal(
+      networkSlice({ redis: true, fixedEgress: true })
+        .actions["network:apis"].argv(facts)
+        .join(" "),
+      "services enable compute.googleapis.com redis.googleapis.com servicenetworking.googleapis.com",
+    );
+  });
+
+  it("what is retained is said of fixed outbound's address and NAT too, only with its switch off", () => {
+    const rows = [{ id: "network:egress-address", status: "EXTERNAL" }];
+    assert.equal(retained(rows, { redis: true, fixedEgress: false }), true);
+    assert.equal(retained(rows, { redis: false, fixedEgress: true }), false);
   });
 });
