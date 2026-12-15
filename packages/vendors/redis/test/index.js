@@ -35,13 +35,15 @@ describe("Redis cache", () => {
       else process.env[key] = previous[index];
     }
   });
-  it("uses the Redis5 hash methods", async () => {
+  it("writes a hash and its expiry together, and touches with EXPIRE", async () => {
     const cache = await load();
-    await cache.writeObject("key", value);
+    await cache.writeObject("key", value, { seconds: 2 });
     assert.deepEqual(client.HSET.firstCall.args, ["key", value]);
-    assert.equal(await cache.readObject("key"), value);
-    await cache.setExpiry("key", { seconds: 2 });
     assert.deepEqual(client.EXPIRE.firstCall.args, ["key", 2]);
+    assert.ok(client.HSET.calledBefore(client.EXPIRE));
+    assert.equal(await cache.readObject("key"), value);
+    await cache.touch("key", { seconds: 3 });
+    assert.deepEqual(client.EXPIRE.secondCall.args, ["key", 3]);
   });
   it("connects to the configured host and port", async () => {
     await load();
@@ -58,7 +60,7 @@ describe("Redis cache", () => {
   it("keeps values cached during an outage out of Redis", async () => {
     client.isReady = false;
     const cache = await load();
-    await cache.writeObject("key", { local: "value" });
+    await cache.writeObject("key", { local: "value" }, { seconds: 60 });
     client.isReady = true;
     assert.equal(await cache.readObject("key"), value);
     assert.equal(client.HSET.callCount, 0);
@@ -68,8 +70,7 @@ describe("Redis cache", () => {
     const clock = useFakeTimers({ now: 1000 });
     try {
       const cache = await load();
-      await cache.writeObject("key", value);
-      await cache.setExpiry("key", { seconds: 2 });
+      await cache.writeObject("key", value, { seconds: 2 });
       clock.tick(1999);
       assert.deepEqual(await cache.readObject("key"), value);
       clock.tick(1);
@@ -78,40 +79,49 @@ describe("Redis cache", () => {
       clock.restore();
     }
   });
-  it("expires fallback values while Redis is not ready", async () => {
-    client.isReady = false;
-    const cache = await load();
-    await cache.writeObject("key", value);
-    await cache.setExpiry("key", { seconds: 0 });
-    assert.equal(await cache.readObject("key"), undefined);
-    assert.equal(client.EXPIRE.callCount, 0);
-  });
-  it("preserves TTL on overwrite but starts fresh after expiry", async () => {
+  it("touches fallback values while Redis is not ready", async () => {
     client.isReady = false;
     const clock = useFakeTimers({ now: 1000 });
     try {
       const cache = await load();
-      await cache.writeObject("key", value);
-      await cache.setExpiry("key", { seconds: 1 });
-      await cache.writeObject("key", { changed: "value" });
-      clock.tick(1000);
-      assert.equal(await cache.readObject("key"), undefined);
-      await cache.writeObject("key", value);
-      clock.tick(1000);
+      await cache.writeObject("key", value, { seconds: 2 });
+      clock.tick(1999);
+      await cache.touch("key", { seconds: 2 });
+      clock.tick(1999);
       assert.deepEqual(await cache.readObject("key"), value);
+      clock.tick(1);
+      assert.equal(await cache.readObject("key"), undefined);
+      assert.equal(client.EXPIRE.callCount, 0);
     } finally {
       clock.restore();
     }
   });
-  it("does not revive an expired fallback entry when setting its TTL", async () => {
+  it("starts a fresh TTL on every fallback write", async () => {
     client.isReady = false;
     const clock = useFakeTimers({ now: 1000 });
     try {
       const cache = await load();
-      await cache.writeObject("key", value);
-      await cache.setExpiry("key", { seconds: 1 });
+      await cache.writeObject("key", value, { seconds: 1 });
+      clock.tick(999);
+      await cache.writeObject("key", { changed: "value" }, { seconds: 1 });
+      clock.tick(999);
+      assert.deepEqual(await cache.readObject("key"), { changed: "value" });
+      clock.tick(1);
+      assert.equal(await cache.readObject("key"), undefined);
+    } finally {
+      clock.restore();
+    }
+  });
+  it("does not create or revive a fallback entry by touching it", async () => {
+    client.isReady = false;
+    const clock = useFakeTimers({ now: 1000 });
+    try {
+      const cache = await load();
+      await cache.touch("absent", { seconds: 10 });
+      assert.equal(await cache.readObject("absent"), undefined);
+      await cache.writeObject("key", value, { seconds: 1 });
       clock.tick(1000);
-      await cache.setExpiry("key", { seconds: 10 });
+      await cache.touch("key", { seconds: 10 });
       assert.equal(await cache.readObject("key"), undefined);
     } finally {
       clock.restore();
