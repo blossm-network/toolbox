@@ -12,6 +12,7 @@ import {
   names,
   pushIdentity,
   repositoryOf,
+  satelliteAttachment,
   secretsRing,
   standing,
   unnamed,
@@ -143,9 +144,10 @@ export const table = ({ project, read, shown }) => {
 //
 // A row that a second read decides `beside` its first has that read made
 // only once the first has answered, and is told what it answered. Every
-// row is told, too, the `status` of any that was told before it.
+// row is told, too, the `status` of any that was told before it. One that
+// names a `project` is read of that project, and not of this one.
 export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
-  const { id, capability, what, read, beside, of, gone } = row;
+  const { id, capability, what, read, beside, of, gone, project } = row;
   // ponytail: only the rows of a store kept in PostgreSQL, whose answers
   // are held to their form; the rest stop on a fault as they did.
   const decide = Object.hasOwn(slices.postgres.rows, `${id}`)
@@ -168,7 +170,7 @@ export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
       first?.value
         ? decide(first.value, facts, { ...seen, beside: found })
         : decide(found, facts, seen),
-    undefined,
+    project,
     absent,
     id,
     of &&
@@ -213,6 +215,7 @@ export const toldOnce = (report, row, facts, services, unread) => {
 export default async ({
   config,
   procedures,
+  satellite,
   setup,
   absent: uncalled,
   shared,
@@ -627,45 +630,12 @@ export default async ({
       await held(slices.postgres.rows.operatorDatabaseRoles);
   }
 
-  // A network that is not the core leans on one that is.
-  const core = config.core?.network;
-  if (core && core != config.network) {
-    const coreRegistry = config.core.registries?.[env];
-    const coreRepository = repositoryOf(coreRegistry);
-    if (!coreRegistry)
-      absent("coreRegistryRead", "core registry", `core.registries.${env}`);
-    else if (!coreRepository)
-      say(
-        "coreRegistryRead",
-        "core registry",
-        "DRIFT",
-        "config.yaml's core registry is not an Artifact Registry repository",
-      );
-    else
-      await granted(
-        "coreRegistryRead",
-        "build identity reads the core registry",
-        [
-          "artifacts",
-          "repositories",
-          "get-iam-policy",
-          coreRepository.repository,
-          `--location=${coreRepository.location}`,
-        ],
-        builder,
-        grants.build.coreRepository,
-        coreRepository.project,
-      );
-    const key = config.dependencies?.[core]?.keys?.[env];
-    if (!key?.root || !key?.secretName)
-      absent("nodeKey", "core node key", `dependencies.${core}.keys.${env}`);
-    else
-      say(
-        "nodeKey",
-        "core node key",
-        "EXTERNAL",
-        `named. That the core registered it, and that ${key.secretName} is stored, is not read`,
-      );
+  // A network that is not the core leans on one that is: what it holds
+  // there, as the project contract describes it.
+  if (satellite) {
+    const attached = satelliteAttachment(satellite);
+    for (const row of [...Object.values(attached.rows), attached.key])
+      await told(report, row, facts);
   }
 
   return rows;

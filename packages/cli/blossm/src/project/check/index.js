@@ -75,21 +75,20 @@ export const check = async ({
 }) => {
   const expected = given({ parent, billingAccount });
   const loaded = load({ target, env, project, cwd });
-  const { config } = loaded;
-  const satellite =
-    !!config.core?.network && config.core.network != config.network;
-  // The one other project a read may be of: the core's registry.
-  const coreProject = /^[a-z0-9-]+-docker\.pkg\.dev\/([a-z0-9-]+)\//.exec(
-    (satellite && config.core.registries?.[env]) || "",
-  )?.[1];
+  // A network that is not the core: what it leans on there.
+  const { satellite } = loaded;
   const gcloud = reader({
-    projects: [loaded.project, ...(coreProject ? [coreProject] : [])],
+    // The one other project a read may be of: the core's registry.
+    projects: [
+      loaded.project,
+      ...(satellite?.core ? [satellite.core.project] : []),
+    ],
     account,
     ...(run && { run }),
     ...(sleep && { sleep }),
   });
   const found = await rows({ ...loaded, ...expected, account, ...gcloud });
-  return { rows: found, satellite, issued: gcloud.issued };
+  return { rows: found, satellite: !!satellite, issued: gcloud.issued };
 };
 
 export default async (args) => {

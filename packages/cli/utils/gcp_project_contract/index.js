@@ -2834,6 +2834,86 @@ export const dnsAndKeys = ({ zone, keys = [] } = {}) => {
   };
 };
 
+// What a network built around another's core leans on in that core, as
+// config.yaml says it for one environment: the core's network, whether a
+// registry of the core's is `named` and, where what is named is an Artifact
+// Registry path, its parts as `core`, and the stored secret its key is
+// kept under where a root and that secret are both named. Nothing for a
+// network that is its own core.
+export const satelliteOf = ({ network, core, dependencies } = {}, env) => {
+  if (!core?.network || core.network == network) return;
+  const registry = core.registries?.[env];
+  const key = dependencies?.[core.network]?.keys?.[env];
+  return {
+    env,
+    network: core.network,
+    named: !!registry,
+    core: repositoryOf(registry) || undefined,
+    ...(key?.root && key?.secretName && { secretName: key.secretName }),
+  };
+};
+
+// What such a network holds in its core, for what `satelliteOf` gives, as
+// the rows `blossm project check` reads it by: the core's registry, where
+// config.yaml names none or names what is not one, or else the build
+// identity's leave to read it, from the registry's own policy in the
+// core's `project`; and under `key` the key the core gives the network,
+// which no read reaches.
+export const satelliteAttachment = ({
+  env,
+  network,
+  named,
+  core,
+  secretName,
+}) => ({
+  rows: identified(
+    core
+      ? {
+          "satellite:coreRegistryRead": {
+            capability: "coreRegistryRead",
+            what: () => "build identity reads the core registry",
+            read: () =>
+              things.repository("get-iam-policy")({ repository: core }),
+            project: core.project,
+            decide: (policy, facts) => {
+              const missing = lacking(
+                policy,
+                members.build(facts),
+                grants.build.coreRepository,
+              );
+              if (missing.length)
+                return ["MISSING", `lacks ${missing.join(", ")}`];
+            },
+          },
+        }
+      : {
+          "satellite:coreRegistry": {
+            capability: "coreRegistryRead",
+            what: () => "core registry",
+            decide: () =>
+              named
+                ? [
+                    "DRIFT",
+                    "config.yaml's core registry is not an Artifact Registry repository",
+                  ]
+                : ["MISSING", unnamed(`core.registries.${env}`)],
+          },
+        },
+  ),
+  key: {
+    id: "satellite:nodeKey",
+    capability: "nodeKey",
+    what: () => "core node key",
+    decide: () =>
+      secretName
+        ? [
+            "EXTERNAL",
+            `named. That the core registered it, and that ${secretName} is stored, is not read`,
+          ]
+        : ["MISSING", unnamed(`dependencies.${network}.keys.${env}`)],
+  },
+});
+
 // Everything setup may do to one project, in the order it does it: what it
 // may do to any, and then what the workspace has it do for the zone and
 // the keys given.
