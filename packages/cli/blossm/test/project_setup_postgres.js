@@ -10,6 +10,7 @@ import { apis, changes, postgres } from "@blossm/gcp-project-contract";
 import { Refusal } from "../src/project/load.js";
 import mutator, { spawned } from "../src/project/setup/gcloud.js";
 import { flags, setup } from "../src/project/setup/index.js";
+import { blockingOf } from "../src/project/setup/plan.js";
 import { cliDir } from "./load.js";
 import { PARENT, denied, failure } from "./project_check_stand_in.js";
 import {
@@ -30,6 +31,7 @@ import {
   STORES,
   builder,
   databaseExists,
+  etag,
   gcloud,
   instance,
   logged,
@@ -89,12 +91,21 @@ const issued = [];
 const BYTES = Buffer.from(
   Array.from({ length: 32 }, (unused, at) => (at * 37 + 11) % 256),
 );
-const SENTINEL = BYTES.toString("hex");
+// A run of lower case hexadecimal as long as a password, or as a good part
+// of one: nothing setup says has one.
+const HEXADECIMAL = /[0-9a-f]{24,}/;
 
 const reading = (line) => / (describe|list|get-iam-policy)( |$)/.test(line);
 const ran = async (
   state,
-  { cwd = workspace(), stores = BOTH, answer = ACCEPT, tick, ...options } = {},
+  {
+    cwd = workspace(),
+    stores = BOTH,
+    answer = ACCEPT,
+    tick,
+    pollTakes = 0,
+    ...options
+  } = {},
 ) => {
   const stand = gcloud(state);
   const logs = [];
@@ -107,19 +118,34 @@ const ran = async (
   // that follows a wait is a poll, and is no part of a look.
   const between = [{ expected: looks(state, stores), made: [] }];
   const polls = [];
+  // The reads setup's own changes make first: a secret, read as it is
+  // before it is marked. They are told from a look's by how they end.
+  const claims = [];
+  // Whether every buffer handed over was cleared by the time a secret
+  // was marked as paired.
+  const cleared = [];
+  // The time setup goes by, which only waiting and reading move on.
+  let time = 0;
   let polling = false;
   const run = async (args, input) => {
     const line = args.join(" ");
     if (input) handed.push(input);
     const poll = polling && line.startsWith(`${INSTANCE} `);
-    if (poll) polls.push(line);
+    const claim = reading(line) && line.endsWith(" --format=json");
+    if (poll) {
+      polls.push(line);
+      time += pollTakes;
+    } else if (claim) claims.push(line);
     else if (reading(line)) between.at(-1).made.push(line);
+    if (line.includes(`${LABEL}=paired-v1`))
+      cleared.push(handed.every((bytes) => bytes.every((byte) => byte == 0)));
     polling = false;
     try {
       return await stand.run(args, input);
     } finally {
-      if (poll || !reading(line))
+      if (poll || (!reading(line) && !claim))
         between.push({ expected: looks(state, stores), made: [], poll });
+      else if (claim) between.at(-1).expected = looks(state, stores);
     }
   };
   const result = await setup({
@@ -131,11 +157,13 @@ const ran = async (
     billingAccount: BILLING,
     cwd,
     run,
-    sleep: async (time) => {
-      slept.push(time);
-      polling = time == 10_000;
+    sleep: async (waited) => {
+      slept.push(waited);
+      time += waited;
+      polling = waited == 10_000;
       await tick?.(slept.length, state);
     },
+    clock: () => time,
     ask: async (question) => {
       asks.push(question);
       return answer;
@@ -154,6 +182,8 @@ const ran = async (
     slept,
     handed,
     polls,
+    claims,
+    cleared,
     between,
     cwd,
     by: Object.fromEntries(result.rows.map((row) => [row.what, row])),
@@ -229,7 +259,7 @@ const DOES = [
   "give the operator roles/secretmanager.viewer on the project",
 ];
 const PAIRS = [E, V].flatMap(({ login, secret }) => [
-  `mark ${secret} as being given its password`,
+  `mark ${secret} as being given its password, if it is still as it was read`,
   `store a new password as version 1 of ${secret}, given as the command's input and never shown`,
   `give the login ${login} the same password, as the command's input`,
   `mark ${secret} as paired with its login`,
@@ -241,6 +271,7 @@ const shown = (line) =>
   `gcloud ${whole(line)
     .replace(/ --format=none$/, " --account=<selected-account> --format=none")
     .replace(CONDITION, `"${CONDITION}"`)
+    .replace(/--etag="e[0-9]+"/, "--etag=<etag-as-read>")
     .replaceAll(builder, "<build-identity>")
     .replaceAll(member, "<selected-account>")}`;
 const given = (line) =>
@@ -426,21 +457,6 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       await refused(
         (vendors, config) => (config.defaults.viewStore = "sqlite"),
         /defaults\.viewStore/,
-      );
-    });
-
-    it("is an instance with any one of its five choices not made: it makes none of them", async () => {
-      for (const key of Object.keys(CHOSEN))
-        await refused(
-          (vendors) =>
-            (vendors.cloud.gcp.projectSetup.development.cloudSql[key] = null),
-          new RegExp(
-            `^config\\.yaml vendors\\.cloud\\.gcp\\.projectSetup\\.development\\.cloudSql\\.${key} is not chosen: project setup makes the instance only as config\\.yaml chooses it\\.$`,
-          ),
-        );
-      await refused(
-        (vendors) => delete vendors.cloud.gcp.projectSetup,
-        /cloudSql\.cpu is not chosen/,
       );
     });
 
@@ -690,6 +706,8 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
             "",
             `Left to a person: the database logins. Setup makes none and reads none. For each database below, connect to it on ${PG} as an administrator, by a way of your own.`,
             "",
+            "What this SQL does, and all it does: it makes each login with no password and none of a superuser's attributes, takes PUBLIC's privileges from that login's own database, and gives the login CONNECT and CREATE there. It does not close any other database on the instance to the login: PostgreSQL lets every login connect to, and make temporary tables in, each database PUBLIC still holds those on, `postgres` among them. Take those from PUBLIC yourself if the instance is to keep them apart.",
+            "",
             "-- Connected to blossm, run once:",
             EVENT_SQL,
             "",
@@ -898,7 +916,7 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       }
     };
 
-    it("an instance that is there and is not as it is to be, for every setting it is held to", async () => {
+    it("an instance that is there and is not safe, for everything any instance is held to", async () => {
       for (const [change, detail] of [
         [
           { region: "us-west1" },
@@ -906,22 +924,12 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         ],
         [{ version: "POSTGRES_16" }, "not PostgreSQL 17"],
         [{ version: "MYSQL_8_0" }, "not PostgreSQL 17"],
-        [{ edition: "ENTERPRISE_PLUS" }, "not the Enterprise edition"],
-        [{ tier: "db-custom-4-7680" }, "not the machine config.yaml chooses"],
-        [{ tier: "db-custom-2-8192" }, "not the machine config.yaml chooses"],
-        [{ tier: "db-f1-micro" }, "not the machine config.yaml chooses"],
         [
-          { availability: "REGIONAL" },
-          "not the availability config.yaml chooses",
+          { activation: "NEVER" },
+          "it is stopped: its activation policy is not ALWAYS",
         ],
-        [{ diskType: "PD_HDD" }, "not on SSD"],
-        [{ diskSize: 19 }, "smaller than the storage config.yaml chooses"],
         [{ autoResize: false }, "its storage does not increase by itself"],
         [{ backup: false }, "backups are off"],
-        [
-          { backupStartTime: "07:31" },
-          "not backed up at the time config.yaml chooses",
-        ],
         [{ recovery: false }, "point-in-time recovery is off"],
         [{ protected: false }, "deletion protection is off"],
         [
@@ -967,22 +975,14 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         ["connectionName", "connection"],
         ["region", "region"],
         ["databaseVersion", "version"],
-        ["settings.edition", "edition"],
-        ["settings.tier", "machine"],
-        ["settings.availabilityType", "availability"],
-        ["settings.dataDiskType", "disk type"],
-        ["settings.dataDiskSizeGb", "disk size"],
+        ["settings.activationPolicy", "activation policy"],
         ["settings.storageAutoResize", "automatic storage increase"],
         ["settings.backupConfiguration.enabled", "backups"],
-        ["settings.backupConfiguration.startTime", "backup time"],
         [
           "settings.backupConfiguration.pointInTimeRecoveryEnabled",
           "point-in-time recovery",
         ],
-        [
-          "settings.backupConfiguration",
-          "backups, backup time, point-in-time recovery",
-        ],
+        ["settings.backupConfiguration", "backups, point-in-time recovery"],
         ["settings.deletionProtectionEnabled", "deletion protection"],
         ["settings.connectorEnforcement", "connector enforcement"],
         ["settings.ipConfiguration.sslMode", "encryption mode"],
@@ -1111,11 +1111,6 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         {
           role,
           members: [builder],
-          condition: { ...right(), title: "another-title" },
-        },
-        {
-          role,
-          members: [builder],
           condition: { ...right(), expression: "true" },
         },
         {
@@ -1142,6 +1137,14 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
           );
           unchanged(result);
         }
+      // Held under the same condition by another name, it is held: what a
+      // condition is called enforces nothing.
+      const renamed = handed();
+      renamed.bindings.find((binding) => binding.role == role).condition.title =
+        "made-by-hand";
+      const same = await applied(renamed);
+      assert.equal(same.statuses[what], "READY");
+      unchanged(same);
       // Another member's is nothing to it, and it is given alone where it
       // alone is not held.
       const state = handed();
@@ -1402,12 +1405,19 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         );
         // The login was given what the secret holds, once.
         assert.equal(state.logins[`${PG}/${login}`].set, 1);
-        assert.equal(
-          state.logins[`${PG}/${login}`].digest,
-          kept.versions[0].digest,
-        );
+        assert.equal(state.logins[`${PG}/${login}`].same, true);
       }
-      // Every buffer it held is cleared: the four it handed over.
+      // Each secret was read once more, as it was, before it was marked.
+      assert.deepEqual(
+        result.claims,
+        [E, V].map(
+          ({ secret }) =>
+            `secrets describe ${secret} --project=${P} --account=${OPERATOR} --format=json`,
+        ),
+      );
+      // Every buffer it held is cleared: the four it handed over, and
+      // each before its secret was marked as paired.
+      assert.deepEqual(result.cleared, [true, true]);
       assert.deepEqual(
         result.handed.map((bytes) => bytes.length),
         [64, 65, 64, 65],
@@ -1428,17 +1438,43 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
     });
 
     it("makes a password of 32 random bytes each time, as their 64 lower case hexadecimal characters", async () => {
+      // What is seen of each input is whether it is as it is to be, and
+      // never the input: nothing here keeps a password or makes anything
+      // from one.
+      const digit = (byte) => (byte >= 97 ? byte - 87 : byte - 48);
+      const written = (bytes) =>
+        bytes.length >= 64 &&
+        BYTES.every(
+          (byte, at) =>
+            ((digit(bytes[at * 2]) << 4) | digit(bytes[at * 2 + 1])) == byte,
+        );
+      const lower = (bytes) =>
+        bytes.every(
+          (byte) => (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102),
+        );
       const asked = [];
       const seen = [];
-      let raw;
-      const stand = gcloud(confirmed());
+      let raw, first;
+      const stand = gcloud(confirmed(), { ordered: false });
       const { apply, forget, flow } = mutator({
         project: P,
         region: R,
         account: OPERATOR,
+        number: N,
         choices: CHOSEN,
         run: async (args, input) => {
-          if (input) seen.push(Buffer.from(input).toString("latin1"));
+          if (input) {
+            seen.push({
+              bytes: input.length,
+              lower: lower(input.subarray(0, 64)),
+              written: written(input),
+              // What the login is handed is what the secret was, and then
+              // one new line.
+              same: first ? first.equals(input.subarray(0, 64)) : undefined,
+              ends: input[64],
+            });
+            first ??= input;
+          }
           return stand.run(args, input);
         },
         random: (size) => {
@@ -1446,6 +1482,7 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
           return (raw = Buffer.from(BYTES.subarray(0, size)));
         },
       });
+      assert.deepEqual(await apply("eventStorePassword:writing"), {});
       assert.deepEqual(await apply("eventStorePassword:version"), {});
       // The bytes it was made from are cleared as soon as it is written.
       assert(raw.length == 32 && raw.every((byte) => byte == 0));
@@ -1453,27 +1490,43 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       assert.deepEqual(await apply("eventStorePassword:login"), {});
       assert.deepEqual(flow(), { eventStore: "sql-set" });
       assert.deepEqual(asked, [32]);
-      assert.deepEqual(seen, [SENTINEL, `${SENTINEL}\n`]);
-      assert.match(seen[0], /^[0-9a-f]{64}$/);
+      assert.deepEqual(seen, [
+        {
+          bytes: 64,
+          lower: true,
+          written: true,
+          same: undefined,
+          ends: undefined,
+        },
+        { bytes: 65, lower: true, written: true, same: true, ends: 10 },
+      ]);
       forget();
       // And of real random bytes where none are stood in: never the same.
-      const real = [];
       const held = [];
+      const other = gcloud(confirmed(), { ordered: false });
       const one = mutator({
         project: P,
         region: R,
         account: OPERATOR,
+        number: N,
         choices: CHOSEN,
         run: async (args, input) => {
-          held.push(input);
-          real.push(Buffer.from(input).toString("latin1"));
+          if (input) held.push(input);
+          return other.run(args, input);
         },
       });
-      await one.apply("eventStorePassword:version");
-      await one.apply("viewStorePassword:version");
-      assert.match(real[0], /^[0-9a-f]{64}$/);
-      assert.match(real[1], /^[0-9a-f]{64}$/);
-      assert.notEqual(real[0], real[1]);
+      for (const store of ["eventStore", "viewStore"]) {
+        await one.apply(`${store}Password:writing`);
+        await one.apply(`${store}Password:version`);
+      }
+      assert.deepEqual(
+        held.map((bytes) => [bytes.length, lower(bytes)]),
+        [
+          [64, true],
+          [64, true],
+        ],
+      );
+      assert(!held[0].equals(held[1]));
       // Held for the login until it is told to forget, and then cleared.
       assert(held.every((bytes) => bytes.some((byte) => byte != 0)));
       one.forget();
@@ -1497,16 +1550,8 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       assert(result.handed[0].every((byte) => byte == 0));
     });
 
-    it("starts again from a secret marked as being written that holds no version, and never from one that holds one", async () => {
-      const state = confirmed();
-      state.secrets[E.secret].labels[LABEL] = "writing-v1";
-      const plan = await ran(state);
-      assert.equal(plan.code, 3);
-      assert.equal(plan.statuses[VERSIONS[0]], "EXTERNAL");
-      const result = await applied(state, CONFIRM);
-      assert.equal(result.code, 0);
-      assert.deepEqual(result.changes(), PAIRING.slice(1).map(whole));
-      // One that holds a version may have given it to the login, or not.
+    it("never gives a password to a secret found marked as being written that holds a version", async () => {
+      // It may have given it to the login, or not.
       const stopped = confirmed();
       stopped.secrets[V.secret].labels[LABEL] = "writing-v1";
       stopped.secrets[V.secret].versions = [{ number: 1, state: "ENABLED" }];
@@ -1523,7 +1568,10 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       const untouched = structuredClone(state.secrets[E.secret]);
       const result = await applied(state, CONFIRM);
       assert.equal(result.code, 0);
-      assert.deepEqual(result.changes(), PAIRING.slice(4).map(whole));
+      assert.deepEqual(
+        result.changes(),
+        PAIRING.slice(4).map((line) => whole(line).replace('"e1"', '"e3"')),
+      );
       assert.deepEqual(state.secrets[E.secret], untouched);
       assert.equal(state.logins[`${PG}/${E.login}`].set, 1);
     });
@@ -1590,8 +1638,11 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
               "a run stopped while it gave the password: nothing shows whether the login has it, and it is not tried again",
             );
           } else {
-            assert.equal(again.code, 0);
-            assert.equal(state.secrets[E.secret].versions.length, 1);
+            // One that holds none is not taken up again either: nothing
+            // shows that the run that marked it has stopped.
+            assert.equal(again.code, 1);
+            unchanged(again);
+            assert.equal(state.secrets[E.secret].versions.length, 0);
           }
         }
     });
@@ -1661,6 +1712,7 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         project: P,
         region: R,
         account: OPERATOR,
+        number: N,
         choices: CHOSEN,
         run: stand.run,
         random: (size) => Buffer.from(BYTES.subarray(0, size)),
@@ -1702,6 +1754,11 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       );
       await assert.rejects(
         async () => apply("eventStorePassword:login"),
+        order,
+      );
+      // Nor a version in a secret this run has not itself marked.
+      await assert.rejects(
+        async () => apply("eventStorePassword:version"),
         order,
       );
       assert.deepEqual(stand.ran, []);
@@ -1770,19 +1827,21 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         setImmediate(() => callback(null, "", ""));
         return {
           stdin: {
-            on: () => {},
+            on: (event, listener) => event == "finish" && listener(),
             end: (input) => written.push(input),
           },
         };
       };
-      const input = Buffer.from(SENTINEL);
+      // Not a password: the digits in their order, four times.
+      const typed = "0123456789abcdef".repeat(4);
+      const input = Buffer.from(typed);
       await spawned(["secrets", "versions", "add"], exec, input);
       await spawned(["services", "enable"], exec);
       assert.deepEqual(written, [input, undefined]);
       for (const { file, args, options } of calls) {
         assert.equal(file, "gcloud");
         assert.equal(options.shell, undefined);
-        assert(!JSON.stringify([args, options]).includes(SENTINEL));
+        assert(!JSON.stringify([args, options]).includes(typed));
         assert.equal(options.timeout, 60_000);
       }
     });
@@ -1921,16 +1980,11 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       for (const { login, secret } of [E, V]) {
         assert.equal(state.secrets[secret].labels[LABEL], "paired-v1");
         assert.equal(state.secrets[secret].versions.length, 1);
-        assert.equal(
-          state.logins[`${PG}/${login}`].digest,
-          state.secrets[secret].versions[0].digest,
-        );
+        // Each command here is a program of its own, which keeps nothing
+        // of what it was handed: that the login was handed what the
+        // secret was is held to where one stand-in sees both.
+        assert.equal(state.logins[`${PG}/${login}`].set, 1);
       }
-      // Two passwords, and not the same one.
-      assert.notEqual(
-        state.secrets[E.secret].versions[0].digest,
-        state.secrets[V.secret].versions[0].digest,
-      );
       // Nothing gcloud was run with, as an argument or in its
       // environment, is 64 hexadecimal characters.
       const all = fs.readFileSync(asked, "utf8");
@@ -1943,14 +1997,806 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
     });
   });
 
+  describe("an instance that is already there", () => {
+    // One made by hand, safe, and not as config.yaml would have it made.
+    const byHand = () => {
+      const state = based();
+      state.instances[PG] = {
+        ...instance(),
+        edition: "ENTERPRISE_PLUS",
+        tier: "db-perf-optimized-N-2",
+        availability: "REGIONAL",
+        diskType: "HYPERDISK_BALANCED",
+        diskSize: 10,
+        backupStartTime: "01:00",
+      };
+      return state;
+    };
+    const profileless = () =>
+      workspace((vendors) => delete vendors.cloud.gcp.projectSetup);
+
+    it("is adopted as it is, with or without a profile in config.yaml, and how it was made is left to a person", async () => {
+      for (const [cwd, detail] of [
+        [
+          undefined,
+          "not as project setup would make it: not the Enterprise edition, not the machine config.yaml chooses, not the availability config.yaml chooses, not on SSD, smaller than the storage config.yaml chooses, not backed up at the time config.yaml chooses. Setup leaves it as it is: confirm it is as intended",
+        ],
+        [
+          profileless(),
+          "not as project setup would make it: not the Enterprise edition, not on SSD. Setup leaves it as it is: confirm it is as intended",
+        ],
+      ]) {
+        const state = byHand();
+        const plan = await ran(state, { ...(cwd && { cwd }) });
+        assert.equal(plan.code, 1);
+        assert.deepEqual(
+          [plan.by[KEPT[0]].status, plan.by[KEPT[0]].detail],
+          ["EXTERNAL", detail],
+        );
+        // It holds nothing back, is never asked for or waited on, and is
+        // not billed anew: no question is put.
+        assert.deepEqual(
+          plan.actions,
+          Object.keys(postgres.actions).slice(2, 11),
+        );
+        assert(!plan.text.includes("begins billing"));
+        const result = await applied(state, { ...(cwd && { cwd }) });
+        assert.equal(result.code, 3, result.text);
+        assert.deepEqual(result.asks, []);
+        assert.deepEqual(result.changes(), POSTGRES.slice(1).map(whole));
+        assert.equal(result.statuses[KEPT[0]], "EXTERNAL");
+        assert.deepEqual(result.slept, []);
+        // And to the end: its logins made, their passwords given, it is
+        // still a person's to confirm and nothing of setup's is left.
+        const done = await applied(logged(state), {
+          ...CONFIRM,
+          ...(cwd && { cwd }),
+        });
+        assert.equal(done.code, 3);
+        assert.deepEqual(done.changes(), PAIRING.map(whole));
+        assert.deepEqual(
+          Object.entries(done.statuses).filter(
+            ([, status]) => status != "READY",
+          ),
+          [[KEPT[0], "EXTERNAL"]],
+        );
+        assert(done.text.endsWith("\n\nEvery row setup sees to is READY."));
+        assert(!done.text.includes("Left to a person"));
+      }
+      // One that is as config.yaml chooses, or that config.yaml chooses
+      // nothing for, is READY.
+      const asMade = await ran(handed(), { cwd: profileless() });
+      assert.equal(asMade.statuses[KEPT[0]], "READY");
+    });
+
+    it("adopts the development project's instance, as its owner read it on 2026-12-14", async () => {
+      // A shared-core tier, a disk of 10 GB, backups at 06:00, no list of
+      // authorized networks at all, and secrets that carry no label.
+      const real = (labelled) => {
+        const state = finished();
+        Object.assign(state.instances[PG], {
+          tier: "db-f1-micro",
+          diskSize: 10,
+          backupStartTime: "06:00",
+          networks: undefined,
+        });
+        if (!labelled)
+          for (const { secret } of [E, V]) state.secrets[secret].labels = {};
+        return state;
+      };
+      const profile =
+        "not as project setup would make it: not the machine config.yaml chooses, smaller than the storage config.yaml chooses, not backed up at the time config.yaml chooses. Setup leaves it as it is: confirm it is as intended";
+      for (const [cwd, row] of [
+        // Its config.yaml has no projectSetup: nothing of its profile is
+        // compared, and nothing is refused.
+        [profileless(), ["READY", undefined]],
+        [undefined, ["EXTERNAL", profile]],
+      ]) {
+        // Unlabelled, each secret is in DRIFT and setup touches nothing.
+        const bare = real(false);
+        const before = structuredClone(bare);
+        const held = await applied(bare, { ...CONFIRM, ...(cwd && { cwd }) });
+        assert.deepEqual(
+          [held.by[KEPT[0]].status, held.by[KEPT[0]].detail || undefined],
+          row,
+        );
+        for (const version of VERSIONS)
+          assert.deepEqual(
+            [held.by[version].status, held.by[version].detail],
+            ["DRIFT", `its ${LABEL} label is not one setup gives`],
+          );
+        assert.equal(held.code, 1);
+        unchanged(held);
+        assert.deepEqual(held.asks, []);
+        assert.deepEqual({ ...bare, faults: {} }, { ...before, faults: {} });
+        // Labelled paired-v1 by its owner, it is all there: only the
+        // logins, and how the instance was made, wait on a person.
+        const whole_ = await applied(real(true), { ...(cwd && { cwd }) });
+        assert.equal(whole_.code, 3, whole_.text);
+        unchanged(whole_);
+        assert.deepEqual(
+          Object.entries(postgresOf(whole_.statuses)).filter(
+            ([, status]) => status != "READY",
+          ),
+          [
+            ...(row[0] == "EXTERNAL" ? [[KEPT[0], "EXTERNAL"]] : []),
+            ...LOGINS.map((login) => [login, "EXTERNAL"]),
+          ],
+        );
+        const confirmed_ = await applied(real(true), {
+          ...CONFIRM,
+          ...(cwd && { cwd }),
+        });
+        assert.equal(confirmed_.code, row[0] == "EXTERNAL" ? 3 : 0);
+        unchanged(confirmed_);
+      }
+    });
+
+    it("is never adopted where it is not safe, however it was made: that holds everything back", async () => {
+      for (const [change, detail] of [
+        [
+          (made) => (made.activation = "NEVER"),
+          "it is stopped: its activation policy is not ALWAYS",
+        ],
+        [(made) => (made.protected = false), "deletion protection is off"],
+        [(made) => (made.recovery = false), "point-in-time recovery is off"],
+        [
+          (made) => (made.networks = [{ value: "0.0.0.0/0" }]),
+          "networks are authorized to reach it",
+        ],
+        [(made) => (made.state = "FAILED"), "it is FAILED"],
+        [(made) => (made.version = "POSTGRES_16"), "not PostgreSQL 17"],
+      ])
+        for (const cwd of [undefined, profileless()]) {
+          const state = byHand();
+          change(state.instances[PG]);
+          for (const how of [ran, applied]) {
+            const result = await how(state, { ...(cwd && { cwd }) });
+            assert.equal(result.code, 1, detail);
+            assert.deepEqual(
+              [result.by[KEPT[0]].status, result.by[KEPT[0]].detail],
+              ["DRIFT", detail],
+            );
+            unchanged(result, detail);
+            assert.deepEqual(result.actions, []);
+            assert(
+              result.text.includes(
+                `Nothing is changed while these are not READY: ${KEPT[0]}`,
+              ),
+            );
+          }
+        }
+      // Nor where what keeps it safe is not said.
+      const unsaid = byHand();
+      unsaid.faults[INSTANCE] = answering(
+        (found) => delete found.settings.deletionProtectionEnabled,
+      );
+      const result = await applied(unsaid);
+      assert.equal(result.code, 2);
+      assert.deepEqual(
+        [result.by[KEPT[0]].status, result.by[KEPT[0]].detail],
+        ["UNKNOWN", "the answer does not say its deletion protection"],
+      );
+      unchanged(result);
+    });
+
+    it("is not made where config.yaml does not choose all of it, and that is said only once the project has been read", async () => {
+      for (const [change, names] of [
+        [
+          (vendors) => delete vendors.cloud.gcp.projectSetup,
+          "cpu, memory, availability, storageSize, backupStartTime",
+        ],
+        [
+          (vendors) =>
+            (vendors.cloud.gcp.projectSetup.development.cloudSql.memory = null),
+          "memory",
+        ],
+      ])
+        for (const how of [ran, applied]) {
+          const state = based();
+          const result = await how(state, { cwd: workspace(change) });
+          assert.equal(result.code, 1);
+          assert.deepEqual(
+            [result.by[KEPT[0]].status, result.by[KEPT[0]].detail],
+            [
+              "MISSING",
+              `not there, and config.yaml chooses no ${names} for it: project setup makes an instance only as config.yaml chooses it`,
+            ],
+          );
+          assert.deepEqual(result.actions, []);
+          assert.deepEqual(result.asks, []);
+          unchanged(result);
+          assert(result.ran.length > 4);
+        }
+    });
+
+    it("holds one this run makes to everything config.yaml chooses", async () => {
+      // What comes up is not what was asked for.
+      const state = based();
+      state.creating = 1;
+      state.faults[INSTANCE] = answering(
+        (found) => (found.settings.tier = "db-custom-1-3840"),
+      );
+      const result = await applied(state);
+      assert.equal(result.code, 1);
+      assert.deepEqual(
+        [result.by[KEPT[0]].status, result.by[KEPT[0]].detail],
+        ["DRIFT", "not the machine config.yaml chooses"],
+      );
+      assert.deepEqual(result.changes(), [whole(POSTGRES[0])]);
+      // Run again, it is one that is there.
+      const again = await ran(state);
+      assert.equal(again.statuses[KEPT[0]], "EXTERNAL");
+    });
+
+    it("lets only what a person does for a store's PostgreSQL wait without holding setup back", () => {
+      const row = (id, status, actions) => ({
+        id,
+        status,
+        ...(actions && { actions }),
+      });
+      const blocks = (rows) => blockingOf(rows).map(({ id }) => id);
+      assert.deepEqual(
+        blocks([
+          row("project", "READY"),
+          row("sqlInstance", "EXTERNAL"),
+          row("eventStoreLogin", "EXTERNAL"),
+          row("eventStorePassword", "EXTERNAL"),
+          row("eventStoreDatabase", "MISSING", ["eventStoreDatabase"]),
+        ]),
+        [],
+      );
+      // What is not READY and not setup's to mend holds it back: a row of
+      // any other part that waits on a person, and any row of this part
+      // that conflicts, is missing or proves nothing.
+      assert.deepEqual(
+        blocks([
+          row("parent", "EXTERNAL"),
+          row(undefined, "EXTERNAL"),
+          row("sqlInstance", "DRIFT"),
+          row("eventStoreLogin", "MISSING"),
+          row("eventStorePassword", "UNKNOWN"),
+          row("eventStoreSecret", "EXTERNAL", ["eventStoreSecret"]),
+        ]),
+        [
+          "parent",
+          undefined,
+          "sqlInstance",
+          "eventStoreLogin",
+          "eventStorePassword",
+        ],
+      );
+    });
+  });
+
+  describe("waiting, and being told to stop", () => {
+    // The instance read so many times before the poll that is answered
+    // another way, once: the look that finds none, the look after it is
+    // asked for, and then the polls.
+    const once = (at, answer) => {
+      let reads = 0;
+      const fault = (state, make, usual) =>
+        ++reads == at ? answer(usual) : usual();
+      fault.reads = () => reads;
+      return fault;
+    };
+
+    it("stops at an instance a poll shows has failed or proves nothing of, whatever a later read would say", async () => {
+      for (const [answer, code, status, detail, failed] of [
+        [
+          (usual) =>
+            JSON.stringify({ ...JSON.parse(usual()), state: "FAILED" }),
+          1,
+          "DRIFT",
+          "it is FAILED",
+          "it is in DRIFT: it is FAILED",
+        ],
+        [
+          () => {
+            throw denied;
+          },
+          2,
+          "UNKNOWN",
+          "permission denied, or the API is not enabled: roles/cloudsql.viewer would let it be read",
+          "nothing was proved of it",
+        ],
+        [
+          () => {
+            throw silent();
+          },
+          2,
+          "UNKNOWN",
+          undefined,
+          "nothing was proved of it",
+        ],
+      ]) {
+        const state = based();
+        state.creating = 2;
+        const fault = (state.faults[INSTANCE] = once(3, answer));
+        const result = await applied(state);
+        assert.equal(result.code, code);
+        assert.equal(result.statuses[KEPT[0]], status);
+        if (detail) assert.equal(result.by[KEPT[0]].detail, detail);
+        assert.deepEqual(result.changes(), [whole(POSTGRES[0])]);
+        assert.deepEqual(result.slept, [10_000]);
+        assert.deepEqual(result.actions, []);
+        // Nothing is read after it that could say otherwise.
+        assert.equal(fault.reads(), 3);
+        assert(
+          result.text.includes(
+            `\n  failed   ${WAIT}: ${failed}\n  not run  ${DOES[1]}\n`,
+          ),
+          result.text,
+        );
+        assert(
+          result.text.endsWith(
+            "Not every row is READY: plan again to see what is left.",
+          ),
+        );
+      }
+    });
+
+    it("waits by the time that has passed, not by how often it has read", async () => {
+      // Each read of the instance takes a minute: an hour is 52 of them,
+      // ten seconds apart.
+      const state = based();
+      state.creating = 100_000;
+      const result = await applied(state, { pollTakes: 60_000 });
+      assert.equal(result.code, 1);
+      assert.equal(result.slept.length, 52);
+      assert.equal(result.polls.length, 52);
+      assert(
+        result.text.includes(
+          `\n  failed   ${WAIT}: creation still in progress\n`,
+        ),
+      );
+      assert.deepEqual(result.logs.slice(1, 4), [
+        `Waiting for ${PG} to be RUNNABLE: 1 min`,
+        `Waiting for ${PG} to be RUNNABLE: 2 min`,
+        `Waiting for ${PG} to be RUNNABLE: 3 min`,
+      ]);
+      assert.equal(
+        result.logs.at(-1),
+        `Waiting for ${PG} to be RUNNABLE: 60 min`,
+      );
+    });
+
+    it("takes no step and asks nothing once it is told to stop, whenever that is", async () => {
+      const stopped =
+        "\n\nStopped: it was told to stop, and did nothing further.";
+      // While it first reads the project: nothing is asked, nothing made.
+      for (const [state, options] of [
+        [based(), {}],
+        [confirmed(), CONFIRM],
+      ]) {
+        const stopping = new AbortController();
+        state.faults[INSTANCE] = (held, make, usual) => {
+          stopping.abort();
+          return usual();
+        };
+        const result = await applied(state, {
+          ...options,
+          signal: stopping.signal,
+        });
+        assert.equal(result.code, 1);
+        assert.deepEqual(result.asks, []);
+        unchanged(result);
+        assert(result.text.endsWith(stopped), result.text);
+      }
+      // While it is asked whether the instance is accepted: accepted or
+      // not, it is not made.
+      const asking = new AbortController();
+      const asked = await applied(based(), {
+        signal: asking.signal,
+        ask: async () => {
+          asking.abort();
+          return ACCEPT;
+        },
+      });
+      assert.equal(asked.code, 1);
+      unchanged(asked);
+      assert(asked.text.endsWith(stopped));
+      // While a command runs: it is left to finish, read, and the next is
+      // not run.
+      const during = handed();
+      delete during.databases[`${PG}/${E.database}`];
+      delete during.databases[`${PG}/${V.database}`];
+      const running = new AbortController();
+      during.faults[`sql databases create ${E.database}`] = (held, make) => {
+        running.abort();
+        make();
+      };
+      const result = await applied(during, { signal: running.signal });
+      assert.equal(result.code, 1);
+      assert.deepEqual(result.changes(), [whole(POSTGRES[1])]);
+      assert(
+        result.text.includes(`  done     ${DOES[1]}\n  not run  ${DOES[2]}\n`),
+      );
+      assert(result.text.endsWith(stopped));
+      // Told as the last step ends, with nothing left: it is done.
+      const last = handed();
+      delete last.databases[`${PG}/${V.database}`];
+      const ending = new AbortController();
+      last.faults[`sql databases create ${V.database}`] = (held, make) => {
+        ending.abort();
+        make();
+      };
+      const done = await applied(last, { signal: ending.signal });
+      assert.equal(done.code, 3);
+      assert(!done.text.includes("Stopped"));
+    });
+  });
+
+  describe("a password, between two runs and at a pipe", () => {
+    const of = (run, random) =>
+      mutator({
+        project: P,
+        region: R,
+        account: OPERATOR,
+        number: N,
+        choices: CHOSEN,
+        run,
+        ...(random && { random }),
+      });
+
+    it("is stored by one of two runs at most, however they fall together", async () => {
+      // Two programs, one project: each reads the secret as empty, and
+      // each then marks it. One mark is refused.
+      for (const store of ["eventStore", "viewStore"]) {
+        const state = confirmed();
+        const [first, second] = [0, 1].map(() =>
+          of(gcloud(state, { ordered: false }).run),
+        );
+        const marks = await Promise.all(
+          [first, second].map(({ apply }) => apply(`${store}Password:writing`)),
+        );
+        assert.deepEqual(
+          marks.map(({ failed }) => failed).sort(),
+          [undefined, "gcloud did not do it"].sort(),
+        );
+        const { secret } = STORES[store];
+        assert.equal(state.secrets[secret].labels[LABEL], "writing-v1");
+        // Only the one whose mark was made goes on to store a version.
+        const order =
+          /^Error: That change is not made before the ones it follows\.$/;
+        const stores = await Promise.allSettled(
+          [first, second].map(({ apply }) => apply(`${store}Password:version`)),
+        );
+        assert.deepEqual(stores.map(({ status }) => status).sort(), [
+          "fulfilled",
+          "rejected",
+        ]);
+        assert.match(`${stores.find(({ reason }) => reason).reason}`, order);
+        assert.equal(state.secrets[secret].versions.length, 1);
+        assert.deepEqual(
+          [first.flow()[store], second.flow()[store]].sort(),
+          ["version-added", undefined].sort(),
+        );
+        first.forget();
+        second.forget();
+      }
+      // One after the other is the same: the second finds it marked.
+      const state = confirmed();
+      const [first, second] = [0, 1].map(() =>
+        of(gcloud(state, { ordered: false }).run),
+      );
+      assert.deepEqual(await first.apply("eventStorePassword:writing"), {});
+      assert.deepEqual(await second.apply("eventStorePassword:writing"), {
+        failed: "it is not as empty as it was read",
+      });
+      assert.equal(state.secrets[E.secret].etag, 2);
+    });
+
+    it("marks a secret only as it has itself just read it: empty, and under the etag that read gave", async () => {
+      const state = confirmed();
+      const stand = gcloud(state, { ordered: false });
+      const { apply, shown, flow } = of(stand.run);
+      assert.equal(
+        shown("eventStorePassword:writing"),
+        `gcloud secrets update ${E.secret} --update-labels=${LABEL}=writing-v1 --etag=<etag-as-read> --project=${P} --account=<selected-account> --format=none`,
+      );
+      assert.deepEqual(await apply("eventStorePassword:writing"), {});
+      assert.deepEqual(flow(), { eventStore: "claimed" });
+      assert.deepEqual(
+        stand.ran.map((args) => args.join(" ")),
+        [
+          `secrets describe ${E.secret} --project=${P} --account=${OPERATOR} --format=json`,
+          `secrets update ${E.secret} --update-labels=${LABEL}=writing-v1 --etag="e1" --project=${P} --account=${OPERATOR} --format=none`,
+        ],
+      );
+      // Not twice by one run.
+      await assert.rejects(
+        async () => apply("eventStorePassword:writing"),
+        /not made before/,
+      );
+      // Not one that is not empty, is another's, or whose etag is not
+      // said or is not one: it is read, and nothing is asked of it.
+      for (const [change, failed] of [
+        [
+          (found) => (found.labels[LABEL] = "writing-v1"),
+          "it is not as empty as it was read",
+        ],
+        [
+          (found) => (found.labels[LABEL] = "paired-v1"),
+          "it is not as empty as it was read",
+        ],
+        [(found) => delete found.labels, "it is not as empty as it was read"],
+        [
+          (found) => (found.name = found.name.replace(V.secret, E.secret)),
+          "it is not as empty as it was read",
+        ],
+        [(found) => delete found.etag, "it is not as empty as it was read"],
+        [(found) => (found.etag = 7), "it is not as empty as it was read"],
+        [
+          (found) => (found.etag = '"e1" --update-labels=x=y'),
+          "it is not as empty as it was read",
+        ],
+        [(found) => (found.etag = ""), "it is not as empty as it was read"],
+      ]) {
+        const other = confirmed();
+        other.faults[`secrets describe ${V.secret}`] = answering(change);
+        const one = gcloud(other, { ordered: false });
+        const fresh = of(one.run);
+        assert.deepEqual(await fresh.apply("viewStorePassword:writing"), {
+          failed,
+        });
+        assert.equal(one.ran.length, 1);
+        assert.deepEqual(fresh.flow(), {});
+        await assert.rejects(
+          async () => fresh.apply("viewStorePassword:version"),
+          /not made before/,
+        );
+      }
+      // A read that is refused, or is no answer, marks nothing either.
+      for (const fault of [denied, silent(), () => "not json"]) {
+        const other = confirmed();
+        other.faults[`secrets describe ${V.secret}`] = fault;
+        const one = gcloud(other, { ordered: false });
+        const result = await of(one.run).apply("viewStorePassword:writing");
+        assert.equal(typeof result.failed, "string");
+        assert.equal(one.ran.length, 1);
+      }
+    });
+
+    it("stops where another run marked the secret first, or has marked it and stored nothing, and stores no version", async () => {
+      // Changed between this run's read and its mark.
+      const raced = confirmed();
+      raced.faults[`secrets update ${E.secret}`] = (state, make) => {
+        state.secrets[E.secret].etag++;
+        make();
+      };
+      const lost = await applied(raced, CONFIRM);
+      assert.equal(lost.code, 1);
+      assert.deepEqual(lost.changes(), [whole(PAIRING[0])]);
+      assert.deepEqual(lost.handed, []);
+      assert(
+        lost.text.includes(
+          `  failed   ${PAIRS[0]}: gcloud did not do it\n  not run  ${PAIRS[1]}\n`,
+        ),
+      );
+      assert.deepEqual(raced.secrets[E.secret].versions, []);
+      // Found marked, with nothing in it: not taken over by any run.
+      const marked = confirmed();
+      marked.secrets[E.secret].labels[LABEL] = "writing-v1";
+      marked.secrets[E.secret].etag++;
+      for (const how of [ran, applied]) {
+        const result = await how(marked, CONFIRM);
+        assert.equal(result.code, 1);
+        assert.deepEqual(
+          [result.by[VERSIONS[0]].status, result.by[VERSIONS[0]].detail],
+          [
+            "MISSING",
+            `marked as being given a password, and holds none: another run may be at work. If none is, label it ${LABEL}=empty and run setup again`,
+          ],
+        );
+        unchanged(result);
+        assert.deepEqual(result.actions, []);
+      }
+      // Labelled empty again by a person, it is given its password.
+      marked.secrets[E.secret].labels[LABEL] = "empty";
+      marked.secrets[E.secret].etag++;
+      const again = await applied(marked, CONFIRM);
+      assert.equal(again.code, 0);
+      assert.equal(
+        again.changes()[0],
+        whole(PAIRING[0]).replace('"e1"', etag({ etag: 3 })),
+      );
+    });
+
+    it("takes a pipe that broke, or was not written to the end, for a command that failed, whatever the command then says", async () => {
+      const stand = (how) => (file, args, options, callback) => {
+        const listeners = {};
+        const stdin = {
+          on: (event, listener) => ((listeners[event] = listener), stdin),
+          end: () => how(listeners, () => callback(null, "done", "")),
+        };
+        return { stdin };
+      };
+      const input = () => Buffer.from("0123456789abcdef");
+      const broken = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+      // Written whole: done.
+      assert.equal(
+        await spawned(
+          ["secrets", "versions", "add"],
+          stand((listeners, exit) => {
+            listeners.finish();
+            exit();
+          }),
+          input(),
+        ),
+        "done",
+      );
+      for (const [name, how] of [
+        [
+          "broken, then exit zero",
+          (listeners, exit) => {
+            listeners.error(broken);
+            exit();
+          },
+        ],
+        [
+          "exit zero, then broken",
+          (listeners, exit) => {
+            exit();
+            listeners.error(broken);
+          },
+        ],
+        // Never written to the end, and never said to have failed.
+        ["not finished", (listeners, exit) => exit()],
+        [
+          "finished, and then broken",
+          (listeners, exit) => {
+            listeners.finish();
+            listeners.error(broken);
+            exit();
+          },
+        ],
+      ]) {
+        const failed = await spawned(
+          ["sql", "users", "set-password"],
+          stand(how),
+          input(),
+        ).then(
+          () => undefined,
+          (error) => error,
+        );
+        assert(failed instanceof Error, name);
+        // Its kind and no more.
+        assert.equal(
+          failed.message,
+          "The command's input was not written whole.",
+        );
+        assert.equal(failed.stderr, undefined);
+      }
+      // A command handed nothing is as it ever was.
+      assert.equal(
+        await spawned(
+          ["services", "enable"],
+          stand((listeners, exit) => exit()),
+        ),
+        "done",
+      );
+      // And setup, handed such a failure, never marks the secret paired.
+      for (const words of [
+        `secrets versions add ${E.secret}`,
+        `sql users set-password ${E.login}`,
+      ]) {
+        const state = confirmed();
+        state.faults[words] = (held, make) => {
+          make();
+          throw new Error("The command's input was not written whole.");
+        };
+        const result = await applied(state, CONFIRM);
+        assert.equal(result.code, 2);
+        assert.equal(result.statuses[VERSIONS[0]], "UNKNOWN");
+        assert.equal(state.secrets[E.secret].labels[LABEL], "writing-v1");
+        assert(!result.changes().some((line) => line.includes("paired-v1")));
+      }
+    });
+
+    it("clears what it holds as soon as a command it was handed to fails, and before a secret is marked paired", async () => {
+      // On failure, at once: nothing here tells it to forget.
+      for (const [id, before] of [
+        ["eventStorePassword:version", ["eventStorePassword:writing"]],
+        [
+          "eventStorePassword:login",
+          ["eventStorePassword:writing", "eventStorePassword:version"],
+        ],
+      ]) {
+        const state = confirmed();
+        const stand = gcloud(state, { ordered: false });
+        const held = [];
+        let failing = false;
+        const { apply, flow } = of(async (args, input) => {
+          if (input) held.push(input);
+          if (failing) throw failure("INTERNAL: something went wrong");
+          return stand.run(args, input);
+        });
+        for (const step of before) assert.deepEqual(await apply(step), {});
+        failing = true;
+        assert.deepEqual(await apply(id), { failed: "gcloud did not do it" });
+        assert.equal(held.length, before.length);
+        assert(
+          held.every((bytes) => bytes.every((byte) => byte == 0)),
+          id,
+        );
+        assert.deepEqual(flow(), { eventStore: "unsure" });
+      }
+      // And through setup: cleared by the time each secret is marked.
+      const result = await applied(confirmed(), CONFIRM);
+      assert.equal(result.code, 0);
+      assert.deepEqual(result.cleared, [true, true]);
+      assert.equal(result.handed.length, 4);
+    });
+  });
+
+  describe("an answer that is not what was asked for", () => {
+    it("proves nothing: a database, a secret or a version that is another's, and a policy that is no policy", async () => {
+      for (const [words, change, what, detail] of [
+        [
+          `sql databases describe ${E.database}`,
+          (found) => (found.name = V.database),
+          KEPT[1],
+          "the answer is not this database's",
+        ],
+        [
+          `sql databases describe ${E.database}`,
+          (found) => (found.instance = "another"),
+          KEPT[1],
+          "the answer is not this database's",
+        ],
+        [
+          `secrets describe ${E.secret}`,
+          (found) => (found.name = found.name.replace(E.secret, V.secret)),
+          KEPT[3],
+          "the answer is not this secret's",
+        ],
+        [
+          `secrets versions list ${E.secret}`,
+          (found) =>
+            (found[0].name = found[0].name.replace(E.secret, V.secret)),
+          VERSIONS[0],
+          "the answer does not say what its versions are",
+        ],
+        [
+          `secrets versions list ${E.secret}`,
+          (found) => (found[0].name = found[0].name.replace(N, "another")),
+          VERSIONS[0],
+          "the answer does not say what its versions are",
+        ],
+        [
+          `secrets get-iam-policy ${E.secret}`,
+          (found) => (found.bindings = [null]),
+          KEPT[5],
+          "the answer is not in the form expected",
+        ],
+        [
+          INSTANCE,
+          (found) => (found.settings.backupConfiguration = null),
+          KEPT[0],
+          "the answer does not say its backups, point-in-time recovery",
+        ],
+      ]) {
+        const state = finished();
+        state.faults[words] = answering(change);
+        for (const how of [ran, applied]) {
+          const result = await how(state, CONFIRM);
+          assert.equal(result.code, 2, detail);
+          assert.deepEqual(
+            [result.by[what].status, result.by[what].detail],
+            ["UNKNOWN", detail],
+          );
+          unchanged(result);
+        }
+      }
+    });
+  });
+
   describe("what it lets out", () => {
     it("is never a password, the operator's address, a member, a policy or what gcloud printed", () => {
       const all = said.join("\n");
       assert(issued.length > 1000);
       for (const never of [
-        SENTINEL,
-        SENTINEL.slice(0, 16),
-        BYTES.toString("base64"),
         OPERATOR,
         "user:",
         "serviceAccount:",
@@ -1961,9 +2807,10 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         PARENT,
         PARENT.split("/")[1],
         ...LEAK.split(" "),
-        "etag",
+        '"etag"',
+        "etag:",
+        '"e1"',
         "bindings",
-        "digest",
         "ERROR",
         "PERMISSION_DENIED",
         "NOT_FOUND",
@@ -1973,16 +2820,19 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         "UNAVAILABLE",
       ])
         assert(!all.includes(never), never);
-      // No argument gcloud was ever handed holds a password, or what the
-      // project is under or who pays.
-      for (const never of [SENTINEL, SENTINEL.slice(0, 16), BILLING, PARENT])
+      // Nor a run of hexadecimal as long as a good part of a password.
+      assert(!HEXADECIMAL.test(all));
+      // No argument gcloud was ever handed holds one, or what the project
+      // is under or who pays.
+      assert(!issued.some((arg) => HEXADECIMAL.test(arg)));
+      for (const never of [BILLING, PARENT])
         assert(!issued.some((arg) => arg.includes(never)), never);
       // Nor does any workspace a test wrote.
       for (const dir of made_.filter((dir) => fs.existsSync(dir)))
         for (const file of fs.readdirSync(dir, { recursive: true })) {
           const at = path.join(dir, `${file}`);
           if (fs.statSync(at).isFile() && fs.statSync(at).size < 1_000_000)
-            assert(!fs.readFileSync(at, "latin1").includes(SENTINEL), at);
+            assert(!/[0-9a-f]{64}/.test(fs.readFileSync(at, "latin1")), at);
         }
       // What may be said is said.
       for (const may of [

@@ -2550,8 +2550,101 @@ describe("blossm project check", () => {
     };
     const told = ({ by }, what) => [by[what].status, by[what].detail];
 
-    it("holds the instance to everything setup makes it with, as setup does", async () => {
+    it("adopts the development project's instance, as its owner read it on 2026-12-14", async () => {
+      const real = {
+        connectionName: `${P}:${R}:blossm-pg`,
+        state: "RUNNABLE",
+        databaseVersion: "POSTGRES_17",
+        region: R,
+        settings: {
+          activationPolicy: "ALWAYS",
+          availabilityType: "ZONAL",
+          backupConfiguration: {
+            enabled: true,
+            pointInTimeRecoveryEnabled: true,
+            startTime: "06:00",
+          },
+          connectorEnforcement: "REQUIRED",
+          dataDiskSizeGb: "10",
+          dataDiskType: "PD_SSD",
+          deletionProtectionEnabled: true,
+          edition: "ENTERPRISE",
+          // No authorizedNetworks at all.
+          ipConfiguration: { ipv4Enabled: true, sslMode: "ENCRYPTED_ONLY" },
+          storageAutoResize: true,
+          // A shared-core tier, which names no cpu and no memory.
+          tier: "db-f1-micro",
+        },
+      };
+      const unlabelled = () => {
+        const answers = { ...ready(), [INSTANCE]: real };
+        const { labels, ...secret } = answers[SECRET];
+        assert(labels);
+        return { ...answers, [SECRET]: secret };
+      };
+      const profileless = () =>
+        workspace((config) => delete config.vendors.cloud.gcp.projectSetup);
+      for (const [cwd, row] of [
+        // As Dia's config.yaml is: with no projectSetup, nothing of its
+        // profile is compared.
+        [profileless(), ["READY", ""]],
+        // And where one is chosen, a difference is a person's to confirm.
+        [
+          undefined,
+          [
+            "EXTERNAL",
+            "not as project setup would make it: not the machine config.yaml chooses, smaller than the storage config.yaml chooses, not backed up at the time config.yaml chooses. Setup leaves it as it is: confirm it is as intended",
+          ],
+        ],
+      ]) {
+        const options = { account: OPERATOR, ...(cwd && { cwd }) };
+        // Its secret carries no label: that one row is in DRIFT.
+        const bare = await checked(store, {
+          answers: unlabelled(),
+          ...options,
+        });
+        assert.deepEqual(told(bare, instance), row);
+        assert.deepEqual(told(bare, version), [
+          "DRIFT",
+          "its blossm-password-state label is not one setup gives",
+        ]);
+        assert.deepEqual(
+          bare.rows
+            .filter(({ status }) => ["DRIFT", "UNKNOWN"].includes(status))
+            .map(({ what }) => what),
+          [version],
+        );
+        assert.equal(exitCode(bare.rows), 1);
+        // Labelled paired-v1 by its owner, nothing is.
+        const labelled = await checked(store, {
+          answers: { ...ready(), [INSTANCE]: real },
+          ...options,
+        });
+        assert.deepEqual(told(labelled, instance), row);
+        assert.deepEqual(told(labelled, version), ["READY", ""]);
+        assert(
+          labelled.rows.every(({ status }) =>
+            ["READY", "EXTERNAL"].includes(status),
+          ),
+        );
+        assert.equal(exitCode(labelled.rows), 3);
+      }
+    });
+
+    it("holds any instance to what keeps it safe, and leaves how it was made to a person", async () => {
+      const PROFILE = [
+        "not the Enterprise edition",
+        "not the machine config.yaml chooses",
+        "not the availability config.yaml chooses",
+        "not on SSD",
+        "smaller than the storage config.yaml chooses",
+        "not backed up at the time config.yaml chooses",
+      ];
       for (const [change, detail] of [
+        [
+          (found) => (found.settings.activationPolicy = "NEVER"),
+          "it is stopped: its activation policy is not ALWAYS",
+        ],
         [
           (found) => (found.databaseVersion = "POSTGRES_16"),
           "not PostgreSQL 17",
@@ -2608,9 +2701,27 @@ describe("blossm project check", () => {
         [(found) => (found.state = "FAILED"), "it is FAILED"],
       ]) {
         const result = await with_(INSTANCE, (found) => void change(found));
-        assert.deepEqual(told(result, instance), ["DRIFT", detail]);
-        assert.equal(exitCode(result.rows), 1);
+        // The check makes no instance, so none is held to its profile.
+        if (PROFILE.includes(detail)) {
+          assert.deepEqual(told(result, instance), [
+            "EXTERNAL",
+            `not as project setup would make it: ${detail}. Setup leaves it as it is: confirm it is as intended`,
+          ]);
+          assert.equal(exitCode(result.rows), 3);
+        } else {
+          assert.deepEqual(told(result, instance), ["DRIFT", detail]);
+          assert.equal(exitCode(result.rows), 1);
+        }
       }
+      // What is unsafe is not made less so by how it was made.
+      const both = await with_(INSTANCE, (found) => {
+        found.settings.edition = "ENTERPRISE_PLUS";
+        found.settings.deletionProtectionEnabled = false;
+      });
+      assert.deepEqual(told(both, instance), [
+        "DRIFT",
+        "deletion protection is off",
+      ]);
       // A disk that has grown, and a memory chosen in GiB, are as chosen.
       const grown = await with_(
         INSTANCE,
@@ -2636,9 +2747,25 @@ describe("blossm project check", () => {
       });
       assert.deepEqual(told(unsaid, instance), [
         "UNKNOWN",
-        "the answer does not say its edition, deletion protection",
+        "the answer does not say its deletion protection",
       ]);
       assert.equal(exitCode(unsaid.rows), 2);
+      // Nor is a thing that is said, in a form it is never said in.
+      const coerced = await with_(INSTANCE, (found) => {
+        found.settings.deletionProtectionEnabled = "true";
+      });
+      assert.deepEqual(told(coerced, instance), [
+        "UNKNOWN",
+        "the answer does not say its deletion protection",
+      ]);
+      // How it was made, unsaid, is a person's to confirm.
+      const profile = await with_(INSTANCE, (found) => {
+        delete found.settings.edition;
+      });
+      assert.deepEqual(told(profile, instance), [
+        "EXTERNAL",
+        "not as project setup would make it: its edition is not said. Setup leaves it as it is: confirm it is as intended",
+      ]);
       const stateless = await with_(
         INSTANCE,
         (found) => void delete found.state,
@@ -2665,7 +2792,7 @@ describe("blossm project check", () => {
       );
     });
 
-    it("leaves the instance's size to a person where config.yaml does not choose it", async () => {
+    it("compares nothing of the instance's size that config.yaml does not choose", async () => {
       const result = await checked(store, {
         account: OPERATOR,
         cwd: workspace((config) => {
@@ -2675,10 +2802,7 @@ describe("blossm project check", () => {
           cloudSql.backupStartTime = null;
         }),
       });
-      assert.deepEqual(told(result, instance), [
-        "EXTERNAL",
-        "config.yaml chooses no cpu, backupStartTime: confirm its size, or choose them for it to be compared",
-      ]);
+      assert.deepEqual(told(result, instance), ["READY", ""]);
       // What is not of its size is compared all the same.
       const none = await checked(store, {
         answers: {
@@ -2735,7 +2859,20 @@ describe("blossm project check", () => {
       const second = { ...one, name: one.name.replace(/1$/, "2") };
       for (const [label, versions, expected] of [
         ["empty", [], ["MISSING", "holds no password yet"]],
-        ["writing-v1", [], ["MISSING", "holds no password yet"]],
+        [
+          "writing-v1",
+          [],
+          [
+            "MISSING",
+            "marked as being given a password, and holds none: another run may be at work. If none is, label it blossm-password-state=empty and run setup again",
+          ],
+        ],
+        // The name of the label is not one of its values.
+        [
+          "blossm-password-state",
+          [],
+          ["DRIFT", "its blossm-password-state label is not one setup gives"],
+        ],
         [
           "writing-v1",
           [one],
@@ -2861,14 +2998,6 @@ describe("blossm project check", () => {
           members: [builder],
           condition: {
             ...grants.build.projectIam.condition,
-            title: "another-title",
-          },
-        },
-        {
-          role,
-          members: [builder],
-          condition: {
-            ...grants.build.projectIam.condition,
             expression: "true",
           },
         },
@@ -2881,6 +3010,13 @@ describe("blossm project check", () => {
           `holds ${role} without the grant-cloudsql-client-only condition`,
         ]);
       }
+      // What the condition is called enforces nothing: it is held by what
+      // it says.
+      const renamed = await with_(POLICY, (found) => {
+        found.bindings.find((binding) => binding.condition).condition.title =
+          "made-by-hand";
+      });
+      assert.equal(renamed.statuses[what], "READY");
     });
 
     it("asks of the person deploying leave to read the database and what is said of its secrets", async () => {

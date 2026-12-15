@@ -20,7 +20,16 @@ import {
 import load, { Refusal, given } from "../load.js";
 import reader from "../gcloud.js";
 import mutator from "./gcloud.js";
-import { changed, code, declined, instance, planned, slice } from "./plan.js";
+import {
+  changed,
+  code,
+  declined,
+  holding,
+  instance,
+  planned,
+  slice,
+  stopped,
+} from "./plan.js";
 
 // `blossm project setup -e <env> --for <procedure> --project <project-id>
 // --account <operator> --parent <parent> --billing-account <id>
@@ -188,19 +197,10 @@ const kept = ({ config, env, setup, project, region }) => {
     return refuse(error.message);
   }
   if (!active.length) return {};
-  const choices = setup?.cloudSql ?? {};
-  for (const key of [
-    "cpu",
-    "memory",
-    "availability",
-    "storageSize",
-    "backupStartTime",
-  ])
-    if (choices[key] == null)
-      refuse(
-        `config.yaml vendors.cloud.gcp.projectSetup.${env}.cloudSql.${key} is not chosen: project setup makes the instance only as config.yaml chooses it.`,
-      );
-  return { stores: active, choices };
+  // What config.yaml chooses for the instance, which may be nothing: an
+  // instance that is there is taken as it is, and only one that is to be
+  // made needs every choice. That is said once the project is read.
+  return { stores: active, choices: setup?.cloudSql };
 };
 
 // What is typed at the terminal in answer to a question, or nothing where
@@ -224,7 +224,7 @@ const typed = (question) =>
 // How long is waited between two reads of an instance that is being made,
 // and how many times: an hour in all.
 const EVERY = 10_000;
-const POLLS = 360;
+const HOUR = 3_600_000;
 
 // Setup itself, apart from the command line: `run` stands in for gcloud in
 // tests, `sleep` for the minute waited before a read is asked for again
@@ -256,6 +256,7 @@ export const setup = async ({
   log = () => {},
   random,
   signal,
+  clock = () => performance.now(),
 }) => {
   if (!env || !target || !project || !account)
     refuse(
@@ -285,6 +286,9 @@ export const setup = async ({
   // config.yaml, the procedure and the project as they are now: read again
   // after a change, since the number is config.yaml's.
   let change;
+  // Whether this run makes the instance: it is then held to everything
+  // config.yaml chooses, where one that was there is adopted as it is.
+  let making = false;
   const inspect = async () => {
     const loaded = load({ target, env, project, cwd });
     const registry = names.registry(loaded.region, loaded.project);
@@ -327,6 +331,7 @@ export const setup = async ({
         ...expected,
         account,
         ...sql,
+        making,
         confirmed: !!confirmations.length,
         flow: change?.flow(),
         ...gcloud,
@@ -338,9 +343,11 @@ export const setup = async ({
   const { loaded, sql } = found;
   const { stores = [], choices } = sql;
   const here = { project: loaded.project, region: loaded.region };
+  making = found.planned.includes("sqlInstance");
   change = mutator({
     ...here,
     account,
+    number: found.number,
     choices,
     ...(run && { run }),
     ...(random && { random }),
@@ -350,12 +357,17 @@ export const setup = async ({
     stores,
     shown: change.shown,
     path: `vendors.cloud.gcp.computeUrlIds.${env}`,
-    panel: stores.length
+    panel: making
       ? postgres.panel({ ...fixed(here), project: loaded.project, choices })
       : [],
   };
   if (!apply || !found.actions.length)
     return { ...found, code: code(found), text: planned(found, how) };
+  // Told to stop, it takes no step it has not begun, and asks nothing.
+  // A command that is running is left to finish: what it did is read.
+  const halted = () => signal?.aborted;
+  const stop = () => ({ ...found, code: 1, text: stopped(found) });
+  if (halted()) return stop();
 
   // An instance is made only once it is accepted, with what was typed
   // exactly, and without that nothing at all is changed.
@@ -375,16 +387,21 @@ export const setup = async ({
 
   // An instance is asked for and not waited on, so it is waited for here:
   // its one row read again every ten seconds, until it no longer says it
-  // is on its way, for an hour at most.
+  // is on its way, for an hour at most by the time that has passed,
+  // however long each read takes. What it is then read as is answered as
+  // it was read, whatever that is.
   const pause =
     sleep ?? ((time) => later(time, undefined, { signal }).catch(() => {}));
   const waited = async () => {
-    for (let polls = 1; polls <= POLLS && !signal?.aborted; polls++) {
+    const began = clock();
+    let minutes = 0;
+    while (!halted() && clock() - began < HOUR) {
       await pause(EVERY);
-      if (signal?.aborted) break;
+      if (halted()) break;
       const row = await instance({
         ...here,
         choices,
+        making,
         ...reader({
           projects: [loaded.project],
           account,
@@ -392,10 +409,11 @@ export const setup = async ({
           ...(sleep && { sleep }),
         }),
       });
-      if (row.status != "MISSING") return {};
-      if (polls % 6 == 0)
+      if (!(row.status == "MISSING" && row.actions)) return { row };
+      const passed = Math.floor((clock() - began) / 60_000);
+      if (passed > minutes)
         log(
-          `Waiting for ${names.sqlInstance} to be RUNNABLE: ${polls / 6} min`,
+          `Waiting for ${names.sqlInstance} to be RUNNABLE: ${(minutes = passed)} min`,
         );
     }
     return { failed: "creation still in progress" };
@@ -427,8 +445,27 @@ export const setup = async ({
       )
         applied.push({ id, skipped: true });
       else if (!now.planned.includes(id)) applied.push({ id, already: true });
-      else if (kind != "write-number") {
-        const { failed } = await (kind == "wait" ? waited() : change.apply(id));
+      else if (kind == "wait") {
+        // What the wait ended on decides, and is not read again where it
+        // is not the instance ready: an instance a poll showed in DRIFT,
+        // or proved nothing of, stays so, and nothing after it is run.
+        const { row, failed } = await waited();
+        if (row && ["READY", "EXTERNAL"].includes(row.status)) {
+          now = await inspect();
+          applied.push({ id });
+        } else {
+          if (row) now = holding(now, row);
+          applied.push({
+            id,
+            failed:
+              failed ??
+              (row.status == "UNKNOWN"
+                ? "nothing was proved of it"
+                : `it is ${row.status == "DRIFT" ? "in DRIFT" : row.status}: ${row.detail}`),
+          });
+        }
+      } else if (kind != "write-number") {
+        const { failed } = await change.apply(id);
         now = await inspect();
         const row = now.rows.find((row) => row.id == mends);
         const left = !(
@@ -464,7 +501,12 @@ export const setup = async ({
     ...now,
     applied,
     code: unwritten ? 70 : code(now),
-    text: changed(applied, now, how),
+    text: changed(
+      applied,
+      now,
+      how,
+      halted() && applied.some(({ skipped }) => skipped),
+    ),
   };
 };
 

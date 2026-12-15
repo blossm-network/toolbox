@@ -61,6 +61,24 @@ export const expectedKey = (use) => {
 // The limit Cloud Run counts a region's CPU against, in thousandths.
 const cpuQuota = "run.googleapis.com/cpu_allocation";
 
+// What an answer is taken to say, where it is not of the form a row is
+// decided from: nothing. An answer that cannot be reached into is not a
+// fault of this program's, and it is not READY.
+const judged =
+  (decide) =>
+  (...args) => {
+    try {
+      return decide?.(...args);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return ["UNKNOWN", "the answer is not in the form expected"];
+    }
+  };
+// The actions that make a thing that is not there, where there are any
+// for the project as it is.
+const making = ({ absent }, facts) =>
+  typeof absent == "function" ? absent(facts) : absent;
+
 // The rows of a report and how one is added, for the reads of one project.
 export const table = ({ project, read, shown }) => {
   const rows = [];
@@ -92,7 +110,8 @@ export const table = ({ project, read, shown }) => {
   // READY the actions that would. `fix` is that action for a thing the read
   // shows is not there.
   // `unfound` is what is said instead where a thing that is not there
-  // proves nothing: UNKNOWN, with that for its detail.
+  // proves nothing: UNKNOWN, with that for its detail. `gone` is what is
+  // said of one that is not there, where it is more than that.
   const tell = async (
     capability,
     what,
@@ -102,6 +121,7 @@ export const table = ({ project, read, shown }) => {
     fix,
     id,
     unfound,
+    gone = "not there",
   ) => {
     const answer = await read(args, of);
     if (answer.unknown)
@@ -121,7 +141,7 @@ export const table = ({ project, read, shown }) => {
     if (answer.missing)
       return unfound
         ? say(capability, what, "UNKNOWN", unfound, undefined, undefined, id)
-        : say(capability, what, "MISSING", "not there", undefined, fix, id);
+        : say(capability, what, "MISSING", gone, undefined, fix, id);
     const [status = "READY", detail, actions] = decide?.(answer.value) ?? [];
     say(capability, what, status, detail, undefined, actions, id);
   };
@@ -150,11 +170,14 @@ export const table = ({ project, read, shown }) => {
 // A row that a second read decides `beside` its first has that read made
 // only once the first has answered, and is told what it answered. Every
 // row is told, too, the `status` of any that was told before it.
-export const told = async (
-  { rows, say, tell, read: ask },
-  { id, capability, what, read, beside, decide, absent, of },
-  facts,
-) => {
+export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
+  const { id, capability, what, read, beside, of, gone } = row;
+  // ponytail: only the rows of a store kept in PostgreSQL, whose answers
+  // are held to their form; the rest stop on a fault as they did.
+  const decide = Object.hasOwn(slices.postgres.rows, `${id}`)
+    ? judged(row.decide)
+    : row.decide;
+  const absent = making(row, facts);
   const thing = of && rows.find((row) => row.id == of);
   const seen = { status: (id) => rows.find((row) => row.id == id)?.status };
   if (!read || (thing?.status == "MISSING" && thing.actions)) {
@@ -175,8 +198,9 @@ export const told = async (
     absent,
     id,
     of &&
-      !absent &&
+      !row.absent &&
       "its policy was not found, where nothing showed the thing missing",
+    gone?.(facts),
   );
 };
 
@@ -201,7 +225,12 @@ export const toldOnce = (report, row, facts, services, unread) => {
     row.capability,
     row.what(facts),
     ...(services.value
-      ? ["MISSING", `not read: ${needs} is not enabled`, undefined, row.absent]
+      ? [
+          "MISSING",
+          `not read: ${needs} is not enabled`,
+          undefined,
+          making(row, facts),
+        ]
       : ["UNKNOWN", unread, undefined, undefined]),
     row.id,
   );
