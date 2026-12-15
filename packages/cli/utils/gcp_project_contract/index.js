@@ -3288,12 +3288,21 @@ const texts = (value) => Array.isArray(value) && value.every(text);
 const sameSet = (expected) => (value) =>
   value.length == expected.length &&
   expected.every((item) => value.includes(item));
+// A link as Compute Engine gives it, in full or from `projects/` on, and
+// nothing else that ends the same way. `path` is a pattern of what follows
+// the project.
+const compute = "https://www.googleapis.com/compute/v1/";
+const linkOf = (path, project = "[a-z][-a-z0-9.:]*[a-z0-9]") =>
+  new RegExp(
+    `^(${compute.replaceAll(".", "\\.")})?projects/${project}/${path}$`,
+  );
 // Whether a link Compute Engine gives names a thing of this project.
 const linked =
   ({ project }, path) =>
   (value) =>
     value === `projects/${project}/${path}` ||
-    value.endsWith(`/projects/${project}/${path}`);
+    value === `${compute}projects/${project}/${path}`;
+const name_ = "[a-z]([-a-z0-9]*[a-z0-9])?";
 
 // What a project holds for the network its services may share, for the
 // switches config.yaml sets, as the rows `blossm project check` and
@@ -4390,8 +4399,10 @@ const theirNats = (routers, facts) => {
   // The whole list is held to its form before any of it is passed over:
   // a router or NAT that cannot be told apart could be the one in the way.
   const networkLink = (value) =>
+    text(value) && linkOf(`global/networks/${name_}`).test(value);
+  const subnetLink = (value) =>
     text(value) &&
-    /\/global\/networks\/[a-z]([-a-z0-9]*[a-z0-9])?$/.test(value);
+    linkOf(`regions/[a-z][-a-z0-9]*/subnetworks/${name_}`).test(value);
   const selectors = [
     "ALL_SUBNETWORKS_ALL_IP_RANGES",
     "ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES",
@@ -4413,7 +4424,7 @@ const theirNats = (routers, facts) => {
     (nat.subnetworks ?? []).every(
       (subnet) =>
         record(subnet) &&
-        text(subnet.name) &&
+        subnetLink(subnet.name) &&
         (subnet.sourceIpRangesToNat === undefined ||
           (Array.isArray(subnet.sourceIpRangesToNat) &&
             subnet.sourceIpRangesToNat.every((range) =>

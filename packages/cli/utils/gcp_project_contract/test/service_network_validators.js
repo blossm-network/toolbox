@@ -516,6 +516,22 @@ describe("What each row of fixed outbound holds an answer to", () => {
       // apart: it could be the one in the way.
       [ours, { name: "theirs" }],
       [ours, { name: "theirs", network: "somewhere" }],
+      // A link that only ends as one does, or a subnet named by anything
+      // but its link, is not taken for one.
+      [ours, { name: "theirs", network: "not-a-link/global/networks/theirs" }],
+      [
+        {
+          ...ours,
+          network: `https://compute.example.test/projects/${project}/global/networks/blossm-services`,
+        },
+      ],
+      [
+        ours,
+        theirs({
+          sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+          subnetworks: [{ name: "blossm-services" }],
+        }),
+      ],
       [
         ours,
         {
