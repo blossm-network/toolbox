@@ -72,7 +72,7 @@ describe("Dependency credential environment names", () => {
         redis: {
           readObject: async (key) => cache.get(key),
           writeObject: async (key, value) => cache.set(key, value),
-          setExpiry: async () => {},
+          touch: async () => {},
         },
         basicToken: (credentials) => credentials,
         decode: () => ({ claims: { exp: "2100-01-01T00:00:00Z" } }),

@@ -42,11 +42,11 @@ describe("Connection token", () => {
         token,
         exp,
       });
-    const setExpiryFake = fake();
+    const touchFake = fake();
     replace(deps, "redis", {
       writeObject: writeObjectFake,
       readObject: readObjectFake,
-      setExpiry: setExpiryFake,
+      touch: touchFake,
     });
     const result = await connectionToken({
       credentialsFn: credentialsFnFake,
@@ -72,9 +72,13 @@ describe("Connection token", () => {
       credentialsFn: credentialsFnFake,
     })({ network });
     expect(readObjectFake).to.have.been.calledWith(`_cToken.${network}`);
-    expect(writeObjectFake).to.have.been.calledOnceWith(`_cToken.${network}`, {
-      token,
-      exp,
+    expect(writeObjectFake).to.have.been.calledOnceWith(
+      `_cToken.${network}`,
+      { token, exp },
+      { seconds: 604800 },
+    );
+    expect(touchFake).to.have.been.calledOnceWith(`_cToken.${network}`, {
+      seconds: 604800,
     });
     expect(commandFake).to.have.been.calledOnce;
     expect(anotherResult).to.deep.equal({ token, type: "Bearer" });
@@ -104,11 +108,11 @@ describe("Connection token", () => {
       token,
       exp: expiredExp,
     });
-    const setExpiryFake = fake();
+    const touchFake = fake();
     replace(deps, "redis", {
       writeObject: writeObjectFake,
       readObject: readObjectFake,
-      setExpiry: setExpiryFake,
+      touch: touchFake,
     });
     const result = await connectionToken({
       credentialsFn: credentialsFnFake,
@@ -132,11 +136,11 @@ describe("Connection token", () => {
     const credentialsFnFake = fake.returns({ root, secret });
     const writeObjectFake = fake();
     const readObjectFake = fake();
-    const setExpiryFake = fake();
+    const touchFake = fake();
     replace(deps, "redis", {
       writeObject: writeObjectFake,
       readObject: readObjectFake,
-      setExpiry: setExpiryFake,
+      touch: touchFake,
     });
     const result = await connectionToken({
       credentialsFn: credentialsFnFake,
@@ -178,7 +182,7 @@ describe("Connection token expiration", () => {
         writeObject: async (_, value) => {
           cached = JSON.parse(JSON.stringify(value));
         },
-        setExpiry: async () => {},
+        touch: async () => {},
       });
       const token = connectionToken({
         credentialsFn: async () => ({ root, secret }),
@@ -201,7 +205,7 @@ describe("Connection token expiration", () => {
       replace(deps, "redis", {
         readObject: async () => ({ token: "stale", exp: expiry }),
         writeObject: fake(),
-        setExpiry: fake(),
+        touch: fake(),
       });
       const result = await connectionToken({
         credentialsFn: async () => ({ root, secret }),

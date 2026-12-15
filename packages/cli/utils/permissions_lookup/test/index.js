@@ -21,7 +21,6 @@ describe("Contextual permission cache", () => {
     const cache = new Map();
     replace(redis, "readObject", async (key) => cache.get(key));
     replace(redis, "writeObject", async (key, value) => cache.set(key, value));
-    replace(redis, "setExpiry", async () => {});
     replace(factDeps, "rpc", ({ operationNameComponents: [name] }) => ({
       get: () => ({
         in: () => ({

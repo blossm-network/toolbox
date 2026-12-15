@@ -21,17 +21,14 @@ if (process.env.REDIS_HOST && process.env.REDIS_PORT) {
 
 const fallbackObjectCache = new Map();
 
-const writeObject = async (key, object) => {
+const writeObject = async (key, object, { seconds }) => {
   if (client && client.isReady) {
     await client.HSET(key, object);
+    await client.EXPIRE(key, seconds);
   } else {
-    const previous = fallbackObjectCache.get(key);
     fallbackObjectCache.set(key, {
       value: object,
-      expiresAt:
-        previous && previous.expiresAt > Date.now()
-          ? previous.expiresAt
-          : undefined,
+      expiresAt: Date.now() + seconds * 1000,
     });
   }
 };
@@ -42,31 +39,27 @@ const readObject = async (key) => {
   }
   const entry = fallbackObjectCache.get(key);
   if (!entry) return;
-  if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
+  if (entry.expiresAt <= Date.now()) {
     fallbackObjectCache.delete(key);
     return;
   }
   return entry.value;
 };
 
-const setExpiry = async (key, { seconds }) => {
+// Extends a live entry. Never creates or revives one.
+const touch = async (key, { seconds }) => {
   if (client && client.isReady) {
     await client.EXPIRE(key, seconds);
   } else {
     const entry = fallbackObjectCache.get(key);
-    if (
-      entry &&
-      (entry.expiresAt === undefined || entry.expiresAt > Date.now())
-    ) {
+    if (entry && entry.expiresAt > Date.now())
       entry.expiresAt = Date.now() + seconds * 1000;
-    } else {
-      fallbackObjectCache.delete(key);
-    }
+    else fallbackObjectCache.delete(key);
   }
 };
 
 export default {
   writeObject,
   readObject,
-  setExpiry,
+  touch,
 };

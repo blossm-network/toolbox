@@ -100,10 +100,11 @@ export default ({ downloadFileFn }) =>
       },
     });
 
-    await redis.writeObject(cacheKey, {
-      permissions: JSON.stringify(permissions),
-    });
-    await redis.setExpiry(cacheKey, { seconds: FIVE_MINUTES_IN_SECONDS });
+    await redis.writeObject(
+      cacheKey,
+      { permissions: JSON.stringify(permissions) },
+      { seconds: FIVE_MINUTES_IN_SECONDS },
+    );
 
     return permissions;
   };
