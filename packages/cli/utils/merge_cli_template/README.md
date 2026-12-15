@@ -703,6 +703,16 @@ forwarded route and sends it to the core gateway's host and path. It shows
 nothing of the core's own route, the node's credentials or the core's
 authorization. A route to any other network has no stand-in.
 
+In a network that is not its own core, the build's integration suites are
+the only thing that reads the core's registry. `core.registries.<env>` is
+where Compose pulls the core's own procedures a suite depends on, and
+nothing else is taken from it: the image a build makes is built, pushed to
+and deployed from the network's own `registries.<env>`. No generated build
+changes a repository's policy, the core's or its own. The build identity's
+leave to read the core's repository is given beforehand, by the core's owner
+or by `blossm project setup --core-project`, and `@blossm/gcp-project-contract`
+has the Compose step rely on it as `coreRegistryRead`.
+
 A forwarded route kept by another key than the access key, with protection
 `none` or `context`, is given no check of its token by the forwarding
 gateway: the token is signed by a key only the core has, so the gateway

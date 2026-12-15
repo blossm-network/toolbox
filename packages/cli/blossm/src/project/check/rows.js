@@ -145,7 +145,9 @@ export const table = ({ project, read, shown }) => {
 // A row that a second read decides `beside` its first has that read made
 // only once the first has answered, and is told what it answered. Every
 // row is told, too, the `status` of any that was told before it. One that
-// names a `project` is read of that project, and not of this one.
+// names a `project` is read of that project, and not of this one, and one
+// read only `once` the thing it is `of` is READY is decided with nothing
+// read until then.
 export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
   const { id, capability, what, read, beside, of, gone, project } = row;
   // ponytail: only the rows of a store kept in PostgreSQL, whose answers
@@ -156,7 +158,11 @@ export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
   const absent = making(row, facts);
   const thing = of && rows.find((row) => row.id == of);
   const seen = { status: (id) => rows.find((row) => row.id == id)?.status };
-  if (!read || (thing?.status == "MISSING" && thing.actions)) {
+  if (
+    !read ||
+    (row.once && thing?.status != "READY") ||
+    (thing?.status == "MISSING" && thing.actions)
+  ) {
     const [status = "READY", detail, actions] =
       decide(undefined, facts, seen) ?? [];
     return say(capability, what(facts), status, detail, undefined, actions, id);

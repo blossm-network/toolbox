@@ -75,6 +75,15 @@ import {
 // which is read there and then: the file is to be this user's alone, the
 // policy in it to carry the etag the zone's policy has, and what it holds
 // becomes the zone's policy, bindings, conditions and all.
+//
+// For a network built around another's core it holds, apart from the
+// project, the one thing of the core's project a command may be of: the
+// core's repository, with its format and the bindings of its policy. Of
+// that project it knows three commands to the letter, and no other: the
+// repository described, its policy read, and the one role added to that
+// policy for this project's build identity, with no condition. Any other
+// command that names the core's project anywhere fails, and is written
+// down under `strangers` for a test to hold to there being none.
 export const OPERATOR = "setup-operator@example.test";
 export const member = `user:${OPERATOR}`;
 // The two identities every project has, as a policy names the first.
@@ -87,6 +96,40 @@ export const ROLES = `${P}-roles`;
 const RING = "global/secrets-bucket";
 const BLOSSM = `${R}/blossm`;
 export { BILLING, LEAK, N, P, R };
+
+// The core's project and where its repository is, as config.yaml names
+// them in tests, the core's own build identity as a policy names it, and
+// the three commands known of it, each without its account and format.
+export const CORE = "example-core-development";
+export const CORE_R = "europe-west4";
+export const coreBuilder = `serviceAccount:blossm-build@${CORE}.iam.gserviceaccount.com`;
+const cored = (verb) =>
+  `artifacts repositories ${verb} blossm --location=${CORE_R} --project=${CORE}`;
+export const CORE_DESCRIBED = cored("describe");
+export const CORE_POLICY = cored("get-iam-policy");
+export const CORE_GRANT = `${cored("add-iam-policy-binding")} --member=${builder} --role=roles/artifactregistry.reader --condition=None`;
+// A project beside the core its network is built around, as the core's
+// owner leaves the repository: made, written to by the core's own build
+// identity, and with whoever runs setup given the one role that sets its
+// policy, on the repository itself.
+export const attachable = (state) => {
+  state.core = {
+    format: "DOCKER",
+    bindings: [
+      { role: "roles/artifactregistry.writer", members: [coreBuilder] },
+      { role: "roles/artifactregistry.admin", members: [member] },
+    ],
+  };
+  return state;
+};
+// And with the build identity given its one role there, as setup leaves it.
+export const attached = (state) => {
+  attachable(state).core.bindings.push({
+    role: "roles/artifactregistry.reader",
+    members: [builder],
+  });
+  return state;
+};
 
 // The APIs of a project that can be charged for its own reads, and has no
 // Artifact Registry yet.
@@ -150,6 +193,9 @@ export const made = () => ({
   keys: {},
   // What is known of each file a policy was set from, in their order.
   files: [],
+  // Every command that named the core's project and was not one of the
+  // three known of it.
+  strangers: [],
 });
 
 // The same project with no API on at all.
@@ -254,6 +300,16 @@ export const looks = (state, stores = [], reach = {}) => {
                 )
             : []),
         ])
+      : []),
+    // Last, only where setup was told the core's project: its repository,
+    // and that repository's policy only once the repository is READY.
+    ...(reach.core
+      ? [
+          CORE_DESCRIBED,
+          ...(state.core?.format == "DOCKER" && state.core.name === undefined
+            ? [CORE_POLICY]
+            : []),
+        ]
       : []),
   ];
 };
@@ -587,7 +643,53 @@ export const faulty = (faults) =>
 const flag = (args, name) =>
   args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 
+// A command that names the core's project, anywhere in it. Only the three
+// known of that project are answered or done, each to the letter, and the
+// one that changes anything only as it is run for a change: saying nothing.
+// Any other is written down and fails. Assumed: a repository is described
+// with its whole name and its format, and its policy read with its etag,
+// its version and no bindings at all where it holds none.
+const foreign = (args) => args.some((arg) => `${arg}`.includes(CORE));
+const stranger = (state, line) => {
+  state.strangers.push(line);
+  return new Error(
+    "The stand-in was asked wrongly: a command of the core's project it does not know",
+  );
+};
+const coreAnswer = (state, args, line) => {
+  const { core } = state;
+  if (line == CORE_DESCRIBED) {
+    if (!core) throw absent;
+    return JSON.stringify({
+      name:
+        core.name ?? `projects/${CORE}/locations/${CORE_R}/repositories/blossm`,
+      format: core.format,
+      createTime: "2026-01-01T00:00:00Z",
+    });
+  }
+  if (line == CORE_POLICY) {
+    if (!core) throw absent;
+    return JSON.stringify({
+      ...(core.bindings.length && { bindings: core.bindings }),
+      etag: `CETAG${JSON.stringify(core.bindings).length}`,
+      version: 1,
+    });
+  }
+  throw stranger(state, line);
+};
+const coreChange = (state, args, line) => {
+  if (/ (describe|get-iam-policy)( |$)/.test(line)) return;
+  if (line != `${CORE_GRANT} --format=none`) throw stranger(state, line);
+  return () => {
+    if (!state.core) throw absent;
+    if (!state.accounts[BUILD])
+      throw failure("INVALID_ARGUMENT: Service account does not exist");
+    bind(state.core.bindings, builder, "roles/artifactregistry.reader");
+  };
+};
+
 const answer = (state, args, line) => {
+  if (foreign(args)) return coreAnswer(state, args, line);
   const found = (value) => {
     if (value === undefined) throw absent;
     return JSON.stringify(value);
@@ -915,6 +1017,12 @@ const handed = new WeakMap();
 // The changes, each as what it does to the project. `input` is what the
 // command was handed to read, where it was handed anything.
 const change = (state, args, line, input) => {
+  if (foreign(args))
+    return coreChange(
+      state,
+      args,
+      args.filter((arg) => !arg.startsWith("--account=")).join(" "),
+    );
   const [, , verb, name] = args;
   const words = `${args.slice(0, 2).join(" ")} `;
   const kept = database(state, args, line, input);

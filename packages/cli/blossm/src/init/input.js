@@ -1,18 +1,18 @@
 import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import {
   accountName,
+  coreRepositoryOf,
   dnsName,
   identities,
   names,
-  repositoryOf,
+  projectId,
+  regionName,
   zoneName,
 } from "@blossm/gcp-project-contract";
 
 // What `blossm init` is told, held to what Google and DNS accept before
 // anything is written: a name refused here would otherwise be found out by a
 // failed setup or deployment, with the workspace already made around it.
-const projectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
-const regionName = /^[a-z]+-[a-z]+[0-9]+$/;
 // The names made from them, and what each kind of name may be.
 const bucketName = /^[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]$/;
 
@@ -63,15 +63,15 @@ export default (
     domainName(coreNetwork, "core-network");
     if (coreNetwork == network)
       refuse("--core-network is this network: that is --kind core.");
-    const core = repositoryOf(coreRegistry);
-    if (
-      !core ||
-      !regionName.test(core.location) ||
-      !projectId.test(core.project) ||
-      core.repository != names.repository
-    )
+    const core = coreRepositoryOf(coreRegistry);
+    if (!core)
       refuse(
         `--core-registry must be <region>-docker.pkg.dev/<project>/${names.repository}.`,
+      );
+    // A core is another network, in a project of its own.
+    if (core.project == project)
+      refuse(
+        "--core-registry is a repository of --project: a satellite's core is in another project.",
       );
   } else if (coreNetwork || coreRegistry)
     refuse("--core-network and --core-registry are for --kind satellite.");

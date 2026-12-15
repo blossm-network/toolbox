@@ -158,17 +158,50 @@ describe("What a project is to be made with", () => {
   it("takes them from whoever runs a command, each once and in its one form, or not at all", () => {
     const parent = "folders/123456789012";
     const billingAccount = "0A1B2C-3D4E5F-6A7B8C";
-    assert.deepEqual(expectations({}), { parent: null, billingAccount: null });
+    const none = { coreProject: null, adoptCore: null };
+    assert.deepEqual(expectations({}), {
+      parent: null,
+      billingAccount: null,
+      ...none,
+    });
     assert.deepEqual(expectations({ parent, billingAccount }), {
       parent,
       billingAccount,
+      ...none,
     });
     // As a command line gives them: every time the flag was given.
     assert.deepEqual(
       expectations({ parent: ["organizations/1"], billingAccount: [] }),
-      { parent: "organizations/1", billingAccount: null },
+      { parent: "organizations/1", billingAccount: null, ...none },
     );
+    // The project of a core, as setup is told it and told it again.
+    const core = "example-core-development";
+    assert.deepEqual(expectations({ coreProject: [core], adoptCore: core }), {
+      parent: null,
+      billingAccount: null,
+      coreProject: core,
+      adoptCore: core,
+    });
     for (const [given, message] of [
+      ...["coreProject", "adoptCore"].flatMap((key) => {
+        const flag = key == "coreProject" ? "--core-project" : "--adopt-core";
+        return [
+          [{ [key]: [core, core] }, new RegExp(`^${flag} is given once\\.$`)],
+          ...[
+            "",
+            "Sentinel-Project",
+            "short",
+            `${core} `,
+            `projects/${core}`,
+            `${core}\nother-project`,
+            true,
+            null,
+          ].map((value) => [
+            { [key]: value },
+            new RegExp(`^${flag} must be a Google Cloud project id\\.$`),
+          ]),
+        ];
+      }),
       [{ parent: [parent, parent] }, /^--parent is given once\.$/],
       [
         { billingAccount: [billingAccount, "9F8E7D-6C5B4A-392817"] },
@@ -208,7 +241,9 @@ describe("What a project is to be made with", () => {
         (error) =>
           message.test(error.message) &&
           // What was given is not said back.
-          !/123456789012|0A1B2C|9F8E7D/i.test(error.message),
+          !/123456789012|0A1B2C|9F8E7D|Sentinel|example-core/i.test(
+            error.message,
+          ),
         JSON.stringify(given),
       );
   });

@@ -161,6 +161,24 @@ export const repositoryOf = (value) => {
   return location && { location, project, repository };
 };
 
+// What Google takes for a project's id and for a region's name.
+export const projectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+export const regionName = /^[a-z]+-[a-z]+[0-9]+$/;
+
+// The registry of a core, which a network built around it pulls the
+// core's images from, as its parts: `<region>-docker.pkg.dev/<project>/`
+// and the repository setup makes, to the letter. Nothing for anything
+// else.
+export const coreRepositoryOf = (value) => {
+  const core = repositoryOf(typeof value == "string" ? value : undefined);
+  return core &&
+    regionName.test(core.location) &&
+    projectId.test(core.project) &&
+    core.repository == names.repository
+    ? core
+    : undefined;
+};
+
 // What a project is to be made with, as config.yaml holds it under
 // vendors.cloud.gcp.projectSetup.<env>. These are the only choices: the disk
 // type, backups, recovery, encryption and deletion protection are the same
@@ -212,12 +230,14 @@ export const projectSetup = (
 
 // What a project is under and the account that pays for it, as whoever
 // runs `blossm project check` or `blossm project setup` gives them with
-// --parent and --billing-account. config.yaml never holds either, and
-// nothing else is a source for them: a workspace can be public, and these
-// are not said in it or in anything these commands print. Each is taken as
-// it was given, or as every time its flag was given, and answered as the
-// one value or as null for none. One given twice, or not in its one form,
-// is refused, and what was given is never said back.
+// --parent and --billing-account, and the project of the core a network is
+// built around, as whoever runs setup names it with --core-project and
+// again with --adopt-core. config.yaml never holds any of them as these
+// commands take them, and nothing else is a source for them: a workspace
+// can be public, and these are not said in anything these commands print.
+// Each is taken as it was given, or as every time its flag was given, and
+// answered as the one value or as null for none. One given twice, or not
+// in its one form, is refused, and what was given is never said back.
 const expected = {
   parent: [
     "--parent",
@@ -229,6 +249,8 @@ const expected = {
     like(/^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$/),
     "a billing account id",
   ],
+  coreProject: ["--core-project", like(projectId), "a Google Cloud project id"],
+  adoptCore: ["--adopt-core", like(projectId), "a Google Cloud project id"],
 };
 export const expectations = (given) =>
   Object.fromEntries(
@@ -401,6 +423,8 @@ export const capabilities = Object.fromEntries([
     "applicationKeys",
     "vpcConnector",
     "loadBalancer",
+    // Given by setup only where whoever runs it names the core's project.
+    "coreRegistryRead",
   ]),
   ...owned("deploy", [
     "runtimeIdentity",
@@ -426,7 +450,7 @@ export const capabilities = Object.fromEntries([
     "organizationPolicy",
     "quota",
     "vpcNetwork",
-    "coreRegistryRead",
+    "coreRegistry",
     "nodeKey",
   ]),
 ]);
@@ -2835,89 +2859,212 @@ export const dnsAndKeys = ({ zone, keys = [] } = {}) => {
 };
 
 // What a network built around another's core leans on in that core, as
-// config.yaml says it for one environment: the core's network, whether a
-// registry of the core's is `named` and, where what is named is an Artifact
-// Registry path, its parts as `core`, and the stored secret its key is
-// kept under where a root and that secret are both named. Nothing for a
-// network that is its own core.
-export const satelliteOf = ({ network, core, dependencies } = {}, env) => {
-  if (!core?.network || core.network == network) return;
-  const registry = core.registries?.[env];
-  const key = dependencies?.[core.network]?.keys?.[env];
+// config.yaml says it for one environment: whether a registry of the
+// core's is `named`, its parts as `core` where what is named is the core's
+// registry and is in another project than this one, and whether the key
+// the core gives the network is `keyed`: a root and the stored secret it
+// is kept under, both named. Nothing for a network that is its own core:
+// one whose config.yaml has no `core`, or names itself there.
+//
+// It holds nothing of the core's network, of the root or of the secret's
+// name, so nothing made from it can say them. A network or a core's
+// network that is not a domain name in lower case is refused, and so is a
+// key that is not a root and a secret's name, each text where it is given:
+// what was written instead is never said back.
+export const satelliteOf = (
+  { network, core, dependencies } = {},
+  { env, project },
+) => {
+  if (core == null || (record(core) && core.network === network)) return;
+  const domain = (value) => text(value) && dnsName.test(value);
+  if (!record(core) || !domain(network) || !domain(core.network))
+    throw new Error(
+      "config.yaml's network and its core.network must each be a domain name in lower case, such as example.test.",
+    );
+  const registry = within(core.registries)[env];
+  const repository = coreRepositoryOf(registry);
+  const key = within(within(within(dependencies)[core.network]).keys)[env];
+  const given = (value) => value != null;
+  if (
+    given(key) &&
+    (!record(key) ||
+      [key.root, key.secretName].some(
+        (value) => given(value) && !(text(value) && value),
+      ))
+  )
+    throw new Error(
+      `config.yaml dependencies.<core-network>.keys.${env} must hold a root and a secretName, each text where it is given.`,
+    );
   return {
     env,
-    network: core.network,
-    named: !!registry,
-    core: repositoryOf(registry) || undefined,
-    ...(key?.root && key?.secretName && { secretName: key.secretName }),
+    named: given(registry) && registry !== "",
+    core: repository?.project == project ? undefined : repository,
+    keyed: given(key) && given(key.root) && given(key.secretName),
   };
 };
 
 // What such a network holds in its core, for what `satelliteOf` gives, as
-// the rows `blossm project check` reads it by: the core's registry, where
-// config.yaml names none or names what is not one, or else the build
-// identity's leave to read it, from the registry's own policy in the
-// core's `project`; and under `key` the key the core gives the network,
-// which no read reaches.
-export const satelliteAttachment = ({
-  env,
-  network,
-  named,
-  core,
-  secretName,
-}) => ({
-  rows: identified(
-    core
+// the rows `blossm project check` and `blossm project setup` read it by:
+// the core's repository, as it is described in the core's own `project`,
+// and then the build identity's leave to read it, from the repository's
+// policy; and under `key` the key the core gives the network, which no
+// read reaches and setup has nothing to do with.
+//
+// The repository is the core's: nothing here makes or changes it. Its
+// answer is held to its whole name and its format, each as text: one that
+// is not a record, leaves either out or names another thing proves
+// nothing, and only one that is this repository in another format
+// conflicts. Its policy is read only `once` the repository is READY, and
+// is held to its form whole, its `bindings` there and a list: one with
+// none said is not taken for an empty one.
+//
+// In that policy the build identity is to hold the one role outright, and
+// may hold it under a condition too, which is left and does not count. Any
+// other role of its there conflicts, and so does a policy open to
+// everyone. What every other member holds there, the core's own build
+// identity among them, is the core's and is not judged.
+//
+// The one action adds that role for that member, with no condition, and
+// names the core's project itself: `planned` is its command as a plan says
+// it, with nothing of the core's in it. `authority` asks whoever runs
+// setup to hold the one role that sets that policy, outright, in the same
+// policy, and only while the action is to be run: a role held on the
+// core's project, through a group or under a condition is not looked for
+// and does not count.
+const repositoryAdmin = "roles/artifactregistry.admin";
+// A policy whose bindings are said, and are a list.
+const bound = (policy) =>
+  formed.policy(policy) && Array.isArray(policy.bindings);
+export const satelliteAttachment = ({ env, named, core, keyed }) => {
+  const [role] = grants.build.coreRepository;
+  const repository = "satellite:coreRepository";
+  const reads = "satellite:coreRegistryRead";
+  const of = (verb) => () => things.repository(verb)({ repository: core });
+  // The repository's policy, read in the core's project, and only once
+  // the repository is READY.
+  const policy = core && {
+    read: of("get-iam-policy"),
+    project: core.project,
+    of: repository,
+    once: true,
+  };
+  const giving = (to, member) => [
+    ...things.repository("add-iam-policy-binding")({ repository: to }),
+    `--project=${to.project}`,
+    `--member=${member}`,
+    `--role=${role}`,
+    "--condition=None",
+  ];
+  return {
+    rows: identified({
+      [repository]: {
+        capability: "coreRegistry",
+        what: () => "core repository",
+        ...(core && { read: of("describe"), project: core.project }),
+        decide: (found) => {
+          if (!named) return ["MISSING", unnamed(`core.registries.${env}`)];
+          if (!core)
+            return [
+              "DRIFT",
+              `config.yaml's core registry is not the repository ${names.repository} of another project's Artifact Registry`,
+            ];
+          if (!record(found) || !text(found.name) || !text(found.format))
+            return unformed;
+          if (
+            found.name !==
+            `projects/${core.project}/locations/${core.location}/repositories/${core.repository}`
+          )
+            return ["UNKNOWN", "the answer is not this repository's"];
+          if (found.format !== repositoryFormat.toUpperCase())
+            return ["DRIFT", "not Docker"];
+        },
+      },
+      [reads]: {
+        capability: "coreRegistryRead",
+        what: () => "build identity reads the core registry",
+        ...policy,
+        who: "build",
+        roles: grants.build.coreRepository,
+        decide: (found, facts, { status }) => {
+          if (found === undefined)
+            return [
+              status(repository),
+              "not read until the core repository is READY",
+            ];
+          if (!bound(found)) return unformed;
+          if (
+            found.bindings.some((binding) =>
+              binding.members.some((member) => everyone.includes(member)),
+            )
+          )
+            return ["DRIFT", "its policy is open to the public"];
+          const member = members.build(facts);
+          const others = strays(found, member, grants.build.coreRepository);
+          if (others.length)
+            return ["DRIFT", `the build identity holds ${others.join(", ")}`];
+          if (!holds(found, member, role))
+            return ["MISSING", `lacks ${role}`, reads];
+        },
+      },
+    }),
+    key: {
+      id: "satellite:nodeKey",
+      capability: "nodeKey",
+      what: () => "core node key",
+      decide: () =>
+        keyed
+          ? [
+              "EXTERNAL",
+              "config names a root and encrypted-secret reference; registration and stored bytes are not read",
+            ]
+          : ["MISSING", unnamed(`dependencies.<core-network>.keys.${env}`)],
+    },
+    actions: core
       ? {
-          "satellite:coreRegistryRead": {
-            capability: "coreRegistryRead",
-            what: () => "build identity reads the core registry",
-            read: () =>
-              things.repository("get-iam-policy")({ repository: core }),
-            project: core.project,
-            decide: (policy, facts) => {
-              const missing = lacking(
-                policy,
-                members.build(facts),
-                grants.build.coreRepository,
-              );
-              if (missing.length)
-                return ["MISSING", `lacks ${missing.join(", ")}`];
-            },
+          [reads]: {
+            kind: "gcloud",
+            does: `give the build identity ${role} on the core repository`,
+            row: reads,
+            who: "build",
+            // The project is said in the command itself, and is the core's.
+            named: true,
+            argv: (facts, member) => giving(core, member),
+            planned: () =>
+              giving(
+                {
+                  repository: core.repository,
+                  location: "<core-location>",
+                  project: "<core-project>",
+                },
+                "<satellite-build-member>",
+              ),
           },
         }
-      : {
-          "satellite:coreRegistry": {
-            capability: "coreRegistryRead",
-            what: () => "core registry",
-            decide: () =>
-              named
-                ? [
-                    "DRIFT",
-                    "config.yaml's core registry is not an Artifact Registry repository",
-                  ]
-                : ["MISSING", unnamed(`core.registries.${env}`)],
-          },
-        },
-  ),
-  key: {
-    id: "satellite:nodeKey",
-    capability: "nodeKey",
-    what: () => "core node key",
-    decide: () =>
-      secretName
-        ? [
-            "EXTERNAL",
-            `named. That the core registered it, and that ${secretName} is stored, is not read`,
-          ]
-        : ["MISSING", unnamed(`dependencies.${network}.keys.${env}`)],
-  },
-});
+      : {},
+    roles: [repositoryAdmin],
+    authority: {
+      id: "satelliteAuthority",
+      capability: "operatorRoles",
+      what: () => "slice 8 setup authority",
+      ...policy,
+      decide: (found, { account, changing }) => {
+        if (found !== undefined && !bound(found)) return unformed;
+        if (!changing)
+          return ["READY", "not needed: there is nothing to change"];
+        if (!holds(found, `user:${account}`, repositoryAdmin))
+          return ["MISSING", `lacks ${repositoryAdmin} on the core repository`];
+      },
+    },
+  };
+};
 
 // Everything setup may do to one project, in the order it does it: what it
-// may do to any, and then what the workspace has it do for the zone and
-// the keys given.
-export const changesFor = (declared) => ({
+// may do to any, then what the workspace has it do for the zone and the
+// keys given, and last, only where whoever runs it names the core's
+// project, the one thing it may do in a core: `satellite` is then what
+// `satelliteOf` gives.
+export const changesFor = (declared, satellite) => ({
   ...changes,
   ...dnsAndKeys(declared).actions,
+  ...(satellite && satelliteAttachment(satellite).actions),
 });

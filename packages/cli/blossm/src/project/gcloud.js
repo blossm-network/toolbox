@@ -236,7 +236,10 @@ const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 // `{ value }` with what the command printed as JSON, `{ missing: true }` when
 // the thing is plainly not there, or `{ unknown }` with why nothing could be
 // told, and with the `roles` that would let it be read where it was refused. The same read is run once. `issued` holds every command run, as its
-// arguments, and `shown` gives one as a line for a person to run.
+// arguments, and `shown` gives one as a line for a person to run. The first
+// project named is the one being looked at. Any other is the core's, whose
+// registry a network built around it reads, and is never said: a line
+// shown has a place for it.
 //
 // The contract's four first reads of a project are made together the first
 // time any of them is asked for: one at a time, in the contract's order.
@@ -280,7 +283,11 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
   // place to put it back.
   const shown = (args, project = projects[0]) =>
     `gcloud ${command(args, project)
-      .full.map((arg) => arg.replace(/[^\s=:,]+@[^\s,]+/g, "<address>"))
+      .full.map((arg) =>
+        project != projects[0] && arg == `--project=${project}`
+          ? "--project=<core-project>"
+          : arg.replace(/[^\s=:,]+@[^\s,]+/g, "<address>"),
+      )
       .join(" ")}`;
   // One read, run now. `first` marks one of the four first reads, and
   // `refused` is handed what gcloud printed when it failed, which goes no

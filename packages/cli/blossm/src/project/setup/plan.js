@@ -5,6 +5,7 @@ import {
   dnsAndKeys,
   fixed,
   postgres,
+  satelliteAttachment,
   standing,
 } from "@blossm/gcp-project-contract";
 
@@ -14,8 +15,10 @@ import { table, told, toldOnce } from "../check/rows.js";
 // What `blossm project setup` finds and what it would do about it: the rows
 // of the project contract's baseline, then of what every project holds
 // after it, then of what one that keeps a store in PostgreSQL holds for
-// it, then of the zone and the signing keys its procedures share, and
-// nothing more, read as `blossm project check` reads them.
+// it, then of the zone and the signing keys its procedures share, then,
+// only where whoever runs it names the core's project, of what a network
+// built around another's core holds in that core's repository, and nothing
+// more, read as `blossm project check` reads them.
 
 // The rows, the actions that would make the MISSING ones READY, and the rows
 // that hold every action back. An action is planned only for a row the
@@ -30,7 +33,9 @@ import { table, told, toldOnce } from "../check/rows.js";
 // was there is adopted as it is. `confirmed` is whether
 // whoever runs this says the logins are made, and `flow` how far this run
 // has got with each store's password. `shared` is the zone and the signing
-// keys the procedures share, as config.yaml and they say them.
+// keys the procedures share, as config.yaml and they say them, and
+// `satellite` what the network leans on in its core, where whoever runs
+// this named the core's project.
 // The rows that hold every action back: those that are not READY and that
 // no action of setup's mends, but for a row of PostgreSQL's that waits on a
 // person.
@@ -53,6 +58,7 @@ export const slice = async ({
   account,
   stores = [],
   shared,
+  satellite,
   choices,
   making,
   confirmed,
@@ -90,8 +96,11 @@ export const slice = async ({
     ...(kept.length ? [{ ...postgres, rows: kept }] : []),
     // Only where the procedures share a zone or a key.
     ...[dnsAndKeys(shared)].filter(({ rows }) => Object.keys(rows).length),
+    // Last, and only where the core's project was named: the one role
+    // given in another project. The key the core gives is not setup's.
+    ...(satellite ? [satelliteAttachment(satellite)] : []),
   ];
-  const changes = changesFor(shared);
+  const changes = changesFor(shared, satellite);
   const rows = descriptors.flatMap(({ rows }) => Object.values(rows));
   const services = await read(resources.apis.read(known));
   // With what the project's own reads say of it.
@@ -271,7 +280,7 @@ export const planned = (found, how) => {
               `     ${line(id)}`,
             ]),
             "",
-            `Nothing was changed. To make these changes: --apply --adopt ${how.project}`,
+            `Nothing was changed. To make these changes: --apply --adopt ${how.project}${how.attaching ? " --adopt-core <core-project>" : ""}`,
           ]),
   ].join("\n");
 };

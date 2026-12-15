@@ -133,6 +133,12 @@ const project = (network) => {
     [`secrets get-iam-policy ${views} --project=${P}`]: policy(
       bind(builder, grants.build.passwordSecret),
     ),
+    // The core's repository, as its owner made it and granted on it.
+    [`artifacts repositories describe blossm --location=${R} --project=${CORE_PROJECT}`]:
+      {
+        name: `projects/${CORE_PROJECT}/locations/${R}/repositories/blossm`,
+        format: "DOCKER",
+      },
     [`artifacts repositories get-iam-policy blossm --location=${R} --project=${CORE_PROJECT}`]:
       policy(bind(builder, grants.build.coreRepository)),
   };
@@ -266,7 +272,7 @@ runtimeServiceAccounts:
       // for a satellite the root of the key its core gives it.
       const number = `MISSING project ${P}: config.yaml's computeUrlIds.development is not written`;
       const nodeKey =
-        "MISSING core node key: config.yaml names none: dependencies.core.test.keys.development";
+        "MISSING core node key: config.yaml names none: dependencies.<core-network>.keys.development";
 
       it("leaves the check nothing undecided but the placeholders it could not fill", async () => {
         for (const at of Object.keys(identities))
@@ -567,6 +573,12 @@ runtimeServiceAccounts:
       "satellite",
       { "core-registry": `us-docker.pkg.dev/${CORE_PROJECT}/blossm` },
       /--core-registry must be/,
+    ],
+    [
+      "a satellite whose core registry is in its own project",
+      "satellite",
+      { "core-registry": `${R}-docker.pkg.dev/${P}/blossm` },
+      /--core-registry is a repository of --project: a satellite's core is in another project\./,
     ],
   ])
     it(`refuses ${name}, writes nothing and removes nothing`, () => {

@@ -111,7 +111,8 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
     noSharedRuntimeAccount(config);
     const root = path.dirname(configFile);
     // What a network that is not the core leans on in the one that is.
-    const satellite = satelliteOf(config, env);
+    // One that says it wrongly is refused here, as everything else is.
+    const satellite = satelliteOf(config, { env, project });
     const { found, absent } = closure({
       file,
       procedure,
