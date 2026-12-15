@@ -164,6 +164,41 @@ describe("Redis cache", () => {
         assert.equal(client.SET.callCount, 0);
         assert.equal(client.destroy.callCount, 0);
       });
+    it("waits longer for each connection that is ready and then fails, until a command works", async () => {
+      const clock = useFakeTimers({ now: 1000 });
+      try {
+        configure();
+        const cache = await load();
+        const readOnly = new deps.redis.SimpleError("READONLY stand-in");
+        // The wait, in milliseconds, before the next connection is made.
+        const waitedFor = () => {
+          const made = createClient.callCount;
+          for (let waited = 250; waited <= 60000; waited += 250) {
+            clock.tick(250);
+            if (createClient.callCount > made) return waited;
+          }
+          assert.fail("no connection was made");
+        };
+        client.SET.rejects(readOnly);
+        for (const expected of [
+          500, 1000, 2000, 4000, 8000, 16000, 30000, 30000,
+        ]) {
+          await cache.writeObject("key", value, { seconds: 600 });
+          // Until the next connection, the local cache answers.
+          assert.deepEqual(await cache.readObject("key"), value);
+          assert.equal(waitedFor(), expected);
+        }
+        assert.equal(client.GET.callCount, 0);
+        // One command that works, and the next failure starts over.
+        client.SET.resolves("OK");
+        await cache.writeObject("key", value, { seconds: 600 });
+        client.SET.rejects(readOnly);
+        await cache.writeObject("key", value, { seconds: 600 });
+        assert.equal(waitedFor(), 500);
+      } finally {
+        clock.restore();
+      }
+    });
     it("uses only the process-local cache with neither variable set", async () => {
       // The removed host and port variables select nothing.
       replace(process, "env", {
@@ -455,6 +490,24 @@ describe("Redis cache", () => {
       assert.equal(server.entries.size, 0);
       assert.ok(!server.commands.includes("GET"));
       assert.equal(clients[0].isOpen, false);
+    });
+    it("retires a connection whose server turns read-only, then reconnects", async () => {
+      const server = await serve();
+      const cache = await connect(server);
+      server.behaviour.readOnly = true;
+      await cache.writeObject("key", value, { seconds: 60 });
+      assert.deepEqual(await cache.readObject("key"), value);
+      assert.equal(server.entries.size, 0);
+      assert.ok(!server.commands.includes("GET"));
+      assert.equal(clients[0].isOpen, false);
+      assert.deepEqual(lines.slice(1), [
+        "Redis unavailable, caching locally (SimpleError)",
+      ]);
+      server.behaviour.readOnly = false;
+      await logged("Redis ready", 2);
+      assert.equal(clients.length, 2);
+      await cache.writeObject("after", value, { seconds: 60 });
+      assert.equal(server.entries.get("after").value, JSON.stringify(value));
     });
     it("keeps the connection when Redis answers one key with an error", async () => {
       const server = await serve();
