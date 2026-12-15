@@ -110,6 +110,11 @@ export const names = {
     `${project}:${region}:${names.sqlInstance}`,
   // The Cloud DNS managed zone of an environment's domain.
   dnsZone: (domain) => domain.replaceAll(".", "-"),
+  // The Cloud Run service a procedure is deployed as, and the key ring a
+  // deployment makes for an event store's own keys, in `global`.
+  service: ({ region, operationName, operationHash }) =>
+    `${region}-${operationName}-${operationHash}`,
+  blockRing: (serviceName) => `${serviceName}-blockchain`,
   // The stored secret a network built around another's core keeps the key
   // that core gave it under.
   nodeSecret: "core-node-key",

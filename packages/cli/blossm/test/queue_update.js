@@ -8,6 +8,7 @@ import jobRpc from "../../../rpc/job/index.js";
 import rpcDeps from "../../../rpc/job/deps.js";
 import { jobQueueName } from "../../../lib/task_queue/index.js";
 import yaml from "yaml";
+import { names as contractNames } from "@blossm/gcp-project-contract";
 import gcpQueue from "@blossm/gcp-queue";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
@@ -63,9 +64,8 @@ describe("Generated build steps", () => {
         (match) => match[1],
       );
       const queueOptions = [];
-      const generator = await load(
-        `${buildDir}/${procedure}.js`,
-        Object.fromEntries(
+      const generator = await load(`${buildDir}/${procedure}.js`, {
+        ...Object.fromEntries(
           [...names, "jobQueueName"].map((name) => [
             name,
             name === "yarnInstall"
@@ -76,7 +76,8 @@ describe("Generated build steps", () => {
                 },
           ]),
         ),
-      );
+        names: contractNames,
+      });
       generator({
         strict: true,
         project: "target-project",

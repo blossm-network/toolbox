@@ -7,10 +7,17 @@ import init from "./init/index.js";
 
 const configFn = (config) => {
   return {
-    operationName: operationShortName([config.domain, config.service, config.procedure]),
+    operationName: operationShortName([
+      config.domain,
+      config.service,
+      config.procedure,
+    ]),
     operationHash: hash(config.domain, config.service, config.procedure),
   };
 };
+
+// Also what `blossm project` names a store's service by.
+export { configFn };
 
 export default async (args) => {
   const input = await normalize({
