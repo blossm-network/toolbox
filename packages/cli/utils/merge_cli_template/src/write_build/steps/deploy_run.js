@@ -1,3 +1,4 @@
+import { networkArguments, secretArguments } from "../cloud_run_attachment.js";
 import writeEnv from "./write_env.js";
 
 export default ({
@@ -82,24 +83,7 @@ export default ({
         "--platform=managed",
         `--memory=${memory}`,
         `--timeout=${timeout}`,
-        // A service has one way into a VPC or none: a procedure's own
-        // network, else the environment's connector. Whichever is not in use
-        // is cleared, because Cloud Run keeps both across deploys.
-        ...(vpcNetwork
-          ? [
-              "--clear-vpc-connector",
-              `--network=${vpcNetwork.network}`,
-              `--subnet=${vpcNetwork.subnet}`,
-              // Only private addresses go through the network: it has no
-              // route to the internet, which the service still needs.
-              "--vpc-egress=private-ranges-only",
-            ]
-          : [
-              ...(vpcConnector
-                ? [`--vpc-connector=${vpcConnector}`, `--vpc-egress=all`]
-                : ["--clear-vpc-connector"]),
-              "--clear-network",
-            ]),
+        ...networkArguments({ vpcNetwork, vpcConnector }),
         // Reachable ingress is never public access: internal services always
         // require an authenticated invoker. A public service turns the invoker
         // check off instead of binding allUsers, which organizations with
@@ -134,14 +118,7 @@ export default ({
         ...(cloudSqlInstance
           ? [`--add-cloudsql-instances=${cloudSqlInstance}`]
           : []),
-        // Secret values are bound by Cloud Run, never written to the build.
-        ...(Object.keys(secrets).length
-          ? [
-              `--set-secrets=${Object.entries(secrets)
-                .map(([key, value]) => `${key}=${value}`)
-                .join(",")}`,
-            ]
-          : []),
+        ...secretArguments(secrets),
         `--project=${project}`,
         `--region=${region}`,
         "--env-vars-file=.blossm-cloud-run-env.json",

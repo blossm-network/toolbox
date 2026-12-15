@@ -5,6 +5,7 @@ import yaml from "yaml";
 import { declaredKeys, names } from "@blossm/gcp-project-contract";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
+import * as attachment from "../../utils/merge_cli_template/src/write_build/cloud_run_attachment.js";
 import writeBuild from "../../utils/merge_cli_template/src/write_build/index.js";
 import { load } from "./load.js";
 
@@ -103,6 +104,7 @@ describe("Cloud Run environment file generation", () => {
     const writeEnv = await writer();
     const deployRun = await load(`${buildDir}/steps/deploy_run.js`, {
       writeEnv,
+      ...attachment,
     });
     const value =
       'a,b=c $VAR $(touch marker) `touch marker` "quoted"\nline two';
@@ -161,6 +163,7 @@ describe("Cloud Run environment file generation", () => {
     const writeEnv = await writer();
     const deployRun = await load(`${buildDir}/steps/deploy_run.js`, {
       writeEnv,
+      ...attachment,
     });
     const [prepare, deploy] = deployRun({
       procedure: "command",
