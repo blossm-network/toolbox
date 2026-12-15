@@ -1,3 +1,4 @@
+import { RETAINED, retained } from "@blossm/gcp-project-contract";
 import normalize from "@blossm/normalize-cli";
 
 import load, { Refusal, given } from "../load.js";
@@ -44,12 +45,14 @@ export const lines = (found) => {
   );
 };
 
-export const report = (found, { satellite } = {}) => {
+export const report = (found, { satellite, networking } = {}) => {
   const needed = [...new Set(found.flatMap(({ roles }) => roles ?? []))];
   return [
     ...lines(found),
     "",
     verdict(found, satellite),
+    // What a switch that is off has left, which a person removes.
+    ...(retained(found, networking) ? [RETAINED] : []),
     ...(needed.length
       ? [`To read what was refused: ${needed.join(", ")}`]
       : []),
@@ -87,7 +90,12 @@ export const check = async ({
     ...(sleep && { sleep }),
   });
   const found = await rows({ ...loaded, ...expected, account, ...gcloud });
-  return { rows: found, satellite: !!satellite, issued: gcloud.issued };
+  return {
+    rows: found,
+    satellite: !!satellite,
+    networking: loaded.setup?.serviceNetworking,
+    issued: gcloud.issued,
+  };
 };
 
 export default async (args) => {
@@ -112,7 +120,11 @@ export default async (args) => {
     ],
   });
   try {
-    const { rows: found, satellite } = await check({
+    const {
+      rows: found,
+      satellite,
+      networking,
+    } = await check({
       target: input.for,
       env: input.env,
       project: input.project,
@@ -120,7 +132,7 @@ export default async (args) => {
       parent: input.parent,
       billingAccount: input.billingAccount,
     });
-    console.log(report(found, { satellite }));
+    console.log(report(found, { satellite, networking }));
     process.exitCode = exitCode(found);
   } catch (error) {
     if (error instanceof Refusal) {

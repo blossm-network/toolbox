@@ -3449,7 +3449,9 @@ describe("blossm project check", () => {
       Object.entries(capabilities)
         .filter(([id, owner]) => owner != "deploy" && !reported.has(id))
         .map(([id]) => id),
-      [],
+      // Reported only where config.yaml has the switches of the service
+      // network, which these workspaces do not: see project_network.js.
+      ["serviceNetwork", "redisCache", "redisSecrets"],
     );
   });
 

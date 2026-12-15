@@ -11,6 +11,8 @@ import {
   identities,
   names,
   postgres,
+  redisNetworking,
+  subnetRange,
 } from "@blossm/gcp-project-contract";
 import {
   eventStoreKind,
@@ -30,7 +32,11 @@ import {
   planned,
   slice,
   stopped,
+  unranged,
 } from "./plan.js";
+
+// The action that makes the service subnet, which alone takes a range.
+const subnet = "network:services-subnet";
 
 // `blossm project setup -e <env> --for <procedure> --project <project-id>
 // --account <operator> --parent <parent> --billing-account <id>
@@ -76,7 +82,7 @@ import {
 //   64  refused, with nothing read
 //   70  stopped on a fault of its own, or config.yaml could not be written
 const usage =
-  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>] [--core-project <core-project-id> [--adopt-core <core-project-id>]]";
+  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>] [--core-project <core-project-id> [--adopt-core <core-project-id>]] [--service-subnet-range <CIDR>]";
 const refuse = (message) => {
   throw new Refusal(message);
 };
@@ -91,6 +97,7 @@ export const flags = (args) => {
       "confirm-sql-roles": confirm,
       "core-project": coreProject,
       "adopt-core": adoptCore,
+      "service-subnet-range": serviceSubnetRange,
       ...values
     } = parseArgs({
       args,
@@ -108,6 +115,7 @@ export const flags = (args) => {
         "confirm-sql-roles": { type: "string", multiple: true },
         "core-project": { type: "string", multiple: true },
         "adopt-core": { type: "string", multiple: true },
+        "service-subnet-range": { type: "string", multiple: true },
       },
       strict: true,
       allowPositionals: false,
@@ -118,6 +126,7 @@ export const flags = (args) => {
       ...(confirm && { confirm }),
       ...(coreProject && { coreProject }),
       ...(adoptCore && { adoptCore }),
+      ...(serviceSubnetRange && { serviceSubnetRange }),
     };
   } catch {
     return refuse(`blossm project setup takes: ${usage}.`);
@@ -269,6 +278,7 @@ export const setup = async ({
   confirm,
   coreProject,
   adoptCore,
+  serviceSubnetRange,
   cwd,
   run,
   sleep,
@@ -316,6 +326,14 @@ export const setup = async ({
     refuse(
       "--apply gives a role in a core's project only when --adopt-core names it too, exactly as --core-project does.",
     );
+  // The range of the service subnet, where one is to be made: held to its
+  // form here, before anything is read, and never said back.
+  let range;
+  try {
+    range = subnetRange(serviceSubnetRange);
+  } catch (error) {
+    refuse(error.message);
+  }
   // Given once, and for the one instance there is. What was given instead
   // is not said back.
   const confirmations = confirm === undefined ? [] : [confirm].flat();
@@ -401,6 +419,8 @@ export const setup = async ({
         account,
         ...sql,
         satellite,
+        networking: loaded.setup?.serviceNetworking,
+        subnetRange: range,
         making,
         confirmed: !!confirmations.length,
         flow: change?.flow(),
@@ -415,7 +435,9 @@ export const setup = async ({
   const here = { project: loaded.project, region: loaded.region };
   making = found.planned.includes("sqlInstance");
   // Everything setup may do to this project, for this workspace.
-  const changes = changesFor(loaded.shared, satellite);
+  const networking = loaded.setup?.serviceNetworking;
+  const network = redisNetworking(networking);
+  const changes = changesFor(loaded.shared, satellite, networking);
   change = mutator({
     ...here,
     account,
@@ -423,6 +445,8 @@ export const setup = async ({
     choices,
     shared: loaded.shared,
     satellite,
+    networking,
+    subnetRange: range,
     ...(run && { run }),
     ...(random && { random }),
   });
@@ -433,12 +457,35 @@ export const setup = async ({
     attaching: !!satellite,
     shown: change.shown,
     path: `vendors.cloud.gcp.computeUrlIds.${env}`,
-    panel: making
-      ? postgres.panel({ ...fixed(here), project: loaded.project, choices })
-      : [],
+    // Every thing that would be made and is billed from then on, as what
+    // whoever runs this is shown of it and what they type to accept it.
+    networking,
+    ranging: found.planned.includes(subnet),
   };
+  const billed = [
+    ...(making
+      ? [
+          {
+            panel: postgres.panel({ ...fixed(here), choices }),
+            accepting: postgres.acceptance(fixed(here)),
+          },
+        ]
+      : []),
+    ...(found.planned.includes(network.billed)
+      ? [{ panel: network.panel(here), accepting: network.acceptance(here) }]
+      : []),
+  ];
+  how.panel = billed.flatMap(({ panel }, index) => [
+    ...(index ? [""] : []),
+    ...panel,
+  ]);
+  // A range is given for a subnet that is to be made, and only then.
+  if (range != null && !how.ranging)
+    return { ...found, code: 1, text: unranged(found, true) };
   if (!apply || !found.actions.length)
     return { ...found, code: code(found), text: planned(found, how) };
+  if (how.ranging && range == null)
+    return { ...found, code: 1, text: unranged(found, false) };
   // Told to stop, it takes no step it has not begun, and asks nothing.
   // A command that is running is left to finish: what it did is read.
   const halted = () => signal?.aborted;
@@ -447,9 +494,8 @@ export const setup = async ({
 
   // An instance is made only once it is accepted, with what was typed
   // exactly, and without that nothing at all is changed.
-  if (found.actions.includes("sqlInstance")) {
-    const accepting = postgres.acceptance(fixed(here));
-    log(how.panel.join("\n"));
+  for (const { panel, accepting } of billed) {
+    log(panel.join("\n"));
     const answer = await ask(
       `Type exactly “${accepting}” to accept this billed resource: `,
     );
@@ -471,7 +517,7 @@ export const setup = async ({
   // that is.
   const pause =
     sleep ?? ((time) => later(time, undefined, { signal }).catch(() => {}));
-  const waited = async () => {
+  const waited = async (of, does) => {
     const began = clock();
     const left = () => HOUR - (clock() - began);
     let minutes = 0;
@@ -481,7 +527,10 @@ export const setup = async ({
       const over = new AbortController();
       const ended = timer(left(), over.signal);
       const read = instance({
+        row: of,
         ...here,
+        number: found.number,
+        networking,
         choices,
         making,
         ...reader({
@@ -500,9 +549,7 @@ export const setup = async ({
       if (!(row.status == "MISSING" && row.actions)) return { row };
       const passed = Math.floor((clock() - began) / 60_000);
       if (passed > minutes)
-        log(
-          `Waiting for ${names.sqlInstance} to be RUNNABLE: ${(minutes = passed)} min`,
-        );
+        log(`${does.replace(/^wait/, "Waiting")}: ${(minutes = passed)} min`);
     }
     return { failed: "creation still in progress" };
   };
@@ -537,7 +584,7 @@ export const setup = async ({
         // What the wait ended on decides, and is not read again where it
         // is not the instance ready: an instance a poll showed in DRIFT,
         // or proved nothing of, stays so, and nothing after it is run.
-        const { row, failed } = await waited();
+        const { row, failed } = await waited(mends, changes[id].does);
         if (row && ["READY", "EXTERNAL"].includes(row.status)) {
           now = await inspect();
           applied.push({ id });
@@ -558,6 +605,8 @@ export const setup = async ({
         const row = now.rows.find((row) => row.id == mends);
         const left = !(
           row?.status == "READY" ||
+          // What only a running service shows is not held against a step.
+          (row?.status == "EXTERNAL" && now.lenient?.waits?.includes(mends)) ||
           (row?.actions && !row.actions.includes(id))
         );
         applied.push({
@@ -618,6 +667,7 @@ export default async (args) => {
       confirm: input.confirm,
       coreProject: input.coreProject,
       adoptCore: input.adoptCore,
+      serviceSubnetRange: input.serviceSubnetRange,
       log: console.log,
       signal: stopping.signal,
     });
