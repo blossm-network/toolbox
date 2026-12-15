@@ -1318,6 +1318,134 @@ describe("blossm project check", () => {
       assert(!unnamed.issued.flat().some((arg) => arg.includes(CORE)));
     });
 
+    // What the rows of a core say, to the letter, and the one read made of
+    // it: held here so that where the rows are worked out can change and
+    // what is said cannot.
+    it("says of the core exactly these rows, from exactly this read", async () => {
+      const said = async (options) => {
+        const result = await checked(`${session}/event_store`, options);
+        return {
+          rows: result.rows
+            .filter(({ capability }) =>
+              ["coreRegistryRead", "nodeKey"].includes(capability),
+            )
+            .map(({ status, capability, owner, what, detail, roles }) => ({
+              status,
+              capability,
+              owner,
+              what,
+              detail,
+              ...(roles && { roles }),
+            })),
+          read: result.issued
+            .map((args) => args.join(" "))
+            .filter((read) => read.includes(CORE)),
+        };
+      };
+      const key = (status, detail) => ({
+        status,
+        capability: "nodeKey",
+        owner: "external",
+        what: "core node key",
+        detail,
+      });
+      const registry = (status, what, detail, roles) => ({
+        status,
+        capability: "coreRegistryRead",
+        owner: "external",
+        what,
+        detail,
+        ...(roles && { roles }),
+      });
+      const named = key(
+        "EXTERNAL",
+        "named. That the core registered it, and that core-node-key is stored, is not read",
+      );
+      const reads = "build identity reads the core registry";
+      assert.deepEqual(
+        await said({
+          cwd: satellite(),
+          answers: {
+            ...ready(),
+            [line]: policy(bind(builder, grants.build.coreRepository)),
+          },
+        }),
+        {
+          rows: [registry("READY", reads, ""), named],
+          read: [`${line} --format=json`],
+        },
+      );
+      assert.deepEqual(
+        (await said({ cwd: satellite(), answers: { ...ready(), [line]: {} } }))
+          .rows,
+        [
+          registry("MISSING", reads, "lacks roles/artifactregistry.reader"),
+          named,
+        ],
+      );
+      assert.deepEqual((await said({ cwd: satellite() })).rows, [
+        registry("MISSING", reads, "not there"),
+        named,
+      ]);
+      assert.deepEqual(
+        (
+          await said({
+            cwd: satellite(),
+            answers: { ...ready(), [line]: denied },
+          })
+        ).rows,
+        [
+          registry(
+            "UNKNOWN",
+            reads,
+            "permission denied, or the API is not enabled: roles/artifactregistry.viewer would let it be read",
+            ["roles/artifactregistry.viewer"],
+          ),
+          named,
+        ],
+      );
+      assert.deepEqual(
+        await said({
+          cwd: satellite((config) => {
+            delete config.core.registries;
+            delete config.dependencies["example.network"].keys.development.root;
+          }),
+        }),
+        {
+          rows: [
+            registry(
+              "MISSING",
+              "core registry",
+              "config.yaml names none: core.registries.development",
+            ),
+            key(
+              "MISSING",
+              "config.yaml names none: dependencies.example.network.keys.development",
+            ),
+          ],
+          read: [],
+        },
+      );
+      assert.deepEqual(
+        await said({
+          cwd: satellite((config) => {
+            config.core.registries.development = `gcr.io/${CORE}`;
+          }),
+        }),
+        {
+          rows: [
+            registry(
+              "DRIFT",
+              "core registry",
+              "config.yaml's core registry is not an Artifact Registry repository",
+            ),
+            named,
+          ],
+          read: [],
+        },
+      );
+    });
+
     it("asks nothing of a core for the core itself", async () => {
       const { rows } = await checked(`${session}/event_store`);
       assert(!rows.some(({ what }) => /^core |the core registry/.test(what)));

@@ -8,6 +8,7 @@ import {
   gateways,
   names,
   projectSetup,
+  satelliteOf,
   sharedKeys,
   zoneOf,
 } from "@blossm/gcp-project-contract";
@@ -109,11 +110,13 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
     // Said of config.yaml, before any one procedure is read.
     noSharedRuntimeAccount(config);
     const root = path.dirname(configFile);
+    // What a network that is not the core leans on in the one that is.
+    const satellite = satelliteOf(config, env);
     const { found, absent } = closure({
       file,
       procedure,
       root,
-      coreIsOwn: !config.core?.network || config.core.network == config.network,
+      coreIsOwn: !satellite,
     });
     // What the project is to be made with, where config.yaml says anything
     // of it: each choice, or null for one not yet made.
@@ -129,6 +132,7 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
       region,
       env,
       absent,
+      satellite,
       setup:
         choices === undefined
           ? undefined
