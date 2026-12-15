@@ -83,6 +83,50 @@ const checked = async (
 const statusOf = (result) =>
   Object.fromEntries(result.rows.map(({ what, status }) => [what, status]));
 
+// What the check says of Dia's session event store in a project that holds
+// everything: every row, in order, and the verdict.
+const DIA_REPORT = [
+  "READY     project example-network-development",
+  "EXTERNAL  parent                                                              confirm what it is under, or give --parent to have it compared",
+  "READY     billing",
+  "EXTERNAL  billing account                                                     confirm which account pays, or give --billing-account to have it compared",
+  "READY     APIs",
+  "READY     Google's service agent for run",
+  "READY     Google's service agent for scheduler",
+  "READY     Google's service agent for tasks",
+  "READY     registry blossm",
+  "READY     build identity",
+  "READY     build identity's project roles",
+  "READY     build identity writes to the registry",
+  "READY     source bucket example-network-development_cloudbuild",
+  "READY     build identity on the source bucket",
+  "READY     secrets bucket example-network-development-secrets",
+  "READY     build identity on the secrets bucket",
+  "READY     roles bucket example-network-development-roles",
+  "READY     build identity on the roles bucket",
+  "READY     key ring secrets-bucket",
+  "READY     push identity",
+  "READY     build identity acts as the push identity",
+  "READY     VPC connector                                                       none, as config.yaml says",
+  "READY     runtime identity of services/core/domains/session/event_store       named, and made by its first deployment",
+  "READY     Cloud SQL instance blossm-pg",
+  "READY     database blossm",
+  "EXTERNAL  database login blossm_runtime                                       made and confirmed in SQL by a person: run the verification query `blossm project setup` prints for blossm, and every value must be true",
+  "READY     password secret blossm-postgres-password",
+  "READY     password secret blossm-postgres-password, version 1",
+  "READY     build identity grants the password secret blossm-postgres-password",
+  "READY     build identity grants the Cloud SQL client role",
+  "EXTERNAL  Cloud Run CPU quota                                                 1 service counts 1000 thousandths of a CPU in us-east1, of a limit of 20000: confirm that what is already in use leaves room",
+  "READY     operator's project roles",
+  "READY     operator acts as the build identity",
+  "READY     operator uploads a build's source",
+  "READY     operator stores a secret",
+  "READY     operator makes and uses a secret's key",
+  "READY     operator reads the database and its secrets",
+  "",
+  "PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN",
+].join("\n");
+
 // Dia's workspace with its config.yaml changed.
 const workspaces = [];
 const workspace = (change) => {
@@ -1548,9 +1592,15 @@ describe("blossm project check", () => {
             "the build identity holds roles/artifactregistry.repoAdmin",
           ],
         ],
-        // A policy that does not say its bindings is not an empty one.
+        // A policy that says no bindings holds none, as gcloud prints one
+        // nobody has been given a role in.
+        [{ etag: "etag" }, ["MISSING", "lacks roles/artifactregistry.reader"]],
         [
-          { etag: "etag" },
+          { bindings: [], etag: "etag" },
+          ["MISSING", "lacks roles/artifactregistry.reader"],
+        ],
+        [
+          { bindings: null, etag: "etag" },
           ["UNKNOWN", "the answer is not in the form expected"],
         ],
         [
@@ -1652,7 +1702,13 @@ describe("blossm project check", () => {
 
     it("can read no third project, whatever names it", async () => {
       const { run, ran } = stand(attached());
-      const gcloud = reader({ projects: [P, CORE], run });
+      const leans = {
+        env: "development",
+        named: true,
+        core: { location: CORE_R, project: CORE, repository: "blossm" },
+        keyed: true,
+      };
+      const gcloud = reader({ projects: [P], satellite: leans, run });
       const describe_ = [
         ...["artifacts", "repositories", "describe", "blossm"],
         `--location=${CORE_R}`,
@@ -1668,9 +1724,22 @@ describe("blossm project check", () => {
             [...describe_, "--project=example-third-development"],
             CORE,
           ),
-        /is of another project/,
+        /That is not a read of a core's repository/,
       );
       assert.equal(ran.length, 1);
+      // Nor is a reader of more than the one project and its core's.
+      assert.throws(
+        () => reader({ projects: [P, CORE], satellite: leans, run }),
+        /A reader is of one project, and its core's/,
+      );
+      assert.throws(
+        () => reader({ projects: [P, CORE], run }),
+        /A reader is of one project, and its core's/,
+      );
+      assert.throws(
+        () => reader({ projects: [P], run }).read(describe_, CORE),
+        /config\.yaml does not name the project/,
+      );
       // A line shown of the core has a place for its project, and one of
       // this project still names it.
       assert.equal(
@@ -1683,19 +1752,124 @@ describe("blossm project check", () => {
       );
     });
 
+    // The reader itself, and not the stand-in: every read it knows of a
+    // project, and every near miss of the two it makes of a core's, is
+    // refused of the core's project before anything is run.
+    it("reads nothing of the core's project but its repository described and that repository's policy, argument for argument", async () => {
+      const ran = [];
+      const gcloud = reader({
+        projects: [P],
+        satellite: {
+          env: "development",
+          named: true,
+          core: { location: CORE_R, project: CORE, repository: "blossm" },
+          keyed: true,
+        },
+        account: OPERATOR,
+        run: async (args) => {
+          ran.push(args);
+          return "{}";
+        },
+      });
+      const of = (verb, name = "blossm", ...rest) => [
+        ...["artifacts", "repositories", verb, name],
+        ...rest,
+      ];
+      const there = `--location=${CORE_R}`;
+      // Every read in the reader's own catalog, as it would be asked of
+      // this project, the two of a repository among them.
+      const known = Object.keys(reads).map((key) => key.split(" "));
+      assert(known.length > 20);
+      for (const args of [
+        ...known,
+        ...known.map((args) => [...args, "blossm"]),
+        ...known.map((args) => [...args, CORE]),
+        ["secrets", "describe", "blossm-postgres-password"],
+        ["secrets", "get-iam-policy", "blossm-postgres-password"],
+        ["secrets", "versions", "list", "blossm-postgres-password"],
+        ["projects", "describe", CORE],
+        ["projects", "get-iam-policy", CORE],
+        ["services", "list", "--enabled"],
+        ["iam", "service-accounts", "describe", "blossm-build"],
+        ["storage", "buckets", "describe", `gs://${CORE}-secrets`],
+        ["sql", "instances", "describe", "blossm-pg"],
+        of("describe"),
+        of("get-iam-policy"),
+        of("describe", "images", there),
+        of("get-iam-policy", "images", there),
+        of("describe", "blossm", `--location=${R}`),
+        of("get-iam-policy", "blossm", `--location=${R}`),
+        of("describe", "blossm", there, "--quiet"),
+        of("get-iam-policy", "blossm", there, "--filter=bindings.role:x"),
+        of("describe", "blossm", there, there),
+        of("list", "blossm", there),
+        ["artifacts", "repositories", "list", there],
+        ["artifacts", "docker", "images", "list", "blossm", there],
+        [...of("describe", "blossm"), `--location=${CORE_R} `],
+      ]) {
+        assert.throws(
+          () => gcloud.read(args, CORE),
+          /is not a read|That is not a read of a core's repository|is of another project/,
+          args.join(" "),
+        );
+        assert.throws(() => gcloud.shown(args, CORE), Error, args.join(" "));
+      }
+      assert.deepEqual(ran, []);
+      assert.deepEqual(gcloud.issued, []);
+      // The two it makes, and nothing added to them but the project, the
+      // format and the account.
+      for (const verb of ["describe", "get-iam-policy"])
+        await gcloud.read(of(verb, "blossm", there), CORE);
+      assert.deepEqual(
+        ran,
+        ["describe", "get-iam-policy"].map((verb) => [
+          ...of(verb, "blossm", there),
+          `--project=${CORE}`,
+          "--format=json",
+          `--account=${OPERATOR}`,
+        ]),
+      );
+      // This project's own reads are as they were.
+      await gcloud.read(["secrets", "describe", "blossm-postgres-password"]);
+      assert.equal(ran.length, 3);
+      assert(ran[2].includes(`--project=${P}`));
+    });
+
     // Dia is its own core: config.yaml has no `core`, names no dependency
     // and sets no VPC connector. Nothing of this part is said or read.
     it("says and reads nothing of a core for a network that is its own, and leaves Dia's result as it was", async () => {
-      const config = yaml.parse(
-        fs.readFileSync(path.join(dia, "config.yaml"), "utf8"),
+      // Dia's public config.yaml has no profile for project setup: the
+      // fixture with that taken out is its shape exactly, key for key.
+      const cwd = workspace(
+        (config) => delete config.vendors.cloud.gcp.projectSetup,
       );
-      assert(!("core" in config) && !("dependencies" in config));
+      const config = yaml.parse(
+        fs.readFileSync(path.join(cwd, "config.yaml"), "utf8"),
+      );
+      assert.deepEqual(Object.keys(config), [
+        ...["network", "blockSchedule", "environmentPrefixes"],
+        ...["vendors", "defaults", "defaultEnv"],
+      ]);
+      assert.deepEqual(Object.keys(config.vendors), [
+        "cloud",
+        "eventStore",
+        "viewStore",
+      ]);
+      assert.deepEqual(Object.keys(config.vendors.cloud.gcp), [
+        ...["projects", "computeUrlIds", "dnsZone", "registries"],
+        ...["buildServiceAccounts", "vpcConnectors", "ingress"],
+        ...["maxInstances", "minInstances", "cpu", "secretsBuckets"],
+        ...["rolesBuckets", "defaults"],
+      ]);
       assert.equal(config.vendors.cloud.gcp.vpcConnectors.development, null);
       const answers = ready();
       const result = await checked(`${session}/event_store`, {
         answers,
+        cwd,
         account: OPERATOR,
       });
+      // The whole report, as it was before a satellite had rows of its own.
+      assert.equal(result.text, DIA_REPORT);
       assert.equal(result.satellite, false);
       for (const what of [REPOSITORY, READS, KEY, "core registry"])
         assert(!(what in result.by), what);

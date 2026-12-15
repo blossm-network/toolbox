@@ -1,6 +1,12 @@
 import { execFile } from "node:child_process";
 
-import { apis, baseline, formed, unformed } from "@blossm/gcp-project-contract";
+import {
+  apis,
+  baseline,
+  coreReads,
+  formed,
+  unformed,
+} from "@blossm/gcp-project-contract";
 
 // How `blossm project` asks Google Cloud anything. Every command it may run
 // is listed here, and each one reads: nothing in this file can change a
@@ -237,9 +243,12 @@ const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 // the thing is plainly not there, or `{ unknown }` with why nothing could be
 // told, and with the `roles` that would let it be read where it was refused. The same read is run once. `issued` holds every command run, as its
 // arguments, and `shown` gives one as a line for a person to run. The first
-// project named is the one being looked at. Any other is the core's, whose
-// registry a network built around it reads, and is never said: a line
-// shown has a place for it.
+// project named is the one being looked at. The only other there can be is
+// the core's, of what `satellite` says a network leans on there, and of
+// that project nothing is read but the contract's two reads of its
+// repository, argument for argument: any other read of it is refused here,
+// before anything is run. Its project is never said: a line shown has a
+// place for it.
 //
 // The contract's four first reads of a project are made together the first
 // time any of them is asked for: one at a time, in the contract's order.
@@ -248,7 +257,18 @@ const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 // the project. A read charged to the shared project that is refused for
 // asking too often is made once more after a minute, and no more: `sleep`
 // stands in for the minute in tests.
-export default ({ projects, account, run = gcloud, sleep = wait }) => {
+export default ({
+  projects: [looked, ...others],
+  satellite,
+  account,
+  run = gcloud,
+  sleep = wait,
+}) => {
+  const core = satellite?.core?.project;
+  const ofCore = coreReads(satellite).map((args) => args.join(" "));
+  if (others.length)
+    throw new Error("A reader is of one project, and its core's.");
+  const projects = [looked, ...(core ? [core] : [])];
   const issued = [];
   const answers = new Map();
   // By project: whether its own reads are charged to it.
@@ -261,6 +281,8 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
     if (!key) throw new Error(`\`gcloud ${words}\` is not a read.`);
     if (!projects.includes(project))
       throw new Error(`config.yaml does not name the project ${project}.`);
+    if (project !== looked && !ofCore.includes(words))
+      throw new Error("That is not a read of a core's repository.");
     const { named, billed, role } = reads[key];
     if (
       (named && args[key.split(" ").length] !== project) ||

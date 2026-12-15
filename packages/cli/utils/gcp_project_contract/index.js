@@ -2915,8 +2915,9 @@ export const satelliteOf = (
 // is not a record, leaves either out or names another thing proves
 // nothing, and only one that is this repository in another format
 // conflicts. Its policy is read only `once` the repository is READY, and
-// is held to its form whole, its `bindings` there and a list: one with
-// none said is not taken for an empty one.
+// is held to its form whole. One that says no `bindings` holds none, as
+// gcloud prints a policy nobody has been given a role in: the role is
+// then MISSING, and so is the leave of whoever runs setup to give it.
 //
 // In that policy the build identity is to hold the one role outright, and
 // may hold it under a condition too, which is left and does not count. Any
@@ -2932,9 +2933,6 @@ export const satelliteOf = (
 // core's project, through a group or under a condition is not looked for
 // and does not count.
 const repositoryAdmin = "roles/artifactregistry.admin";
-// A policy whose bindings are said, and are a list.
-const bound = (policy) =>
-  formed.policy(policy) && Array.isArray(policy.bindings);
 export const satelliteAttachment = ({ env, named, core, keyed }) => {
   const [role] = grants.build.coreRepository;
   const repository = "satellite:coreRepository";
@@ -2991,9 +2989,9 @@ export const satelliteAttachment = ({ env, named, core, keyed }) => {
               status(repository),
               "not read until the core repository is READY",
             ];
-          if (!bound(found)) return unformed;
+          if (!formed.policy(found)) return unformed;
           if (
-            found.bindings.some((binding) =>
+            (found.bindings ?? []).some((binding) =>
               binding.members.some((member) => everyone.includes(member)),
             )
           )
@@ -3048,7 +3046,7 @@ export const satelliteAttachment = ({ env, named, core, keyed }) => {
       what: () => "slice 8 setup authority",
       ...policy,
       decide: (found, { account, changing }) => {
-        if (found !== undefined && !bound(found)) return unformed;
+        if (found !== undefined && !formed.policy(found)) return unformed;
         if (!changing)
           return ["READY", "not needed: there is nothing to change"];
         if (!holds(found, `user:${account}`, repositoryAdmin))
@@ -3063,6 +3061,16 @@ export const satelliteAttachment = ({ env, named, core, keyed }) => {
 // keys given, and last, only where whoever runs it names the core's
 // project, the one thing it may do in a core: `satellite` is then what
 // `satelliteOf` gives.
+// The reads of a core's project there are, each as its arguments: the two
+// of `satelliteAttachment`, of the one repository. Whoever reads for a
+// satellite holds every read of that project to being one of these.
+export const coreReads = (satellite) =>
+  satellite?.core
+    ? Object.values(satelliteAttachment(satellite).rows).map((row) =>
+        row.read(),
+      )
+    : [];
+
 export const changesFor = (declared, satellite) => ({
   ...changes,
   ...dnsAndKeys(declared).actions,

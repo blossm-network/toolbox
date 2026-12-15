@@ -615,8 +615,8 @@ describe("blossm project setup, for a network built around another's core", () =
 
     it("proves nothing, and stops, where the policy read afterwards is not one or is refused", async () => {
       for (const after of [
-        () => JSON.stringify({ leak: LEAK }),
-        () => JSON.stringify({ etag: "Sentinel-Etag" }),
+        () => JSON.stringify([{ leak: LEAK }]),
+        () => JSON.stringify({ bindings: null, etag: "Sentinel-Etag" }),
         () => {
           throw denied;
         },
@@ -753,8 +753,9 @@ describe("blossm project setup, for a network built around another's core", () =
         2,
       );
       for (const answer of [
-        { leak: LEAK },
-        { etag: "Sentinel-Etag" },
+        [{ leak: LEAK }],
+        { bindings: null, etag: "Sentinel-Etag" },
+        { bindings: { leak: LEAK } },
         { bindings: [{ role: ADMIN, members: member }] },
         [],
       ]) {
@@ -766,15 +767,27 @@ describe("blossm project setup, for a network built around another's core", () =
           2,
         );
       }
-      // A repository that holds no binding at all says none, and is taken
-      // for one whose bindings are not said: never for an empty policy.
+    });
+
+    it("is a policy that says no bindings, or an empty list of them: the role is not held, and neither is the leave to give it", async () => {
+      // As gcloud prints a policy nobody holds a role in: its etag alone.
       const empty = attachable(based());
       empty.core.bindings = [];
-      await held(
-        empty,
-        { [REPOSITORY]: READY, [READS]: UNFORMED, [AUTHORITY]: UNFORMED },
-        2,
-      );
+      const none = {
+        ...wanting,
+        [AUTHORITY]: NO_AUTHORITY,
+      };
+      await held(empty, none, 1);
+      for (const answer of [
+        { etag: "Sentinel-Etag" },
+        { etag: "Sentinel-Etag", version: 1 },
+        { bindings: [], etag: "Sentinel-Etag" },
+        {},
+      ]) {
+        const state = attachable(based());
+        state.faults[CORE_POLICY] = () => JSON.stringify(answer);
+        await held(state, none, 1);
+      }
     });
 
     it("is a policy open to everyone, or the build identity holding another role there: neither is ever mended", async () => {
