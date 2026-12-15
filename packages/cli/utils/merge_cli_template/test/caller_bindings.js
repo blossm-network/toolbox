@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { grants } from "@blossm/gcp-project-contract";
+import { grants, keyShapes } from "@blossm/gcp-project-contract";
 import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
 import directCallees, { readsRoles } from "../src/direct_callees.js";
@@ -250,6 +250,24 @@ describe("Caller bindings", () => {
         () => rendered({ procedure: "fact", keys: [key] }),
         /keys needs/,
       );
+    // Every use the project contract knows a key's shape for is one a
+    // deployment grants, and there is no other.
+    for (const use of Object.keys(keyShapes))
+      assert(
+        rendered({
+          procedure: "fact",
+          keys: [{ ring: "jwt", name: "access", use }],
+        }).some((line) => line.startsWith("kms keys global/jwt/access ")),
+        use,
+      );
+    assert.throws(
+      () =>
+        rendered({
+          procedure: "fact",
+          keys: [{ ring: "jwt", name: "access", use: "sign" }, {}],
+        }),
+      new RegExp(`a use of ${Object.keys(keyShapes).join(", ")}\\.$`),
+    );
   });
 
   it("grants read of the buckets a procedure uses, and no other", () => {

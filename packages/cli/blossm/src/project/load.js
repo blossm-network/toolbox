@@ -2,7 +2,14 @@ import fs from "fs";
 import path from "path";
 import yaml from "yaml";
 
-import { expectations, projectSetup } from "@blossm/gcp-project-contract";
+import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
+import {
+  expectations,
+  gateways,
+  projectSetup,
+  sharedKeys,
+  zoneOf,
+} from "@blossm/gcp-project-contract";
 import {
   buildServiceAccount,
   cloudRun,
@@ -109,6 +116,10 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
     // What the project is to be made with, where config.yaml says anything
     // of it: each choice, or null for one not yet made.
     const choices = config.vendors.cloud.gcp.projectSetup?.[env];
+    const places = found.map(({ file, config: procedure }) => ({
+      procedure,
+      at: path.relative(root, path.dirname(file)) || ".",
+    }));
     return {
       config,
       file: configFile,
@@ -122,9 +133,28 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
           : projectSetup(choices, `vendors.cloud.gcp.projectSetup.${env}`),
       registry: registry({ env, config }),
       build: buildServiceAccount({ env, config }),
-      procedures: found.map(({ file, config: procedure }) => {
+      // What the procedures share by name: the zone of the environment's
+      // domain, where one of them is a gateway, and the signing keys they
+      // declare between them. A zone or a domain that is not a name, and a
+      // key declared as no deployment would take it, are refused here.
+      shared: {
+        ...(places.some(({ procedure }) =>
+          gateways.includes(procedure.procedure),
+        ) && {
+          zone: zoneOf({
+            name: config.vendors.cloud.gcp.dnsZone,
+            domain:
+              typeof config.network == "string"
+                ? `${environmentPrefix(env, config)}${config.network}`
+                : undefined,
+          }),
+        }),
+        keys: sharedKeys(
+          places.map(({ procedure, at }) => ({ at, keys: procedure.keys })),
+        ),
+      },
+      procedures: places.map(({ procedure, at }) => {
         const store = storeKey(procedure.procedure);
-        const at = path.relative(root, path.dirname(file)) || ".";
         try {
           return {
             procedure,

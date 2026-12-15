@@ -111,6 +111,7 @@ const project = (network) => {
   return {
     ...gateway(),
     [`dns managed-zones describe ${zone} --project=${P}`]: {
+      name: zone,
       dnsName: `${PREFIX}${network}.`,
       visibility: "public",
       dnssecConfig: { state: "on" },

@@ -2387,12 +2387,447 @@ export const postgres = {
   handoff,
 };
 
-// Everything these commands know of a project, in the order setup sees to
-// it: the baseline first.
+// Everything these commands know of every project, in the order setup sees
+// to it: the baseline first.
 export const slices = { baseline, standing, postgres };
 
-// Everything setup may do to a project, in the order it does it.
+// Everything setup may do to any project, in the order it does it.
 export const changes = Object.assign(
   {},
   ...Object.values(slices).map(({ actions }) => actions),
 );
+
+// What a project holds for the procedures that are deployed to it to be
+// reached by name and to sign: the one public DNS zone of the environment's
+// domain, with DNSSEC on, the build identity's leave over that zone, and
+// the key rings and signing keys the procedures declare. Unlike the slices
+// above, what there is of it is the workspace's to say, so it is worked
+// out from that: `zone` is the zone's name and its domain where a gateway
+// is among the procedures, and `keys` the signing keys they declare, as
+// `sharedKeys` gives them.
+//
+// Setup makes the zone, the rings and the keys, and gives the one role. It
+// makes no record, no encryption key, no key of a stored secret and none
+// of an event store's own, and gives no role on a key: those are a
+// deployment's and `blossm secret create`'s. Nothing here changes, takes
+// away or replaces a zone, a ring or a key that is there: a key is
+// permanent, and one of another purpose or algorithm is in DRIFT for good.
+
+// What Cloud KMS takes for the name of a ring or a key, and for a location.
+const kmsName = /^[a-zA-Z0-9_-]{1,63}$/;
+const kmsLocation = /^[a-z][a-z0-9-]{0,62}$/;
+const nowhere = "global";
+
+// The keys one procedure declares, each held to what a deployment takes:
+// a ring, a name, a location where it is not `global`, and a use. `at` is
+// where the procedure is in its workspace. What an entry says wrongly is
+// never said back, only where it is.
+export const declaredKeys = (keys, at) => {
+  if (keys == null) return [];
+  if (!Array.isArray(keys)) throw new Error(`${at}: keys must be a list.`);
+  return keys.map((key, index) => {
+    const wrong = (field, must) =>
+      new Error(`${at}: keys[${index}]${field} must be ${must}.`);
+    if (!record(key)) throw wrong("", "a ring, a name and a use");
+    for (const field of ["ring", "name"])
+      if (!text(key[field]) || !kmsName.test(key[field]))
+        throw wrong(
+          `.${field}`,
+          "1 to 63 letters, digits, dashes and underscores",
+        );
+    if (
+      key.location !== undefined &&
+      (!text(key.location) || !kmsLocation.test(key.location))
+    )
+      throw wrong(".location", "a Cloud KMS location, such as us-east1");
+    if (!text(key.use) || !Object.hasOwn(keyShapes, key.use))
+      throw wrong(".use", `one of ${Object.keys(keyShapes).join(", ")}`);
+    return {
+      ring: key.ring,
+      name: key.name,
+      location: key.location ?? nowhere,
+      use: key.use,
+    };
+  });
+};
+const tuple = ({ location, ring, name }) => `${location}/${ring}/${name}`;
+const signs = ({ use }) => keyShapes[use] == keyShapes.sign;
+
+// The signing keys the procedures given declare between them, each once,
+// by location, ring and name, in that order. `procedures` are each where
+// one is and the `keys` it declares. A key that one entry signs or
+// verifies with and another encrypts or decrypts with is refused, since a
+// key is of one purpose for good, and so is one that signs in the ring of
+// the stored secrets.
+export const sharedKeys = (procedures) => {
+  const declared = procedures.flatMap(({ at, keys }) =>
+    declaredKeys(keys, at).map((key, index) => ({ ...key, at, index })),
+  );
+  const encrypting = new Set(declared.filter((key) => !signs(key)).map(tuple));
+  const signing = declared.filter(signs);
+  for (const key of signing) {
+    const where = `${key.at}: keys[${key.index}]`;
+    if (key.ring == secretsRing.name)
+      throw new Error(
+        `${where}.ring is ${secretsRing.name}, which holds the keys of stored secrets alone: a key that signs or verifies is kept in another ring.`,
+      );
+    if (encrypting.has(tuple(key)))
+      throw new Error(
+        `${where}.use signs or verifies with a key another entry encrypts or decrypts with: a key is of one purpose, for good.`,
+      );
+  }
+  const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  return [...new Map(signing.map((key) => [tuple(key), key])).values()]
+    .map(({ location, ring, name }) => ({ location, ring, name }))
+    .sort(
+      (a, b) =>
+        order(a.location, b.location) ||
+        order(a.ring, b.ring) ||
+        order(a.name, b.name),
+    );
+};
+
+// The zone config.yaml names, with the domain it is of: the environment's
+// prefix and the network. Either that is not a name is refused, and a zone
+// name that is wrong is not said back.
+export const zoneOf = ({ name, domain }) => {
+  if (!text(domain) || !dnsName.test(domain))
+    throw new Error(
+      "config.yaml's network, after its environment's prefix, must be a domain name in lower case, such as example.test.",
+    );
+  if (!text(name) || !zoneName.test(name))
+    throw new Error(
+      `config.yaml vendors.cloud.gcp.dnsZone must name the Cloud DNS zone of ${domain}: 1 to 63 lower case letters, digits and dashes, starting with a letter and ending with a letter or a digit.`,
+    );
+  return { name, domain };
+};
+
+// A policy as it is to be set for a member to hold a role outright: all of
+// it as it was read, its etag, version, audit configuration, conditions
+// and every other binding and member among them, with the member added
+// once to the binding of that role that has no condition, or in a binding
+// of its own where there is none. `held` where the member holds the role
+// already, and nothing for an answer that is not a policy or carries no
+// etag: one is set only under the etag it was read with.
+export const withRole = (policy, member, role) => {
+  if (!formed.policy(policy) || !text(policy.etag) || !policy.etag) return;
+  if (holds(policy, member, role)) return { held: true };
+  const next = structuredClone(policy);
+  const binding = (next.bindings ??= []).find(
+    (binding) => binding.role == role && !binding.condition,
+  );
+  if (binding) binding.members.push(member);
+  else next.bindings.push({ role, members: [member] });
+  return { policy: next };
+};
+
+// What whoever runs setup holds on the project, each outright, while it
+// makes or gives any of this: the first for any change, the second for the
+// zone and its policy, the third for a ring or a key.
+const reachRoles = {
+  any: "roles/browser",
+  dns: "roles/dns.admin",
+  kms: "roles/cloudkms.admin",
+};
+// What a field of an answer is held to: the value found, whether it is as
+// it is to be, and what is said where it is not. One that is not text says
+// nothing.
+const fields = (found, held) => {
+  if (!record(found)) return unformed;
+  const wrong = held
+    .filter(([, value, right]) => text(value) && !right(value))
+    .map(([, , , said]) => said);
+  if (wrong.length) return ["DRIFT", wrong.join(", ")];
+  const unsaid = held.filter(([, value]) => !text(value)).map(([name]) => name);
+  if (unsaid.length)
+    return ["UNKNOWN", `the answer does not say its ${unsaid.join(", ")}`];
+};
+const is = (expected) => (value) => value === expected;
+
+export const dnsAndKeys = ({ zone, keys = [] } = {}) => {
+  const dns = zone && zoneOf(zone);
+  for (const { location, ring, name } of keys)
+    if (
+      ![ring, name].every((value) => text(value) && kmsName.test(value)) ||
+      !text(location) ||
+      !kmsLocation.test(location) ||
+      ring == secretsRing.name
+    )
+      throw new Error("That is not a key project setup makes.");
+  const rings = [
+    ...new Map(
+      keys.map(({ location, ring }) => [
+        `${location}/${ring}`,
+        { location, ring },
+      ]),
+    ).values(),
+  ];
+  const within_ = ({ location }) =>
+    location == nowhere ? "" : ` in ${location}`;
+  const ringId = ({ location, ring }) => `kms:ring:${location}/${ring}`;
+  const keyId = (key) => `kms:key:${tuple(key)}`;
+  const ringName = ({ location, ring }, project) =>
+    `projects/${project}/locations/${location}/keyRings/${ring}`;
+  const keyName = (key, project) =>
+    `${ringName(key, project)}/cryptoKeys/${key.name}`;
+  const zoned = (verb) => ["dns", "managed-zones", verb, dns.name];
+  const ringed = (verb, { location, ring }) => [
+    "kms",
+    "keyrings",
+    verb,
+    ring,
+    `--location=${location}`,
+  ];
+  const keyed = (verb, { location, ring, name }) => [
+    "kms",
+    "keys",
+    verb,
+    name,
+    `--keyring=${ring}`,
+    `--location=${location}`,
+  ];
+  const { purpose, algorithm, create } = keyShapes.sign;
+
+  const rows = identified({
+    ...(dns && {
+      // Public, of the domain to the letter, and signed. One that is there
+      // and is not is in DRIFT: it is never changed or made again.
+      "dns:zone": {
+        capability: "dnsZone",
+        what: () => `DNS zone ${dns.name}`,
+        read: () => zoned("describe"),
+        decide: (found) =>
+          fields(found, [
+            ["name", found?.name, is(dns.name), "not the zone asked for"],
+            [
+              "DNS name",
+              found?.dnsName,
+              is(`${dns.domain}.`),
+              `not the zone of ${dns.domain}`,
+            ],
+            ["visibility", found?.visibility, is("public"), "not public"],
+            [
+              "DNSSEC state",
+              within(found?.dnssecConfig).state,
+              is("on"),
+              "DNSSEC is not on",
+            ],
+          ]),
+        absent: "dns:zone",
+        needs: api("dns"),
+      },
+      // The build identity's one role on the zone, outright: under a
+      // condition it is not held. It holds no other role there, and the
+      // zone's policy is not open to everyone.
+      "dns:zoneAdmin": policied({
+        capability: "buildZoneAdmin",
+        what: () => "build identity administers the zone",
+        read: () => zoned("get-iam-policy"),
+        of: "dns:zone",
+        who: "build",
+        roles: grants.build.zone,
+        needs: api("dns"),
+        decide: (policy, facts) => {
+          if (
+            (policy?.bindings ?? []).some((binding) =>
+              binding.members.some((member) => everyone.includes(member)),
+            )
+          )
+            return ["DRIFT", "its policy is open to the public"];
+          const member = members.build(facts);
+          const others = strays(policy, member, grants.build.zone);
+          if (others.length)
+            return ["DRIFT", `the build identity holds ${others.join(", ")}`];
+          const missing = lacking(policy, member, grants.build.zone);
+          if (missing.length)
+            return ["MISSING", `lacks ${missing.join(", ")}`, "dns:zoneAdmin"];
+        },
+      }),
+    }),
+    ...Object.fromEntries(
+      rings.flatMap((ring) => [
+        [
+          ringId(ring),
+          {
+            capability: "applicationKeys",
+            what: () => `key ring ${ring.ring}${within_(ring)}`,
+            read: () => ringed("describe", ring),
+            decide: (found, { project }) =>
+              fields(found, [
+                [
+                  "name",
+                  found?.name,
+                  is(ringName(ring, project)),
+                  "not this project's key ring",
+                ],
+              ]),
+            absent: ringId(ring),
+            needs: api("cloudkms"),
+          },
+        ],
+        ...keys
+          .filter((key) => ringId(key) == ringId(ring))
+          .map((key) => [
+            keyId(key),
+            {
+              capability: "applicationKeys",
+              what: () => `key ${key.ring}/${key.name}${within_(key)}`,
+              read: () => keyed("describe", key),
+              of: ringId(ring),
+              // Of a ring that is still to be made, nothing is read.
+              decide: (found, { project }) =>
+                found === undefined
+                  ? ["MISSING", "not there", keyId(key)]
+                  : fields(found, [
+                      [
+                        "name",
+                        found?.name,
+                        is(keyName(key, project)),
+                        "not this project's key",
+                      ],
+                      [
+                        "purpose",
+                        found?.purpose,
+                        is(purpose),
+                        `its purpose is not ${purpose}`,
+                      ],
+                      [
+                        "algorithm",
+                        within(found?.versionTemplate).algorithm,
+                        is(algorithm),
+                        `its algorithm is not ${algorithm}`,
+                      ],
+                    ]),
+              absent: keyId(key),
+              needs: api("cloudkms"),
+            },
+          ]),
+      ]),
+    ),
+  });
+
+  // Everything setup may do here, in the order it does it: the zone, the
+  // role on it, and then each ring with its keys after it. `asks` is the
+  // role whoever runs setup holds for it. The role on the zone is the one
+  // change that sets a policy: Cloud DNS has no command that adds to one.
+  // Its `kind` is `zone-policy`: the zone's policy is read afresh, and set
+  // as `merged` gives it, from a file `argv` is handed the place of.
+  const actions = Object.fromEntries([
+    ...(dns
+      ? [
+          [
+            "dns:zone",
+            {
+              kind: "gcloud",
+              does: `create the public DNS zone ${dns.name} of ${dns.domain}, with DNSSEC on`,
+              row: "dns:zone",
+              asks: reachRoles.dns,
+              argv: () => [
+                ...zoned("create"),
+                `--dns-name=${dns.domain}.`,
+                "--visibility=public",
+                "--dnssec-state=on",
+              ],
+            },
+          ],
+          [
+            "dns:zoneAdmin",
+            {
+              kind: "zone-policy",
+              does: `give the build identity ${grants.build.zone[0]} on the DNS zone ${dns.name}: its policy is read again and set under the etag just read, with <build-identity> added and nothing else changed`,
+              row: "dns:zoneAdmin",
+              who: "build",
+              asks: reachRoles.dns,
+              read: () => zoned("get-iam-policy"),
+              merged: (policy, member) =>
+                withRole(policy, member, grants.build.zone[0]),
+              argv: (facts, member, file) => [
+                ...zoned("set-iam-policy"),
+                `--policy-file=${file}`,
+              ],
+            },
+          ],
+        ]
+      : []),
+    ...rings.flatMap((ring) => [
+      [
+        ringId(ring),
+        {
+          kind: "gcloud",
+          does: `create the key ring ${ring.ring}${within_(ring)}, which is permanent`,
+          row: ringId(ring),
+          asks: reachRoles.kms,
+          argv: () => ringed("create", ring),
+        },
+      ],
+      ...keys
+        .filter((key) => ringId(key) == ringId(ring))
+        .map((key) => [
+          keyId(key),
+          {
+            kind: "gcloud",
+            does: `create the signing key ${key.ring}/${key.name}${within_(key)}, which is permanent`,
+            row: keyId(key),
+            asks: reachRoles.kms,
+            argv: () => [...keyed("create", key), ...create],
+          },
+        ]),
+    ]),
+  ]);
+
+  return {
+    rows,
+    actions,
+    // The rows of one key: its ring's, and its own.
+    of: (key) => [rows[ringId(key)], rows[keyId(key)]],
+    roles: Object.values(reachRoles),
+    // Asked for by what is to change: `planned` is every action that is.
+    authority: policied({
+      id: "dnsKeysAuthority",
+      capability: "operatorRoles",
+      what: () => "slice 6 setup authority",
+      read: things.project("get-iam-policy"),
+      decide: (policy, { account, changing, planned = [] }) =>
+        asked(
+          policy,
+          `user:${account}`,
+          [
+            ...new Set([
+              reachRoles.any,
+              ...planned
+                .filter((id) => Object.hasOwn(actions, id))
+                .map((id) => actions[id].asks),
+            ]),
+          ],
+          changing,
+        ),
+    }),
+    // What is said before anything is changed, and whenever a plan is
+    // made: every ring and key the procedures ask for, there already or
+    // not, since none can ever be taken back. It holds nothing but what
+    // the workspace says.
+    manifest: ({ project }) =>
+      keys.length
+        ? [
+            "Permanent KMS resources:",
+            ...rings.flatMap((ring) => [
+              `  ring ${ringName(ring, project)}`,
+              ...keys
+                .filter((key) => ringId(key) == ringId(ring))
+                .map(
+                  (key) =>
+                    `  key  ${keyName(key, project)} purpose ${purpose} algorithm ${algorithm}`,
+                ),
+            ]),
+          ]
+        : [],
+  };
+};
+
+// Everything setup may do to one project, in the order it does it: what it
+// may do to any, and then what the workspace has it do for the zone and
+// the keys given.
+export const changesFor = (declared) => ({
+  ...changes,
+  ...dnsAndKeys(declared).actions,
+});

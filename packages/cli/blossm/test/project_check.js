@@ -37,6 +37,10 @@ import {
   policy,
   ready,
   ACCESS,
+  JWT,
+  jwt,
+  ZONE,
+  ZONE_POLICY,
   VERIFIED,
   gateway,
   LEAK,
@@ -998,6 +1002,7 @@ describe("blossm project check", () => {
         "organization policy": "READY",
         // The command it routes to, which its deployment calls.
         [`runtime identity of ${session}/commands/start`]: "READY",
+        "key ring jwt": "READY",
         "key jwt/access": "READY",
       });
       // And that command's event store, with the database it is kept in.
@@ -1028,9 +1033,14 @@ describe("blossm project check", () => {
 
     it("checks a command's declared key against what a deployment's own step would make", async () => {
       const line = ACCESS;
+      const name = `${jwt}/cryptoKeys/access`;
       const key = (found) =>
         checked(`${session}/commands/start`, {
-          answers: { ...ready(), ...(found && { [line]: found }) },
+          answers: {
+            ...ready(),
+            [JWT]: { name: jwt },
+            ...(found && { [line]: { name, ...found } }),
+          },
         }).then(({ by }) => by["key jwt/access"]);
       // The very flags a deployment's own steps make each kind of key
       // with, and what a key made with them is described as.
@@ -1376,6 +1386,188 @@ describe("blossm project check", () => {
     it("no procedure, or a path that holds none", async () => {
       await refused({}, /--for/);
       await refused({ target: "services/nowhere" }, /no blossm\.yaml/);
+    });
+  });
+
+  // The rows setup makes its changes by are the rows check reads by: one
+  // rule, said once, in the contract.
+  describe("the zone and the keys procedures share by name", () => {
+    const target = `${session}/command_gateway`;
+    const other = "user:someone-else@example.com";
+
+    it("are READY in a project made by hand, with more in it than is asked for", async () => {
+      const answers = gateway();
+      // Others hold what they hold on the zone, the build identity holds
+      // its role beside one under a condition, and a description, name
+      // servers and versions are the zone's and the key's own.
+      answers[ZONE_POLICY] = {
+        version: 3,
+        etag: "BwXyz=",
+        bindings: [
+          { role: "roles/owner", members: [other] },
+          {
+            role: "roles/dns.admin",
+            members: [builder],
+            condition: { title: "t", expression: "true" },
+          },
+          { role: "roles/dns.admin", members: [other, builder] },
+        ],
+      };
+      Object.assign(answers[ZONE], {
+        description: "made by hand",
+        nameServers: ["ns-cloud-a1.googledomains.com."],
+        dnssecConfig: { state: "on", nonExistence: "nsec3", kind: "x" },
+      });
+      Object.assign(answers[ACCESS], {
+        primary: { state: "ENABLED" },
+        labels: { made: "by-hand" },
+      });
+      Object.assign(answers[JWT], { createTime: "2026-01-01T00:00:00Z" });
+      const { by } = await checked(target, { answers });
+      for (const what of [
+        "DNS zone example-development",
+        "build identity administers the zone",
+        "key ring jwt",
+        "key jwt/access",
+      ])
+        assert.deepEqual([by[what].status, by[what].detail], ["READY", ""]);
+    });
+
+    it("are held to what setup would make, and never called DRIFT for what an answer leaves unsaid", async () => {
+      for (const [line, change, what, status, detail] of [
+        [
+          ZONE,
+          (zone) => (zone.visibility = "private"),
+          "DNS zone example-development",
+          "DRIFT",
+          "not public",
+        ],
+        [
+          ZONE,
+          (zone) => (zone.dnssecConfig.state = "off"),
+          "DNS zone example-development",
+          "DRIFT",
+          "DNSSEC is not on",
+        ],
+        [
+          ZONE,
+          (zone) => delete zone.dnssecConfig,
+          "DNS zone example-development",
+          "UNKNOWN",
+          "the answer does not say its DNSSEC state",
+        ],
+        [
+          ZONE_POLICY,
+          (policy) =>
+            policy.bindings.push({
+              role: "roles/dns.reader",
+              members: ["allUsers"],
+            }),
+          "build identity administers the zone",
+          "DRIFT",
+          "its policy is open to the public",
+        ],
+        [
+          ZONE_POLICY,
+          (policy) =>
+            policy.bindings.push({
+              role: "roles/dns.peer",
+              members: [builder],
+            }),
+          "build identity administers the zone",
+          "DRIFT",
+          "the build identity holds roles/dns.peer",
+        ],
+        [
+          ZONE_POLICY,
+          (policy) => (policy.bindings = []),
+          "build identity administers the zone",
+          "MISSING",
+          "lacks roles/dns.admin",
+        ],
+        [
+          ZONE_POLICY,
+          (policy) => (policy.bindings = "all"),
+          "build identity administers the zone",
+          "UNKNOWN",
+          "the answer is not in the form expected",
+        ],
+        [
+          JWT,
+          (ring) =>
+            (ring.name = "projects/another/locations/global/keyRings/jwt"),
+          "key ring jwt",
+          "DRIFT",
+          "not this project's key ring",
+        ],
+        [
+          ACCESS,
+          (key) => delete key.versionTemplate,
+          "key jwt/access",
+          "UNKNOWN",
+          "the answer does not say its algorithm",
+        ],
+      ]) {
+        const answers = structuredClone(gateway());
+        change(answers[line]);
+        const { by } = await checked(target, { answers });
+        assert.deepEqual([by[what].status, by[what].detail], [status, detail]);
+      }
+      // A zone that is not there is MISSING, and its policy is not read.
+      const { [ZONE]: gone, [ZONE_POLICY]: unread, ...answers } = gateway();
+      const { by, ran } = await checked(target, { answers });
+      assert.equal(by["DNS zone example-development"].status, "MISSING");
+      assert.equal(by["build identity administers the zone"].status, "MISSING");
+      assert(
+        !ran.some(
+          (args) =>
+            args.includes("managed-zones") && args.includes("get-iam-policy"),
+        ),
+      );
+      assert(gone && unread);
+    });
+
+    it("are refused, with nothing read, where config.yaml names no zone or a procedure declares a key that is none", async () => {
+      for (const [change, message] of [
+        [
+          (config) => delete config.vendors.cloud.gcp.dnsZone,
+          /^config\.yaml vendors\.cloud\.gcp\.dnsZone must name the Cloud DNS zone of development\.example\.network: /,
+        ],
+        [
+          (config) => (config.vendors.cloud.gcp.dnsZone = "Not_A_Zone"),
+          /^config\.yaml vendors\.cloud\.gcp\.dnsZone must name the Cloud DNS zone of /,
+        ],
+        [
+          (config, dir) => {
+            const file = path.join(dir, session, "commands/start/blossm.yaml");
+            fs.writeFileSync(
+              file,
+              fs
+                .readFileSync(file, "utf8")
+                .replace("use: sign", "use: Not_A_Use"),
+            );
+          },
+          new RegExp(
+            `^${session}/commands/start: keys\\[0\\]\\.use must be one of sign, verify, encrypt, decrypt\\.$`,
+          ),
+        ],
+      ]) {
+        const { run, ran } = stand(gateway());
+        await assert.rejects(
+          check({ target, env: "development", cwd: workspace(change), run }),
+          (error) =>
+            error instanceof Refusal &&
+            message.test(error.message) &&
+            !/Not_A/.test(error.message),
+        );
+        assert.deepEqual(ran, []);
+      }
+      // A procedure with no gateway among those it calls needs no zone.
+      const cwd = workspace(
+        (config) => delete config.vendors.cloud.gcp.dnsZone,
+      );
+      const { by } = await checked(`${session}/event_store`, { cwd });
+      assert(!Object.keys(by).some((what) => what.startsWith("DNS zone")));
     });
   });
 

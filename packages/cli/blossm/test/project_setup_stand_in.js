@@ -1,6 +1,9 @@
+import fs from "node:fs";
+
 import {
   apis,
   baseline,
+  dnsAndKeys,
   postgres,
   standing,
 } from "@blossm/gcp-project-contract";
@@ -63,6 +66,15 @@ import {
 // very buffer setup handed over, which setup clears: it copies nothing.
 // A secret carries an etag that changes whenever its labels do, and a
 // label is changed under an etag only while that is still the secret's.
+//
+// For what procedures share it holds the managed zones, each with its DNS
+// name, its visibility, its DNSSEC state and a policy that carries an etag
+// and whatever else it was set with; and the keys, by location, ring and
+// name, each with its purpose and algorithm, in the rings it already
+// held. A zone's policy is set whole, from the file the command names,
+// which is read there and then: the file is to be this user's alone, the
+// policy in it to carry the etag the zone's policy has, and what it holds
+// becomes the zone's policy, bindings, conditions and all.
 export const OPERATOR = "setup-operator@example.test";
 export const member = `user:${OPERATOR}`;
 // The two identities every project has, as a policy names the first.
@@ -104,7 +116,12 @@ export const made = () => ({
   // What the operator holds on the project outright, and every other
   // binding of the project's policy.
   roles: [
-    ...new Set([...baseline.roles, ...standing.roles, ...postgres.roles]),
+    ...new Set([
+      ...baseline.roles,
+      ...standing.roles,
+      ...postgres.roles,
+      ...dnsAndKeys().roles,
+    ]),
   ],
   bindings: [
     { role: "roles/owner", members: ["user:project-owner@example.test"] },
@@ -125,6 +142,14 @@ export const made = () => ({
   logins: {},
   // What is known of each input a command was handed, in their order.
   inputs: [],
+  // By name, each with its `dnsName`, `visibility`, `dnssec`, the
+  // bindings of its policy, that policy's `etag` as a count and whatever
+  // `more` the policy holds.
+  zones: {},
+  // By `<location>/<ring>/<name>`, each with its `purpose` and `algorithm`.
+  keys: {},
+  // What is known of each file a policy was set from, in their order.
+  files: [],
 });
 
 // The same project with no API on at all.
@@ -137,7 +162,7 @@ export const reads = [...bootstrap, REPOSITORY];
 // And every read of one look at a project, in the order they are made, for
 // what the project then has on and holds: the policy of a thing that is not
 // there is not read, nor anything of an API that is off.
-export const looks = (state, stores = []) => {
+export const looks = (state, stores = [], reach = {}) => {
   const known = state.apis.includes(apis.quota[0]);
   const on = (name) => known && state.apis.includes(name);
   const of = (line) => `${line} --project=${P}`;
@@ -207,8 +232,38 @@ export const looks = (state, stores = []) => {
           : []),
       ];
     }),
+    // The zone and its policy, and then each ring with its keys after it.
+    ...(reach.zone && on(DNS)
+      ? [
+          of(`dns managed-zones describe ${reach.zone}`),
+          ...(state.zones[reach.zone]
+            ? [of(`dns managed-zones get-iam-policy ${reach.zone}`)]
+            : []),
+        ]
+      : []),
+    ...(on(KMS)
+      ? ringsOf(reach.keys ?? []).flatMap(([location, ring]) => [
+          of(`kms keyrings describe ${ring} --location=${location}`),
+          ...(state.rings[`${location}/${ring}`]
+            ? reach.keys
+                .filter((key) => key.startsWith(`${location}/${ring}/`))
+                .map((key) =>
+                  of(
+                    `kms keys describe ${key.split("/")[2]} --keyring=${ring} --location=${location}`,
+                  ),
+                )
+            : []),
+        ])
+      : []),
   ];
 };
+// The rings of some keys, each said as `<location>/<ring>/<name>`, once
+// each and in the keys' order.
+const ringsOf = (keys) =>
+  [...new Set(keys.map((key) => key.split("/").slice(0, 2).join("/")))].map(
+    (ring) => ring.split("/"),
+  );
+const DNS = "dns.googleapis.com";
 const SQL = "sqladmin.googleapis.com";
 const SECRETMANAGER = "secretmanager.googleapis.com";
 // The instance, and what each kind of store has on it, written out here
@@ -264,6 +319,34 @@ const REGISTRY = "artifactregistry.googleapis.com";
 const IAM = "iam.googleapis.com";
 const STORAGE = "storage.googleapis.com";
 const KMS = "cloudkms.googleapis.com";
+// The key every signing key is made as, written out here.
+export const SIGNING = {
+  purpose: "ASYMMETRIC_SIGN",
+  algorithm: "PQ_SIGN_ML_DSA_65",
+};
+// A zone as setup makes one, and its policy's etag as a read says it.
+export const zoned = (dnsName) => ({
+  dnsName,
+  visibility: "public",
+  dnssec: "on",
+  bindings: [],
+  etag: 1,
+});
+export const zoneEtag = (zone) => `ZETAG${zone.etag}`;
+// A project given the zone, the build identity's role on it and the keys,
+// each said as `<location>/<ring>/<name>`, as setup would leave it.
+export const reached = (state, { zone, dnsName, keys = [] }) => {
+  if (zone)
+    state.zones[zone] = {
+      ...zoned(dnsName),
+      bindings: [{ role: "roles/dns.admin", members: [builder] }],
+      etag: 2,
+    };
+  for (const [location, ring] of ringsOf(keys))
+    state.rings[`${location}/${ring}`] = { bindings: [] };
+  for (const key of keys) state.keys[key] = { ...SIGNING };
+  return state;
+};
 const off = (name) =>
   failure(
     `PERMISSION_DENIED: An API has not been used in project ${P} before or it is disabled. reason: SERVICE_DISABLED service: ${name}`,
@@ -477,6 +560,15 @@ export const bucketExists = failure(
   "HTTPError 409: Your previous request to create the named bucket succeeded and you already own it",
 );
 export const ringExists = failure("ALREADY_EXISTS: KeyRing already exists");
+// Assumed likewise of a zone and a key.
+const noZone = failure(
+  "HTTPError 404: The 'parameters.managedZone' resource named 'zone' does not exist.",
+);
+const noKey = failure("NOT_FOUND: CryptoKey not found");
+export const zoneExists = failure(
+  "HTTPError 409: The resource 'entity.managedZone' named 'zone' already exists",
+);
+export const keyExists = failure("ALREADY_EXISTS: CryptoKey already exists");
 // As a policy says it when another changed it first.
 export const aborted = failure(
   "ABORTED: There were concurrent policy changes. HTTPError 409",
@@ -672,10 +764,63 @@ const answer = (state, args, line) => {
       if (verb == "get-iam-policy") return policy(ring, noRing);
       if (verb == "describe") {
         if (!ring) throw noRing;
+        // One whose `project` is null here is one the answer does not name.
         return found({
-          name: `projects/${ring.project ?? P}/locations/${location}/keyRings/${name}`,
+          ...(ring.project !== null && {
+            name: `projects/${ring.project ?? P}/locations/${location}/keyRings/${name}`,
+          }),
         });
       }
+    }
+    // Assumed: what the Cloud KMS API documents for a key. One whose
+    // `project`, `purpose` or `algorithm` is null here is one the answer
+    // says nothing of.
+    if (words == "kms keys " && verb == "describe") {
+      needs(KMS);
+      const [location, ring] = [flag(args, "location"), flag(args, "keyring")];
+      if (!state.rings[`${location}/${ring}`]) throw noRing;
+      const key = state.keys[`${location}/${ring}/${name}`];
+      if (!key) throw noKey;
+      return found({
+        ...(key.project !== null && {
+          name: `projects/${key.project ?? P}/locations/${location}/keyRings/${ring}/cryptoKeys/${name}`,
+        }),
+        ...(key.purpose !== null && { purpose: key.purpose }),
+        createTime: "2026-01-01T00:00:00Z",
+        versionTemplate: {
+          protectionLevel: "SOFTWARE",
+          ...(key.algorithm !== null && { algorithm: key.algorithm }),
+        },
+      });
+    }
+    // Assumed: what the Cloud DNS API documents for a managed zone, and a
+    // policy that always carries its etag and version. A zone whose
+    // `dnssec` is null here is one that says nothing of DNSSEC.
+    if (words == "dns managed-zones ") {
+      needs(DNS);
+      const zone = state.zones[name];
+      if (!zone) throw noZone;
+      if (verb == "get-iam-policy")
+        return JSON.stringify({
+          ...zone.more,
+          ...(zone.bindings.length && { bindings: zone.bindings }),
+          etag: zoneEtag(zone),
+          version: zone.version ?? 1,
+        });
+      if (verb == "describe")
+        return found({
+          kind: "dns#managedZone",
+          name: zone.name ?? name,
+          dnsName: zone.dnsName,
+          visibility: zone.visibility,
+          ...(zone.dnssec !== null && {
+            dnssecConfig: {
+              kind: "dns#managedZoneDnsSecConfig",
+              state: zone.dnssec,
+            },
+          }),
+          nameServers: ["ns-cloud-a1.googledomains.com."],
+        });
     }
   }
   throw new Error(`The stand-in has no answer for: gcloud ${line}`);
@@ -843,6 +988,77 @@ const change = (state, args, line, input) => {
       const key = `${flag(args, "location")}/${name}`;
       if (state.rings[key]) throw ringExists;
       state.rings[key] = { bindings: [] };
+    };
+  // A key is of the purpose and the algorithm the command asks for, in a
+  // ring that is there. Assumed: it cannot be made twice.
+  if (
+    line.startsWith("kms keys create ") &&
+    takes(args, "keyring", "location", "purpose", "default-algorithm")
+  )
+    return () => {
+      if (!state.apis.includes(KMS)) throw off(KMS);
+      const ring = `${flag(args, "location")}/${flag(args, "keyring")}`;
+      if (!state.rings[ring]) throw noRing;
+      if (state.keys[`${ring}/${name}`]) throw keyExists;
+      const purpose = {
+        "asymmetric-signing": "ASYMMETRIC_SIGN",
+        encryption: "ENCRYPT_DECRYPT",
+      }[flag(args, "purpose")];
+      if (!purpose) throw failure("INVALID_ARGUMENT: a purpose is required");
+      state.keys[`${ring}/${name}`] = {
+        purpose,
+        algorithm:
+          flag(args, "default-algorithm")?.toUpperCase().replaceAll("-", "_") ??
+          "GOOGLE_SYMMETRIC_ENCRYPTION",
+      };
+    };
+  // A zone is as the command asks for it, and no more: public unless it
+  // says otherwise, and unsigned unless it says to sign. Assumed: it
+  // cannot be made twice.
+  if (
+    line.startsWith("dns managed-zones create ") &&
+    takes(args, "dns-name", "visibility", "dnssec-state")
+  )
+    return () => {
+      if (!state.apis.includes(DNS)) throw off(DNS);
+      if (state.zones[name]) throw zoneExists;
+      state.zones[name] = {
+        ...zoned(flag(args, "dns-name")),
+        visibility: flag(args, "visibility") ?? "public",
+        dnssec: flag(args, "dnssec-state") ?? "off",
+      };
+    };
+  // A zone's policy, set whole from a file. Assumed: Cloud DNS refuses one
+  // whose etag is not the policy's own, and takes what it is handed as the
+  // whole of the policy. One with no etag would be taken whatever had
+  // changed, which setup is never to ask.
+  if (
+    line.startsWith("dns managed-zones set-iam-policy ") &&
+    takes(args, "policy-file")
+  )
+    return () => {
+      if (!state.apis.includes(DNS)) throw off(DNS);
+      const zone = state.zones[name];
+      if (!zone) throw noZone;
+      const file = flag(args, "policy-file");
+      const mode = fs.statSync(file).mode & 0o777;
+      state.files.push({ file, mode });
+      if (mode != 0o600)
+        throw new Error(
+          "The stand-in was asked wrongly: a policy others can read",
+        );
+      const {
+        bindings = [],
+        etag,
+        version,
+        ...more
+      } = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (etag === undefined)
+        throw new Error(
+          "The stand-in was asked wrongly: a policy with no etag",
+        );
+      if (etag != zoneEtag(zone)) throw aborted;
+      Object.assign(zone, { bindings, version, more, etag: zone.etag + 1 });
     };
   if (line.startsWith(`${ENABLE} `))
     return () => {

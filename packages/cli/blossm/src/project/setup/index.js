@@ -5,7 +5,8 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import yaml from "yaml";
 
 import {
-  changes,
+  changesFor,
+  dnsAndKeys,
   fixed,
   identities,
   names,
@@ -290,6 +291,8 @@ export const setup = async ({
   // Whether this run makes the instance: it is then held to everything
   // config.yaml chooses, where one that was there is adopted as it is.
   let making = false;
+  // Whether the rings and keys the procedures ask for have been said.
+  let listed = false;
   const inspect = async () => {
     const loaded = load({ target, env, project, cwd });
     const registry = names.registry(loaded.region, loaded.project);
@@ -318,6 +321,14 @@ export const setup = async ({
       refuse(
         "--confirm-sql-roles is given only where config.yaml keeps a store in PostgreSQL.",
       );
+    // A ring and a key are permanent, so every one the procedures ask for
+    // is said, there already or not, before anything is asked of the
+    // project and so before anything is changed.
+    if (!listed) {
+      const permanent = dnsAndKeys(loaded.shared).manifest(loaded);
+      if (permanent.length) log(permanent.join("\n"));
+      listed = true;
+    }
     const gcloud = reader({
       projects: [loaded.project],
       account,
@@ -345,17 +356,21 @@ export const setup = async ({
   const { stores = [], choices } = sql;
   const here = { project: loaded.project, region: loaded.region };
   making = found.planned.includes("sqlInstance");
+  // Everything setup may do to this project, for this workspace.
+  const changes = changesFor(loaded.shared);
   change = mutator({
     ...here,
     account,
     number: found.number,
     choices,
+    shared: loaded.shared,
     ...(run && { run }),
     ...(random && { random }),
   });
   const how = {
     ...here,
     stores,
+    changes,
     shown: change.shown,
     path: `vendors.cloud.gcp.computeUrlIds.${env}`,
     panel: making
