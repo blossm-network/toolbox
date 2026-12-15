@@ -3446,7 +3446,7 @@ describe("blossm project check", () => {
         .map(([id]) => id),
       // Reported only where config.yaml has the switches of the service
       // network, which these workspaces do not: see project_network.js.
-      ["serviceNetwork", "redisCache", "redisSecrets"],
+      ["serviceNetwork", "redisCache", "redisSecrets", "fixedEgress"],
     );
   });
 

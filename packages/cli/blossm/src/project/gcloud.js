@@ -142,6 +142,21 @@ export const reads = {
     grants.operator.network[0],
     "compute.firewalls.get",
   ),
+  // Fixed outbound: the network's routes, the router and its NAT. The
+  // regional address is read by the same words as a global one, which
+  // the same role reads with compute.addresses.get.
+  "compute routes list": read(
+    grants.operator.network[0],
+    "compute.routes.list",
+  ),
+  "compute routers describe": read(
+    grants.operator.network[0],
+    "compute.routers.get",
+  ),
+  "compute routers nats describe": read(
+    grants.operator.network[0],
+    "compute.routers.get",
+  ),
   // Which of a network's ranges are peered with Google's services.
   "services vpc-peerings list": read(
     "roles/servicenetworking.viewer",

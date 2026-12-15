@@ -25,6 +25,10 @@ export const CONNECTION = "blossm-redis-connection";
 export const AUTH = "blossm-redis-auth";
 export const ALLOW = "blossm-redis-egress";
 export const DENY = "blossm-private-egress-deny";
+// The router, the regional address and the NAT of fixed outbound, which
+// share one name, and the address Google is taken to give.
+export const EGRESS = "blossm-egress";
+export const EGRESS_ADDRESS = "203.0.113.45";
 // The range whoever runs setup gives for the subnet, in tests, and the one
 // Google is taken to choose for its services.
 export const RANGE = "10.20.0.0/24";
@@ -32,6 +36,15 @@ export const SERVICES_RANGE = "10.240.7.0";
 const link = (path) =>
   `https://www.googleapis.com/compute/v1/projects/${P}/${path}`;
 const networkLink = link(`global/networks/${VPC}`);
+const gateway = link("global/gateways/default-internet-gateway");
+// The route a network made in custom mode is taken to be made with.
+export const defaultRoute = (network) => ({
+  name: `default-route-${network}`,
+  network,
+  destRange: "0.0.0.0/0",
+  priority: 1000,
+  gateway: true,
+});
 
 export const networkState = () => ({
   // By name, each with its `auto` and its `peerings`.
@@ -44,6 +57,14 @@ export const networkState = () => ({
   connections: [],
   // By name, as the command that made each asked for it.
   firewalls: {},
+  // Each with its `network`, `destRange`, `priority`, and `gateway` where
+  // it is to the internet, or `hop` where it is to another place.
+  routes: [],
+  // By `<region>/<name>`, each with its `network` and its NATs by name.
+  routers: {},
+  // The regional addresses, by `<region>/<name>`, each with its `tier`
+  // and the `users` it is in use by.
+  regional: {},
   // By `<region>/<name>`. One is CREATING for as many reads of it as its
   // `pending`, which it is made with as `caching` says.
   caches: {},
@@ -102,6 +123,19 @@ const address = (name, made) => ({
   network: link(`global/networks/${made.network}`),
   selfLink: link(`global/addresses/${name}`),
 });
+const regional = (key, made) => {
+  const [region, name] = key.split("/");
+  return {
+    name,
+    selfLink: link(`regions/${region}/addresses/${name}`),
+    region: link(`regions/${region}`),
+    address: made.address,
+    addressType: "EXTERNAL",
+    networkTier: made.tier,
+    status: made.users.length ? "IN_USE" : "RESERVED",
+    ...(made.users.length && { users: made.users }),
+  };
+};
 const subnet = (key, made) => ({
   name: key.split("/")[1],
   network: link(`global/networks/${made.network}`),
@@ -172,6 +206,70 @@ export const networkAnswer = (state, args) => {
       Object.entries(state.addresses).map(([name, made]) =>
         address(name, made),
       ),
+    );
+  }
+  if (words == "compute routes list" && takes(args)) {
+    needs(COMPUTE);
+    return found(
+      state.routes.map((made) => ({
+        name: made.name,
+        network: link(`global/networks/${made.network}`),
+        destRange: made.destRange,
+        priority: made.priority,
+        ...(made.tags && { tags: made.tags }),
+        ...(made.gateway
+          ? { nextHopGateway: gateway }
+          : { nextHopIp: made.hop }),
+      })),
+    );
+  }
+  if (words == `compute routers describe ${name}` && takes(args, "region")) {
+    needs(COMPUTE);
+    const key = `${flag(args, "region")}/${name}`;
+    const made = state.routers[key];
+    return found(
+      made && {
+        name,
+        selfLink: link(`regions/${key.split("/")[0]}/routers/${name}`),
+        region: link(`regions/${key.split("/")[0]}`),
+        network: link(`global/networks/${made.network}`),
+      },
+    );
+  }
+  if (
+    words == `compute addresses describe ${name}` &&
+    takes(args, "region") &&
+    flag(args, "region")
+  ) {
+    needs(COMPUTE);
+    const key = `${flag(args, "region")}/${name}`;
+    return found(state.regional[key] && regional(key, state.regional[key]));
+  }
+  // Assumed: a NAT of a router that is not there is not there either.
+  if (
+    words == `compute routers nats describe ${name}` &&
+    takes(args, "router", "region")
+  ) {
+    needs(COMPUTE);
+    const region = flag(args, "region");
+    const made = state.routers[`${region}/${flag(args, "router")}`]?.nats[name];
+    return found(
+      made && {
+        name,
+        type: "PUBLIC",
+        natIpAllocateOption: "MANUAL_ONLY",
+        natIps: made.pool.map((address) =>
+          link(`regions/${region}/addresses/${address}`),
+        ),
+        sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+        subnetworks: made.subnets.map((subnet) => ({
+          name: link(`regions/${region}/subnetworks/${subnet}`),
+          sourceIpRangesToNat: ["ALL_IP_RANGES"],
+        })),
+        endpointTypes: made.endpoints,
+        minPortsPerVm: made.ports,
+        ...(made.logging && { logConfig: { enable: true, filter: "ALL" } }),
+      },
     );
   }
   if (words == `compute firewall-rules describe ${name}` && takes(args)) {
@@ -296,6 +394,71 @@ export const networkChange = (state, args, line, input, kept) => {
         auto: flag(args, "subnet-mode") != "custom",
         peerings: [],
       };
+      state.routes.push(defaultRoute(name));
+    };
+  if (
+    words == `compute routers create ${name}` &&
+    takes(args, "region", "network")
+  )
+    return () => {
+      needs(COMPUTE);
+      const key = `${flag(args, "region")}/${name}`;
+      if (state.routers[key]) throw networkExists;
+      if (!state.networks[flag(args, "network")]) throw gone;
+      state.routers[key] = { network: flag(args, "network"), nats: {} };
+    };
+  // Assumed: asked for no address, Google gives one.
+  if (
+    words == `compute addresses create ${name}` &&
+    takes(args, "region", "network-tier") &&
+    flag(args, "region")
+  )
+    return () => {
+      needs(COMPUTE);
+      const key = `${flag(args, "region")}/${name}`;
+      if (state.regional[key]) throw networkExists;
+      state.regional[key] = {
+        address: EGRESS_ADDRESS,
+        tier: flag(args, "network-tier"),
+        users: [],
+      };
+    };
+  // Assumed: the address it is given is then in use by the router.
+  if (
+    words == `compute routers nats create ${name}` &&
+    takes(
+      args,
+      ...["router", "region", "nat-external-ip-pool"],
+      ...["nat-custom-subnet-ip-ranges", "endpoint-types", "min-ports-per-vm"],
+    )
+  )
+    return () => {
+      needs(COMPUTE);
+      const region = flag(args, "region");
+      const router = state.routers[`${region}/${flag(args, "router")}`];
+      if (!router) throw gone;
+      if (router.nats[name]) throw networkExists;
+      const pool = flag(args, "nat-external-ip-pool").split(",");
+      if (!pool.every((address) => state.regional[`${region}/${address}`]))
+        throw gone;
+      const subnets = flag(args, "nat-custom-subnet-ip-ranges")
+        .split(",")
+        .map((range) => {
+          const [subnet, which] = range.split(":");
+          if (which != "ALL") throw wrong("a NAT of only some ranges");
+          if (!state.subnets[`${region}/${subnet}`]) throw gone;
+          return subnet;
+        });
+      router.nats[name] = {
+        pool,
+        subnets,
+        endpoints: flag(args, "endpoint-types").split(","),
+        ports: Number(flag(args, "min-ports-per-vm")),
+      };
+      for (const address of pool)
+        state.regional[`${region}/${address}`].users.push(
+          link(`regions/${region}/routers/${flag(args, "router")}`),
+        );
     };
   if (
     words == `compute networks subnets create ${name}` &&
@@ -446,11 +609,8 @@ export const networkChange = (state, args, line, input, kept) => {
 export const cached = (state, { range = RANGE, region = R } = {}) => {
   state.apis = [...new Set([...state.apis, COMPUTE, REDIS, NETWORKING])];
   const peering = "servicenetworking-googleapis-com";
-  state.networks[VPC] = {
-    auto: false,
-    peerings: [{ name: peering, state: "ACTIVE" }],
-  };
-  state.subnets[`${region}/${VPC}`] = { network: VPC, range, access: true };
+  shared(state, { range, region });
+  state.networks[VPC].peerings.push({ name: peering, state: "ACTIVE" });
   state.addresses[PSA] = {
     address: SERVICES_RANGE,
     prefixLength: 24,
@@ -504,6 +664,38 @@ export const cached = (state, { range = RANGE, region = R } = {}) => {
       versions: [{ number: 1, state: "ENABLED" }],
       bindings: [],
     };
+  return state;
+};
+// The network and its subnet alone, as either switch would leave them.
+const shared = (state, { range = RANGE, region = R } = {}) => {
+  if (state.networks[VPC]) return state;
+  state.networks[VPC] = { auto: false, peerings: [] };
+  state.routes.push(defaultRoute(VPC));
+  state.subnets[`${region}/${VPC}`] = { network: VPC, range, access: true };
+  return state;
+};
+
+// A project with the whole of what the fixed outbound switch asks for, as
+// setup would leave it.
+export const egressed = (state, { range = RANGE, region = R } = {}) => {
+  state.apis = [...new Set([...state.apis, COMPUTE, REDIS])];
+  shared(state, { range, region });
+  state.routers[`${region}/${EGRESS}`] = {
+    network: VPC,
+    nats: {
+      [EGRESS]: {
+        pool: [EGRESS],
+        subnets: [VPC],
+        endpoints: ["ENDPOINT_TYPE_VM"],
+        ports: 64,
+      },
+    },
+  };
+  state.regional[`${region}/${EGRESS}`] = {
+    address: EGRESS_ADDRESS,
+    tier: "PREMIUM",
+    users: [link(`regions/${region}/routers/${EGRESS}`)],
+  };
   return state;
 };
 export { networkLink };

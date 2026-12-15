@@ -22,6 +22,7 @@ import {
   COMPUTE,
   CONNECTION,
   DENY,
+  EGRESS,
   NETWORKING,
   PSA,
   RANGE,
@@ -29,6 +30,7 @@ import {
   SERVICES_RANGE,
   VPC,
   cached,
+  egressed,
 } from "./project_network_stand_in.js";
 import {
   BILLING,
@@ -107,6 +109,13 @@ const ACTIONS = [
   "cache:redis-material:connection",
   "cache:redis-material:auth",
 ];
+// What an off fixed outbound switch may have left, which is looked for
+// whenever the block is there and the switch is off.
+const EGRESS_AUDIT = ["network:egress-address", "network:egress-nat"];
+const EGRESS_READS = [
+  `compute addresses describe ${EGRESS}`,
+  `compute routers nats describe ${EGRESS}`,
+];
 const ROWS = [
   "network:apis",
   "operatorNetworkRoles",
@@ -122,6 +131,7 @@ const ROWS = [
   `cache:redis-secret-admin:${AUTH}`,
   "cache:redis",
   "cache:redis-material",
+  ...EGRESS_AUDIT,
   "serviceNetworkAuthority",
 ];
 const slice7 = ({ id }) =>
@@ -458,7 +468,13 @@ describe("blossm project setup and check, for the service network and Redis", ()
       // Nothing of an API that is off is read: only the two secrets.
       assert.deepEqual(
         result.lines.filter(networked).map((line) => line.split(" --")[0]),
-        [`secrets describe ${CONNECTION}`, `secrets describe ${AUTH}`],
+        [
+          `secrets describe ${CONNECTION}`,
+          `secrets describe ${AUTH}`,
+          // What fixed outbound may have left: not proved while its API
+          // is off, which holds nothing back.
+          ...EGRESS_READS,
+        ],
       );
       assert.deepEqual(result.changes(), []);
       assert.equal(JSON.stringify(state), kept);
@@ -1243,13 +1259,16 @@ describe("blossm project setup and check, for the service network and Redis", ()
       assert.equal(result.code, 0, result.text);
       assert.deepEqual(statuses(result), {
         operatorNetworkRoles: "READY",
-        ...Object.fromEntries(audit.map((id) => [id, "READY"])),
+        ...Object.fromEntries(
+          [...audit, ...EGRESS_AUDIT].map((id) => [id, "READY"]),
+        ),
         serviceNetworkAuthority: "READY",
       });
       assert.deepEqual(reads(result), [
         `redis instances describe ${CACHE}`,
         `secrets describe ${CONNECTION}`,
         `secrets describe ${AUTH}`,
+        ...EGRESS_READS,
       ]);
       assert(!result.text.includes("RETAINED"));
     });
@@ -1261,7 +1280,15 @@ describe("blossm project setup and check, for the service network and Redis", ()
         audit.map((id) => result.by[id].status),
         ["EXTERNAL", "EXTERNAL", "EXTERNAL"],
       );
-      assert(!reads(result).some((line) => line.startsWith("compute ")));
+      // Of Compute Engine, only what fixed outbound may have left.
+      assert.deepEqual(
+        [
+          ...new Set(
+            reads(result).filter((line) => line.startsWith("compute ")),
+          ),
+        ],
+        EGRESS_READS,
+      );
       assert(!reads(result).some((line) => line.includes("vpc-peerings")));
       // What the operator lacks to read it is still given.
       assert.deepEqual(result.changes(), VIEWERS.slice(0, 3).map(viewer));
@@ -1293,6 +1320,64 @@ describe("blossm project setup and check, for the service network and Redis", ()
       assert.equal(second.by[`cache:redis-secret:${AUTH}`].status, "UNKNOWN");
       assert.equal(second.code, 2);
       assert.deepEqual(second.changes(), VIEWERS.slice(0, 3).map(viewer));
+    });
+  });
+
+  describe("with fixed outbound off in a block that is there", () => {
+    // The address and the NAT an earlier time on left behind.
+    const left = () => egressed(whole());
+
+    it("says the address and the NAT it left may still bill, and holds back neither setup nor a deployment", async () => {
+      for (const block of [ON, OFF]) {
+        const state = left();
+        if (!block.redis) state.roles.push(...VIEWERS.slice(0, 3));
+        const result = await ran(state, block, applying);
+        assert.deepEqual(
+          EGRESS_AUDIT.map((id) => result.by[id].status),
+          ["EXTERNAL", "EXTERNAL"],
+        );
+        assert.match(
+          result.by["network:egress-address"].detail,
+          /may still be billed: remove it by hand/,
+        );
+        assert.equal(result.code, 3, result.text);
+        assert.deepEqual(result.changes(), []);
+        assert.match(result.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
+        // Neither the router nor the route is read while it is off.
+        assert(
+          !result.lines.some((line) =>
+            /routes list|routers describe/.test(line),
+          ),
+        );
+      }
+      // A deployment with the Redis switch on reads none of it.
+      const stand = gcloud(left(), { ordered: false });
+      await preflight({
+        config: yaml.parse(
+          fs.readFileSync(path.join(workspace(ON), "config.yaml"), "utf8"),
+        ),
+        env: "development",
+        account: OPERATOR,
+        run: stand.run,
+        sleep: async () => {},
+      });
+      assert(!stand.ran.some((args) => args.includes(EGRESS)));
+    });
+
+    it("is READY where none of it is there, and proves nothing where it cannot be read", async () => {
+      const none = await ran(whole(), ON);
+      assert.deepEqual(
+        EGRESS_AUDIT.map((id) => none.by[id].status),
+        ["READY", "READY"],
+      );
+      assert(!none.text.includes("RETAINED"));
+      const unread = left();
+      unread.faults[`compute routers nats describe ${EGRESS}`] = denied;
+      const result = await ran(unread, ON, applying);
+      assert.equal(result.by["network:egress-nat"].status, "UNKNOWN");
+      // It holds nothing back.
+      assert.deepEqual(result.blocking, []);
+      assert.equal(result.code, 2);
     });
   });
 
