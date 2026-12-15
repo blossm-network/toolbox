@@ -2,19 +2,41 @@ import { isIP } from "node:net";
 import { X509Certificate } from "node:crypto";
 import deps from "./deps.js";
 
-const CONNECT_TIMEOUT_MS = 5000;
+// One deadline for a connection to be ready: TCP, TLS and AUTH together.
+const READY_TIMEOUT_MS = 5000;
 const COMMAND_TIMEOUT_MS = 1000;
-// ponytail: after a failed command the local cache answers for this long, so a
-// connected but unresponsive server costs one bounded wait, not one per call.
-const COMMAND_FAILURE_PAUSE_MS = 5000;
+// A retired connection is replaced after a wait that doubles up to the cap.
+const RECONNECT_MS = 500;
+const RECONNECT_CAP_MS = 30000;
 
 // Messages name the field at fault and never its value.
 const invalid = (reason) =>
   new Error(`Redis configuration is invalid: ${reason}.`);
 
-const isCertificate = (pem) => {
+// An IP literal, or dot-separated labels of letters, digits and inner hyphens
+// whose last label is not a number (which would be a malformed IPv4 address).
+const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
+const isHost = (host) => {
+  if (typeof host !== "string") return false;
+  if (isIP(host)) return true;
+  const labels = host.split(".");
+  return (
+    host.length <= 253 &&
+    labels.every((part) => label.test(part)) &&
+    !/^\d+$/.test(labels.at(-1))
+  );
+};
+
+// Complete PEM certificates and nothing else. Parsing alone would accept a
+// certificate followed by anything.
+const pemBlock =
+  /-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*/g;
+const isCertificates = (pem) => {
+  if (typeof pem !== "string") return false;
+  const blocks = pem.match(pemBlock) ?? [];
+  if (blocks.length === 0 || blocks.join("") !== pem.trimStart()) return false;
   try {
-    return typeof pem === "string" && !!new X509Certificate(pem);
+    return blocks.every((block) => !!new X509Certificate(block));
   } catch {
     return false;
   }
@@ -38,14 +60,11 @@ const configuration = ({
     throw invalid("REDIS_CONNECTION is not JSON");
   }
   const { host, port, ca } = parsed ?? {};
-  if (
-    typeof host !== "string" ||
-    !(isIP(host) || /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(host))
-  )
+  if (!isHost(host))
     throw invalid("REDIS_CONNECTION host is not an address or host name");
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw invalid("REDIS_CONNECTION port is not a port number");
-  if (!Array.isArray(ca) || ca.length === 0 || !ca.every(isCertificate))
+  if (!Array.isArray(ca) || ca.length === 0 || !ca.every(isCertificates))
     throw invalid("REDIS_CONNECTION ca is not a list of PEM certificates");
   return { host, port, ca, password };
 };
@@ -57,22 +76,27 @@ const kind = (error) =>
     (name) => typeof name === "string" && /^\w+$/.test(name),
   ) ?? "Error";
 
+const timedOut = () => Object.assign(new Error(), { code: "ETIMEDOUT" });
+
+// The connection in use, and how to retire it. A connection that fails, is
+// not ready by its deadline or leaves a reply unanswered is destroyed, never
+// reused: the client keeps a sent command queued until its reply, so a stalled
+// connection would otherwise gather commands that could still run later. The
+// client's own reconnecting is off, so this is the one place that reconnects.
 let client;
+let retire = () => {};
+let retirements = 0;
 let reported = false;
-let pausedUntil = 0;
 const unavailable = (error) => {
   if (reported) return;
   reported = true;
   console.error(`Redis unavailable, caching locally (${kind(error)})`);
 };
 
-const configured = configuration(process.env);
-if (configured) {
-  const { host, port, ca, password } = configured;
-  client = deps.redis.createClient({
+const connect = ({ host, port, ca, password }) => {
+  const current = deps.redis.createClient({
     password,
-    // A command fails at once while disconnected rather than waiting for a
-    // reconnect.
+    // A command fails at once while disconnected rather than waiting.
     disableOfflineQueue: true,
     socket: {
       host,
@@ -80,37 +104,65 @@ if (configured) {
       tls: true,
       ca,
       rejectUnauthorized: true,
-      connectTimeout: CONNECT_TIMEOUT_MS,
+      connectTimeout: READY_TIMEOUT_MS,
+      reconnectStrategy: false,
     },
   });
-  client.on("error", unavailable);
-  client.on("ready", () => {
+  const destroy = () => {
+    try {
+      current.destroy();
+    } catch {
+      // Already closed.
+    }
+  };
+  const retireCurrent = (error) => {
+    if (client !== current) return destroy();
+    client = undefined;
+    clearTimeout(deadline);
+    destroy();
+    unavailable(error);
+    setTimeout(
+      () => connect({ host, port, ca, password }),
+      Math.min(RECONNECT_MS * 2 ** retirements++, RECONNECT_CAP_MS),
+    ).unref();
+  };
+  const deadline = setTimeout(
+    () => retireCurrent(timedOut()),
+    READY_TIMEOUT_MS,
+  ).unref();
+  client = current;
+  retire = retireCurrent;
+  current.on("error", retireCurrent);
+  current.on("ready", () => {
+    if (client !== current) return destroy();
+    clearTimeout(deadline);
+    retirements = 0;
     reported = false;
-    pausedUntil = 0;
     console.log("Redis ready");
   });
-  client.connect().catch(unavailable);
-}
+  current.connect().catch(retireCurrent);
+};
+
+const configured = configuration(process.env);
+if (configured) connect(configured);
 
 // Runs a command against Redis. False means the local cache must answer.
 const remotely = async (command) => {
-  if (!client?.isReady || Date.now() < pausedUntil) return false;
+  if (!client?.isReady) return false;
+  const retireUsed = retire;
   let timer;
   try {
     // The client bounds only a command's wait to be sent, not its reply.
     await Promise.race([
       command(),
       new Promise((resolve, reject) => {
-        timer = setTimeout(
-          () => reject(Object.assign(new Error(), { code: "ETIMEDOUT" })),
-          COMMAND_TIMEOUT_MS,
-        );
+        timer = setTimeout(() => reject(timedOut()), COMMAND_TIMEOUT_MS);
       }),
     ]);
     return true;
   } catch (error) {
-    pausedUntil = Date.now() + COMMAND_FAILURE_PAUSE_MS;
-    unavailable(error);
+    if (error.code === "ETIMEDOUT") retireUsed(error);
+    else unavailable(error);
     return false;
   } finally {
     clearTimeout(timer);

@@ -55,21 +55,29 @@ export const certificates = () => {
   }
 };
 
-// One complete command (an array of bulk strings) from the buffer, or nothing.
+// One complete command (an array of bulk strings) from the buffer, nothing if
+// it is not all there yet, or an error if the bytes are not a command at all,
+// as a TLS handshake sent to a plaintext server is not.
 const parse = (buffer) => {
-  const line = (from) => {
+  // A line is a marker and a count; one still arriving may be a prefix of that.
+  const line = (from, marker) => {
     const end = buffer.indexOf("\r\n", from);
-    return end < 0 ? null : { text: buffer.toString("utf8", from, end), end };
+    const text = buffer.toString("latin1", from, end < 0 ? undefined : end);
+    const shape = end < 0 ? `\\${marker}\\d*\\r?` : `\\${marker}\\d+`;
+    if ((end >= 0 || text) && !new RegExp(`^${shape}$`).test(text))
+      throw new Error("not a command");
+    return end < 0 ? null : { count: Number(text.slice(1)), end };
   };
-  const head = line(0);
+  const head = line(0, "*");
   if (!head) return;
+  if (head.count === 0) throw new Error("not a command");
   const args = [];
   let offset = head.end + 2;
-  for (let count = Number(head.text.slice(1)); count > 0; count--) {
-    const size = line(offset);
+  for (let count = head.count; count > 0; count--) {
+    const size = line(offset, "$");
     if (!size) return;
     const start = size.end + 2;
-    const end = start + Number(size.text.slice(1));
+    const end = start + size.count;
     if (buffer.length < end + 2) return;
     args.push(buffer.toString("utf8", start, end));
     offset = end + 2;
@@ -128,13 +136,19 @@ export const standIn = async ({ password, key, cert, port = 0 } = {}) => {
     socket.on("error", () => {});
     socket.on("data", (chunk) => {
       received.push(chunk);
+      if (session.unreadable) return;
       buffer = Buffer.concat([buffer, chunk]);
-      for (let next = parse(buffer); next; next = parse(buffer)) {
-        buffer = next.rest;
-        if (next.args[0].toUpperCase() === behaviour.dropOn)
-          return socket.destroy();
-        if (behaviour.silent) continue;
-        socket.write(reply(session, next.args));
+      try {
+        for (let next = parse(buffer); next; next = parse(buffer)) {
+          buffer = next.rest;
+          if (next.args[0].toUpperCase() === behaviour.dropOn)
+            return socket.destroy();
+          if (behaviour.silent) continue;
+          socket.write(reply(session, next.args));
+        }
+      } catch {
+        // Recorded above and otherwise ignored.
+        session.unreadable = true;
       }
     });
   };
@@ -147,6 +161,7 @@ export const standIn = async ({ password, key, cert, port = 0 } = {}) => {
     port: server.address().port,
     entries,
     commands,
+    connections: () => sockets.size,
     received: () => Buffer.concat(received).toString("latin1"),
     behaviour,
     close: () =>
