@@ -91,7 +91,7 @@ export const standIn = async ({ password, key, cert, port = 0 } = {}) => {
   const commands = [];
   // Every byte received, to show what a client was willing to send.
   const received = [];
-  const behaviour = { silent: false, dropOn: undefined };
+  const behaviour = { silent: false, dropOn: undefined, rejectOn: undefined };
   const live = (name) => {
     const entry = entries.get(name);
     if (entry && entry.expiresAt <= Date.now()) entries.delete(name);
@@ -107,6 +107,7 @@ export const standIn = async ({ password, key, cert, port = 0 } = {}) => {
     }
     if (!session.authenticated) return "-NOAUTH Authentication required.\r\n";
     commands.push(command);
+    if (command === behaviour.rejectOn) return "-ERR rejected\r\n";
     if (command === "CLIENT") return "+OK\r\n";
     if (command === "SET" && args[2] === "EX" && args.length === 4) {
       entries.set(args[0], {
