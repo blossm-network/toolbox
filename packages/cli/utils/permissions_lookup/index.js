@@ -14,6 +14,8 @@ const unlinkAsync = promisify(unlink);
 
 const cacheKeyPrefix = "_permissions";
 const FIVE_MINUTES_IN_SECONDS = 60 * 5;
+// What the cache counts these operations under.
+const use = "permissions";
 
 export default ({ downloadFileFn }) =>
   async ({ internalTokenFn, externalTokenFn, principal, context }) => {
@@ -29,7 +31,7 @@ export default ({ downloadFileFn }) =>
 
     //Lookup permissions in cache. If found, use them.
     let { permissions: cachedPermissions } =
-      (await redis.readObject(cacheKey)) || {};
+      (await redis.readObject(cacheKey, { use })) || {};
     if (cachedPermissions) return JSON.parse(cachedPermissions);
 
     //Download files if they aren't downloaded already.
@@ -103,7 +105,7 @@ export default ({ downloadFileFn }) =>
     await redis.writeObject(
       cacheKey,
       { permissions: JSON.stringify(permissions) },
-      { seconds: FIVE_MINUTES_IN_SECONDS },
+      { seconds: FIVE_MINUTES_IN_SECONDS, use },
     );
 
     return permissions;

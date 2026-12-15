@@ -12,6 +12,10 @@ after its last use. A token got with a key that has since been replaced is
 therefore never returned for the new key. The token's own signed expiration is
 still enforced on every use.
 
+The cache operations are counted under the fixed use `connection-token`. What
+a hit skips, what Redis can add, and how to read the counts are in the
+[`@blossm/redis` README](../../vendors/redis/README.md#efficiency).
+
 ## Known limit
 
 A node key is replaced with a new root. Changing a key's secret while keeping

@@ -2,6 +2,8 @@ import deps from "./deps.js";
 
 const cacheKeyPrefix = "_cToken";
 const WEEK_IN_SECONDS = 604800;
+// What the cache counts these operations under.
+const use = "connection-token";
 
 export default ({ credentialsFn }) =>
   async ({ network }) => {
@@ -18,7 +20,7 @@ export default ({ credentialsFn }) =>
       network,
       root,
     ])}`;
-    let { token, exp } = (await deps.redis.readObject(cacheKey)) || {};
+    let { token, exp } = (await deps.redis.readObject(cacheKey, { use })) || {};
     const expiresAt = Date.parse(exp);
     if (!token || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
       const secret = await secretFn();
@@ -51,11 +53,11 @@ export default ({ credentialsFn }) =>
       await deps.redis.writeObject(
         cacheKey,
         { token, exp },
-        { seconds: WEEK_IN_SECONDS },
+        { seconds: WEEK_IN_SECONDS, use },
       );
     } else {
       // Each use keeps the cached token for another week.
-      await deps.redis.touch(cacheKey, { seconds: WEEK_IN_SECONDS });
+      await deps.redis.touch(cacheKey, { seconds: WEEK_IN_SECONDS, use });
     }
 
     return {
