@@ -162,6 +162,8 @@ export const serviceNetwork = {
       auth: "blossm-redis-auth",
     },
     version: "1",
+    // What a service attached to the cache holds on each of the two.
+    accessor: "roles/secretmanager.secretAccessor",
     env: { connection: "REDIS_CONNECTION", auth: "REDIS_PASSWORD" },
     consumers: [
       "command",
@@ -3321,10 +3323,8 @@ const ids = {
 };
 const reading = {
   vpc: () => ["compute", "networks", "describe", net.network],
-  subnet: ({ region }) => [
-    ...["compute", "networks", "subnets", "describe", net.subnet],
-    `--region=${region}`,
-  ],
+  subnets: () => ["compute", "networks", "subnets", "list"],
+  addresses: () => ["compute", "addresses", "list", "--global"],
   range: () => ["compute", "addresses", "describe", net.psaRange, "--global"],
   connection: () => [
     ...["services", "vpc-peerings", "list"],
@@ -3349,16 +3349,61 @@ const servicesRange = (address) => {
     ? { cidr, text: `${address.address}/24` }
     : undefined;
 };
+// What a secret's versions come to. `none` is a secret that never held
+// one, which is the only one a version is added to: the next would be
+// version 1. `empty` is one that holds nothing now, and so is not billed.
+// `one` is version 1 alone, enabled. A secret whose version 1 was
+// destroyed is none of the three that setup can act on: the next version
+// would be 2, which nothing is bound to, so it is a person's to remove.
 const versionOne = (versions) => {
   const active = versions.filter(({ state }) => state != "DESTROYED");
   return {
-    none: !active.length,
+    none: !versions.length,
+    empty: !active.length,
     one:
       active.length == 1 &&
       active[0].number == cache.version &&
       active[0].state == "ENABLED",
   };
 };
+
+// Every range in use in a project, as the list of its subnets and the list
+// of its global addresses give them: each subnet's own range and every
+// secondary one, and each range set apart for a service. `own` leaves out
+// the one thing a range is being held against the rest for. Nothing is
+// answered where either list, or any range in it, cannot be read. This is
+// the one place the ranges in use are worked out: a row that says whether
+// a range is clear and the action that makes a subnet both ask it.
+const rangesInUse = (subnets, addresses, own = {}) => {
+  if (![subnets, addresses].every((l) => Array.isArray(l) && l.every(record)))
+    return;
+  const used = [
+    ...subnets
+      .filter((subnet) => !own.subnet?.(subnet))
+      // One with no IPv4 range has none to overlap.
+      .filter((subnet) => subnet.stackType !== "IPV6_ONLY")
+      .flatMap((subnet) => [
+        subnet.ipCidrRange,
+        ...[subnet.secondaryIpRanges ?? []]
+          .flat()
+          .map((range) => within(range).ipCidrRange),
+      ]),
+    ...addresses
+      .filter((address) => address.purpose == "VPC_PEERING")
+      .filter((address) => !own.address?.(address))
+      .map(({ address, prefixLength }) => `${address}/${prefixLength}`),
+  ].map(cidrOf);
+  return used.every(Boolean) ? used : undefined;
+};
+const clear = (cidr, used) => !used.some((other) => overlaps(cidr, other));
+// The service subnet and the range set apart, each as it is found in its
+// list.
+const serviceSubnet = (facts) => (subnet) =>
+  subnet.name === net.subnet &&
+  text(subnet.region) &&
+  (subnet.region === facts.region ||
+    subnet.region.endsWith(`/regions/${facts.region}`));
+const servicesAddress = (address) => address.name === net.psaRange;
 // Everything a Redis instance is held to but where it is and what it is
 // verified with, which wait for it to be READY.
 const redisProfile = (found, facts) => [
@@ -3536,7 +3581,8 @@ export const redisNetworking = (switches) => {
             ...new Set(
               planned
                 .filter((id) => Object.hasOwn(actions, id))
-                .map((id) => actions[id].asks),
+                // One role, several or none.
+                .flatMap((id) => [actions[id].asks].flat()),
             ),
           ],
           changing,
@@ -3582,7 +3628,7 @@ export const redisNetworking = (switches) => {
                   "UNKNOWN",
                   "the answer does not say what its versions are",
                 ];
-              return versionOne(versions).none
+              return versionOne(versions).empty
                 ? ["READY", "an empty secret, which is not billed"]
                 : ["EXTERNAL", `a version of ${retained}`];
             },
@@ -3651,111 +3697,134 @@ export const redisNetworking = (switches) => {
     [ids.subnet]: {
       capability: "serviceNetwork",
       what: () => `subnet ${net.subnet}`,
-      read: reading.subnet,
+      read: reading.subnets,
+      beside: reading.addresses,
       of: ids.vpc,
-      decide: (found, facts) =>
-        found === undefined
-          ? ["MISSING", "not there", ids.subnet]
-          : checked(found, [
-              [
-                "network",
-                found?.network,
-                text,
-                linked(facts, `global/networks/${net.network}`),
-                `not of the network ${net.network}`,
-              ],
-              [
-                "region",
-                found?.region,
-                text,
-                (value) =>
-                  value === facts.region ||
-                  value.endsWith(`/regions/${facts.region}`),
-                `not in ${facts.region}`,
-              ],
-              [
-                "purpose",
-                found?.purpose,
-                text,
-                is("PRIVATE"),
-                "not a regular private subnet",
-              ],
-              [
-                "stack type",
-                found?.stackType ?? "IPV4_ONLY",
-                text,
-                is("IPV4_ONLY"),
-                "not IPv4 alone",
-              ],
-              [
-                "Private Google Access",
-                found?.privateIpGoogleAccess,
-                flag,
-                is(true),
-                "Private Google Access is off",
-              ],
-              [
-                "range",
-                found?.ipCidrRange,
-                text,
-                (value) => subnetSized(cidrOf(value)),
-                `its range is not a private one of /${SUBNET_BITS} or larger`,
-              ],
-            ]),
+      decide: (subnets, facts, { beside: addresses } = {}) => {
+        if (subnets === undefined) return ["MISSING", "not there", ids.subnet];
+        if (!Array.isArray(subnets) || !subnets.every(record)) return unformed;
+        const own = serviceSubnet(facts);
+        const found = subnets.find(own);
+        if (!found) return ["MISSING", "not there", ids.subnet];
+        const used = rangesInUse(subnets, addresses, { subnet: own });
+        const held = checked(found, [
+          [
+            "network",
+            found.network,
+            text,
+            linked(facts, `global/networks/${net.network}`),
+            `not of the network ${net.network}`,
+          ],
+          [
+            "purpose",
+            found.purpose,
+            text,
+            is("PRIVATE"),
+            "not a regular private subnet",
+          ],
+          [
+            "stack type",
+            found.stackType ?? "IPV4_ONLY",
+            text,
+            is("IPV4_ONLY"),
+            "not IPv4 alone",
+          ],
+          [
+            "Private Google Access",
+            found.privateIpGoogleAccess,
+            flag,
+            is(true),
+            "Private Google Access is off",
+          ],
+          [
+            "range",
+            found.ipCidrRange,
+            text,
+            (value) => subnetSized(cidrOf(value)),
+            `its range is not a private one of /${SUBNET_BITS} or larger`,
+          ],
+          [
+            "range",
+            found.ipCidrRange,
+            text,
+            (value) => !cidrOf(value) || !used || clear(cidrOf(value), used),
+            "its range overlaps another in use in the project",
+          ],
+        ]);
+        if (held) return held;
+        if (!used)
+          return ["UNKNOWN", "the ranges in use in the project were not read"];
+      },
       absent: ids.subnet,
       needs: api("compute"),
     },
     // The /24 set apart for Google's services, which Redis is given an
-    // address in. Read beside the subnet, whose range it must not overlap.
+    // address in. Read with every other range in the project, none of
+    // which it may overlap: Google chose it, and what was there may have
+    // changed since.
     [ids.range]: {
       capability: "serviceNetwork",
       what: () => `private services range ${net.psaRange}`,
-      read: reading.subnet,
-      beside: reading.range,
+      read: reading.subnets,
+      beside: reading.addresses,
       of: ids.subnet,
-      decide: (subnet, facts, { beside: found } = {}) => {
-        if (subnet === undefined) return ["MISSING", "not there", ids.range];
-        const used = cidrOf(within(subnet).ipCidrRange);
-        return checked(found, [
-          [
-            "name",
-            found?.name,
-            text,
-            is(net.psaRange),
-            "not the range asked for",
-          ],
+      decide: (subnets, facts, { beside: addresses } = {}) => {
+        if (subnets === undefined) return ["MISSING", "not there", ids.range];
+        if (
+          ![subnets, addresses].every(
+            (l) => Array.isArray(l) && l.every(record),
+          )
+        )
+          return unformed;
+        const found = addresses.find(servicesAddress);
+        if (!found) return ["MISSING", "not there", ids.range];
+        const used = rangesInUse(subnets, addresses, {
+          address: servicesAddress,
+        });
+        const held = checked(found, [
           [
             "network",
-            found?.network,
+            found.network,
             text,
             linked(facts, `global/networks/${net.network}`),
             `not of the network ${net.network}`,
           ],
           [
             "address type",
-            found?.addressType,
+            found.addressType,
             text,
             is("INTERNAL"),
             "not an internal range",
           ],
           [
             "purpose",
-            found?.purpose,
+            found.purpose,
             text,
             is("VPC_PEERING"),
             "not set apart for peering",
           ],
-          ["prefix length", found?.prefixLength, whole_, is(24), "not a /24"],
+          ["prefix length", found.prefixLength, whole_, is(24), "not a /24"],
           [
             "address",
-            found?.address,
+            found.address,
+            text,
+            () => found.prefixLength !== 24 || !!servicesRange(found),
+            "its range is not a private one",
+          ],
+          [
+            "address",
+            found.address,
             text,
             () =>
-              !!servicesRange(found) &&
-              !(used && overlaps(servicesRange(found).cidr, used)),
-            "its range is not private, or overlaps the service subnet's",
+              !servicesRange(found) ||
+              !used ||
+              clear(servicesRange(found).cidr, used),
+            "its range overlaps another in use in the project",
           ],
         ]);
+        if (held) return held;
+        if (!used)
+          return ["UNKNOWN", "the ranges in use in the project were not read"];
       },
       absent: ids.range,
       needs: api("compute"),
@@ -3875,11 +3944,18 @@ export const redisNetworking = (switches) => {
           decide: (found, facts) => {
             if (!secretNamed(found, facts, secret))
               return ["UNKNOWN", "the answer is not this secret's"];
+            // Exactly as Secret Manager says of one kept wherever Google
+            // chooses: `automatic`, a record, and nothing beside it.
             const { replication } = found;
             if (!record(replication))
               return ["UNKNOWN", "the answer does not say where it is kept"];
-            if (!("automatic" in replication))
+            if ("userManaged" in replication || !("automatic" in replication))
               return ["DRIFT", "not kept wherever Google chooses"];
+            if (
+              !record(replication.automatic) ||
+              Object.keys(replication).length != 1
+            )
+              return ["UNKNOWN", "the answer does not say where it is kept"];
           },
           absent: ids.secret(secret),
           needs: api("secretmanager"),
@@ -3963,10 +4039,16 @@ export const redisNetworking = (switches) => {
         });
         if (!held.every(Boolean))
           return ["UNKNOWN", "the answer does not say what its versions are"];
+        // Before anything else, and so before an instance is made: a
+        // secret that has held a version and does not hold version 1 alone
+        // can never be given it. The next version would have another
+        // number, which no service is bound to.
         if (held.some(({ none, one }) => !none && !one))
           return [
             "DRIFT",
-            `a secret does not hold version ${cache.version} alone, enabled`,
+            held.some(({ empty }) => empty)
+              ? `a secret's version ${cache.version} was destroyed, and its next would not be version ${cache.version}: delete the secret by hand, and setup makes it again`
+              : `a secret does not hold version ${cache.version} alone, enabled`,
           ];
         // A version written for an instance that is no longer there is
         // never bound to another.
@@ -4047,32 +4129,16 @@ export const redisNetworking = (switches) => {
       {
         kind: "checked",
         stood: "<service-subnet-range>",
-        reads: () => [
-          ["compute", "networks", "subnets", "list"],
-          ["compute", "addresses", "list", "--global"],
-        ],
+        reads: () => [reading.subnets(), reading.addresses()],
         given: ([subnets, addresses], { subnetRange: range }) => {
           const asked = cidrOf(range);
           if (!subnetSized(asked))
             return { failed: "no range was given for it" };
-          if (![subnets, addresses].every(Array.isArray))
-            return { failed: "the ranges in use could not be read" };
-          const used = [
-            ...subnets.flatMap((subnet) => [
-              within(subnet).ipCidrRange,
-              ...[within(subnet).secondaryIpRanges ?? []]
-                .flat()
-                .map((range) => within(range).ipCidrRange),
-            ]),
-            ...addresses
-              .filter((address) => within(address).purpose == "VPC_PEERING")
-              .map(({ address, prefixLength }) => `${address}/${prefixLength}`),
-          ].map(cidrOf);
-          if (!used.every(Boolean))
-            return { failed: "the ranges in use could not be read" };
-          return used.some((other) => overlaps(asked, other))
-            ? { failed: "the range given overlaps one in use" }
-            : { beside: range };
+          const used = rangesInUse(subnets, addresses);
+          if (!used) return { failed: "the ranges in use could not be read" };
+          return clear(asked, used)
+            ? { beside: range }
+            : { failed: "the range given overlaps one in use" };
         },
       },
     ),
@@ -4176,7 +4242,8 @@ export const redisNetworking = (switches) => {
         kind: "wait",
         does: `wait for ${cache.instance} to be READY`,
         row: ids.redis,
-        asks: networkRoles.redis,
+        // It only reads.
+        asks: [],
       },
     ],
     // Each written once, from the instance as it is read then, as the
@@ -4200,7 +4267,8 @@ export const redisNetworking = (switches) => {
         kind: "redis-auth",
         does: `store the instance's AUTH string as version ${cache.version} of ${cache.secrets.auth}, given as the command's input and never shown`,
         row: ids.material,
-        asks: networkRoles.redis,
+        // It reads the string from the instance and writes it to the secret.
+        asks: [networkRoles.redis, networkRoles.secrets],
         fetch: ({ region }) => [
           ...["redis", "instances", "get-auth-string", cache.instance],
           `--region=${region}`,
@@ -4243,6 +4311,35 @@ export const retained = (rows, switches) => {
   );
 };
 export const RETAINED = "RETAINED RESOURCES MAY STILL BILL";
+
+// What a procedure that is not attached to the cache may still hold on its
+// two secrets, in a block that is there: the reading its build gave its
+// runtime identity while it was attached. No build takes that back, since
+// an older revision may still be serving as that identity, so each is
+// looked for here and is a person's to remove once none is. Like what an
+// off switch has left, it holds nothing else back. `at` is where the
+// procedure is in the workspace and `account` what it runs as, which no
+// row says.
+export const retainedCacheAccess = ({ at, account }) =>
+  Object.values(cache.secrets).map((secret) =>
+    policied({
+      id: `cache:redis-access:${secret}:${at}`,
+      capability: "redisSecrets",
+      what: () => `access of ${at} to Redis secret ${secret}`,
+      read: () => ["secrets", "get-iam-policy", secret],
+      vacant: ["READY", "none: the secret is not there"],
+      // Only the binding a build gives, which has no condition, is looked
+      // for: one under a condition is someone else's, is left, and is not
+      // said to be absent.
+      decide: (policy) =>
+        holds(policy, `serviceAccount:${account}`, cache.accessor)
+          ? [
+              "EXTERNAL",
+              "its runtime identity may still read this secret: remove that by hand once no revision of it receives traffic",
+            ]
+          : ["READY", "no unconditional binding given by a deployment remains"],
+    }),
+  );
 
 // The subnet a procedure names to send its private traffic into, as the row
 // `blossm project check` reads it by: there, in the region, and of the

@@ -171,6 +171,40 @@ describe("A command that declares the events it runs on", function () {
     assert.ok(fs.existsSync(path.join(capture, "base_test/pubsub.js")));
   });
 
+  // The deployment's own refusal, apart from the project check's: the
+  // builds above pass with the copy being assembled inside the workspace,
+  // which is the procedure itself and never a second one.
+  it("is refused before anything is built where another procedure of the workspace runs as the same account", () => {
+    const runtimeServiceAccounts = {
+      development: "shared@example-project.iam.gserviceaccount.com",
+    };
+    const { result, calls, capture } = deploy(
+      root,
+      profile(),
+      [],
+      { runtimeServiceAccounts },
+      {
+        ...answer,
+        files: {
+          ...answer.files,
+          "../../../scene/event_store/blossm.yaml": yaml.stringify({
+            ...scene,
+            runtimeServiceAccounts,
+          }),
+        },
+      },
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(
+      result.stderr,
+      /core\/challenge\/commands\/answer and core\/scene\/event_store name the same runtime service account for development\./,
+    );
+    assert(!`${result.stdout}${result.stderr}`.includes("shared@"));
+    // Nothing was submitted, and no gcloud was run at all.
+    assert.deepEqual(calls, []);
+    assert(!fs.existsSync(capture));
+  });
+
   it("is built with none of it when it declares no events", () => {
     const testing = {
       ...answer.procedure.testing,

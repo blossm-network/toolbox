@@ -25,7 +25,6 @@ const load = async (payload) => {
 };
 
 describe("Generated command literal constraints", function () {
-  this.timeout(10000);
   for (const [type, literal, other] of [
     ["boolean", false, true],
     ["number", 0, 1],

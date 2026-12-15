@@ -14,14 +14,23 @@ import { table, toldOnce } from "./check/rows.js";
 // only reads. A row that is not READY refuses the deployment, by what it is
 // called and nothing it holds, but for the one that waits on what only a
 // running service shows. With the switch off or no switches at all, nothing
-// is read. `run` stands in for gcloud in tests.
-export default async ({ config, env, run, sleep }) => {
+// is read. Every read names the account it is made as, as the reads of
+// `blossm project check` and `blossm project setup` do: `account` is the
+// one `--account` gives the deployment, and with none nothing is read as
+// whichever account gcloud happens to be set to. `run` stands in for
+// gcloud in tests.
+export default async ({ config, env, account, run, sleep }) => {
   const networking = serviceNetworkingOf(config, env);
   if (!networking?.redis) return;
+  if (typeof account != "string" || !account)
+    throw new Error(
+      "Nothing was deployed: config.yaml has the Redis switch on, so the project is read first, and no account was named to read it as. Deploy with --account <operator>.",
+    );
   const gcp = config.vendors.cloud.gcp;
   const project = gcp.projects[env];
   const { read, shown } = reader({
     projects: [project],
+    account,
     ...(run && { run }),
     ...(sleep && { sleep }),
   });

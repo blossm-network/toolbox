@@ -5,7 +5,6 @@ import createServer from "../index.js";
 import deps from "../deps.js";
 
 describe("HTTP dependency compatibility", function () {
-  this.timeout(10000);
   it("serves JSON, gzip, cookies and optional routes, and survives malformed JSON", async () => {
     let app;
     const routes = createServer({

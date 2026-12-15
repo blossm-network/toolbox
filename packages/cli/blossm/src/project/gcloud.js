@@ -126,6 +126,10 @@ export const reads = {
     grants.operator.network[0],
     "compute.subnetworks.list",
   ),
+  "compute addresses list": read(
+    grants.operator.network[0],
+    "compute.globalAddresses.list",
+  ),
   "compute networks describe": read(
     grants.operator.network[0],
     "compute.networks.get",

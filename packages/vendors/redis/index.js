@@ -275,11 +275,19 @@ const whole = (seconds) => {
     throw new TypeError("A cached object needs a positive whole TTL.");
 };
 
+// This cache keeps records, and nothing else: no list, number, text or null.
+const shaped = (object) => {
+  if (object === null || typeof object != "object" || Array.isArray(object))
+    throw new TypeError("A cached object must be a record.");
+  return object;
+};
+
 const writeObject = async (key, object, { seconds, use } = {}) => {
   known(use);
   whole(seconds);
   // A value that cannot be stored is the caller's to hear about, whichever
   // cache would have held it.
+  shaped(object);
   const text = JSON.stringify(object);
   if (text === undefined)
     throw new TypeError("A cached object must be JSON-serializable.");
@@ -307,8 +315,12 @@ const readObject = async (key, { use } = {}) => {
   if (!answered) value = fallbackEntry(key)?.value;
   else
     try {
-      value = JSON.parse(text ?? null) ?? undefined;
+      // What was stored under the key is held to what this cache writes.
+      // Anything else is not a value of its own, so it is refused and the
+      // key is a miss: no hit is counted for work that was not saved.
+      if (text != null) value = shaped(JSON.parse(text));
     } catch (error) {
+      value = undefined;
       refused(use, error);
     }
   counts[use][value === undefined ? "misses" : "hits"]++;

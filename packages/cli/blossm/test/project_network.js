@@ -6,6 +6,7 @@ import path from "node:path";
 import yaml from "yaml";
 
 import { apis, capabilities } from "@blossm/gcp-project-contract";
+import procedureConfigs from "@blossm/merge-cli-template/src/procedure_configs.js";
 
 import { check, report } from "../src/project/check/index.js";
 import { Refusal } from "../src/project/load.js";
@@ -191,6 +192,7 @@ const ran = async (state, block, options = {}) => {
   const stand = gcloud(state);
   const logs = [];
   const cwd = options.cwd ?? workspace(block);
+  const { wrap = (run) => run, ...given } = options;
   const result = await setup({
     target: store,
     env: "development",
@@ -199,11 +201,11 @@ const ran = async (state, block, options = {}) => {
     parent: PARENT,
     billingAccount: BILLING,
     cwd,
-    run: stand.run,
+    run: wrap(stand.run),
     sleep: async () => {},
     ask: async () => ACCEPT,
     log: (line) => logs.push(line),
-    ...options,
+    ...given,
   }).finally(() => {
     said.push(...logs);
     everyRun.push(...stand.ran.map((args) => args.join(" ")));
@@ -350,6 +352,42 @@ describe("blossm project setup and check, for the service network and Redis", ()
     };
     const both =
       /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.serviceNetworking must hold exactly redis and fixedEgress, each true or false\.$/;
+
+    it("two procedures of the workspace that run as one account, named by where they are and no more", async () => {
+      for (const block of [undefined, OFF, ON]) {
+        const cwd = workspace(block);
+        const [one, other] = procedureConfigs(cwd);
+        const shared = one.config.runtimeServiceAccounts.development;
+        fs.writeFileSync(
+          other.file,
+          yaml.stringify({
+            ...other.config,
+            runtimeServiceAccounts: { development: shared },
+          }),
+        );
+        const stand = gcloud(based());
+        const at = ({ file }) => path.relative(cwd, path.dirname(file));
+        for (const command of [check, setup])
+          await assert.rejects(
+            command({
+              target: store,
+              env: "development",
+              project: P,
+              account: OPERATOR,
+              parent: PARENT,
+              billingAccount: BILLING,
+              cwd,
+              run: stand.run,
+            }),
+            (error) =>
+              error instanceof Refusal &&
+              error.message ==
+                `${at(one)} and ${at(other)} name the same runtime service account for development. Each procedure names the one it alone runs as under runtimeServiceAccounts in its own blossm.yaml.` &&
+              !error.message.includes(shared),
+          );
+        assert.deepEqual(stand.ran, []);
+      }
+    });
 
     it("a block that is not exactly the two switches, each true or false", async () => {
       for (const block of [
@@ -670,6 +708,143 @@ describe("blossm project setup and check, for the service network and Redis", ()
       }
     });
 
+    // A command that changes anything, as the stand-in counts them.
+    const changing = (args) =>
+      !/ (describe|list|get-iam-policy)( |$)/.test(args.join(" "));
+    const resumed = async (state) => {
+      const second = await ran(state, ON, {
+        ...applying,
+        ...(state.subnets[`${R}/${VPC}`] ? {} : { serviceSubnetRange: RANGE }),
+      });
+      // 3 where one secret was written by the run before, which only a
+      // service can then show.
+      assert([0, 3].includes(second.code), second.text);
+      assert(second.seven.every(({ status }) => status != "DRIFT"));
+      return second;
+    };
+
+    it("told to stop as any step begins, the viewer roles too, lets it finish, takes none after it, and when run again makes only what is left", async () => {
+      for (let at = 0; at < CHANGES.length; at++) {
+        const state = based();
+        const stopping = new AbortController();
+        let begun = 0;
+        const first = await ran(state, ON, {
+          ...flipping,
+          signal: stopping.signal,
+          wrap:
+            (run) =>
+            (args, ...rest) => {
+              if (changing(args) && begun++ == at) stopping.abort();
+              return run(args, ...rest);
+            },
+        });
+        // The step that had begun is finished: the AUTH string, once read,
+        // is stored by the same step.
+        const done = at + 1 + (CHANGES[at] == AUTH_READ ? 1 : 0);
+        assert.deepEqual(first.changes(), CHANGES.slice(0, done), CHANGES[at]);
+        assert.equal(first.code, done == CHANGES.length ? 0 : 1, CHANGES[at]);
+        const stopped = first.applied.findIndex(({ skipped }) => skipped);
+        assert(
+          stopped == -1 ||
+            first.applied.slice(stopped).every(({ skipped }) => skipped),
+          CHANGES[at],
+        );
+        const second = await resumed(state);
+        // Between them, every change once and none twice.
+        assert.deepEqual(
+          [...first.changes(), ...second.changes()],
+          CHANGES,
+          CHANGES[at],
+        );
+        assert.deepEqual(
+          state.materials.map(({ right }) => right),
+          [true, true],
+          CHANGES[at],
+        );
+      }
+    });
+
+    it("told to stop while it waits for the instance, stops waiting and stores nothing, and when run again waits on", async () => {
+      const state = based();
+      state.caching = 5;
+      const stopping = new AbortController();
+      const slept = [];
+      const first = await ran(state, ON, {
+        ...flipping,
+        signal: stopping.signal,
+        sleep: async (time) => {
+          slept.push(time);
+          if (slept.length == 2) stopping.abort();
+        },
+      });
+      assert.equal(first.code, 1);
+      const at = CHANGES.findIndex((line) => line.includes("instances create"));
+      assert.deepEqual(first.changes(), CHANGES.slice(0, at + 1));
+      assert.deepEqual(
+        first.applied
+          .slice(-3)
+          .map(({ id, failed, skipped }) => [id, failed ?? skipped]),
+        [
+          ["cache:redis:ready", "creation still in progress"],
+          ["cache:redis-material:connection", true],
+          ["cache:redis-material:auth", true],
+        ],
+      );
+      assert.deepEqual(state.materials, []);
+      const second = await resumed(state);
+      assert.deepEqual(second.changes(), CHANGES.slice(at + 1));
+    });
+
+    it("told to stop at the question of the billed instance, changes nothing whatever is typed", async () => {
+      for (const typed of [ACCEPT, "", null]) {
+        const state = based();
+        const kept = JSON.stringify(state);
+        const stopping = new AbortController();
+        const result = await ran(state, ON, {
+          ...flipping,
+          signal: stopping.signal,
+          ask: async () => {
+            stopping.abort();
+            return typed;
+          },
+        });
+        assert.equal(result.code, 1);
+        assert.deepEqual(result.changes(), []);
+        assert.equal(JSON.stringify(state), kept);
+      }
+    });
+
+    it("stops, and adds no other version, where a version's answer was lost and what is read afterwards proves nothing", async () => {
+      for (const secret of [CONNECTION, AUTH]) {
+        const state = whole();
+        for (const each of [CONNECTION, AUTH])
+          state.secrets[each].versions = [];
+        state.faults[`secrets versions add ${secret}`] = (project, make) => {
+          make();
+          state.faults[`secrets versions list ${secret}`] = denied;
+          throw silent();
+        };
+        const first = await ran(state, ON, applying);
+        assert.equal(first.code, 2, first.text);
+        assert.equal(first.by["cache:redis-material"].status, "UNKNOWN");
+        const adds = (result) =>
+          result.changes().filter((line) => line.includes("versions add"));
+        assert.equal(adds(first).length, secret == CONNECTION ? 1 : 2);
+        // After the connection's, the AUTH string is not even asked for.
+        if (secret == CONNECTION) {
+          assert(!first.lines.some((l) => l.includes("get-auth-string")));
+          assert.deepEqual(state.secrets[AUTH].versions, []);
+        }
+        assert.equal(state.secrets[secret].versions.length, 1);
+        // Run again while it still cannot be read: nothing is tried.
+        delete state.faults[`secrets versions add ${secret}`];
+        const again = await ran(state, ON, applying);
+        assert.equal(again.code, 2);
+        assert.deepEqual(again.changes(), []);
+        assert.equal(state.secrets[secret].versions.length, 1);
+      }
+    });
+
     it("waits for an instance another run asked for, and never asks for it twice", async () => {
       const state = whole();
       for (const secret of [CONNECTION, AUTH])
@@ -693,8 +868,7 @@ describe("blossm project setup and check, for the service network and Redis", ()
   });
 
   describe("what it never changes", () => {
-    const blocked = async (taint, id, detail) => {
-      const state = whole();
+    const blocked = async (taint, id, detail, state = whole()) => {
       taint(state);
       const kept = JSON.stringify(state.secrets);
       const result = await ran(state, ON, applying);
@@ -731,8 +905,72 @@ describe("blossm project setup and check, for the service network and Redis", ()
         ],
         [
           "network:psa-range",
+          (state) => (state.addresses[PSA].address = "192.0.2.0"),
+          /^its range is not a private one$/,
+        ],
+        // Held against every range in the project, whoever chose it: the
+        // service subnet's, another subnet's own or secondary range, and
+        // another range set apart for a service.
+        [
+          "network:psa-range",
           (state) => (state.addresses[PSA].address = "10.20.0.0"),
-          /^its range is not private, or overlaps the service subnet's$/,
+          /^its range overlaps another in use in the project$/,
+        ],
+        [
+          "network:psa-range",
+          (state) =>
+            (state.subnets[`${R}/other`] = {
+              network: "other",
+              range: "10.99.0.0/24",
+              secondary: ["10.240.0.0/16"],
+              access: false,
+            }),
+          /^its range overlaps another in use in the project$/,
+        ],
+        [
+          "network:psa-range",
+          (state) =>
+            (state.addresses.other = {
+              address: "10.240.0.0",
+              prefixLength: 16,
+              type: "INTERNAL",
+              purpose: "VPC_PEERING",
+              network: "other",
+            }),
+          /^its range overlaps another in use in the project$/,
+        ],
+        [
+          "network:services-subnet",
+          (state) =>
+            (state.subnets["another-region/other"] = {
+              network: "other",
+              range: "10.20.0.128/25",
+              access: false,
+            }),
+          /^its range overlaps another in use in the project$/,
+        ],
+        [
+          "network:services-subnet",
+          (state) =>
+            (state.subnets[`${R}/other`] = {
+              network: "other",
+              range: "10.99.0.0/24",
+              secondary: ["10.20.0.0/16"],
+              access: false,
+            }),
+          /^its range overlaps another in use in the project$/,
+        ],
+        [
+          "network:services-subnet",
+          (state) =>
+            (state.addresses.other = {
+              address: "10.20.0.0",
+              prefixLength: 20,
+              type: "INTERNAL",
+              purpose: "VPC_PEERING",
+              network: "other",
+            }),
+          /^its range overlaps another in use in the project$/,
         ],
         [
           "network:psa-connection",
@@ -780,6 +1018,95 @@ describe("blossm project setup and check, for the service network and Redis", ()
         // What it found wrong is said without the range or the address.
         for (const secret of [SERVICES_RANGE, "10.99.0.3", RANGE])
           assert(!JSON.stringify(result.rows).includes(secret), id);
+      }
+    });
+
+    it("a range, while any other range in the project cannot be read", async () => {
+      for (const id of ["network:services-subnet", "network:psa-range"]) {
+        const state = whole();
+        delete state.firewalls[DENY];
+        state.subnets[`${R}/other`] = {
+          network: "other",
+          range: "not a range",
+          access: false,
+        };
+        const result = await ran(state, ON, applying);
+        assert.equal(result.by[id].status, "UNKNOWN");
+        assert.equal(
+          result.by[id].detail,
+          "the ranges in use in the project were not read",
+        );
+        assert.deepEqual(result.changes(), []);
+      }
+      // A range that is clear of every other is READY beside them.
+      const clear = whole();
+      clear.subnets["another-region/blossm-services"] = {
+        network: "other",
+        range: "10.30.0.0/24",
+        secondary: ["10.31.0.0/24"],
+        access: false,
+      };
+      clear.addresses.other = {
+        address: "10.250.0.0",
+        prefixLength: 24,
+        type: "INTERNAL",
+        purpose: "VPC_PEERING",
+        network: "other",
+      };
+      const result = await ran(clear, ON);
+      assert.equal(result.by["network:services-subnet"].status, "READY");
+      assert.equal(result.by["network:psa-range"].status, "READY");
+    });
+
+    it("a secret whose version 1 was destroyed: it is a person's to remove, and no instance is made first", async () => {
+      const spent = () => ({
+        labels: {},
+        etag: 1,
+        versions: [{ number: 1, state: "DESTROYED" }],
+        bindings: [],
+      });
+      for (const held of [[AUTH], [CONNECTION], [CONNECTION, AUTH]]) {
+        const state = based();
+        for (const secret of held) state.secrets[secret] = spent();
+        const result = await ran(state, ON, flipping);
+        assert.equal(result.by["cache:redis-material"].status, "DRIFT", held);
+        assert.match(
+          result.by["cache:redis-material"].detail,
+          /^a secret's version 1 was destroyed, and its next would not be version 1: delete the secret by hand, and setup makes it again$/,
+        );
+        assert.equal(result.code, 1);
+        // Nothing billed is made, and no version is ever added.
+        assert.deepEqual(state.caches, {});
+        for (const line of result.changes())
+          assert(!/redis instances create|versions add/.test(line), line);
+        for (const secret of held)
+          assert.deepEqual(state.secrets[secret].versions, spent().versions);
+      }
+      // With the instance there, it is the same: version 2 is never made.
+      const late = whole();
+      late.secrets[AUTH].versions = [{ number: 1, state: "DESTROYED" }];
+      await blocked(() => {}, "cache:redis-material", /was destroyed/, late);
+    });
+
+    it("a secret whose answer does not say exactly that Google chooses where it is kept", async () => {
+      for (const [replication, status] of [
+        [{ automatic: null }, "UNKNOWN"],
+        [{ automatic: "yes" }, "UNKNOWN"],
+        [{ automatic: {}, another: {} }, "UNKNOWN"],
+        [{ automatic: {}, userManaged: { replicas: [] } }, "DRIFT"],
+        [{ userManaged: { replicas: [{ location: R }] } }, "DRIFT"],
+        [{ another: {} }, "DRIFT"],
+      ]) {
+        const state = whole();
+        delete state.firewalls[DENY];
+        state.secrets[CONNECTION].replication = replication;
+        const result = await ran(state, ON, applying);
+        assert.equal(
+          result.by[`cache:redis-secret:${CONNECTION}`].status,
+          status,
+          JSON.stringify(replication),
+        );
+        assert.deepEqual(result.changes(), []);
       }
     });
 
@@ -882,6 +1209,21 @@ describe("blossm project setup and check, for the service network and Redis", ()
       );
       assert.deepEqual(held.changes(), []);
     });
+
+    it("is both roles for the AUTH string alone, which is read from the instance and written to the secret", async () => {
+      for (const role of ["roles/redis.admin", "roles/secretmanager.admin"]) {
+        const state = whole();
+        state.secrets[AUTH].versions = [];
+        state.roles = state.roles.filter((held) => held != role);
+        const result = await ran(state, ON, applying);
+        assert.deepEqual(result.planned, ["cache:redis-material:auth"]);
+        assert.equal(result.by.serviceNetworkAuthority.status, "MISSING");
+        assert.equal(result.by.serviceNetworkAuthority.detail, `lacks ${role}`);
+        // The string is not asked for by a run that could not store it.
+        assert.deepEqual(result.changes(), []);
+        assert(!result.lines.some((line) => line.includes("get-auth-string")));
+      }
+    });
   });
 
   describe("with the Redis switch off in a block that is there", () => {
@@ -976,6 +1318,9 @@ describe("blossm project setup and check, for the service network and Redis", ()
       assert.deepEqual(statuses(found), {
         ...Object.fromEntries(ROWS.slice(0, -1).map((id) => [id, "READY"])),
         "cache:redis-material": "EXTERNAL",
+        // An event store is not attached, and holds nothing on either.
+        [`cache:redis-access:${CONNECTION}:${store}`]: "READY",
+        [`cache:redis-access:${AUTH}:${store}`]: "READY",
       });
       for (const capability of [
         "serviceNetwork",
@@ -985,6 +1330,143 @@ describe("blossm project setup and check, for the service network and Redis", ()
         assert.equal(capabilities[capability], "bootstrap");
         assert(found.seven.some((row) => row.capability == capability));
       }
+    });
+
+    // What the runtime identity of a procedure that is not attached still
+    // holds on the cache's two secrets: given by a build while it was
+    // attached, taken back by none, and a person's to remove.
+    describe("of a procedure that is not attached to the cache", () => {
+      const runtime = () =>
+        `serviceAccount:${
+          yaml.parse(
+            fs.readFileSync(path.join(starter, store, "blossm.yaml"), "utf8"),
+          ).runtimeServiceAccounts.development
+        }`;
+      const reading = (members, condition) => ({
+        role: "roles/secretmanager.secretAccessor",
+        members,
+        ...(condition && { condition }),
+      });
+      const access = ({ seven }) =>
+        Object.fromEntries(
+          seven
+            .filter(({ id }) => id.startsWith("cache:redis-access:"))
+            .map(({ id, status }) => [id, status]),
+        );
+      const rows = (status) => ({
+        [`cache:redis-access:${CONNECTION}:${store}`]: status,
+        [`cache:redis-access:${AUTH}:${store}`]: status,
+      });
+
+      it("says its runtime identity still reads a secret, for a person to remove, whichever way the switch is, and never says who", async () => {
+        for (const block of [OFF, ON]) {
+          const state = whole();
+          for (const secret of [CONNECTION, AUTH])
+            state.secrets[secret].bindings.push(reading([runtime()]));
+          const kept = JSON.stringify(state);
+          const found = await checked(state, block);
+          assert.deepEqual(access(found), rows("EXTERNAL"));
+          const row = found.seven.find(
+            ({ id }) => id == `cache:redis-access:${AUTH}:${store}`,
+          );
+          assert.equal(row.what, `access of ${store} to Redis secret ${AUTH}`);
+          assert.equal(
+            row.detail,
+            "its runtime identity may still read this secret: remove that by hand once no revision of it receives traffic",
+          );
+          assert.equal(row.actions, undefined);
+          assert(!found.text.includes(runtime().split(":")[1]));
+          // Read, and nothing changed.
+          assert.equal(JSON.stringify(state), kept);
+        }
+      });
+
+      it("is READY where it holds nothing, another holds it, it holds it only under a condition, or the secret is not there, and says absent only of a secret", async () => {
+        const other = "serviceAccount:other@example-project.test";
+        const conditional = reading([runtime()], {
+          expression: "false",
+          title: "never",
+        });
+        const details = async (state) => {
+          const found = await checked(state, OFF);
+          assert.deepEqual(access(found), rows("READY"));
+          // Neither who holds it nor under what is said.
+          assert(!found.text.includes("never"));
+          return [
+            ...new Set(
+              found.seven
+                .filter(({ id }) => id.startsWith("cache:redis-access:"))
+                .map(({ detail }) => detail),
+            ),
+          ];
+        };
+        // Not held, and held only under a condition: READY by the same
+        // rule, which says only what it looked for and never "none".
+        for (const bindings of [[], [reading([other])], [conditional]]) {
+          const state = whole();
+          for (const secret of [CONNECTION, AUTH])
+            state.secrets[secret].bindings.push(...bindings);
+          assert.deepEqual(await details(state), [
+            "no unconditional binding given by a deployment remains",
+          ]);
+        }
+        const none = based();
+        none.roles.push(...VIEWERS);
+        assert.deepEqual(await details(none), [
+          "none: the secret is not there",
+        ]);
+      });
+
+      it("proves nothing where the secret's policy cannot be read", async () => {
+        const state = whole();
+        state.faults[`secrets get-iam-policy ${AUTH}`] = denied;
+        const found = await checked(state, OFF);
+        assert.equal(
+          access(found)[`cache:redis-access:${AUTH}:${store}`],
+          "UNKNOWN",
+        );
+      });
+
+      it("has no row for a procedure that is attached", async () => {
+        const cwd = workspace(ON);
+        const attached = procedureConfigs(cwd).find(
+          ({ config }) => config.procedure == "command",
+        );
+        const at = path.relative(cwd, path.dirname(attached.file));
+        const stand = gcloud(whole(), { ordered: false });
+        const found = await check({
+          target: at,
+          env: "development",
+          account: OPERATOR,
+          cwd,
+          run: stand.run,
+          sleep: async () => {},
+        });
+        const of = found.rows
+          .filter(({ id }) => `${id}`.startsWith("cache:redis-access:"))
+          .map(({ id }) => id.split(":").pop());
+        assert(of.length);
+        assert(!of.includes(at));
+      });
+
+      it("has no row with no block in config.yaml, and reads no secret's policy for it", async () => {
+        const state = whole();
+        for (const secret of [CONNECTION, AUTH])
+          state.secrets[secret].bindings.push(reading([runtime()]));
+        const stand = gcloud(state, { ordered: false });
+        const found = await check({
+          target: store,
+          env: "development",
+          account: OPERATOR,
+          cwd: workspace(undefined),
+          run: stand.run,
+          sleep: async () => {},
+        });
+        assert.deepEqual(found.rows.filter(slice7), []);
+        assert(
+          !stand.ran.some((args) => args.join(" ").includes("blossm-redis-")),
+        );
+      });
     });
 
     it("says what is missing with the switch on, and what is retained with it off", async () => {
@@ -1003,12 +1485,13 @@ describe("blossm project setup and check, for the service network and Redis", ()
       yaml.parse(
         fs.readFileSync(path.join(workspace(block), "config.yaml"), "utf8"),
       );
-    const flown = async (state, block) => {
+    const flown = async (state, block, account = OPERATOR) => {
       const stand = gcloud(state, { ordered: false });
       const kept = JSON.stringify(state);
       const result = await preflight({
         config: config(block),
         env: "development",
+        account,
         run: stand.run,
         sleep: async () => {},
       }).then(
@@ -1039,6 +1522,21 @@ describe("blossm project setup and check, for the service network and Redis", ()
       assert(
         !lines.some((line) => /get-auth-string|versions access/.test(line)),
       );
+      // Every read names the account it is made as.
+      assert(lines.length > 10);
+      for (const line of lines)
+        assert(line.endsWith(` --account=${OPERATOR}`), line);
+    });
+
+    it("refuses, with nothing read, where the switch is on and no account is named to read as", async () => {
+      for (const account of ["", null]) {
+        const { result, lines } = await flown(whole(), ON, account);
+        assert.equal(
+          result,
+          "Nothing was deployed: config.yaml has the Redis switch on, so the project is read first, and no account was named to read it as. Deploy with --account <operator>.",
+        );
+        assert.deepEqual(lines, []);
+      }
     });
 
     it("refuses where setup has not run, or what it made has changed or cannot be read, by the row and nothing it holds", async () => {
@@ -1085,6 +1583,57 @@ describe("blossm project setup and check, for the service network and Redis", ()
       assert.equal(calls[1].options.encoding, undefined);
       await spawned(["c"], exec);
       assert.equal(calls[2].options.timeout, 60_000);
+    });
+
+    it("clears what a command that carries the AUTH string had printed before it failed, however it failed", async () => {
+      const cleared = (printed) => printed.every((byte) => byte == 0);
+      // It printed some of the string and then failed.
+      const partial = Buffer.from("0f0e0d0c-0b0a-49");
+      await assert.rejects(
+        spawned(
+          ["a"],
+          (file, args, options, done) => {
+            setImmediate(() =>
+              done(
+                Object.assign(new Error("exit 1"), { code: 1 }),
+                partial,
+                "",
+              ),
+            );
+            return { stdin: { on: () => {}, end: () => {} } };
+          },
+          undefined,
+          { secret: true },
+        ),
+        /^Error: exit 1$/,
+      );
+      assert(cleared(partial));
+      // It answered, and its input had not been written whole.
+      for (const fails of ["error", undefined]) {
+        const printed = Buffer.from("0f0e0d0c-0b0a-4908-8706-050403020100\n");
+        await assert.rejects(
+          spawned(
+            ["b"],
+            (file, args, options, done) => ({
+              stdin: {
+                on: (event, heard) => event == fails && heard(new Error()),
+                end: () => setImmediate(() => done(null, printed, "")),
+              },
+            }),
+            Buffer.from("input"),
+            { secret: true },
+          ),
+          /^Error: The command's input was not written whole\.$/,
+        );
+        assert(cleared(printed), `${fails}`);
+      }
+      // What an ordinary command printed is text, and is left as it was.
+      await assert.rejects(
+        spawned(["c"], (file, args, options, done) => {
+          setImmediate(() => done(new Error("exit 1"), "text", ""));
+          return { stdin: { on: () => {}, end: () => {} } };
+        }),
+      );
     });
   });
 

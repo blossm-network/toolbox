@@ -91,12 +91,18 @@ export const spawned = (
           },
         }),
       },
-      (error, stdout, stderr) =>
-        error
-          ? reject(Object.assign(error, { stderr: `${stderr}` }))
+      (error, stdout, stderr) => {
+        const failed = error
+          ? Object.assign(error, { stderr: `${stderr}` })
           : broken || !written
-            ? reject(new Error("The command's input was not written whole."))
-            : resolve(stdout),
+            ? new Error("The command's input was not written whole.")
+            : undefined;
+        if (!failed) return resolve(stdout);
+        // What a command that failed had printed by then is never handed
+        // on, so no one is left to clear it: it is cleared here.
+        if (secret && Buffer.isBuffer(stdout)) stdout.fill(0);
+        reject(failed);
+      },
     );
     if (input) {
       stdin.on("error", () => (broken = true));

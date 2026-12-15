@@ -193,7 +193,6 @@ for (const [matches, writeStatus, status] of [
   [false, 0, 1],
 ]) {
   it(`keeps expected targets out of update argv (match=${matches}, write=${writeStatus})`, async function () {
-    this.timeout(10000);
     const ensureResource = await load(`${buildDir}/steps/ensure_resource.js`);
     const expected = "literal $(touch marker) target";
     const actual = matches ? expected : "wrong";

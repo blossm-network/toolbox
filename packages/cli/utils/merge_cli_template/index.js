@@ -44,6 +44,7 @@ import {
   registry,
   buildServiceAccount,
   cloudRun,
+  ownRuntimeAccounts,
   reservedVariables,
 } from "./src/deployment_config.js";
 
@@ -689,6 +690,16 @@ const configure = async (workingDir, configFn, env, strict) => {
       });
     checkTesting(config);
     checkCustomEnv(config);
+    // Before anything is written, and so before any build. The copy being
+    // assembled is the procedure itself, wherever it is put.
+    ownRuntimeAccounts({
+      env,
+      root: rootDir.path(),
+      procedures: procedureConfigs(rootDir.path()).filter(
+        ({ file }) =>
+          fs.realpathSync(path.dirname(file)) != fs.realpathSync(workingDir),
+      ),
+    });
     const baseConfig = (
       await import(baseConfigPath, { with: { type: "json" } })
     ).default;

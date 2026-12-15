@@ -305,7 +305,6 @@ describe("Redis cache", () => {
 
   describe("process-local cache", () => {
     it("really expires a value", async function () {
-      this.timeout(5000);
       const cache = await load();
       await cache.writeObject("key", value, { seconds: 1, use });
       assert.deepEqual(await cache.readObject("key", { use }), value);
@@ -546,6 +545,37 @@ describe("Redis cache", () => {
       ]);
       // The connection was kept throughout.
       assert.equal(createClient.callCount, 1);
+    });
+    it("takes a stored value that is not a record as a refusal and a miss, never a hit, and writes none", async () => {
+      configure();
+      const cache = await load();
+      await cache.touch("key", { seconds: 60, use: token });
+      // Valid JSON each, and none of them what this cache writes.
+      const strays = ["7", "[1]", '"text"', "null", "true"];
+      for (const stray of strays) {
+        client.GET.resolves(stray);
+        assert.equal(await cache.readObject("key", { use }), undefined);
+      }
+      for (const stray of [7, [1], "text", null, true, undefined])
+        await assert.rejects(
+          cache.writeObject("key", stray, { seconds: 60, use }),
+          (error) =>
+            error instanceof TypeError &&
+            error.message == "A cached object must be a record.",
+        );
+      assert.equal(client.SET.callCount, 0);
+      client.GET.resolves(JSON.stringify(value));
+      clock.tick(FIVE_MINUTES);
+      assert.deepEqual(await cache.readObject("key", { use }), value);
+      assert.deepEqual(summaries.slice(1), [
+        line("redis", {
+          permissions: {
+            hits: 1,
+            misses: strays.length,
+            refusals: strays.length,
+          },
+        }),
+      ]);
     });
     it("carries nothing of a key, a value, an error or the configuration", async () => {
       configure({ host: "cache.internal.test" });

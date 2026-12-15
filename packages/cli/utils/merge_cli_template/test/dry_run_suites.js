@@ -40,7 +40,6 @@ const baseStatus = ".blossm-dry-run-status-test:base-integration";
 
 describe("Integration suite results in generated builds", function () {
   // Each case spawns real shells, which outrun Mocha's 2s default under load.
-  this.timeout(10000);
 
   let root;
   beforeEach(() => {

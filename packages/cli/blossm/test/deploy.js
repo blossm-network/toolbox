@@ -1,4 +1,5 @@
 import assert from "assert";
+import fs from "fs";
 import path from "path";
 import { load } from "./load.js";
 import processDeps from "../../utils/deploy_cli_template/deps.js";
@@ -48,6 +49,51 @@ export const deployment = async ({
     logs,
   };
 };
+
+// Each of the ten commands that deploy a procedure, as its own source has
+// it: the file is read and run with what it imports stood in for, so what
+// it hands the deployment is what it really hands it.
+describe("Every command that deploys a procedure", () => {
+  const kinds = [
+    ...["command", "fact", "projection", "job"],
+    ...["command_gateway", "fact_gateway", "view_gateway"],
+    ...["event_store", "view_store", "view_composite"],
+  ];
+  it("is one of the ten, and no other deploys", () => {
+    assert.deepStrictEqual(
+      fs
+        .readdirSync(new URL("../src", import.meta.url))
+        .filter((kind) =>
+          fs.existsSync(
+            new URL(`../src/${kind}/deploy/index.js`, import.meta.url),
+          ),
+        )
+        .sort(),
+      [...kinds].sort(),
+    );
+  });
+  for (const kind of kinds)
+    it(`${kind} reads what the project must hold with the project's own preflight`, async () => {
+      const file = `blossm/src/${kind}/deploy/index.js`;
+      const source = fs.readFileSync(
+        new URL(`../src/${kind}/deploy/index.js`, import.meta.url),
+        "utf8",
+      );
+      assert(
+        source.includes('import preflight from "../../project/preflight.js";'),
+      );
+      const marker = async () => {};
+      const handed = await load(file, {
+        deployCliTemplate: (options) => options,
+        preflight: marker,
+        fileURLToPath: () => "/templates/index.js",
+        dirname: () => "/templates",
+      });
+      assert.equal(handed.preflight, marker);
+      assert.equal(handed.domain, kind.replaceAll("_", "-"));
+      assert.equal(handed.dir, "/templates");
+    });
+});
 
 describe("CLI deployment result", () => {
   it("propagates nonzero exit, launch and signal failures", async () => {
@@ -127,8 +173,38 @@ describe("CLI deployment result", () => {
       ),
     );
   });
+  it("runs every gcloud of a deployment as the account named, and as gcloud is set to with none", async () => {
+    const ran = async (input) => {
+      const calls = [];
+      const fixture = await deployment({
+        input,
+        execFileSync: (command, args) => calls.push([command, ...args]),
+        // What it is handed to run gcloud with, used as it uses it.
+        ensureRuntimeIdentity: ({ execFileSync }) =>
+          void execFileSync("gcloud", ["iam", "service-accounts", "describe"]),
+      });
+      await fixture.run();
+      return calls;
+    };
+    const named = await ran({ account: "operator@example.test" });
+    assert.deepStrictEqual(
+      named.map((call) => call.slice(1, 3)),
+      [
+        ["iam", "service-accounts"],
+        ["beta", "builds"],
+      ],
+    );
+    for (const call of named)
+      assert.equal(call.at(-1), "--account=operator@example.test");
+    for (const call of await ran({}))
+      assert(!call.some((arg) => `${arg}`.startsWith("--account")));
+  });
   it("reads what the project must hold before either, in a dry run too, and a refusal changes nothing", async () => {
-    for (const input of [{}, { dryRun: true }]) {
+    for (const input of [
+      {},
+      { dryRun: true },
+      { account: "operator@example.test" },
+    ]) {
       const order = [];
       const fixture = (preflight) =>
         deployment({
@@ -137,8 +213,10 @@ describe("CLI deployment result", () => {
           ensureRuntimeIdentity: () => void order.push("identity"),
           preflight,
         });
-      const read = await fixture(async ({ config, env }) => {
+      const read = await fixture(async ({ config, env, account }) => {
         assert.equal(config.vendors.cloud.gcp.projects[env], "test");
+        // Who it reads as is whoever --account names, and no one else.
+        assert.equal(account, input.account);
         order.push("preflight");
       });
       await read.run();

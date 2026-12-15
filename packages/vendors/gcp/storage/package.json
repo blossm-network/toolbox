@@ -9,7 +9,7 @@
     "node": ">= 24.22.1"
   },
   "scripts": {
-    "test": "mocha --recursive --timeout=10000"
+    "test": "mocha --recursive"
   },
   "publishConfig": {
     "access": "public"

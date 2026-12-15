@@ -90,7 +90,6 @@ exit 0
 
 describe("Task queues", function () {
   // Each case spawns real shells, which outrun Mocha's 2s default under load.
-  this.timeout(10000);
 
   for (const [build, name, [rate, concurrency]] of families) {
     const settings = [

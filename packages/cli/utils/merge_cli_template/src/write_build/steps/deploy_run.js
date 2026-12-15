@@ -30,6 +30,7 @@ export default ({
     serviceAccount,
     vpcNetwork,
     redis,
+    redisDetached,
     ingress = "internal",
     loadBalancer,
     maxInstances,
@@ -113,7 +114,7 @@ export default ({
         ...(cloudSqlInstance
           ? [`--add-cloudsql-instances=${cloudSqlInstance}`]
           : []),
-        ...secretArguments({ secrets, redis }),
+        ...secretArguments({ secrets, redis, redisDetached }),
         `--project=${project}`,
         `--region=${region}`,
         "--env-vars-file=.blossm-cloud-run-env.json",

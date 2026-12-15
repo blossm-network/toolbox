@@ -382,7 +382,7 @@ blossm replay
 
 Make sure you've setup your CLI (previous section) before taking this on.
 
-The steps under [Compute](#compute) and [Databases](#databases) were written before `blossm init` wrote the configuration described above, and still describe the older ways of running a project where they differ: the default Cloud Build account, one runtime identity shared by every service, a VPC connector and MongoDB. For a workspace `blossm init` wrote, what a project has to hold is what the check below reports, row by row.
+The steps under [Compute](#compute) and [Databases](#databases) were written before `blossm init` wrote the configuration described above, and still describe the older ways of running a project where they differ: the default Cloud Build account, one runtime identity shared by every service, and MongoDB. For a workspace `blossm init` wrote, what a project has to hold is what the check below reports, row by row.
 
 To see whether a project is ready for a procedure's first deployment, run this from your workspace:
 
@@ -410,7 +410,7 @@ It reads the project your **config.yaml** names for the environment and changes 
 | `UNKNOWN` | A read was refused or incomplete, so nothing is proved. |
 | `EXTERNAL` | It is yours to do or confirm, where no read reaches. |
 
-It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity, the VPC connector choice and each procedure's own runtime identity, and 70 when it stopped on a fault of its own and proved nothing.
+It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity and each procedure's own runtime identity, and for a `vpcConnectors` or a `vendors.cache` that **config.yaml** still names, whatever either says, and 70 when it stopped on a fault of its own and proved nothing.
 
 The project's row compares its number with `computeUrlIds.<env>`: a number that is not written yet is `MISSING`, and one that is another project's is in `DRIFT`. The parent's row says only whether the project is under the parent `--parent` gives, as `under the parent given` or `under a different parent`, and the billing account's row only whether the account linked is the one `--billing-account` gives, as `linked to the account given` or `linked to a different account`. Neither row ever says which parent or account either is. Without its flag a row is `EXTERNAL`, yours to confirm, once the read it would be compared with has been made: so a project that is otherwise ready and is given neither flag ends at exit 3. A project with no account linked is `MISSING` with or without the flag, and a read that was refused is `UNKNOWN`. A flag given twice, empty or not in its form is refused before anything is read, without the value being said back, and so is a `projectSetup` that says something it cannot mean or that holds a parent or a billing account.
 
@@ -428,7 +428,7 @@ A row whose read was refused names the role that would let it be read, and the l
 
 ## Setting up a project's APIs, registry, identities and buckets
 
-`blossm project setup` does the first parts of what the check asks for, and only those: it enables the baseline APIs, creates the Artifact Registry repository `blossm` and writes the project's number to **config.yaml**, and then makes the build identity, the push identity, the three buckets and the secrets key ring and gives the build identity and you the roles each holds on them. Where a store is kept in PostgreSQL it goes on to the database instance, each store's database and its password secret, as [A store kept in PostgreSQL](#a-store-kept-in-postgresql) says. Where the procedure's deployments reach a gateway it goes on to the DNS zone of the environment's domain and the build identity's role on it, and where their procedures sign or verify with a key, to each key ring and signing key they name, as [A zone and the keys procedures sign with](#a-zone-and-the-keys-procedures-sign-with) says. A connector and a load balancer, which the check also reports, are not its to make yet.
+`blossm project setup` does the first parts of what the check asks for, and only those: it enables the baseline APIs, creates the Artifact Registry repository `blossm` and writes the project's number to **config.yaml**, and then makes the build identity, the push identity, the three buckets and the secrets key ring and gives the build identity and you the roles each holds on them. Where a store is kept in PostgreSQL it goes on to the database instance, each store's database and its password secret, as [A store kept in PostgreSQL](#a-store-kept-in-postgresql) says. Where the procedure's deployments reach a gateway it goes on to the DNS zone of the environment's domain and the build identity's role on it, and where their procedures sign or verify with a key, to each key ring and signing key they name, as [A zone and the keys procedures sign with](#a-zone-and-the-keys-procedures-sign-with) says. A load balancer, which the check also reports, is not its to make yet. The network services reach the cache over, and the cache, it makes only where **config.yaml** turns them on, as [The cache, and the network services reach it over](#the-cache-and-the-network-services-reach-it-over) says.
 
 It has been tested against a stand-in for `gcloud` only. It has never been run against a real project, so nothing here is a record of what Google Cloud does with it. The stand-in models a project with no API on: its APIs, the project, its billing and its policy are read without being charged to it, the registry is not read until the Artifact Registry API is on, and once setup has enabled the APIs it reads the whole project again, charged to the project by then, before it goes on. Three things in that model are assumptions until someone runs it against a real project that was just made:
 
@@ -845,7 +845,7 @@ With `redis: true`, `blossm project setup` plans every step at once and makes th
 4. Two egress rules for the tag `blossm-redis`: `blossm-redis-egress` allows TCP 6378 to that range, and `blossm-private-egress-deny` denies every other private destination.
 5. The secrets `blossm-redis-connection` and `blossm-redis-auth`, and `roles/secretmanager.admin` on each for the build identity.
 6. The instance `blossm-cache`: Redis 7.2, Basic tier, 1 GiB, AUTH and TLS required, no persistence.
-7. Version 1 of each secret, once the instance is ready: where it is and what verifies it, and its AUTH string.
+7. Version 1 of each secret, once the instance is ready: where it is and what verifies it, and its AUTH string. A secret is given a version only if it has never held one. One whose version 1 was destroyed is in `DRIFT` before the instance is made, since its next version would be 2, which nothing is bound to: delete the secret by hand, and setup makes it again.
 
 The subnet's range is yours to choose, and is given only on the run that makes the subnet:
 
@@ -853,19 +853,67 @@ The subnet's range is yours to choose, and is given only on the run that makes t
 blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
 ```
 
-It must be a private range of `/26` or larger that nothing in the project uses: setup reads every subnet and reserved range first, and makes no subnet over one that overlaps. The range is never printed or written anywhere. The instance is billed from the moment it is made, so setup shows what it would make and makes it only once you type `CREATE blossm-cache IN <project>` at a terminal.
+It must be a private range of `/26` or larger that nothing in the project uses: setup reads every subnet and reserved range first, and makes no subnet over one that overlaps. The same list is read every time after: a service subnet or a private services range that overlaps any other range in the project, primary, secondary or set apart for a service, is in `DRIFT`. The range is never printed or written anywhere. The instance is billed from the moment it is made, so setup shows what it would make and makes it only once you type `CREATE blossm-cache IN <project>` at a terminal.
 
 Setup never deletes, updates, forces or replaces anything, and never reads what a secret holds. A thing that is there and is not as it would have made it is in `DRIFT`, and nothing is changed until you have dealt with it. A run that is interrupted is run again: it makes only what is left. What the two secrets hold is `EXTERNAL` in every later run, since only a service that connects with them shows they are right. No address, range, certificate, AUTH string or member appears in a row, a plan, a log or an error.
 
 ### What a deployment does
 
-Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. A build that only tests reads nothing.
+Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. With the switch on a deployment that names no account is refused: `blossm command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
 
-Each of the six kinds is then deployed onto `blossm-services` with `--vpc-egress=private-ranges-only` and the tag `blossm-redis`, its runtime identity is given `roles/secretmanager.secretAccessor` on the two secrets alone, and the two are bound as `REDIS_CONNECTION` and `REDIS_PASSWORD`, each at version 1. Every other procedure, and every procedure with the switch off or the block left out, is deployed with `--clear-network` and both variables removed. A procedure that names a network of its own under `vpcEgress` in its **blossm.yaml** always keeps that network, and is never attached to the cache. A deployment adds and removes its own secret bindings by name, and leaves any other a service has. No procedure may set `REDIS_CONNECTION`, `REDIS_PASSWORD`, `REDIS_HOST` or `REDIS_PORT` under `env` or `devEnv`.
+Each of the six kinds is then deployed onto `blossm-services` with `--vpc-egress=private-ranges-only` and the tag `blossm-redis`, its runtime identity is given `roles/secretmanager.secretAccessor` on the two secrets alone, and the two are bound as `REDIS_CONNECTION` and `REDIS_PASSWORD`, each at version 1. A procedure that names a network of its own under `vpcEgress` in its **blossm.yaml** always keeps that network, and is never attached to the cache. No procedure may set `REDIS_CONNECTION`, `REDIS_PASSWORD`, `REDIS_HOST` or `REDIS_PORT` under `env` or `devEnv`.
+
+A service is in one of three states, and the block being there is what tells the last two apart:
+
+* **Attached**: the block is there, the switch is on, its kind is one of the six and it names no network of its own. It is deployed as above.
+* **Detached**: the block is there and the service is not attached, because the switch is off, its kind does not use the cache or it names a network of its own. It is deployed with both variables unbound by name (`--remove-secrets`), and any other binding it has is left.
+* **Neither**: the block is left out. A deployment says nothing of the cache at all, and unbinds nothing.
+
+No build takes `roles/secretmanager.secretAccessor` back from a runtime identity. An older revision may still be serving as that identity, and would fail the next time it read a secret. Instead, for every detached procedure it is run for, `blossm project check` reads the two secrets' policies and reports a row `access of <procedure> to Redis secret <secret>`: `EXTERNAL` while that procedure's runtime identity still holds the role outright, and `READY` once it does not or the secret is gone. The row holds nothing else back, and names the procedure by where it is, never the identity.
+
+Because the role is given to a runtime identity, no two procedures of a workspace may name the same one for an environment. `blossm project check`, `blossm project setup` and every deployment refuse a workspace where two do, before anything is read or built, naming the two procedures by where they are.
 
 ### Turning it off
 
-`redis: false` changes new revisions only: deploy the six kinds again, and see that no old revision still takes traffic. Setup removes nothing. With the block there and the switch off, `blossm project check` and `blossm project setup` read only what may still be billed, the instance and the two secrets, and say `RETAINED RESOURCES MAY STILL BILL` while any is there. Deleting them is yours.
+Setup removes nothing, and neither does a deployment beyond unbinding the two variables. Turning the cache off is yours to do, as one account from start to finish: the account you name with `--account` in every command below, written `<YOUR_ACCOUNT>`, in the project `<PROJECT_ID>`. Every `gcloud` and every `blossm` command here names it, so nothing is read as one account and removed as another.
+
+That account already holds what `blossm project check` reads with: `roles/compute.networkViewer`, `roles/redis.viewer` and `roles/secretmanager.viewer`. The steps below need three roles more, which neither setup nor a deployment asks for and which nothing here grants: `roles/run.viewer` to read which revisions take traffic, `roles/secretmanager.admin` to take a role off a secret and to delete one, and `roles/redis.admin` to delete the instance. Without them the commands answer `PERMISSION_DENIED`. Have the project's administrator grant them for the length of this and take them away after:
+
+```
+for ROLE in roles/run.viewer roles/secretmanager.admin roles/redis.admin; do
+  gcloud projects add-iam-policy-binding <PROJECT_ID> \
+    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
+done
+```
+
+A new grant can take a minute or two to work. Then, in this order:
+
+1. Set `redis: false` and keep the block. The block is what makes a deployment unbind the variables and what makes `blossm project check` look for what is left: removing it now would hide all of it.
+2. Deploy again each procedure that was attached, the six kinds, each with `--account <YOUR_ACCOUNT>`. `redis: false` changes new revisions only.
+3. See that no old revision of any of them still receives traffic. For each service, this shows only the newest revision, at 100 percent, with no tag on an older one:
+
+   ```
+   gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
+   ```
+
+4. Run `blossm project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
+
+   ```
+   gcloud secrets remove-iam-policy-binding <secret> --member=serviceAccount:<runtime-identity> --role=roles/secretmanager.secretAccessor --condition=None --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   ```
+
+   A row that is `READY` with `no unconditional binding given by a deployment remains` has nothing of a deployment's left. A binding under a condition is not a deployment's, is not looked for and is left to whoever made it.
+
+5. Delete what may still be billed. With the block there and the switch off, `blossm project check` and `blossm project setup` read the instance and the two secrets, and say `RETAINED RESOURCES MAY STILL BILL` while any is there:
+
+   ```
+   gcloud redis instances delete blossm-cache --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   gcloud secrets delete blossm-redis-connection --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   gcloud secrets delete blossm-redis-auth --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   ```
+
+6. Run `blossm project check` once more for every procedure. Only when it shows every access row and every retained row `READY`, remove the block, if you want it gone. Removing the block opts out of all of the above: nothing of the cache is read, reported or unbound after that. It is the last step, never an earlier one.
+7. Have the three roles taken away again: the same loop with `remove-iam-policy-binding`.
 
 ### What is assumed about gcloud here
 

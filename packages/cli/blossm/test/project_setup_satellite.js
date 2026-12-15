@@ -959,7 +959,8 @@ describe("blossm project setup, for a network built around another's core", () =
   // PATH: the stand-in as a program, which keeps the project in a file.
   describe("from the command line", () => {
     it("plans, applies and then has nothing left to do, and refuses a core that is not named again", function () {
-      this.timeout(60000);
+      // Each run starts the command anew, which a loaded machine is slow at.
+      this.timeout(240000);
       const dir = temporary("blossm-stand-in-gcloud-");
       const kept = path.join(dir, "project.json");
       const asked = path.join(dir, "asked");

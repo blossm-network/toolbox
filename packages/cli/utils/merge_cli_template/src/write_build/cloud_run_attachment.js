@@ -33,15 +33,17 @@ export const networkArguments = ({ vpcNetwork, redis }) =>
 
 // Secret values are bound by Cloud Run, never written to the build.
 // `secrets` is each variable with the secret and version it is bound to.
-// The cache's two are added for a service attached to it and taken away
-// from every other, by name: no other binding a service has is touched.
+// The cache's two are added for a service attached to it, and taken away
+// by name from one that config.yaml's switches leave detached: no other
+// binding a service has is touched. With no switches in config.yaml the
+// cache is never named at all.
 const cached = Object.fromEntries(
   Object.entries(cache.env).map(([which, variable]) => [
     variable,
     `${cache.secrets[which]}:${cache.version}`,
   ]),
 );
-export const secretArguments = ({ secrets = {}, redis }) => {
+export const secretArguments = ({ secrets = {}, redis, redisDetached }) => {
   const bound = { ...secrets, ...(redis && cached) };
   return [
     ...(Object.keys(bound).length
@@ -51,7 +53,9 @@ export const secretArguments = ({ secrets = {}, redis }) => {
             .join(",")}`,
         ]
       : []),
-    ...(redis ? [] : [`--remove-secrets=${Object.keys(cached).join(",")}`]),
+    ...(redisDetached
+      ? [`--remove-secrets=${Object.keys(cached).join(",")}`]
+      : []),
   ];
 };
 
@@ -63,5 +67,5 @@ export const redisBindings = Object.values(cache.secrets).map((name) => ({
   group: ["secrets"],
   name,
   flags: ["--condition=None"],
-  role: "roles/secretmanager.secretAccessor",
+  role: cache.accessor,
 }));
