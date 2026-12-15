@@ -142,16 +142,17 @@ export const reads = {
     grants.operator.network[0],
     "compute.firewalls.get",
   ),
-  // Fixed outbound: the network's routes, the router and its NAT. The
+  // Fixed outbound: the network's routes, the region's routers with their
+  // NATs, and its own NAT. The
   // regional address is read by the same words as a global one, which
   // the same role reads with compute.addresses.get.
   "compute routes list": read(
     grants.operator.network[0],
     "compute.routes.list",
   ),
-  "compute routers describe": read(
+  "compute routers list": read(
     grants.operator.network[0],
-    "compute.routers.get",
+    "compute.routers.list",
   ),
   "compute routers nats describe": read(
     grants.operator.network[0],

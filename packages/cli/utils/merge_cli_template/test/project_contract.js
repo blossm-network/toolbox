@@ -101,6 +101,14 @@ const profiles = {
       vpcNetwork: { network: "network", subnet: "subnet" },
     },
   },
+  // A procedure's own network is its own whatever it is named.
+  "a direct VPC named as the services'": {
+    cloudRun: {
+      ...cloudRun,
+      vpcNetwork: { network: "blossm-services", subnet: "subnet" },
+      redisDetached: true,
+    },
+  },
   "a load balancer": {
     cloudRun: {
       ...cloudRun,
@@ -323,6 +331,7 @@ describe("What a generated build asks of a project", function () {
       ...(cached.includes(kind) ? ["redisCache", "redisSecrets"] : []),
     ],
     "a direct VPC": (needs) => [...needs, "vpcNetwork"],
+    "a direct VPC named as the services'": (needs) => [...needs, "vpcNetwork"],
     "a load balancer": (needs, kind) =>
       gateways.includes(kind)
         ? [...without(needs, ...mapped), ...balanced]

@@ -223,17 +223,25 @@ export const networkAnswer = (state, args) => {
       })),
     );
   }
-  if (words == `compute routers describe ${name}` && takes(args, "region")) {
+  // Every router of the regions asked for, each with its NATs.
+  if (words == "compute routers list" && takes(args, "regions")) {
     needs(COMPUTE);
-    const key = `${flag(args, "region")}/${name}`;
-    const made = state.routers[key];
+    const regions = flag(args, "regions").split(",");
     return found(
-      made && {
-        name,
-        selfLink: link(`regions/${key.split("/")[0]}/routers/${name}`),
-        region: link(`regions/${key.split("/")[0]}`),
-        network: link(`global/networks/${made.network}`),
-      },
+      Object.entries(state.routers)
+        .filter(([key]) => regions.includes(key.split("/")[0]))
+        .map(([key, made]) => {
+          const [region, name] = key.split("/");
+          return {
+            name,
+            selfLink: link(`regions/${region}/routers/${name}`),
+            region: link(`regions/${region}`),
+            network: link(`global/networks/${made.network}`),
+            nats: Object.entries(made.nats).map(([name, nat]) =>
+              natOf(region, name, nat),
+            ),
+          };
+        }),
     );
   }
   if (
@@ -253,24 +261,7 @@ export const networkAnswer = (state, args) => {
     needs(COMPUTE);
     const region = flag(args, "region");
     const made = state.routers[`${region}/${flag(args, "router")}`]?.nats[name];
-    return found(
-      made && {
-        name,
-        type: "PUBLIC",
-        natIpAllocateOption: "MANUAL_ONLY",
-        natIps: made.pool.map((address) =>
-          link(`regions/${region}/addresses/${address}`),
-        ),
-        sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
-        subnetworks: made.subnets.map((subnet) => ({
-          name: link(`regions/${region}/subnetworks/${subnet}`),
-          sourceIpRangesToNat: ["ALL_IP_RANGES"],
-        })),
-        endpointTypes: made.endpoints,
-        minPortsPerVm: made.ports,
-        ...(made.logging && { logConfig: { enable: true, filter: "ALL" } }),
-      },
-    );
+    return found(made && natOf(region, name, made));
   }
   if (words == `compute firewall-rules describe ${name}` && takes(args)) {
     needs(COMPUTE);
@@ -667,6 +658,27 @@ export const cached = (state, { range = RANGE, region = R } = {}) => {
   return state;
 };
 // The network and its subnet alone, as either switch would leave them.
+// A NAT as Compute Engine is taken to say it. `ranges` is what it
+// translates where that is not the subnets it lists.
+const natOf = (region, name, made) => ({
+  name,
+  type: "PUBLIC",
+  natIpAllocateOption: "MANUAL_ONLY",
+  natIps: made.pool.map((address) =>
+    link(`regions/${region}/addresses/${address}`),
+  ),
+  sourceSubnetworkIpRangesToNat: made.ranges ?? "LIST_OF_SUBNETWORKS",
+  ...(!made.ranges && {
+    subnetworks: made.subnets.map((subnet) => ({
+      name: link(`regions/${region}/subnetworks/${subnet}`),
+      sourceIpRangesToNat: ["ALL_IP_RANGES"],
+    })),
+  }),
+  endpointTypes: made.endpoints,
+  minPortsPerVm: made.ports,
+  ...(made.logging && { logConfig: { enable: true, filter: "ALL" } }),
+});
+
 const shared = (state, { range = RANGE, region = R } = {}) => {
   if (state.networks[VPC]) return state;
   state.networks[VPC] = { auto: false, peerings: [] };

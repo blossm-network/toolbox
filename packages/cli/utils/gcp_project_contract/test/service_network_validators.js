@@ -377,6 +377,8 @@ describe("What each row of fixed outbound holds an answer to", () => {
         route,
         { ...route, nextHopGateway: undefined, nextHopIlb: "x", priority: 1 },
       ],
+      // A gateway, but not the internet's.
+      [{ ...route, nextHopGateway: link("global/gateways/another") }],
     ])
       assert.equal(status(decide(routes)), "DRIFT", JSON.stringify(routes));
     // Taken after the one to the internet, it is no matter.
@@ -407,23 +409,111 @@ describe("What each row of fixed outbound holds an answer to", () => {
       assert.equal(status(decide(routes)), "UNKNOWN", JSON.stringify(routes));
   });
 
-  it("the router", () => {
+  const ours = { name: "blossm-egress", selfLink: router, network };
+  it("the router, read among every router of the region", () => {
     const decide = (found) =>
       on.rows["network:egress-router"].decide(found, facts);
-    mutated(
-      decide,
-      { name: "blossm-egress", selfLink: router, network },
+    // Held as it is found among the rest.
+    assert.equal(status(decide([ours])), "READY");
+    for (const [setting, value] of Object.entries({
+      selfLink: link(`regions/another-region/routers/blossm-egress`),
+      network: link("global/networks/another"),
+    })) {
+      assert.equal(status(decide([{ ...ours, [setting]: value }])), "DRIFT");
+      const { [setting]: _, ...without } = ours;
+      assert.equal(status(decide([without])), "UNKNOWN", setting);
+    }
+    for (const routers of [undefined, [], [{ ...ours, name: "another" }]])
+      assert.deepEqual(decide(routers), [
+        "MISSING",
+        "not there",
+        "network:egress-router",
+      ]);
+    // Another NAT that translates the subnet leaves no room for this one.
+    const theirs = (nat, on = network) => ({
+      name: "theirs",
+      network: on,
+      nats: [{ name: "their-nat", ...nat }],
+    });
+    for (const nat of [
+      { sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES" },
       {
-        name: "another",
-        selfLink: link(`regions/another-region/routers/blossm-egress`),
-        network: link("global/networks/another"),
+        type: "PUBLIC",
+        sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES",
       },
+      {
+        sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+        subnetworks: [
+          { name: subnetwork, sourceIpRangesToNat: ["PRIMARY_IP_RANGE"] },
+        ],
+      },
+    ]) {
+      for (const routers of [[theirs(nat)], [ours, theirs(nat)]])
+        assert.deepEqual(decide(routers), [
+          "DRIFT",
+          "another Public NAT already translates blossm-services: theirs/their-nat",
+        ]);
+      // On our router, under another name, too.
+      assert.equal(
+        status(decide([{ ...ours, nats: [{ name: "another", ...nat }] }])),
+        "DRIFT",
+      );
+      // Of another network, or private, it is no matter.
+      assert.equal(
+        status(decide([ours, theirs(nat, link("global/networks/another"))])),
+        "READY",
+      );
+      assert.equal(
+        status(decide([ours, theirs({ ...nat, type: "PRIVATE" })])),
+        "READY",
+      );
+    }
+    // Nor is one for other subnets, or ours.
+    for (const nat of [
+      {
+        sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+        subnetworks: [{ name: link(`regions/${region}/subnetworks/another`) }],
+      },
+    ])
+      assert.equal(status(decide([ours, theirs(nat)])), "READY");
+    assert.equal(
+      status(
+        decide([
+          {
+            ...ours,
+            nats: [
+              {
+                name: "blossm-egress",
+                sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+                subnetworks: [{ name: subnetwork }],
+              },
+            ],
+          },
+        ]),
+      ),
+      "READY",
     );
-    assert.deepEqual(decide(undefined), [
-      "MISSING",
-      "not there",
-      "network:egress-router",
-    ]);
+    for (const routers of [
+      null,
+      "text",
+      [null],
+      [{ ...ours, nats: "text" }],
+      [{ ...ours, nats: [{ name: "x" }] }],
+      [
+        {
+          ...ours,
+          nats: [
+            {
+              name: "x",
+              sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+              subnetworks: [7],
+            },
+          ],
+        },
+      ],
+      [{ ...ours, name: 7 }],
+    ])
+      assert.equal(status(decide(routers)), "UNKNOWN", JSON.stringify(routers));
   });
 
   const address = {
@@ -463,6 +553,12 @@ describe("What each row of fixed outbound holds an answer to", () => {
     ])
       assert.equal(status(decide(wrong)), "DRIFT", JSON.stringify(wrong));
     assert.equal(status(decide({ ...used, users: "text" })), "UNKNOWN");
+    for (const setting of ["users", "ipVersion"])
+      assert.equal(
+        status(decide({ ...address, [setting]: null })),
+        "UNKNOWN",
+        setting,
+      );
     assert.deepEqual(decide({ ...address, status: "RESERVING" }), [
       "MISSING",
       "not reserved yet: run setup again once it is",
@@ -529,8 +625,63 @@ describe("What each row of fixed outbound holds an answer to", () => {
         "DRIFT",
         JSON.stringify(wrong),
       );
+    // The subnet named, alone, is ours and no other.
+    assert.equal(
+      status(
+        decide({
+          ...nat,
+          subnetworks: [
+            {
+              name: link(`regions/${region}/subnetworks/another`),
+              sourceIpRangesToNat: ["ALL_IP_RANGES"],
+            },
+          ],
+        }),
+      ),
+      "DRIFT",
+    );
     // An empty list of endpoints is Google's default: VMs.
     assert.equal(status(decide({ ...nat, endpointTypes: [] })), "READY");
+    // Ports left out are 64, or 32 where they are given as asked for.
+    const { minPortsPerVm: _, ...unported } = nat;
+    assert.equal(status(decide(unported)), "READY");
+    assert.equal(
+      status(decide({ ...unported, enableDynamicPortAllocation: false })),
+      "READY",
+    );
+    assert.equal(
+      status(decide({ ...unported, enableDynamicPortAllocation: true })),
+      "DRIFT",
+    );
+    assert.equal(
+      status(decide({ ...nat, enableDynamicPortAllocation: true })),
+      "READY",
+    );
+    // Said as null, or not in its form, nothing is taken for a default.
+    for (const setting of [
+      "type",
+      "drainNatIps",
+      "endpointTypes",
+      "rules",
+      "minPortsPerVm",
+      "enableDynamicPortAllocation",
+      "logConfig",
+    ])
+      assert.equal(
+        status(decide({ ...nat, [setting]: null })),
+        "UNKNOWN",
+        setting,
+      );
+    for (const wrong of [
+      { logConfig: "text" },
+      { logConfig: { enable: "true" } },
+      { enableDynamicPortAllocation: "true" },
+    ])
+      assert.equal(
+        status(decide({ ...nat, ...wrong })),
+        "UNKNOWN",
+        JSON.stringify(wrong),
+      );
     // What a person may choose besides is said, and is theirs.
     for (const chosen of [
       { minPortsPerVm: 128 },

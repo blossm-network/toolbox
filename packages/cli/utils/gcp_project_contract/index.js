@@ -176,11 +176,25 @@ export const serviceNetwork = {
   },
   // What the fixed outbound switch keeps on it: the router, the regional
   // address every service attached to the network leaves by, and the NAT
-  // that sends it out through that address.
+  // that sends it out through that address. `kinds` are the procedures
+  // that leave by it. A store is not among them: it sends nothing but to
+  // its database and Google's APIs, and it reaches PostgreSQL by the Cloud
+  // SQL connector over the instance's public address, which Google does
+  // not have a service that sends all its traffic into a network do.
   egress: {
     router: "blossm-egress",
     address: "blossm-egress",
     nat: "blossm-egress",
+    kinds: [
+      "command",
+      "fact",
+      "projection",
+      "job",
+      "view-composite",
+      "command-gateway",
+      "fact-gateway",
+      "view-gateway",
+    ],
   },
 };
 
@@ -710,15 +724,13 @@ export const operations = {
       "--env-vars-file",
       "--labels",
       "--clear-network",
+      "--network",
       // Each names what it adds or takes away, and nothing else a service
       // is bound to: what it adds is asked for by the flag it comes with.
       "--update-secrets",
       "--remove-secrets",
       "--subnet",
       "--vpc-egress",
-      // Neither a procedure's own network nor the services' has a tag but
-      // the cache's.
-      "--clear-network-tags",
       "--no-allow-unauthenticated",
       "--invoker-iam-check",
     ],
@@ -733,14 +745,17 @@ export const operations = {
         "passwordSecrets",
       ],
       // A network is the services', which setup makes, or a procedure's
-      // own. On the services' network a service attached to the cache is
-      // under the cache's tag.
-      [`--network=${serviceNetwork.network}`]: ["serviceNetwork"],
-      "--network": ["vpcNetwork"],
-      "--network-tags": ["redisCache", "redisSecrets"],
-      // Every address a service sends to, through the network: out to the
-      // internet by the NAT and the address fixed outbound keeps.
-      "--vpc-egress=all-traffic": ["fixedEgress"],
+      // own, told apart by what comes with it and never by its name: a
+      // procedure's own may be named anything. On the services' network a
+      // service is under the cache's tag, or sends all its traffic out by
+      // the address fixed outbound keeps, or both. A procedure's own has
+      // neither, and so clears its tags with only its private traffic sent.
+      "--network-tags": ["serviceNetwork", "redisCache", "redisSecrets"],
+      "--vpc-egress=all-traffic": ["serviceNetwork", "fixedEgress"],
+      "--clear-network-tags": {
+        needs: ["vpcNetwork"],
+        unless: "--vpc-egress=all-traffic",
+      },
       // Anyone may call the service, which an organization can forbid.
       "--no-invoker-iam-check": ["organizationPolicy"],
     },
@@ -899,9 +914,16 @@ export const stepCommands = ({ name = "", entrypoint, args = [] }) => {
 // command or flag needs, and who sees to it.
 // A flag asks what its entry says of it with the value it is given, where
 // there is such an entry, and else what its entry says of it whatever its
-// value: `--network=blossm-services` is the services' network, and any
-// other `--network` a procedure's own.
-const askedBy = (asks, flag) => asks[flag] ?? asks[flag.split("=")[0]] ?? [];
+// value. An entry `{ needs, unless }` asks its `needs` only where the
+// command is not also given the flag `unless` names, as given.
+const askedBy = (asks, flag, given) => {
+  const entry = asks[flag] ?? asks[flag.split("=")[0]] ?? [];
+  return Array.isArray(entry)
+    ? entry
+    : given.includes(entry.unless)
+      ? []
+      : entry.needs;
+};
 export const prerequisites = (step) =>
   stepCommands(step).map(({ words, flags, given }) => {
     const key = Object.keys(operations)
@@ -926,7 +948,10 @@ export const prerequisites = (step) =>
       command: key,
       apis: called,
       needs: [
-        ...new Set([...needs, ...given.flatMap((flag) => askedBy(asks, flag))]),
+        ...new Set([
+          ...needs,
+          ...given.flatMap((flag) => askedBy(asks, flag, given)),
+        ]),
       ],
     };
   });
@@ -3373,13 +3398,13 @@ const reading = {
   secret: (secret) => () => ["secrets", "describe", secret],
   versions: (secret) => () => ["secrets", "versions", "list", secret],
   routes: () => ["compute", "routes", "list"],
-  router: ({ region }) => [
-    ...["compute", "routers", "describe", egress.router],
-    `--region=${region}`,
-  ],
   egressAddress: ({ region }) => [
     ...["compute", "addresses", "describe", egress.address],
     `--region=${region}`,
+  ],
+  routers: ({ region }) => [
+    ...["compute", "routers", "list"],
+    `--regions=${region}`,
   ],
   nat: ({ region }) => [
     ...["compute", "routers", "nats", "describe", egress.nat],
@@ -4353,7 +4378,59 @@ const redisPart = (switches) => {
 // only the address and the NAT are looked for, which may still be billed:
 // one that is there is a person's to remove, and neither row holds
 // anything else back.
+// What Google takes a setting left out to be. One given as null is not
+// left out, and is held to its form like any other.
+const leftOut = (value, otherwise) => (value === undefined ? otherwise : value);
 const routerLink = ({ region }) => `regions/${region}/routers/${egress.router}`;
+// The names of every Public NAT but fixed outbound's own, on any router of
+// the region on the services' network, that already translates some range
+// of its subnet: Google lets no two do so, and the NAT setup would make
+// could never be. Nothing is answered for a list or a NAT that is not in
+// the form expected.
+const theirNats = (routers, facts) => {
+  if (!Array.isArray(routers) || !routers.every(record)) return;
+  const onNetwork = routers.filter(
+    (router) =>
+      text(router.network) &&
+      linked(facts, `global/networks/${net.network}`)(router.network),
+  );
+  if (
+    !onNetwork.every(
+      (router) =>
+        text(router.name) &&
+        (router.nats === undefined ||
+          (Array.isArray(router.nats) &&
+            router.nats.every(
+              (nat) =>
+                record(nat) &&
+                text(nat.name) &&
+                (nat.type === undefined || text(nat.type)) &&
+                text(nat.sourceSubnetworkIpRangesToNat) &&
+                (nat.subnetworks === undefined ||
+                  (Array.isArray(nat.subnetworks) &&
+                    nat.subnetworks.every(
+                      (subnet) => record(subnet) && text(subnet.name),
+                    ))),
+            ))),
+    )
+  )
+    return;
+  const ours = linked(
+    facts,
+    `regions/${facts.region}/subnetworks/${net.subnet}`,
+  );
+  return onNetwork.flatMap((router) =>
+    (router.nats ?? [])
+      .filter(
+        (nat) =>
+          !(router.name === egress.router && nat.name === egress.nat) &&
+          (nat.type ?? "PUBLIC") == "PUBLIC" &&
+          (nat.sourceSubnetworkIpRangesToNat != "LIST_OF_SUBNETWORKS" ||
+            (nat.subnetworks ?? []).some(({ name }) => ours(name))),
+      )
+      .map((nat) => `${router.name}/${nat.name}`),
+  );
+};
 const egressPart = (switches) => {
   if (!switches.fixedEgress)
     return {
@@ -4447,14 +4524,26 @@ const egressPart = (switches) => {
       },
       needs: api("compute"),
     },
-    // Free: it holds the NAT and nothing else.
+    // Free: it holds the NAT and nothing else. It is read among every
+    // router of the region, since another NAT that already translates the
+    // subnet leaves no room for this one, and nothing is made, or
+    // reserved, where one does.
     [ids.router]: {
       capability: "fixedEgress",
       what: () => `Cloud Router ${egress.router}`,
-      read: reading.router,
+      read: reading.routers,
       of: ids.vpc,
-      decide: (found, facts) =>
-        found === undefined
+      decide: (routers, facts) => {
+        if (routers === undefined) return ["MISSING", "not there", ids.router];
+        const theirs = theirNats(routers, facts);
+        if (!theirs) return unformed;
+        if (theirs.length)
+          return [
+            "DRIFT",
+            `another Public NAT already translates ${net.subnet}: ${theirs.join(", ")}`,
+          ];
+        const found = routers.find(({ name }) => name === egress.router);
+        return found === undefined
           ? ["MISSING", "not there", ids.router]
           : checked(found, [
               [
@@ -4478,7 +4567,8 @@ const egressPart = (switches) => {
                 network(facts),
                 `not of the network ${net.network}`,
               ],
-            ]),
+            ]);
+      },
       absent: ids.router,
       needs: api("compute"),
     },
@@ -4510,7 +4600,7 @@ const egressPart = (switches) => {
           ],
           [
             "IP version",
-            found?.ipVersion ?? "IPV4",
+            leftOut(found?.ipVersion, "IPV4"),
             text,
             is("IPV4"),
             "not an IPv4 address",
@@ -4538,7 +4628,7 @@ const egressPart = (switches) => {
           ],
           [
             "users",
-            found?.users ?? [],
+            leftOut(found?.users, []),
             texts,
             (users) =>
               users.every(linked(facts, routerLink(facts))) &&
@@ -4567,7 +4657,7 @@ const egressPart = (switches) => {
           ["name", found?.name, text, is(egress.nat), "not the NAT asked for"],
           [
             "type",
-            found?.type ?? "PUBLIC",
+            leftOut(found?.type, "PUBLIC"),
             text,
             is("PUBLIC"),
             "not a Public NAT",
@@ -4593,7 +4683,7 @@ const egressPart = (switches) => {
           ],
           [
             "draining addresses",
-            found?.drainNatIps ?? [],
+            leftOut(found?.drainNatIps, []),
             texts,
             (value) => !value.length,
             "it drains an address",
@@ -4627,21 +4717,42 @@ const egressPart = (switches) => {
           ],
           [
             "endpoint types",
-            found?.endpointTypes ?? [],
+            leftOut(found?.endpointTypes, []),
             texts,
             (value) => !value.length || sameSet(["ENDPOINT_TYPE_VM"])(value),
             "its endpoints are not VMs alone",
           ],
           [
             "rules",
-            found?.rules ?? [],
+            leftOut(found?.rules, []),
             Array.isArray,
             (value) => !value.length,
             "it has rules of its own",
           ],
           [
+            "dynamic port allocation",
+            leftOut(found?.enableDynamicPortAllocation, false),
+            (value) => typeof value == "boolean",
+            () => true,
+            "",
+          ],
+          [
+            "logging",
+            leftOut(found?.logConfig, {}),
+            (value) =>
+              record(value) &&
+              ["undefined", "boolean"].includes(typeof value.enable),
+            () => true,
+            "",
+          ],
+          // Left out, Google gives 64, or 32 where ports are given out as
+          // they are asked for.
+          [
             "ports per instance",
-            found?.minPortsPerVm ?? ports,
+            leftOut(
+              found?.minPortsPerVm,
+              found?.enableDynamicPortAllocation === true ? 32 : ports,
+            ),
             whole_,
             (value) => value >= ports,
             `it gives each instance fewer than ${ports} ports`,
@@ -4652,7 +4763,7 @@ const egressPart = (switches) => {
           ...(found.minPortsPerVm > ports
             ? [`more than ${ports} ports for each instance`]
             : []),
-          ...(within(found.logConfig).enable === true ? ["logging"] : []),
+          ...(found.logConfig?.enable === true ? ["logging"] : []),
         ];
         if (chosen.length)
           return [

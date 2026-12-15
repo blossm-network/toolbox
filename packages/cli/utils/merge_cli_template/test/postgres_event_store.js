@@ -52,6 +52,7 @@ const profile = () => ({
     },
     cloud: {
       gcp: {
+        defaults: { region: "us-east1" },
         registries: {
           development:
             "us-east1-docker.pkg.dev/blossm-network-development/blossm",
@@ -535,7 +536,8 @@ describe("PostgreSQL event-store build", () => {
     }
   });
 
-  it("sends all of every kind's traffic out by the one address with fixed outbound on, tagged for the cache only where it uses it", () => {
+  it("sends all of every kind's traffic but a store's out by the one address with fixed outbound on, tagged for the cache only where it uses it", () => {
+    const stores = ["event-store", "view-store"];
     const secrets =
       "--update-secrets=REDIS_CONNECTION=blossm-redis-connection:1,REDIS_PASSWORD=blossm-redis-auth:1";
     for (const kind of [...consumers, ...others]) {
@@ -551,6 +553,14 @@ describe("PostgreSQL event-store build", () => {
         "--subnet=blossm-services",
         "--vpc-egress=all-traffic",
       ];
+      // A store is deployed as with the switch off: it reaches its
+      // database by the connector over a public address, which a service
+      // that sends all its traffic into a network is not to.
+      if (stores.includes(kind)) {
+        for (const redis of [false, true])
+          assert.deepEqual(attached(run(switched(redis, true))), cleared, kind);
+        continue;
+      }
       // Alone: no tag, and the cache's secrets taken off.
       assert.deepEqual(
         attached(run(switched(false, true))),
@@ -566,6 +576,14 @@ describe("PostgreSQL event-store build", () => {
         kind,
       );
     }
+    // A store on PostgreSQL keeps its connector and is on no network.
+    const { deploy } = deployment(
+      generate({
+        cloudRun: cloudRun({ env, config: switched(true, true), procedure }),
+      }),
+    );
+    assert.deepEqual(flag(deploy, "--vpc-egress"), []);
+    assert.equal(flag(deploy, "--add-cloudsql-instances").length, 1);
     // A procedure's own network still wins, and only its private traffic
     // goes through it.
     const own = cloudRun({
@@ -590,6 +608,45 @@ describe("PostgreSQL event-store build", () => {
         "--clear-network-tags",
       ],
     );
+  });
+
+  it("refuses, named where it is, a procedure on the services' network in a region other than the default", () => {
+    for (const [kind, redis, fixedEgress] of [
+      ["command", true, false],
+      ["job", false, true],
+      ["command", true, true],
+    ])
+      assert.throws(
+        () =>
+          cloudRun({
+            env,
+            config: switched(redis, fixedEgress),
+            procedure: { ...blossm(kind), region: "europe-west1" },
+            at: "services/animals/domains/bird/commands/land",
+          }),
+        /^Error: services\/animals\/domains\/bird\/commands\/land: blossm\.yaml region must be left out, or be the default region of config\.yaml/,
+      );
+    // Its own region is fine where it is on no shared network: a store
+    // under fixed outbound, a kind that is not the cache's, or no switches.
+    for (const [kind, config] of [
+      ["event-store", switched(true, true)],
+      ["job", switched(true, false)],
+      ["command", profile()],
+    ])
+      cloudRun({
+        env,
+        config,
+        procedure: { ...blossm(kind), region: "europe-west1" },
+      });
+    // Nor is the default region named outright.
+    cloudRun({
+      env,
+      config: switched(true, true),
+      procedure: {
+        ...blossm("command"),
+        region: profile().vendors.cloud.gcp.defaults.region,
+      },
+    });
   });
 
   it("sends a procedure's private traffic into the network it names, which always wins", () => {
