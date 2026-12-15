@@ -358,6 +358,35 @@ describe("blossm project check", () => {
       assert(!shown.includes("etag"));
     });
 
+    it("keeps each read's answer by its arguments one by one, so none run together is taken for another", async () => {
+      const ran = [];
+      const { read } = reader({
+        projects: [P],
+        run: async (args) => {
+          ran.push(args);
+          return JSON.stringify({ asked: ran.length });
+        },
+      });
+      // Two reads that are one line when joined, and are not one read.
+      const one = ["secrets", "describe", "a", "b"];
+      const other = ["secrets", "describe", "a b"];
+      assert.equal(one.join(" "), other.join(" "));
+      assert.deepEqual(await read(one), { value: { asked: 1 } });
+      assert.deepEqual(await read(other), { value: { asked: 2 } });
+      // Each is still read once.
+      assert.deepEqual(await read(one), { value: { asked: 1 } });
+      assert.deepEqual(await read(other), { value: { asked: 2 } });
+      assert.equal(ran.length, 2);
+      // And a command's own words run together are no read at all.
+      for (const args of [
+        ["secrets describe", "a"],
+        ["secrets", "describe a"],
+        ["secrets describe a"],
+      ])
+        assert.throws(() => read(args), /is not a read/, args.join(" "));
+      assert.equal(ran.length, 2);
+    });
+
     it("can run nothing that is not a read of a project config.yaml names", () => {
       const ran = [];
       const { read } = reader({
@@ -1806,6 +1835,14 @@ describe("blossm project check", () => {
         ["artifacts", "repositories", "list", there],
         ["artifacts", "docker", "images", "list", "blossm", there],
         [...of("describe", "blossm"), `--location=${CORE_R} `],
+        // The two it makes, with arguments run together into one.
+        ...["describe", "get-iam-policy"].flatMap((verb) => [
+          [`artifacts repositories ${verb} blossm ${there}`],
+          ["artifacts repositories", verb, "blossm", there],
+          ["artifacts", "repositories", `${verb} blossm`, there],
+          ["artifacts", "repositories", verb, `blossm ${there}`],
+          ["artifacts", `repositories ${verb}`, `blossm ${there}`],
+        ]),
       ]) {
         assert.throws(
           () => gcloud.read(args, CORE),
@@ -1829,6 +1866,16 @@ describe("blossm project check", () => {
           `--account=${OPERATOR}`,
         ]),
       );
+      // Asked again, each is answered from what was read, and arguments
+      // run together are still refused: they share nothing with the two.
+      await gcloud.read(of("describe", "blossm", there), CORE);
+      assert.throws(() =>
+        gcloud.read(
+          ["artifacts", "repositories", `describe blossm`, there],
+          CORE,
+        ),
+      );
+      assert.equal(ran.length, 2);
       // This project's own reads are as they were.
       await gcloud.read(["secrets", "describe", "blossm-postgres-password"]);
       assert.equal(ran.length, 3);

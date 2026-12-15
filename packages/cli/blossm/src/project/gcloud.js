@@ -265,7 +265,11 @@ export default ({
   sleep = wait,
 }) => {
   const core = satellite?.core?.project;
-  const ofCore = coreReads(satellite).map((args) => args.join(" "));
+  // Arguments are compared one by one, never as a line: two arguments run
+  // together are not the two.
+  const same = (a, b) =>
+    a.length == b.length && a.every((arg, index) => arg === b[index]);
+  const ofCore = coreReads(satellite);
   if (others.length)
     throw new Error("A reader is of one project, and its core's.");
   const projects = [looked, ...(core ? [core] : [])];
@@ -275,13 +279,14 @@ export default ({
   const charges = new Map();
   const command = (args, project) => {
     const words = args.join(" ");
-    const key = Object.keys(reads).find(
-      (key) => words == key || words.startsWith(`${key} `),
-    );
+    const key = Object.keys(reads).find((key) => {
+      const begins = key.split(" ");
+      return same(begins, args.slice(0, begins.length));
+    });
     if (!key) throw new Error(`\`gcloud ${words}\` is not a read.`);
     if (!projects.includes(project))
       throw new Error(`config.yaml does not name the project ${project}.`);
-    if (project !== looked && !ofCore.includes(words))
+    if (project !== looked && !ofCore.some((known) => same(known, args)))
       throw new Error("That is not a read of a core's repository.");
     const { named, billed, role } = reads[key];
     if (
@@ -349,7 +354,8 @@ export default ({
     const { limited, ...told } = answer;
     return told;
   };
-  const key = (args, project) => `${project} ${args.join(" ")}`;
+  // Kept by its arguments as they are, so no two reads share an answer.
+  const key = (args, project) => JSON.stringify([project, ...args]);
   const firsts = (project) =>
     baseline.bootstrap.map((id) => baseline.rows[id].read({ project }));
   const started = new Map();
