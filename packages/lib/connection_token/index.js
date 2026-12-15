@@ -5,7 +5,12 @@ const WEEK_IN_SECONDS = 604800;
 
 export default ({ credentialsFn }) =>
   async ({ network }) => {
-    const cacheKey = `${cacheKeyPrefix}.${network}`;
+    // A token is issued to this network for that one, so both name it. Other
+    // networks can share the cache.
+    const cacheKey = `${cacheKeyPrefix}.${JSON.stringify([
+      process.env.NETWORK,
+      network,
+    ])}`;
     let { token, exp } = (await deps.redis.readObject(cacheKey)) || {};
     const expiresAt = Date.parse(exp);
     if (!token || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {

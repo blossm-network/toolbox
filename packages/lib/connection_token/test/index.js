@@ -14,6 +14,17 @@ const exp = "9999-01-03T00:02:12.000Z";
 const expiredExp = "2000-01-03T00:02:12.000Z";
 const network = "some-network";
 const basicToken = "some-basic-token";
+const source = "source.example.test";
+const keyFor = (target) => `_cToken.${JSON.stringify([source, target])}`;
+let previousSource;
+beforeEach(() => {
+  previousSource = process.env.NETWORK;
+  process.env.NETWORK = source;
+});
+afterEach(() => {
+  if (previousSource === undefined) delete process.env.NETWORK;
+  else process.env.NETWORK = previousSource;
+});
 
 describe("Connection token", () => {
   afterEach(() => {
@@ -71,13 +82,13 @@ describe("Connection token", () => {
     const anotherResult = await connectionToken({
       credentialsFn: credentialsFnFake,
     })({ network });
-    expect(readObjectFake).to.have.been.calledWith(`_cToken.${network}`);
+    expect(readObjectFake).to.have.been.calledWith(keyFor(network));
     expect(writeObjectFake).to.have.been.calledOnceWith(
-      `_cToken.${network}`,
+      keyFor(network),
       { token, exp },
       { seconds: 604800 },
     );
-    expect(touchFake).to.have.been.calledOnceWith(`_cToken.${network}`, {
+    expect(touchFake).to.have.been.calledOnceWith(keyFor(network), {
       seconds: 604800,
     });
     expect(commandFake).to.have.been.calledOnce;
@@ -257,9 +268,31 @@ describe("Connection token cache", () => {
     await tokenFor({ network: "two.example.test" });
     await tokenFor({ network: "one.example.test" });
     expect(issue.callCount).to.equal(2);
-    expect(await deps.redis.readObject("_cToken.one.example.test")).to.include({
+    expect(await deps.redis.readObject(keyFor("one.example.test"))).to.include({
       token,
     });
+  });
+  it("keeps one entry for each source network", async () => {
+    const issue = issuing();
+    const tokenFor = connectionToken({ credentialsFn });
+    const target = "shared.example.test";
+    await tokenFor({ network: target });
+    process.env.NETWORK = "another-source.example.test";
+    await tokenFor({ network: target });
+    expect(issue.callCount).to.equal(2);
+    await tokenFor({ network: target });
+    process.env.NETWORK = source;
+    await tokenFor({ network: target });
+    expect(issue.callCount).to.equal(2);
+  });
+  it("does not confuse a source and target that join to the same text", async () => {
+    const issue = issuing();
+    const tokenFor = connectionToken({ credentialsFn });
+    process.env.NETWORK = "a.b";
+    await tokenFor({ network: "c.joined.test" });
+    process.env.NETWORK = "a";
+    await tokenFor({ network: "b.c.joined.test" });
+    expect(issue.callCount).to.equal(2);
   });
   it("lets a failed exchange reach the caller and caches nothing", async () => {
     const failure = new Error("exchange failed");
