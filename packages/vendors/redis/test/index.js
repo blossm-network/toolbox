@@ -10,6 +10,7 @@ const load = async () =>
 describe("Redis cache", () => {
   let previous;
   let client;
+  let createClient;
   beforeEach(() => {
     previous = [process.env.REDIS_HOST, process.env.REDIS_PORT];
     process.env.REDIS_HOST = "unused.invalid";
@@ -24,7 +25,8 @@ describe("Redis cache", () => {
       on: stub(),
       connect: stub().resolves(),
     };
-    replace(deps, "redis", { createClient: () => client });
+    createClient = stub().returns(client);
+    replace(deps, "redis", { createClient });
   });
   afterEach(() => {
     restore();
@@ -40,6 +42,26 @@ describe("Redis cache", () => {
     assert.equal(await cache.readObject("key"), value);
     await cache.setExpiry("key", { seconds: 2 });
     assert.deepEqual(client.EXPIRE.firstCall.args, ["key", 2]);
+  });
+  it("connects to the configured host and port", async () => {
+    await load();
+    assert.deepEqual(createClient.firstCall.args, [
+      { socket: { host: "unused.invalid", port: "6379" } },
+    ]);
+    assert.equal(client.connect.callCount, 1);
+  });
+  it("creates no client unless both host and port are set", async () => {
+    delete process.env.REDIS_PORT;
+    await load();
+    assert.equal(createClient.callCount, 0);
+  });
+  it("keeps values cached during an outage out of Redis", async () => {
+    client.isReady = false;
+    const cache = await load();
+    await cache.writeObject("key", { local: "value" });
+    client.isReady = true;
+    assert.equal(await cache.readObject("key"), value);
+    assert.equal(client.HSET.callCount, 0);
   });
   it("expires fallback values without Redis configuration", async () => {
     delete process.env.REDIS_HOST;

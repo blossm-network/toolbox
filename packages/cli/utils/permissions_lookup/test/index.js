@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { replace, restore } from "sinon";
+import { replace, restore, useFakeTimers } from "sinon";
 import { writeFileSync } from "fs";
 import redis from "@blossm/redis";
 import permissionsLookup from "../index.js";
@@ -86,5 +86,70 @@ describe("Contextual permission cache", () => {
       permission,
     ]);
     expect(await lookup({ principal, context: contextB })).to.deep.equal([]);
+  });
+});
+
+describe("Permission cache lifetime", () => {
+  let network;
+  let held;
+  let reads;
+  let failure;
+  let lookup;
+  beforeEach(() => {
+    network = process.env.NETWORK;
+    process.env.NETWORK = "example.test";
+    held = [{ id: "reader", subject: contextA }];
+    reads = 0;
+    failure = undefined;
+    replace(factDeps, "rpc", ({ operationNameComponents: [name] }) => ({
+      get: () => ({
+        in: () => ({
+          with: async () => {
+            if (name === "roles") reads++;
+            if (failure) throw failure;
+            return { body: name === "roles" ? held : [permission] };
+          },
+        }),
+      }),
+    }));
+    lookup = permissionsLookup({ downloadFileFn: async () => {} });
+  });
+  afterEach(() => {
+    restore();
+    if (network === undefined) delete process.env.NETWORK;
+    else process.env.NETWORK = network;
+  });
+  it("reuses a lookup for five minutes and no longer", async () => {
+    const clock = useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    try {
+      const subject = { ...principal, root: "lifetime" };
+      const args = { principal: subject, context: contextA };
+      expect(await lookup(args)).to.deep.equal([permission]);
+      held = [];
+      clock.tick(300 * 1000 - 1);
+      expect(await lookup(args)).to.deep.equal([permission]);
+      expect(reads).to.equal(1);
+      // Reading within the five minutes does not extend them.
+      clock.tick(1);
+      expect(await lookup(args)).to.deep.equal([]);
+      expect(reads).to.equal(2);
+    } finally {
+      clock.restore();
+    }
+  });
+  it("lets a failed lookup reach the caller and caches nothing", async () => {
+    const subject = { ...principal, root: "failing" };
+    const args = { principal: subject, context: contextA };
+    failure = new Error("roles unavailable");
+    let thrown;
+    try {
+      await lookup(args);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).to.equal(failure);
+    failure = undefined;
+    expect(await lookup(args)).to.deep.equal([permission]);
+    expect(reads).to.equal(2);
   });
 });
