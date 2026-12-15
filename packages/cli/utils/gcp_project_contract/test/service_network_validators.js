@@ -512,6 +512,45 @@ describe("What each row of fixed outbound holds an answer to", () => {
         },
       ],
       [{ ...ours, name: 7 }],
+      // Any router of the region, on whatever network, that cannot be told
+      // apart: it could be the one in the way.
+      [ours, { name: "theirs" }],
+      [ours, { name: "theirs", network: "somewhere" }],
+      [
+        ours,
+        {
+          ...theirs({
+            sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+          }),
+          network: undefined,
+        },
+      ],
+      [
+        ours,
+        theirs({
+          type: "SOMETHING",
+          sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+        }),
+      ],
+      [ours, theirs({ sourceSubnetworkIpRangesToNat: "SOME_SUBNETWORKS" })],
+      [ours, theirs({ sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS" })],
+      [
+        ours,
+        theirs({
+          sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+          subnetworks: [{ name: subnetwork, sourceIpRangesToNat: ["SOME"] }],
+        }),
+      ],
+      [
+        ours,
+        theirs(
+          {
+            type: "SOMETHING",
+            sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+          },
+          link("global/networks/another"),
+        ),
+      ],
     ])
       assert.equal(status(decide(routers)), "UNKNOWN", JSON.stringify(routers));
   });

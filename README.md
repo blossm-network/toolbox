@@ -917,7 +917,7 @@ A new grant can take a minute or two to work. Then, in this order:
 
 ## Fixed outbound
 
-With `fixedEgress: true`, every service leaves for the internet from one regional address the project keeps, so another party can allow that one address.
+With `fixedEgress: true`, the eight kinds named under [What a deployment does](#what-a-deployment-does-1), where a procedure names no network of its own, leave for the internet from one regional address the project keeps, so another party can allow that one address.
 
 ```yaml
           serviceNetworking:
@@ -944,7 +944,7 @@ gcloud compute addresses describe blossm-egress --region=<region> --project=<PRO
 
 A deployment reads the same rows first, as for the cache, and refuses where one is not ready. Then eight kinds of procedure are deployed onto `blossm-services` with `--vpc-egress=all-traffic`, and leave for the internet by the address: `command`, `fact`, `projection`, `job`, `view-composite`, `command-gateway`, `fact-gateway` and `view-gateway`. Only the six kinds that use the cache, and only with `redis: true`, carry the tag `blossm-redis` and its two secrets; every other is deployed with `--clear-network-tags`.
 
-The two stores, `event-store` and `view-store`, never leave by the address. A store sends nothing but to its database and to Google's APIs, so it has no reason to, and it reaches PostgreSQL by the Cloud SQL connector over the instance's public address, which Google does not support from a service that sends all its traffic into a network. A store is deployed as it is with the switch off: on no network, or on its own `vpcEgress`.
+The two stores, `event-store` and `view-store`, never leave by the address: sending all of a service's traffic into a network conflicts with the public-IP Cloud SQL connection a store reaches PostgreSQL by. A store is deployed as it is with the switch off: on no network, or on its own `vpcEgress`.
 
 A procedure that names a network of its own under `vpcEgress` keeps it, with only its private traffic sent through it, and does not leave by the address. A procedure on `blossm-services`, through either switch, is in the default region of **config.yaml**, where setup made the network: one whose **blossm.yaml** names another `region` is refused before anything is built, named by where it is.
 
