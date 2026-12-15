@@ -1,6 +1,6 @@
 {
   "name": "@blossm/crypt",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "description": "Crypt functions for hashing and comparing.",
   "main": "index.js",
   "type": "module",
