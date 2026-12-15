@@ -78,11 +78,14 @@ export const slice = async ({
         ({ store }) => !store || stores.includes(store),
       )
     : [];
-  const rows = [
-    ...Object.values(resources),
-    ...Object.values(standing.rows),
-    ...kept,
+  // What setup sees to, in the order it sees to it: each with its rows,
+  // its actions and the row that asks for what its changes are made with.
+  const descriptors = [
+    { ...baseline, rows: resources },
+    standing,
+    ...(kept.length ? [{ ...postgres, rows: kept }] : []),
   ];
+  const rows = descriptors.flatMap(({ rows }) => Object.values(rows));
   const services = await read(resources.apis.read(known));
   // With what the project's own reads say of it.
   const facts = {
@@ -128,11 +131,7 @@ export const slice = async ({
   // Asked of the operator only when there is something of theirs to
   // change: the baseline's roles for the baseline's actions, and each
   // other's for its own.
-  for (const { actions, authority: asks = authority } of [
-    baseline,
-    standing,
-    ...(kept.length ? [postgres] : []),
-  ])
+  for (const { actions, authority: asks = authority } of descriptors)
     await told(report, asks, {
       ...facts,
       changing: planned.some((id) => Object.hasOwn(actions, id)),

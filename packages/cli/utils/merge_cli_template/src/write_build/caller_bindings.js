@@ -1,3 +1,4 @@
+import { gateways } from "@blossm/gcp-project-contract";
 import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
 
@@ -12,7 +13,6 @@ import grantBucketRead from "./steps/grant_bucket_read.js";
 // makes it before the build starts. Every binding is additive, so a redeploy repeats
 // them without effect. The event store renders its own bindings.
 
-const publicProcedures = ["command-gateway", "fact-gateway", "view-gateway"];
 // The only procedures whose generated service enqueues tasks.
 const enqueuingProcedures = ["command", "projection"];
 
@@ -125,7 +125,7 @@ export default ({
     // the service's own identity. A task another service queues arrives as
     // that service, which holds its own invoker grant below. A public gateway
     // has no invoker check to pass.
-    ...(publicProcedures.includes(procedure)
+    ...(gateways.includes(procedure)
       ? []
       : [invoke(serviceName, serviceAccount)]),
     ...callees.map((callee) =>

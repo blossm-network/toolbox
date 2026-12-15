@@ -43,6 +43,41 @@ export const serviceAgents = {
 // The key ring that holds one key per secret `blossm secret create` stores.
 export const secretsRing = { name: "secrets-bucket", location: "global" };
 
+// What a procedure declares it does with a key, as the key that use is of:
+// its purpose and algorithm in the words `describe` answers with, and the
+// flags `gcloud kms keys create` makes one with. A key that signs is the
+// key its signatures are verified with, so the two uses are of one key, and
+// so are the two of a key that encrypts. An encryption key says no
+// algorithm: Google gives it the one it has for that purpose.
+const signing = {
+  purpose: "ASYMMETRIC_SIGN",
+  algorithm: "PQ_SIGN_ML_DSA_65",
+  create: [
+    "--purpose=asymmetric-signing",
+    "--default-algorithm=pq-sign-ml-dsa-65",
+  ],
+};
+const encryption = {
+  purpose: "ENCRYPT_DECRYPT",
+  create: ["--purpose=encryption"],
+};
+export const keyShapes = {
+  sign: signing,
+  verify: signing,
+  encrypt: encryption,
+  decrypt: encryption,
+};
+
+// The procedures the world reaches by a name of their own.
+export const gateways = ["command-gateway", "fact-gateway", "view-gateway"];
+
+// What DNS takes for a domain's name, in lower case, and what Cloud DNS
+// takes for the name of a managed zone: 1 to 63 lower case letters, digits
+// and dashes, starting with a letter and ending with a letter or a digit.
+export const dnsName =
+  /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+export const zoneName = /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
 // A project's own resources, under the names setup gives them. `blossm init`
 // writes them into config.yaml, and a deployment reads them from there, so a
 // project set up otherwise names its own. The source bucket is the one Cloud
