@@ -1,3 +1,4 @@
+import { names } from "@blossm/gcp-project-contract";
 import yaml from "yaml";
 import path from "path";
 import fs from "fs";
@@ -74,7 +75,11 @@ const steps = ({
   strict,
   dependencyKeyEnvironmentVariables,
 }) => {
-  const serviceName = `${region}-${operationName}-${operationHash}`;
+  const serviceName = names.service({
+    region,
+    operationName,
+    operationHash,
+  });
   const uri = `${serviceName}-${computeUrlId}.${region}.run.app`;
   switch (procedure) {
     case "view-store":

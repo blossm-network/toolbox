@@ -1,3 +1,4 @@
+import { names } from "@blossm/gcp-project-contract";
 import databaseName from "../database_name.js";
 import { postgresBindings, postgresRun } from "./postgres_runtime.js";
 import yarnInstall from "./steps/yarn_install.js";
@@ -81,7 +82,7 @@ export default ({
   const encrypts = !isPublic;
   const blockchainKeys = [
     createKeyRing({
-      name: `${serviceName}-blockchain`,
+      name: names.blockRing(serviceName),
       location: "global",
       project,
     }),
@@ -89,7 +90,7 @@ export default ({
       ? [
           createSymmetricEncryptKey({
             name: "private",
-            ring: `${serviceName}-blockchain`,
+            ring: names.blockRing(serviceName),
             location: "global",
             rotation: "90d",
             next: "+p90d",
@@ -99,7 +100,7 @@ export default ({
       : []),
     createAsymmetricSignKey({
       name: "producer",
-      ring: `${serviceName}-blockchain`,
+      ring: names.blockRing(serviceName),
       location: "global",
       project,
     }),
@@ -139,7 +140,7 @@ export default ({
     group: ["kms", "keys"],
     name,
     flags: [
-      `--keyring=${serviceName}-blockchain`,
+      `--keyring=${names.blockRing(serviceName)}`,
       "--location=global",
       unconditional,
     ],
