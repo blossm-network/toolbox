@@ -231,11 +231,7 @@ describe("What project setup sees to first", () => {
       rows.apis.decide(enabled(apis.baseline), {
         needed: [...apis.baseline, ...apis.vpc],
       }),
-      [
-        "MISSING",
-        "not enabled: compute.googleapis.com, vpcaccess.googleapis.com",
-        "apis",
-      ],
+      ["MISSING", "not enabled: compute.googleapis.com", "apis"],
     );
   });
 

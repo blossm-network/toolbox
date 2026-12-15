@@ -96,7 +96,9 @@ describe("PostgreSQL view-store deployment", function () {
         "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
       ),
     );
-    assert(args.includes("--set-secrets=PG_PASSWORD=blossm-views-password:3"));
+    assert(
+      args.includes("--update-secrets=PG_PASSWORD=blossm-views-password:3"),
+    );
     assert(
       args.includes(
         "--service-account=blossm-session@blossm-network-development.iam.gserviceaccount.com",

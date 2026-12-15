@@ -38,7 +38,6 @@ export const profile = (overrides = {}) => ({
           development:
             "blossm-build@blossm-network-development.iam.gserviceaccount.com",
         },
-        vpcConnectors: { development: null },
         ingress: { development: "all" },
         maxInstances: { development: 1 },
         minInstances: { development: 0 },

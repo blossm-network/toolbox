@@ -130,7 +130,6 @@ describe("Gateways behind a load balancer", () => {
       vendors: {
         cloud: {
           gcp: {
-            vpcConnectors: { development: null, production: null },
             loadBalancers: { development: value },
           },
         },

@@ -118,10 +118,6 @@ export const reads = {
     "roles/dns.viewer",
     "dns.managedZones.getIamPolicy",
   ),
-  "compute networks vpc-access connectors describe": read(
-    "roles/vpcaccess.viewer",
-    "vpcaccess.connectors.get",
-  ),
   "compute networks subnets describe": read(
     grants.operator.network[0],
     "compute.subnetworks.get",

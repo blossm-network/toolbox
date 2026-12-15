@@ -23,6 +23,7 @@ import {
   registry,
   buildServiceAccount,
   cloudRun,
+  reservedVariables,
 } from "../src/deployment_config.js";
 
 // These generators only describe builds and Compose files. Nothing here runs
@@ -58,7 +59,6 @@ const profile = () => ({
           development:
             "blossm-build@blossm-network-development.iam.gserviceaccount.com",
         },
-        vpcConnectors: { development: null },
         ingress: { development: "all" },
         maxInstances: { development: 1 },
         minInstances: { development: 0 },
@@ -150,8 +150,8 @@ describe("PostgreSQL event-store deployment profile", () => {
     assert.deepEqual(cloudRun({ env, config, procedure }), {
       serviceAccount:
         "blossm-session@blossm-network-development.iam.gserviceaccount.com",
-      vpcConnector: null,
       vpcNetwork: undefined,
+      redis: false,
       ingress: "all",
       maxInstances: 1,
       minInstances: 0,
@@ -187,13 +187,8 @@ describe("PostgreSQL event-store deployment profile", () => {
         buildServiceAccount({ env, config: without("buildServiceAccounts") }),
       /config\.yaml vendors\.cloud\.gcp\.buildServiceAccounts\.development must be the email/,
     );
-    // No connector is said with null. Saying nothing is refused.
-    assert.throws(
-      () => cloudRun({ env, config: without("vpcConnectors"), procedure }),
-      /config\.yaml vendors\.cloud\.gcp\.vpcConnectors\.development must be a connector name or null/,
-    );
     // Another environment's choice is not this one's.
-    for (const read of [registry, buildServiceAccount, cloudRun])
+    for (const read of [registry, buildServiceAccount])
       assert.throws(
         () => read({ env: "production", config: profile(), procedure }),
         /config\.yaml vendors\.cloud\.gcp\.\w+\.production must be /,
@@ -340,11 +335,6 @@ describe("PostgreSQL event-store deployment profile", () => {
       registry,
     ],
     [
-      "invalid connector",
-      (c) => (c.vendors.cloud.gcp.vpcConnectors.development = false),
-      cloudRun,
-    ],
-    [
       "invalid ingress",
       (c) => (c.vendors.cloud.gcp.ingress.development = "public"),
       cloudRun,
@@ -408,9 +398,15 @@ describe("PostgreSQL event-store build", () => {
     assert.deepEqual(flag(deploy, "--add-cloudsql-instances"), [
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
     ]);
-    assert.deepEqual(flag(deploy, "--set-secrets"), [
-      "--set-secrets=PG_PASSWORD=blossm-postgres-password:1",
+    // Its password is added to what the service is bound, by name, and
+    // the cache's two secrets, which no store reads, are taken away.
+    assert.deepEqual(flag(deploy, "--update-secrets"), [
+      "--update-secrets=PG_PASSWORD=blossm-postgres-password:1",
     ]);
+    assert.deepEqual(flag(deploy, "--remove-secrets"), [
+      "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
+    ]);
+    assert.deepEqual(flag(deploy, "--set-secrets"), []);
     assert.deepEqual(flag(deploy, "--service-account"), [
       "--service-account=blossm-session@blossm-network-development.iam.gserviceaccount.com",
     ]);
@@ -436,61 +432,113 @@ describe("PostgreSQL event-store build", () => {
     assert(!JSON.stringify(flat).includes("local-fixture-only"));
   });
 
-  it("denies public access and clears the connector when one is disabled", () => {
+  it("denies public access and clears the network of a service that has none", () => {
     const { deploy } = deployment(generate());
     assert.deepEqual(flag(deploy, "--ingress"), ["--ingress=all"]);
     assert.deepEqual(flag(deploy, "--no-allow-unauthenticated"), [
       "--no-allow-unauthenticated",
     ]);
     assert.deepEqual(flag(deploy, "--allow-unauthenticated"), []);
-    // Cloud Run keeps a previous revision's connector unless it is cleared.
-    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), [
-      "--clear-vpc-connector",
-    ]);
-    assert.deepEqual(flag(deploy, "--vpc-connector"), []);
-    assert.deepEqual(flag(deploy, "--vpc-egress"), []);
-    // The same holds for a network a procedure no longer names.
+    // Cloud Run keeps a previous revision's network unless it is cleared,
+    // and gcloud takes that alone: no tag is cleared beside it.
     assert.deepEqual(flag(deploy, "--clear-network"), ["--clear-network"]);
+    for (const name of [
+      ...["--network", "--subnet", "--vpc-egress", "--network-tags"],
+      ...["--clear-network-tags", "--vpc-connector", "--clear-vpc-connector"],
+    ])
+      assert.deepEqual(flag(deploy, name), [], name);
     assert(!JSON.stringify(deploy).includes("allUsers"));
   });
 
-  it("sends a procedure's private traffic into the network it names", () => {
+  const blossm = (kind) => ({ ...procedure, procedure: kind });
+  const switched = (redis) => {
     const config = profile();
-    config.vendors.cloud.gcp.vpcConnectors.development = "blossm-connector";
+    config.vendors.cloud.gcp.projectSetup = {
+      development: { serviceNetworking: { redis, fixedEgress: false } },
+    };
+    return config;
+  };
+  const consumers = [
+    ...["command", "fact", "projection"],
+    ...["command-gateway", "fact-gateway", "view-gateway"],
+  ];
+  const others = ["event-store", "view-store", "job", "view-composite"];
+  const attached = (deploy) =>
+    [
+      ...["--network", "--subnet", "--vpc-egress", "--network-tags"],
+      ...["--clear-network", "--clear-network-tags"],
+      ...["--update-secrets", "--remove-secrets"],
+    ].flatMap((name) => flag(deploy, name));
+  const cleared = [
+    "--clear-network",
+    "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
+  ];
+
+  it("attaches exactly the six kinds that use the cache, and only with its switch on", () => {
+    for (const kind of [...consumers, ...others]) {
+      const run = (config) =>
+        deployment(
+          generate({
+            postgres: undefined,
+            cloudRun: cloudRun({ env, config, procedure: blossm(kind) }),
+          }),
+        ).deploy;
+      assert.deepEqual(
+        attached(run(switched(true))),
+        consumers.includes(kind)
+          ? [
+              "--network=blossm-services",
+              "--subnet=blossm-services",
+              "--vpc-egress=private-ranges-only",
+              "--network-tags=blossm-redis",
+              "--update-secrets=REDIS_CONNECTION=blossm-redis-connection:1,REDIS_PASSWORD=blossm-redis-auth:1",
+            ]
+          : cleared,
+        kind,
+      );
+      // Off, or with no switches at all, every kind is as it was without.
+      for (const config of [switched(false), profile()])
+        assert.deepEqual(attached(run(config)), cleared, kind);
+    }
+  });
+
+  it("sends a procedure's private traffic into the network it names, which always wins", () => {
     const vpcEgress = {
       development: { network: "some-network", subnet: "some-subnet" },
     };
-    const { deploy } = deployment(
-      generate({
-        cloudRun: cloudRun({
+    for (const config of [profile(), switched(true)])
+      for (const kind of ["command", "event-store"]) {
+        const run = cloudRun({
           env,
           config,
-          procedure: { ...procedure, vpcEgress },
-        }),
-      }),
-    );
-    assert.deepEqual(flag(deploy, "--network"), ["--network=some-network"]);
-    assert.deepEqual(flag(deploy, "--subnet"), ["--subnet=some-subnet"]);
-    assert.deepEqual(flag(deploy, "--vpc-egress"), [
-      "--vpc-egress=private-ranges-only",
-    ]);
-    // It replaces the environment's connector, never joins it.
-    assert.deepEqual(flag(deploy, "--vpc-connector"), []);
-    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), [
-      "--clear-vpc-connector",
-    ]);
-    assert.deepEqual(flag(deploy, "--clear-network"), []);
-    // An environment the map does not name keeps the connector.
+          procedure: { ...blossm(kind), vpcEgress },
+        });
+        assert.equal(run.redis, false);
+        const { deploy, flat } = deployment(
+          generate({ postgres: undefined, cloudRun: run }),
+        );
+        // Its own network, with no tag of the cache and neither secret.
+        assert.deepEqual(attached(deploy), [
+          "--network=some-network",
+          "--subnet=some-subnet",
+          "--vpc-egress=private-ranges-only",
+          "--clear-network-tags",
+          "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
+        ]);
+        assert(!JSON.stringify(flat).includes("blossm-redis"));
+      }
+    const config = switched(true);
+    // An environment the map does not name is as one that names none.
     assert.equal(
       cloudRun({
         env,
         config,
         procedure: {
-          ...procedure,
+          ...blossm("command"),
           vpcEgress: { production: vpcEgress.development },
         },
-      }).vpcNetwork,
-      undefined,
+      }).redis,
+      true,
     );
     for (const invalid of [
       null,
@@ -510,21 +558,75 @@ describe("PostgreSQL event-store build", () => {
       );
   });
 
-  it("attaches a configured connector beside the Cloud SQL socket", () => {
-    const config = profile();
-    config.vendors.cloud.gcp.vpcConnectors.development = "blossm-connector";
+  it("keeps a store's password beside the cache's removal, and never replaces what a service is bound", () => {
     const { deploy } = deployment(
-      generate({ cloudRun: cloudRun({ env, config, procedure }) }),
+      generate({
+        cloudRun: cloudRun({ env, config: switched(true), procedure }),
+      }),
     );
-    assert.deepEqual(flag(deploy, "--vpc-connector"), [
-      "--vpc-connector=blossm-connector",
+    assert.deepEqual(attached(deploy), [
+      "--clear-network",
+      "--update-secrets=PG_PASSWORD=blossm-postgres-password:1",
+      "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
     ]);
-    assert.deepEqual(flag(deploy, "--vpc-egress"), ["--vpc-egress=all"]);
-    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), []);
-    assert.deepEqual(flag(deploy, "--clear-network"), ["--clear-network"]);
+    assert.deepEqual(flag(deploy, "--set-secrets"), []);
     assert.deepEqual(flag(deploy, "--add-cloudsql-instances"), [
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
     ]);
+  });
+
+  it("refuses a connector and a cache that config.yaml still names, whatever each says", () => {
+    for (const value of [
+      null,
+      {},
+      { development: null },
+      { development: "c" },
+    ]) {
+      const config = profile();
+      config.vendors.cloud.gcp.vpcConnectors = value;
+      assert.throws(
+        () => cloudRun({ env, config, procedure }),
+        /^Error: config\.yaml vendors\.cloud\.gcp\.vpcConnectors must be removed: no service is attached through a VPC connector\./,
+      );
+    }
+    for (const value of [
+      null,
+      {},
+      { redis: { host: { development: "cache.example.test" } } },
+    ]) {
+      const config = profile();
+      config.vendors.cache = value;
+      assert.throws(
+        () => cloudRun({ env, config, procedure }),
+        (error) =>
+          /^config\.yaml vendors\.cache must be removed/.test(error.message) &&
+          !error.message.includes("example.test"),
+      );
+    }
+    // And fixed outbound, which this release deploys nothing for.
+    const config = switched(true);
+    config.vendors.cloud.gcp.projectSetup.development.serviceNetworking.fixedEgress = true;
+    assert.throws(
+      () => cloudRun({ env, config, procedure }),
+      /fixedEgress must be false/,
+    );
+  });
+
+  it("lets no procedure set what a service is told of the cache", () => {
+    for (const name of [
+      ...["REDIS_CONNECTION", "REDIS_PASSWORD"],
+      ...["REDIS_HOST", "REDIS_PORT"],
+    ])
+      for (const key of ["env", "devEnv"])
+        assert.throws(
+          () =>
+            reservedVariables({ [key]: { OTHER: "x", [name]: "Sentinel" } }),
+          (error) =>
+            error.message ==
+              `blossm.yaml ${key} must not set ${name}: a deployment sets what a service is told of the cache.` &&
+            !error.message.includes("Sentinel"),
+        );
+    reservedVariables({ env: { OTHER: "x" }, devEnv: undefined });
   });
 
   it("provisions both task queues in the service region", () => {
@@ -592,12 +694,9 @@ describe("PostgreSQL event-store build", () => {
         cloudRun: { serviceAccount: session },
       }),
     );
-    // Nothing stands in for a connector that is not named.
     assert.deepEqual(flag(deploy, "--vpc-connector"), []);
     assert.deepEqual(flag(deploy, "--vpc-egress"), []);
-    assert.deepEqual(flag(deploy, "--clear-vpc-connector"), [
-      "--clear-vpc-connector",
-    ]);
+    assert.deepEqual(flag(deploy, "--clear-network"), ["--clear-network"]);
     assert.deepEqual(flag(deploy, "--ingress"), ["--ingress=internal"]);
     assert.deepEqual(flag(deploy, "--allow-unauthenticated"), []);
     assert.deepEqual(flag(deploy, "--service-account"), [
@@ -611,6 +710,7 @@ describe("PostgreSQL event-store build", () => {
       "--concurrency",
       "--add-cloudsql-instances",
       "--set-secrets",
+      "--update-secrets",
     ])
       assert.deepEqual(flag(deploy, name), [], name);
     assert.equal(variables.MONGODB_DATABASE, "core_session");
@@ -652,7 +752,7 @@ describe("PostgreSQL event-store build", () => {
       assert(
         build.steps.some((step) =>
           step.args?.includes(
-            "--set-secrets=PG_PASSWORD=blossm-postgres-password:1",
+            "--update-secrets=PG_PASSWORD=blossm-postgres-password:1",
           ),
         ),
       );

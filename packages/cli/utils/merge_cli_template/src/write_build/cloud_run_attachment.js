@@ -1,34 +1,67 @@
+import { serviceNetwork } from "@blossm/gcp-project-contract";
+
 // What a `gcloud run deploy` is given for the two things Cloud Run keeps
 // across deploys unless it is told otherwise: the way a service has into a
-// VPC, and the secrets bound into it.
+// VPC, and the secrets bound into it. Every deploy says both, so that a
+// switch turned off, or a procedure given a network of its own, takes
+// effect at the next revision.
+const { network, subnet, redis: cache } = serviceNetwork;
 
-// A service has one way into a VPC or none: a procedure's own network, else
-// the environment's connector. Whichever is not in use is cleared, because
-// Cloud Run keeps both across deploys.
-export const networkArguments = ({ vpcNetwork, vpcConnector }) =>
+// A service has one way into a VPC or none. A procedure's own network
+// always wins, and is never the cache's: it carries no tag of it. Else a
+// service attached to the cache is on the services' network under the tag
+// the cache's firewall rules are for. Either way only private addresses go
+// through the network: it has no route to the internet, which the service
+// still needs. Any other service has no network, and a service with none
+// has no tags to clear: gcloud takes `--clear-network` alone.
+export const networkArguments = ({ vpcNetwork, redis }) =>
   vpcNetwork
     ? [
-        "--clear-vpc-connector",
         `--network=${vpcNetwork.network}`,
         `--subnet=${vpcNetwork.subnet}`,
-        // Only private addresses go through the network: it has no
-        // route to the internet, which the service still needs.
         "--vpc-egress=private-ranges-only",
+        "--clear-network-tags",
       ]
-    : [
-        ...(vpcConnector
-          ? [`--vpc-connector=${vpcConnector}`, `--vpc-egress=all`]
-          : ["--clear-vpc-connector"]),
-        "--clear-network",
-      ];
+    : redis
+      ? [
+          `--network=${network}`,
+          `--subnet=${subnet}`,
+          "--vpc-egress=private-ranges-only",
+          `--network-tags=${cache.tag}`,
+        ]
+      : ["--clear-network"];
 
 // Secret values are bound by Cloud Run, never written to the build.
 // `secrets` is each variable with the secret and version it is bound to.
-export const secretArguments = (secrets) =>
-  Object.keys(secrets).length
-    ? [
-        `--set-secrets=${Object.entries(secrets)
-          .map(([key, value]) => `${key}=${value}`)
-          .join(",")}`,
-      ]
-    : [];
+// The cache's two are added for a service attached to it and taken away
+// from every other, by name: no other binding a service has is touched.
+const cached = Object.fromEntries(
+  Object.entries(cache.env).map(([which, variable]) => [
+    variable,
+    `${cache.secrets[which]}:${cache.version}`,
+  ]),
+);
+export const secretArguments = ({ secrets = {}, redis }) => {
+  const bound = { ...secrets, ...(redis && cached) };
+  return [
+    ...(Object.keys(bound).length
+      ? [
+          `--update-secrets=${Object.entries(bound)
+            .map(([key, value]) => `${key}=${value}`)
+            .join(",")}`,
+        ]
+      : []),
+    ...(redis ? [] : [`--remove-secrets=${Object.keys(cached).join(",")}`]),
+  ];
+};
+
+// What a service attached to the cache must hold before its revision
+// starts: the reading of the two secrets, and of nothing else. Both
+// policies can hold conditional bindings, so the unconditional choice is
+// stated.
+export const redisBindings = Object.values(cache.secrets).map((name) => ({
+  group: ["secrets"],
+  name,
+  flags: ["--condition=None"],
+  role: "roles/secretmanager.secretAccessor",
+}));

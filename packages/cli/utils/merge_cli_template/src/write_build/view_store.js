@@ -44,8 +44,6 @@ export default ({
   computeUrlId,
   operationHash,
   serviceName,
-  redisHost,
-  redisPort,
   rolesBucket,
   secretBucket,
   secretBucketKeyLocation,
@@ -138,8 +136,6 @@ export default ({
             secretBucketKeyLocation,
             secretBucketKeyRing,
             nodeEnv: env,
-            redisHost,
-            redisPort,
             env: {
               NAME: name,
               ...(context && { CONTEXT: context }),

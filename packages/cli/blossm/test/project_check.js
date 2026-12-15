@@ -107,7 +107,6 @@ const DIA_REPORT = [
   "READY     key ring secrets-bucket",
   "READY     push identity",
   "READY     build identity acts as the push identity",
-  "READY     VPC connector                                                       none, as config.yaml says",
   "READY     runtime identity of services/core/domains/session/event_store       named, and made by its first deployment",
   "READY     Cloud SQL instance blossm-pg",
   "READY     database blossm",
@@ -182,7 +181,6 @@ describe("blossm project check", () => {
         "build identity grants the password secret blossm-postgres-password":
           "READY",
         "build identity grants the Cloud SQL client role": "READY",
-        "VPC connector": "READY",
         "Cloud Run CPU quota": "EXTERNAL",
         "operator's project roles": "READY",
         "operator acts as the build identity": "READY",
@@ -1215,8 +1213,8 @@ describe("blossm project check", () => {
           /buildServiceAccounts\.development must be the email/,
         ],
         [
-          (gcp) => delete gcp.vpcConnectors,
-          /vpcConnectors\.development must be a connector name or null/,
+          (gcp) => (gcp.vpcConnectors = { development: null }),
+          /vpcConnectors must be removed/,
         ],
         [
           (gcp, dir) =>
@@ -1248,10 +1246,9 @@ describe("blossm project check", () => {
       }
     });
 
-    it("checks a connector, a subnet and a load balancer only where they are named", async () => {
+    it("checks a subnet and a load balancer only where they are named", async () => {
       const cwd = workspace((config, dir) => {
         const gcp = config.vendors.cloud.gcp;
-        gcp.vpcConnectors.development = "connector";
         gcp.loadBalancers = {
           development: {
             urlMap: "gateways",
@@ -1273,8 +1270,6 @@ describe("blossm project check", () => {
       });
       const answers = {
         ...gateway(),
-        [`compute networks vpc-access connectors describe connector --region=${R} --project=${P}`]:
-          { state: "READY" },
         [`compute networks subnets describe subnet --region=${R} --project=${P}`]:
           { network: `projects/${P}/global/networks/network` },
         [`compute url-maps describe gateways --global --project=${P}`]: {},
@@ -1286,7 +1281,6 @@ describe("blossm project check", () => {
         answers,
       });
       const { by } = result;
-      assert.equal(by["VPC connector connector"].status, "READY");
       assert.equal(by["subnet subnet"].status, "READY");
       assert.equal(by["url map gateways"].status, "READY");
       assert.equal(by["security policy gateways"].status, "READY");
@@ -1306,7 +1300,7 @@ describe("blossm project check", () => {
       // The APIs those take are asked for too.
       assert.match(
         by.APIs.detail,
-        /^not enabled: compute\.googleapis\.com, vpcaccess\.googleapis\.com, certificatemanager\.googleapis\.com$/,
+        /^not enabled: compute\.googleapis\.com, certificatemanager\.googleapis\.com$/,
       );
       // Dia names none of these, and none of them is read for it.
       const plain = await checked(`${session}/command_gateway`, {
@@ -1883,7 +1877,7 @@ describe("blossm project check", () => {
     });
 
     // Dia is its own core: config.yaml has no `core`, names no dependency
-    // and sets no VPC connector. Nothing of this part is said or read.
+    // Nothing of this part is said or read.
     it("says and reads nothing of a core for a network that is its own, and leaves Dia's result as it was", async () => {
       // Dia's public config.yaml has no profile for project setup: the
       // fixture with that taken out is its shape exactly, key for key.
@@ -1904,11 +1898,10 @@ describe("blossm project check", () => {
       ]);
       assert.deepEqual(Object.keys(config.vendors.cloud.gcp), [
         ...["projects", "computeUrlIds", "dnsZone", "registries"],
-        ...["buildServiceAccounts", "vpcConnectors", "ingress"],
+        ...["buildServiceAccounts", "ingress"],
         ...["maxInstances", "minInstances", "cpu", "secretsBuckets"],
         ...["rolesBuckets", "defaults"],
       ]);
-      assert.equal(config.vendors.cloud.gcp.vpcConnectors.development, null);
       const answers = ready();
       const result = await checked(`${session}/event_store`, {
         answers,
@@ -1988,9 +1981,12 @@ describe("blossm project check", () => {
       for (const change of [
         (gcp) => (gcp.maxInstances.development = 0),
         (gcp) => (gcp.cpu.development = 3),
-        (gcp) => (gcp.vpcConnectors.development = "Not A Name"),
+        (gcp) => (gcp.vpcConnectors = { development: null }),
+        (gcp, config) => (config.vendors.cache = { redis: {} }),
       ]) {
-        const cwd = workspace((config) => change(config.vendors.cloud.gcp));
+        const cwd = workspace((config) =>
+          change(config.vendors.cloud.gcp, config),
+        );
         const { run, ran } = stand(ready());
         await assert.rejects(
           check({
@@ -3409,7 +3405,6 @@ describe("blossm project check", () => {
   it("reports on every capability setup or a person owns", async () => {
     const cwd = workspace((config, dir) => {
       const gcp = config.vendors.cloud.gcp;
-      gcp.vpcConnectors.development = "connector";
       gcp.loadBalancers = {
         development: {
           urlMap: "gateways",

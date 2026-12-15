@@ -112,7 +112,6 @@ describe("PostgreSQL event-store deployment", function () {
       "--platform=managed",
       "--memory=512Mi",
       "--timeout=120s",
-      "--clear-vpc-connector",
       "--clear-network",
       "--no-allow-unauthenticated",
       "--invoker-iam-check",
@@ -121,7 +120,8 @@ describe("PostgreSQL event-store deployment", function () {
       "--max-instances=1",
       "--min-instances=0",
       "--add-cloudsql-instances=blossm-network-development:us-east1:blossm-pg",
-      "--set-secrets=PG_PASSWORD=blossm-postgres-password:1",
+      "--update-secrets=PG_PASSWORD=blossm-postgres-password:1",
+      "--remove-secrets=REDIS_CONNECTION,REDIS_PASSWORD",
       "--project=blossm-network-development",
       "--region=us-east1",
       "--env-vars-file=.blossm-cloud-run-env.json",
@@ -236,9 +236,10 @@ describe("PostgreSQL event-store deployment", function () {
       /registries\.development must be an Artifact Registry path/,
     ],
     [
-      "no connector choice",
-      (config) => delete config.vendors.cloud.gcp.vpcConnectors,
-      /vpcConnectors\.development must be a connector name or null/,
+      "a connector, even one said to be none",
+      (config) =>
+        (config.vendors.cloud.gcp.vpcConnectors = { development: null }),
+      /vpcConnectors must be removed/,
     ],
     [
       "an invalid build identity",
@@ -399,7 +400,7 @@ describe("PostgreSQL event-store deployment", function () {
     const { args, variables } = deployment(build);
     for (const expected of [
       "--image=us-east1-docker.pkg.dev/blossm-network-development/blossm/event-store.core.session",
-      "--clear-vpc-connector",
+      "--clear-network",
       "--ingress=internal",
     ])
       assert(args.includes(expected), expected);

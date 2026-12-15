@@ -103,11 +103,8 @@ vendors:
       # it alone runs as with runtimeServiceAccounts in its blossm.yaml.
       buildServiceAccounts:
         ${env}: ${serviceAccount(identities.build, project)}
-      # No VPC connector.
-      vpcConnectors:
-        ${env}: null
-      # With no connector, services reach each other over the internet.
-      # Every service but a gateway still requires an authenticated caller.
+      # Services reach each other over the internet. Every service but a
+      # gateway still requires an authenticated caller.
       ingress:
         ${env}: all
       # The most and the fewest instances of each service.

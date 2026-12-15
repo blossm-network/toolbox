@@ -46,8 +46,6 @@ export default ({
   secretBucketKeyRing,
   env,
   uri,
-  redisHost,
-  redisPort,
   imageExtension,
   runUnitTests,
   runBaseUnitTests,
@@ -118,8 +116,6 @@ export default ({
             secretBucket,
             secretBucketKeyLocation,
             secretBucketKeyRing,
-            redisHost,
-            redisPort,
             nodeEnv: env,
             env: {
               NAME: name,

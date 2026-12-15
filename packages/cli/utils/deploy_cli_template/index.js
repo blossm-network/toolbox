@@ -27,9 +27,14 @@ const envProject = ({ env, config }) => {
   }
 };
 
-const build = async ({ workingDir, env }) => {
+// `preflight` reads what the project must already hold, and throws before
+// anything there is changed: the runtime identity, or a build submitted. A
+// dry run submits a build too, and is read for the same.
+const build = async ({ workingDir, env, preflight }) => {
   const blossmConfig = rootDir.config();
   const project = envProject({ config: blossmConfig, env });
+
+  await preflight?.({ config: blossmConfig, env });
 
   const created = ensureRuntimeIdentity({
     workingDir,
@@ -55,7 +60,7 @@ const build = async ({ workingDir, env }) => {
   );
 };
 
-export default ({ domain, dir }) =>
+export default ({ domain, dir, preflight }) =>
   async (args, configFn) => {
     const blossmConfig = rootDir.config();
     const input = await normalize({
@@ -126,7 +131,7 @@ export default ({ domain, dir }) =>
               ),
             );
 
-            await build({ workingDir, env: e });
+            await build({ workingDir, env: e, preflight });
             fs.removeSync(workingDir);
 
             console.log(roboSay(), green.bold("done"));

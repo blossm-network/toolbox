@@ -9,6 +9,7 @@ import { apis, capabilities } from "@blossm/gcp-project-contract";
 
 import { check, report } from "../src/project/check/index.js";
 import { Refusal } from "../src/project/load.js";
+import preflight from "../src/project/preflight.js";
 import { spawned } from "../src/project/setup/gcloud.js";
 import { flags, setup } from "../src/project/setup/index.js";
 import { cliDir } from "./load.js";
@@ -994,6 +995,71 @@ describe("blossm project setup and check, for the service network and Redis", ()
       );
       const retained = await checked(kept(), OFF);
       assert.match(retained.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
+    });
+  });
+
+  describe("a deployment, before it changes anything", () => {
+    const config = (block) =>
+      yaml.parse(
+        fs.readFileSync(path.join(workspace(block), "config.yaml"), "utf8"),
+      );
+    const flown = async (state, block) => {
+      const stand = gcloud(state, { ordered: false });
+      const kept = JSON.stringify(state);
+      const result = await preflight({
+        config: config(block),
+        env: "development",
+        run: stand.run,
+        sleep: async () => {},
+      }).then(
+        () => undefined,
+        (error) => error.message,
+      );
+      const lines = stand.ran.map((args) => args.join(" "));
+      everyRun.push(...lines);
+      if (result) said.push(result);
+      // It only reads.
+      assert.deepEqual(stand.changes(), []);
+      assert.equal(JSON.stringify(state), kept);
+      return { result, lines };
+    };
+
+    it("reads nothing with the switch off or no switches at all", async () => {
+      for (const block of [undefined, OFF]) {
+        const { result, lines } = await flown(based(), block);
+        assert.equal(result, undefined);
+        assert.deepEqual(lines, []);
+      }
+    });
+
+    it("goes ahead where setup has run, whatever the secrets hold being a service's to show", async () => {
+      const { result, lines } = await flown(whole(), ON);
+      assert.equal(result, undefined);
+      assert(lines.some((line) => line.startsWith("redis instances describe")));
+      assert(
+        !lines.some((line) => /get-auth-string|versions access/.test(line)),
+      );
+    });
+
+    it("refuses where setup has not run, or what it made has changed or cannot be read, by the row and nothing it holds", async () => {
+      const guidance =
+        /^Nothing was deployed: config\.yaml has the Redis switch on, and the project is not ready for it\. .*\. Run blossm project setup --apply, then deploy again\.$/;
+      const none = await flown(based(), ON);
+      assert.match(none.result, guidance);
+      assert.match(none.result, /VPC network blossm-services is MISSING/);
+      const drifted = whole();
+      drifted.caches[`${R}/${CACHE}`].auth = false;
+      const drift = await flown(drifted, ON);
+      assert.match(drift.result, guidance);
+      assert.match(drift.result, /is DRIFT: .*AUTH is off/);
+      const unread = whole();
+      unread.faults[`redis instances describe ${CACHE}`] = denied;
+      const unknown = await flown(unread, ON);
+      assert.match(unknown.result, guidance);
+      assert.match(unknown.result, /is UNKNOWN/);
+      const emptied = whole();
+      emptied.secrets[AUTH].versions = [];
+      assert.match((await flown(emptied, ON)).result, /version 1 is MISSING/);
     });
   });
 
