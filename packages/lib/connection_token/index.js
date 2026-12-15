@@ -5,18 +5,23 @@ const WEEK_IN_SECONDS = 604800;
 
 export default ({ credentialsFn }) =>
   async ({ network }) => {
-    // A token is issued to this network for that one, so both name it. Other
-    // networks can share the cache.
+    // The key's root is asked for on every use, its secret only for an
+    // exchange.
+    const credentials = await credentialsFn({ network });
+    if (!credentials) return null;
+    const { root, secretFn } = credentials;
+    // A token is issued to this network for that one, for the key that asked,
+    // so all three name it. Other networks can share the cache, and a token
+    // got with a key that has since been replaced is never found again.
     const cacheKey = `${cacheKeyPrefix}.${JSON.stringify([
       process.env.NETWORK,
       network,
+      root,
     ])}`;
     let { token, exp } = (await deps.redis.readObject(cacheKey)) || {};
     const expiresAt = Date.parse(exp);
     if (!token || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-      const credentials = await credentialsFn({ network });
-      if (!credentials) return null;
-      const { root, secret } = credentials;
+      const secret = await secretFn();
       const {
         body: { token: newToken },
       } = await deps

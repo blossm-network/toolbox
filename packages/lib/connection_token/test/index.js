@@ -16,7 +16,9 @@ const expiredExp = "2000-01-03T00:02:12.000Z";
 const network = "some-network";
 const basicToken = "some-basic-token";
 const source = "source.example.test";
-const keyFor = (target) => `_cToken.${JSON.stringify([source, target])}`;
+const keyFor = (target, keyRoot = root) =>
+  `_cToken.${JSON.stringify([source, target, keyRoot])}`;
+const secretFn = async () => secret;
 let previousSource;
 beforeEach(() => {
   previousSource = process.env.NETWORK;
@@ -44,7 +46,7 @@ describe("Connection token", () => {
     replace(deps, "decode", decodeFake);
     const basicTokenFake = fake.returns(basicToken);
     replace(deps, "basicToken", basicTokenFake);
-    const credentialsFnFake = fake.returns({ root, secret });
+    const credentialsFnFake = fake.returns({ root, secretFn });
     const writeObjectFake = fake();
     const readObjectFake = stub()
       .onFirstCall()
@@ -114,7 +116,7 @@ describe("Connection token", () => {
     replace(deps, "decode", decodeFake);
     const basicTokenFake = fake.returns(basicToken);
     replace(deps, "basicToken", basicTokenFake);
-    const credentialsFnFake = fake.returns({ root, secret });
+    const credentialsFnFake = fake.returns({ root, secretFn });
     const writeObjectFake = fake();
     const readObjectFake = fake.returns({
       token,
@@ -145,7 +147,7 @@ describe("Connection token", () => {
     replace(deps, "decode", decodeFake);
     const basicTokenFake = fake.returns(basicToken);
     replace(deps, "basicToken", basicTokenFake);
-    const credentialsFnFake = fake.returns({ root, secret });
+    const credentialsFnFake = fake.returns({ root, secretFn });
     const writeObjectFake = fake();
     const readObjectFake = fake();
     const touchFake = fake();
@@ -197,7 +199,7 @@ describe("Connection token expiration", () => {
         touch: async () => {},
       });
       const token = connectionToken({
-        credentialsFn: async () => ({ root, secret }),
+        credentialsFn: async () => ({ root, secretFn }),
       });
       await token({ network });
       expect(cached.exp).to.equal(new Date(Date.now() + 1000).toISOString());
@@ -220,7 +222,7 @@ describe("Connection token expiration", () => {
         touch: fake(),
       });
       const result = await connectionToken({
-        credentialsFn: async () => ({ root, secret }),
+        credentialsFn: async () => ({ root, secretFn }),
       })({ network });
       expect(result).to.equal(null);
       expect(issue.callCount).to.equal(1);
@@ -238,7 +240,7 @@ describe("Connection token cache", () => {
     replace(deps, "basicToken", () => basicToken);
     return issue;
   };
-  const credentialsFn = async () => ({ root, secret });
+  const credentialsFn = async () => ({ root, secretFn });
   it("keeps a token for a week after its last use", async () => {
     const clock = useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     try {
@@ -285,6 +287,47 @@ describe("Connection token cache", () => {
     process.env.NETWORK = source;
     await tokenFor({ network: target });
     expect(issue.callCount).to.equal(2);
+  });
+  it("does not return a token got with another key", async () => {
+    const issued = [];
+    replace(deps, "command", () => ({
+      set: ({ token: { externalFn } }) => ({
+        issue: async () => {
+          issued.push(externalFn().root);
+          return { body: { token: { value: `token-${issued.length}` } } };
+        },
+      }),
+    }));
+    replace(deps, "decode", () => ({ claims: { exp } }));
+    replace(deps, "basicToken", (credentials) => credentials);
+    const target = "rekeyed.example.test";
+    let keyRoot = "root-a";
+    const tokenFor = connectionToken({
+      credentialsFn: async () => ({ root: keyRoot, secretFn }),
+    });
+    expect((await tokenFor({ network: target })).token).to.equal("token-1");
+    // The key is replaced while the first token is still unexpired.
+    keyRoot = "root-b";
+    expect((await tokenFor({ network: target })).token).to.equal("token-2");
+    expect((await tokenFor({ network: target })).token).to.equal("token-2");
+    expect(issued).to.deep.equal(["root-a", "root-b"]);
+    expect(await deps.redis.readObject(keyFor(target, "root-b"))).to.include({
+      token: "token-2",
+    });
+    expect(await deps.redis.readObject(keyFor(target, "root-a"))).to.include({
+      token: "token-1",
+    });
+  });
+  it("reads the key's secret only to exchange for a token", async () => {
+    issuing();
+    const secretFnFake = fake.resolves(secret);
+    const tokenFor = connectionToken({
+      credentialsFn: async () => ({ root, secretFn: secretFnFake }),
+    });
+    const target = "lazy.example.test";
+    await tokenFor({ network: target });
+    await tokenFor({ network: target });
+    expect(secretFnFake.callCount).to.equal(1);
   });
   it("does not confuse a source and target that join to the same text", async () => {
     const issue = issuing();

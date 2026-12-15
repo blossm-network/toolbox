@@ -10,9 +10,7 @@ export default connectionToken({
     const secretName = process.env[`${nameRoot}_KEY_SECRET_NAME`];
 
     if (!root || !secretName) return null;
-    return {
-      root,
-      secret: await gcpSecret.get(secretName),
-    };
+    // The secret is read only when a token has to be exchanged for.
+    return { root, secretFn: () => gcpSecret.get(secretName) };
   },
 });
