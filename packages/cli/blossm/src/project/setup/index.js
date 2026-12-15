@@ -257,6 +257,7 @@ export const setup = async ({
   random,
   signal,
   clock = () => performance.now(),
+  timer = (time, signal) => later(time, undefined, { signal }).catch(() => {}),
 }) => {
   if (!env || !target || !project || !account)
     refuse(
@@ -388,17 +389,23 @@ export const setup = async ({
   // An instance is asked for and not waited on, so it is waited for here:
   // its one row read again every ten seconds, until it no longer says it
   // is on its way, for an hour at most by the time that has passed,
-  // however long each read takes. What it is then read as is answered as
-  // it was read, whatever that is.
+  // however long each read takes: the last sleep is cut to what is left
+  // of the hour, no read is begun once it is up, and a read that is still
+  // unanswered as it ends is given up, its command left to its own end.
+  // What an answered read shows is answered as it was read, whatever
+  // that is.
   const pause =
     sleep ?? ((time) => later(time, undefined, { signal }).catch(() => {}));
   const waited = async () => {
     const began = clock();
+    const left = () => HOUR - (clock() - began);
     let minutes = 0;
-    while (!halted() && clock() - began < HOUR) {
-      await pause(EVERY);
-      if (halted()) break;
-      const row = await instance({
+    while (!halted() && left() > 0) {
+      await pause(Math.min(EVERY, left()));
+      if (halted() || left() <= 0) break;
+      const over = new AbortController();
+      const ended = timer(left(), over.signal);
+      const read = instance({
         ...here,
         choices,
         making,
@@ -409,6 +416,12 @@ export const setup = async ({
           ...(sleep && { sleep }),
         }),
       });
+      const row = await Promise.race([read, ended]);
+      over.abort();
+      if (!row) {
+        read.catch(() => {});
+        break;
+      }
       if (!(row.status == "MISSING" && row.actions)) return { row };
       const passed = Math.floor((clock() - began) / 60_000);
       if (passed > minutes)

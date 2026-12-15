@@ -369,7 +369,7 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
           bindings: postgres.roles.map((role) => ({
             role,
             members: [member],
-            condition: { title: "some" },
+            condition: { title: "some", expression: "true" },
           })),
         },
         { ...facts, changing: true },
@@ -949,7 +949,7 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
             { ...facts, confirmed },
             { beside: one },
           ),
-          labelled,
+          ["UNKNOWN", "the answer is not in the form expected"],
         );
       for (const label of ["empty", "writing-v1", "paired-v1"])
         for (const versions of [
@@ -1156,11 +1156,17 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       "DRIFT",
       `holds ${role} without the grant-cloudsql-client-only condition`,
     ];
+    // A condition that is none, or says another expression, conflicts;
+    // one that is not in a condition's form proves nothing.
     for (const condition of wrong) {
       const other = { ...right, condition };
-      assert.deepEqual(decide({ bindings: [other] }, facts), drift);
-      assert.deepEqual(decide({ bindings: [right, other] }, facts), drift);
-      assert.deepEqual(decide({ bindings: [other, right] }, facts), drift);
+      const expected =
+        condition === undefined || typeof condition?.expression == "string"
+          ? drift
+          : ["UNKNOWN", "the answer is not in the form expected"];
+      assert.deepEqual(decide({ bindings: [other] }, facts), expected);
+      assert.deepEqual(decide({ bindings: [right, other] }, facts), expected);
+      assert.deepEqual(decide({ bindings: [other, right] }, facts), expected);
     }
   });
 
@@ -1180,7 +1186,11 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       for (const none of [
         undefined,
         {},
-        { bindings: [{ ...admin, condition: { title: "some" } }] },
+        {
+          bindings: [
+            { ...admin, condition: { title: "some", expression: "true" } },
+          ],
+        },
       ])
         assert.deepEqual(decide(none, facts), [
           "MISSING",
@@ -1233,6 +1243,134 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
       decide(held(...grants.operator.database, "roles/owner"), facts),
       ["DRIFT", "holds roles/owner"],
     );
+  });
+
+  it("takes a policy or a secret's labels only in the form one is said in: anything else proves nothing", () => {
+    const unformed = ["UNKNOWN", "the answer is not in the form expected"];
+    const member = `user:${facts.account}`;
+    const { role, condition } = grants.build.projectIam;
+    const all = { ...facts, changing: true };
+    // Each row that reads a policy, with a policy it takes as READY and
+    // the member it looks for there.
+    for (const [name, row, who, held] of [
+      [
+        "grants",
+        postgres.rows.buildGrantsSqlClient,
+        B,
+        [{ role, members: [B], condition: { ...condition } }],
+      ],
+      [
+        "operator",
+        postgres.rows.operatorDatabaseRoles,
+        member,
+        grants.operator.database.map((role) => ({ role, members: [member] })),
+      ],
+      [
+        "admin",
+        postgres.rows.eventStoreSecretAdmin,
+        B,
+        [{ role: "roles/secretmanager.admin", members: [B] }],
+      ],
+      [
+        "admin of views",
+        postgres.rows.viewStoreSecretAdmin,
+        B,
+        [{ role: "roles/secretmanager.admin", members: [B] }],
+      ],
+      [
+        "authority",
+        postgres.authority,
+        member,
+        postgres.roles.map((role) => ({ role, members: [member] })),
+      ],
+    ]) {
+      const told = (policy) => row.decide(policy, all, {});
+      assert.equal(told({ bindings: held })?.[0], undefined, name);
+      // A policy with no bindings holds nothing, and is one.
+      assert.notDeepEqual(told({}), unformed, name);
+      assert.notDeepEqual(told({ etag: "any", version: 3 }), unformed, name);
+      const first = (change) => ({
+        bindings: [{ ...held[0], ...change }, ...held.slice(1)],
+      });
+      for (const [shape, policy] of [
+        ["null", null],
+        ["a list", held],
+        ["text", "bindings"],
+        ["a number", 1],
+        ["bindings of text", { bindings: "none" }],
+        ["bindings a record", { bindings: { 0: held[0] } }],
+        ["bindings null", { bindings: null }],
+        ["a binding null", { bindings: [...held, null] }],
+        ["a binding of text", { bindings: [...held, who] }],
+        ["a binding a list", { bindings: [...held, []] }],
+        // The member as text holds the member, to a search of it.
+        ["members of text", first({ members: who })],
+        ["members longer text", first({ members: `${who},user:x@y.test` })],
+        ["members a record", first({ members: { 0: who } })],
+        ["members null", first({ members: null })],
+        ["no members", first({ members: undefined })],
+        ["a member not text", first({ members: [who, 1] })],
+        ["a member a list", first({ members: [[who]] })],
+        ["a role not text", first({ role: [held[0].role] })],
+        ["no role", first({ role: undefined })],
+        ["a condition of text", first({ condition: condition.expression })],
+        ["a condition null", first({ condition: null })],
+        ["a condition a list", first({ condition: [condition] })],
+        ["a condition with no expression", first({ condition: {} })],
+        [
+          "an expression not text",
+          first({ condition: { expression: [condition.expression] } }),
+        ],
+      ])
+        assert.deepEqual(told(policy), unformed, `${name}: ${shape}`);
+    }
+    // A thing that is not there has no policy, which is not a malformed
+    // one.
+    assert.equal(
+      postgres.rows.eventStoreSecretAdmin.decide(undefined, facts, {})[0],
+      "MISSING",
+    );
+
+    // A secret's labels, where its password is decided and where it is
+    // marked.
+    const { decide } = postgres.rows.eventStorePassword;
+    const claim = postgres.actions["eventStorePassword:writing"];
+    const secret = (labels) => ({
+      name: `projects/${N}/secrets/${E}`,
+      etag: '"e1"',
+      ...(labels !== undefined && { labels }),
+    });
+    const key = passwordState.key;
+    assert.equal(
+      decide(secret({ [key]: "empty", other: "kept" }), facts, {
+        beside: [],
+      })[0],
+      "MISSING",
+    );
+    assert.equal(
+      claim.etag(secret({ [key]: "empty", other: "kept" }), facts),
+      '"e1"',
+    );
+    // No labels at all is a secret that carries none: that is said.
+    assert.equal(decide(secret(), facts, { beside: [] })[0], "DRIFT");
+    for (const [shape, labels] of [
+      ["null", null],
+      ["text", "empty"],
+      ["a list", [key]],
+      ["a list of pairs", [[key, "empty"]]],
+      ["a number", 0],
+      ["a value not text", { [key]: ["empty"] }],
+      ["a value a number", { [key]: 1 }],
+      ["a value null", { [key]: null }],
+      ["another value not text", { [key]: "empty", other: 1 }],
+    ]) {
+      assert.deepEqual(
+        decide(secret(labels), facts, { beside: [] }),
+        unformed,
+        shape,
+      );
+      assert.equal(claim.etag(secret(labels), facts), undefined, shape);
+    }
   });
 
   it("shows what an instance is billed as, and what is typed to accept it", () => {

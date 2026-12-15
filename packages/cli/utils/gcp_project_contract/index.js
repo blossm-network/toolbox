@@ -1556,6 +1556,41 @@ const record = (value) =>
 const within = (value) => (record(value) ? value : {});
 const text = (value) => typeof value == "string";
 const flag = (value) => typeof value == "boolean";
+// Whether an answer is a policy, and whether a secret's labels are labels,
+// in the form each is said in. What is searched for in one is found in
+// text as well as in a list, so nothing is looked for until the form is
+// known: a policy is a record whose bindings, where it has any, are a
+// list of records, each with a role, a list of members and, where it has
+// one, a condition that says its expression.
+const formed = {
+  policy: (found) =>
+    record(found) &&
+    (found.bindings === undefined ||
+      (Array.isArray(found.bindings) &&
+        found.bindings.every(
+          (binding) =>
+            record(binding) &&
+            text(binding.role) &&
+            Array.isArray(binding.members) &&
+            binding.members.every(text) &&
+            (binding.condition === undefined ||
+              (record(binding.condition) &&
+                text(binding.condition.expression))),
+        ))),
+  labels: (found) =>
+    found.labels === undefined ||
+    (record(found.labels) && Object.values(found.labels).every(text)),
+};
+const unformed = ["UNKNOWN", "the answer is not in the form expected"];
+// A row that reads a policy, deciding only from one that is a policy. The
+// policy of a thing that is not there is not read, and is none.
+const policied = (row) => ({
+  ...row,
+  decide: (policy, ...rest) =>
+    policy === undefined || formed.policy(policy)
+      ? row.decide(policy, ...rest)
+      : unformed,
+});
 // A disk's size, which the API says as a string of digits.
 const size = (value) =>
   (text(value) && /^[0-9]+$/.test(value)) ||
@@ -1866,6 +1901,7 @@ const stored = (store) => ({
         ];
       if (secret !== undefined && !ofSecret(secret, facts, store))
         return ["UNKNOWN", "the answer is not this secret's"];
+      if (secret !== undefined && !formed.labels(secret)) return unformed;
       // A secret that is still to be made is empty.
       const label = secret
         ? within(secret.labels)[passwordState.key]
@@ -2010,7 +2046,7 @@ const postgresRows = identified({
       ...Object.entries(stored(store)),
       [
         `${store}SecretAdmin`,
-        {
+        policied({
           store,
           ...granted(
             `${store}SecretAdmin`,
@@ -2020,7 +2056,7 @@ const postgresRows = identified({
             `${store}Secret`,
             "build",
           ),
-        },
+        }),
       ],
     ]),
   ),
@@ -2028,7 +2064,7 @@ const postgresRows = identified({
   // role by the one condition: its title and its expression both. The same
   // role held any other way, with no condition or with another, conflicts,
   // beside the right one too.
-  buildGrantsSqlClient: {
+  buildGrantsSqlClient: policied({
     capability: "buildGrantsSqlClient",
     what: () => "build identity grants the Cloud SQL client role",
     read: things.project("get-iam-policy"),
@@ -2047,15 +2083,17 @@ const postgresRows = identified({
           `holds ${role} without the ${condition.title} condition`,
         ];
     },
-  },
+  }),
   // What reads the instance, its databases and its secrets' labels,
   // versions and policies, and nothing a secret holds.
-  operatorDatabaseRoles: onProject(
-    "operatorDatabaseRoles",
-    "operatorRoles",
-    "operator reads the database and its secrets",
-    "operator",
-    { roles: grants.operator.database },
+  operatorDatabaseRoles: policied(
+    onProject(
+      "operatorDatabaseRoles",
+      "operatorRoles",
+      "operator reads the database and its secrets",
+      "operator",
+      { roles: grants.operator.database },
+    ),
   ),
 });
 
@@ -2223,6 +2261,7 @@ export const postgres = {
               // one is, since it becomes an argument.
               etag: (found, facts) =>
                 ofSecret(found, facts, store) &&
+                formed.labels(found) &&
                 within(found.labels)[passwordState.key] ===
                   passwordState.empty &&
                 text(found.etag) &&
@@ -2284,14 +2323,14 @@ export const postgres = {
     ),
   ]),
   roles: postgresRoles,
-  authority: {
+  authority: policied({
     id: "postgresAuthority",
     capability: "operatorRoles",
     what: () => "slice 5 setup authority",
     read: things.project("get-iam-policy"),
     decide: (policy, { account, changing }) =>
       asked(policy, `user:${account}`, postgresRoles, changing),
-  },
+  }),
   // What whoever runs setup types to accept the instance, which is billed
   // from the moment it is made, and what they are shown of it first. No
   // price is said: none is known here.
