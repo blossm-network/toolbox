@@ -218,9 +218,14 @@ const fallbackEntry = (key) => {
   return fallbackObjectCache.get(key);
 };
 
-const writeObject = async (key, object, { seconds }) => {
+// A zero or negative TTL would remove the entry rather than keep it.
+const whole = (seconds) => {
   if (!Number.isInteger(seconds) || seconds <= 0)
     throw new TypeError("A cached object needs a positive whole TTL.");
+};
+
+const writeObject = async (key, object, { seconds }) => {
+  whole(seconds);
   // A value that cannot be stored is the caller's to hear about, whichever
   // cache would have held it.
   const text = JSON.stringify(object);
@@ -253,6 +258,7 @@ const readObject = async (key) => {
 
 // Extends a live entry. Never creates or revives one.
 const touch = async (key, { seconds }) => {
+  whole(seconds);
   if (await remotely(() => client.EXPIRE(key, seconds))) return;
   const entry = fallbackEntry(key);
   if (entry) entry.expiresAt = Date.now() + seconds * 1000;

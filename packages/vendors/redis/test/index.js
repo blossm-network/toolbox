@@ -138,6 +138,12 @@ describe("Redis cache", () => {
         );
       assert.equal(await cache.readObject("key"), undefined);
     });
+    it("refuses a touch without a positive whole TTL, and sends nothing", async () => {
+      const cache = await load();
+      for (const seconds of [undefined, 0, -1, 1.5, "2"])
+        await assert.rejects(cache.touch("key", { seconds }), TypeError);
+      assert.equal(client.EXPIRE.callCount, 0);
+    });
     const unserializable = {
       "a value that refers to itself": () => {
         const circular = {};
