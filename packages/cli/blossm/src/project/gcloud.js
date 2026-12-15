@@ -126,6 +126,30 @@ export const reads = {
     grants.operator.network[0],
     "compute.subnetworks.get",
   ),
+  "compute networks subnets list": read(
+    grants.operator.network[0],
+    "compute.subnetworks.list",
+  ),
+  "compute networks describe": read(
+    grants.operator.network[0],
+    "compute.networks.get",
+  ),
+  "compute addresses describe": read(
+    grants.operator.network[0],
+    "compute.globalAddresses.get",
+  ),
+  "compute firewall-rules describe": read(
+    grants.operator.network[0],
+    "compute.firewalls.get",
+  ),
+  // Which of a network's ranges are peered with Google's services.
+  "services vpc-peerings list": read(
+    "roles/servicenetworking.viewer",
+    "servicenetworking.services.get",
+  ),
+  // What an instance is, and nothing it is reached with: its AUTH string
+  // is another command's, which is not a read here.
+  "redis instances describe": read("roles/redis.viewer", "redis.instances.get"),
   "compute url-maps describe": read(
     "roles/compute.networkViewer",
     "compute.urlMaps.get",

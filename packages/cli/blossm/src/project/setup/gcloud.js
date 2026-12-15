@@ -60,17 +60,40 @@ import { outcome, unattended } from "../gcloud.js";
 // A command that was handed input and did not take all of it has failed,
 // whatever it then says of itself: a pipe that broke, or was never written
 // to its end, is a password that did not arrive.
-export const spawned = (args, exec = execFile, input) =>
+//
+// `timeout` is how long one command is given where a minute is not enough.
+// `secret` is for the two commands that carry a Redis instance's AUTH
+// string, out of one and into the other: gcloud is told to keep no log file
+// and to log nothing of what it sends, and what it prints is taken as bytes,
+// which can be cleared, and never as text.
+export const spawned = (
+  args,
+  exec = execFile,
+  input,
+  { timeout, secret } = {},
+) =>
   new Promise((resolve, reject) => {
     let written = !input;
     let broken = false;
+    const options = unattended();
     const { stdin } = exec(
       "gcloud",
       args,
-      unattended(),
+      {
+        ...options,
+        ...(timeout && { timeout }),
+        ...(secret && {
+          encoding: "buffer",
+          env: {
+            ...options.env,
+            CLOUDSDK_CORE_DISABLE_FILE_LOGGING: "1",
+            CLOUDSDK_CORE_LOG_HTTP: "false",
+          },
+        }),
+      },
       (error, stdout, stderr) =>
         error
-          ? reject(Object.assign(error, { stderr }))
+          ? reject(Object.assign(error, { stderr: `${stderr}` }))
           : broken || !written
             ? reject(new Error("The command's input was not written whole."))
             : resolve(stdout),
@@ -110,7 +133,19 @@ const commands = [
   "password-version",
   "sql-password",
   "zone-policy",
+  "checked",
+  "redis-connection",
+  "redis-auth",
 ];
+// What Memorystore gives an instance for its AUTH string: one UUID, told
+// byte by byte, so that it is never made a string.
+const uuid = (bytes) =>
+  bytes.length == 36 &&
+  bytes.every((byte, at) =>
+    [8, 13, 18, 23].includes(at)
+      ? byte == 45
+      : (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102),
+  );
 // What stands in a plan for what only a run has: the etag a secret was
 // read with, and the place of the file a policy is set from.
 const stood = {
@@ -140,16 +175,29 @@ export default ({
   choices,
   shared,
   satellite,
-  run = (args, input) => spawned(args, execFile, input),
+  networking,
+  subnetRange,
+  run = (args, input, options) => spawned(args, execFile, input, options),
   random = randomBytes,
 }) => {
-  const changes = changesFor(shared, satellite);
+  const changes = changesFor(shared, satellite, networking);
   const real = {
     ...fixed({ project, region }),
     account,
     projectNumber: number,
     choices,
+    subnetRange,
   };
+  // A read an action makes for itself, there and then, of this project.
+  const fresh = async (args) =>
+    JSON.parse(
+      await run([
+        ...args,
+        `--project=${project}`,
+        "--format=json",
+        `--account=${account}`,
+      ]),
+    );
   const symbolic = {
     ...real,
     build: "<build-identity>",
@@ -178,7 +226,7 @@ export default ({
       id,
       symbolic,
       (who) => ({ build: symbolic.build, operator: symbolic.account })[who],
-      stood[changes[id]?.kind],
+      changes[id]?.stood ?? stood[changes[id]?.kind],
       true,
     )
       // As a shell takes an argument with a space in it, or with quotes.
@@ -258,6 +306,75 @@ export default ({
         if (folder) fs.rmSync(folder, { recursive: true, force: true });
       }
     }
+    // A command given something only a read made there and then can say:
+    // the reads are made, and the command is run only with what they give.
+    if (kind == "checked") {
+      try {
+        const answers = [];
+        for (const args of changes[id].reads(real))
+          answers.push(await fresh(args));
+        const { beside, failed } = changes[id].given(answers, real);
+        if (failed) return { failed };
+        await run(command(id, real, () => undefined, beside));
+        return {};
+      } catch (error) {
+        return { failed: why(error) };
+      }
+    }
+    // Where Redis is and what verifies it, worked out from the instance as
+    // it is read now and handed to the one command as its input.
+    if (kind == "redis-connection") {
+      let document;
+      try {
+        const answers = [];
+        for (const args of changes[id].reads(real))
+          answers.push(await fresh(args));
+        const endpoint = changes[id].document(answers, real);
+        if (!endpoint) return { failed: "the instance is not as it is to be" };
+        document = Buffer.from(JSON.stringify(endpoint));
+        await run(full, document, { secret: true });
+        (flows[id] ??= {}).stage = "written";
+        return {};
+      } catch (error) {
+        return { failed: why(error) };
+      } finally {
+        document?.fill(0);
+      }
+    }
+    // The AUTH string, asked for once and only here, taken as bytes and
+    // handed to the one command as its input: it is held to being one
+    // UUID, less the one line ending gcloud prints after it.
+    if (kind == "redis-auth") {
+      let printed;
+      try {
+        printed = await run(
+          [
+            ...changes[id].fetch(real),
+            `--project=${project}`,
+            `--account=${account}`,
+            "--format=get[private](authString)",
+          ],
+          undefined,
+          { secret: true },
+        );
+        if (!Buffer.isBuffer(printed))
+          return { failed: "its AUTH string was not given as bytes" };
+        const end = printed.length - (printed.at(-1) == 10 ? 1 : 0);
+        const auth = printed.subarray(
+          0,
+          end - (end && printed[end - 1] == 13 ? 1 : 0),
+        );
+        if (!uuid(auth))
+          return { failed: "its AUTH string is not in the form expected" };
+        await run(full, auth, { secret: true });
+        (flows[id] ??= {}).stage = "written";
+        return {};
+      } catch (error) {
+        return { failed: why(error) };
+      } finally {
+        if (Buffer.isBuffer(printed)) printed.fill(0);
+      }
+    }
     let input;
     if (kind == "password-version") {
       // Once, and only by the run whose mark was made: a password is
@@ -271,7 +388,11 @@ export default ({
       input = Buffer.concat([flow.password, Buffer.from("\n")]);
     }
     try {
-      await run(full, input);
+      await run(
+        full,
+        input,
+        changes[id].timeout && { timeout: changes[id].timeout },
+      );
       if (kind == "password-version") flow.stage = "version-added";
       if (kind == "sql-password") flow.stage = "sql-set";
       return {};

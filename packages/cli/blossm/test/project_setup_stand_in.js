@@ -5,8 +5,15 @@ import {
   baseline,
   dnsAndKeys,
   postgres,
+  redisNetworking,
   standing,
 } from "@blossm/gcp-project-contract";
+
+import {
+  networkAnswer,
+  networkChange,
+  networkState,
+} from "./project_network_stand_in.js";
 
 import {
   BILLED,
@@ -164,6 +171,7 @@ export const made = () => ({
       ...standing.roles,
       ...postgres.roles,
       ...dnsAndKeys().roles,
+      ...redisNetworking({ redis: true, fixedEgress: false }).roles,
     ]),
   ],
   bindings: [
@@ -196,6 +204,8 @@ export const made = () => ({
   // Every command that named the core's project and was not one of the
   // three known of it.
   strangers: [],
+  // What it holds for the network its services may share.
+  ...networkState(),
 });
 
 // The same project with no API on at all.
@@ -690,6 +700,8 @@ const coreChange = (state, args, line) => {
 
 const answer = (state, args, line) => {
   if (foreign(args)) return coreAnswer(state, args, line);
+  const networked = networkAnswer(state, args);
+  if (networked !== undefined) return networked;
   const found = (value) => {
     if (value === undefined) throw absent;
     return JSON.stringify(value);
@@ -1026,6 +1038,8 @@ const change = (state, args, line, input) => {
   const [, , verb, name] = args;
   const words = `${args.slice(0, 2).join(" ")} `;
   const kept = database(state, args, line, input);
+  const networked = networkChange(state, args, line, input, kept);
+  if (networked) return networked;
   if (kept || input) return kept;
   if (line.startsWith(`projects add-iam-policy-binding ${P} `))
     return given(state, args, () => state);

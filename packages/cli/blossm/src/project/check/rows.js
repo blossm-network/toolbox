@@ -12,6 +12,7 @@ import {
   names,
   procedureSubnet,
   pushIdentity,
+  redisNetworking,
   repositoryOf,
   satelliteAttachment,
   secretsRing,
@@ -98,6 +99,7 @@ export const table = ({ project, read, shown }) => {
     id,
     unfound,
     gone = "not there",
+    vacant,
   ) => {
     const answer = await read(args, of);
     if (answer.unknown)
@@ -114,6 +116,9 @@ export const table = ({ project, read, shown }) => {
         undefined,
         id,
       );
+    // A thing that is to be absent, and is.
+    if (answer.missing && vacant)
+      return say(capability, what, ...vacant, undefined, undefined, id);
     if (answer.missing)
       return unfound
         ? say(capability, what, "UNKNOWN", unfound, undefined, undefined, id)
@@ -148,7 +153,8 @@ export const table = ({ project, read, shown }) => {
 // row is told, too, the `status` of any that was told before it. One that
 // names a `project` is read of that project, and not of this one, and one
 // read only `once` the thing it is `of` is READY is decided with nothing
-// read until then.
+// read until then. One that says what it is when `vacant` is of a thing
+// that is to be absent: not there, it is that and not MISSING.
 export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
   const { id, capability, what, read, beside, of, gone, project } = row;
   // ponytail: only the rows of a store kept in PostgreSQL, whose answers
@@ -158,7 +164,10 @@ export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
     : row.decide;
   const absent = making(row, facts);
   const thing = of && rows.find((row) => row.id == of);
-  const seen = { status: (id) => rows.find((row) => row.id == id)?.status };
+  const seen = {
+    status: (id) => rows.find((row) => row.id == id)?.status,
+    actions: (id) => rows.find((row) => row.id == id)?.actions,
+  };
   if (
     !read ||
     (row.once && thing?.status != "READY") ||
@@ -184,6 +193,7 @@ export const told = async ({ rows, say, tell, read: ask }, row, facts) => {
       !row.absent &&
       "its policy was not found, where nothing showed the thing missing",
     gone?.(facts),
+    row.vacant,
   );
 };
 
@@ -394,6 +404,13 @@ export default async ({
   // In the order setup sees to them, whichever procedure asks for which:
   // the zone, what is held on it, and each ring with its keys after it.
   for (const row of Object.values(reach.rows)) await held(row);
+
+  // The network the services may share, only where config.yaml has its
+  // switches: what the operator holds to read it comes with their roles.
+  const { operatorNetworkRoles, ...network } = redisNetworking(
+    setup?.serviceNetworking,
+  ).rows;
+  for (const row of Object.values(network)) await held(row);
 
   // What each procedure asks for itself.
   const seen = new Set();
@@ -620,6 +637,7 @@ export default async ({
     await held(standing.rows.operatorOnSecretsRing);
     if (procedures.some(({ postgres }) => postgres))
       await held(slices.postgres.rows.operatorDatabaseRoles);
+    if (operatorNetworkRoles) await held(operatorNetworkRoles);
   }
 
   // A network that is not the core leans on one that is: what it holds

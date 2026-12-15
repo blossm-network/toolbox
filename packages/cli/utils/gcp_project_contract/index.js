@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIPv4 } from "node:net";
 
 // What a Google Cloud project holds before a Blossm procedure can be deployed
 // to it. Each fixed name is said here once: the builds a deployment
@@ -139,6 +140,40 @@ export const names = {
     return `${words}-${createHash("sha256").update(at).digest("hex").slice(0, 6)}`;
   },
 };
+// The network every service may share, and what the Redis switch keeps on
+// it, under the names setup gives them: none is config.yaml's to choose.
+// `consumers` are the procedures that keep a connection token or a
+// principal's permissions in the cache, and so the only ones attached to
+// it: each is given the two secrets as the variables `env` names, bound to
+// the one version setup writes.
+export const serviceNetwork = {
+  network: "blossm-services",
+  subnet: "blossm-services",
+  psaRange: "blossm-private-services",
+  psaService: "servicenetworking.googleapis.com",
+  redis: {
+    instance: "blossm-cache",
+    port: 6378,
+    tag: "blossm-redis",
+    allow: "blossm-redis-egress",
+    deny: "blossm-private-egress-deny",
+    secrets: {
+      connection: "blossm-redis-connection",
+      auth: "blossm-redis-auth",
+    },
+    version: "1",
+    env: { connection: "REDIS_CONNECTION", auth: "REDIS_PASSWORD" },
+    consumers: [
+      "command",
+      "fact",
+      "projection",
+      "command-gateway",
+      "fact-gateway",
+      "view-gateway",
+    ],
+  },
+};
+
 // The folders a workspace groups its procedures under, which say nothing
 // of any one procedure.
 const grouping = [
@@ -225,7 +260,56 @@ export const projectSetup = (
       }),
     );
   };
-  return read(value, setupChoices, path);
+  if (!record(value) || !Object.hasOwn(value, "serviceNetworking"))
+    return read(value, setupChoices, path);
+  const { serviceNetworking: block, ...rest } = value;
+  return {
+    ...read(rest, setupChoices, path),
+    serviceNetworking: serviceNetworking(block, `${path}.serviceNetworking`),
+  };
+};
+
+// The two switches of the network every service may share, as config.yaml
+// holds them under projectSetup.<env>.serviceNetworking: `redis`, a cache
+// the six procedures that keep tokens and permissions share, and
+// `fixedEgress`, one address every service leaves by. The block is all or
+// nothing: with none, nothing of either is read, made or deployed, and one
+// that is there holds exactly both, each true or false. A switch that is
+// false in a block that is there is one that was on once: what it may have
+// left that is billed is still looked for.
+//
+// Fixed outbound is not in this release: a block that turns it on is
+// refused whole, before anything is read, so that no project is ever
+// partly set up for it.
+export const serviceNetworking = (
+  value,
+  path = "vendors.cloud.gcp.projectSetup.<env>.serviceNetworking",
+) => {
+  const keys = ["redis", "fixedEgress"];
+  if (
+    !record(value) ||
+    Object.keys(value).length != keys.length ||
+    !keys.every((key) => flag(value[key]))
+  )
+    throw new Error(
+      `config.yaml ${path} must hold exactly redis and fixedEgress, each true or false.`,
+    );
+  if (value.fixedEgress)
+    throw new Error(
+      `config.yaml ${path}.fixedEgress must be false: fixed outbound is not in this release of the CLI, which sets up and deploys nothing for it. Leave it false until a release that has it.`,
+    );
+  return { redis: value.redis, fixedEgress: false };
+};
+// The same, read from a whole config.yaml for one environment: the
+// switches, or nothing where there is no block.
+export const serviceNetworkingOf = (config, env) => {
+  const setup = config?.vendors?.cloud?.gcp?.projectSetup?.[env];
+  return record(setup) && Object.hasOwn(setup, "serviceNetworking")
+    ? serviceNetworking(
+        setup.serviceNetworking,
+        `vendors.cloud.gcp.projectSetup.${env}.serviceNetworking`,
+      )
+    : undefined;
 };
 
 // What a project is under and the account that pays for it, as whoever
@@ -424,6 +508,10 @@ export const capabilities = Object.fromEntries([
     "passwordSecrets",
     "dnsZone",
     "applicationKeys",
+    // Only where config.yaml's serviceNetworking block is there.
+    "serviceNetwork",
+    "redisCache",
+    "redisSecrets",
     "vpcConnector",
     "loadBalancer",
     // Given by setup only where whoever runs it names the core's project.
@@ -1251,6 +1339,18 @@ const held = {
       },
     ]),
   ),
+  // Each of the two secrets a shared Redis is reached with.
+  ...Object.fromEntries(
+    Object.values(serviceNetwork.redis.secrets).map((secret) => [
+      secret,
+      {
+        thing: (verb) => () => ["secrets", verb, secret],
+        of: `cache:redis-secret:${secret}`,
+        on: `the secret ${secret}`,
+        build: grants.build.passwordSecret,
+      },
+    ]),
+  ),
 };
 // What conflicts in one of those policies, whoever's row reads it.
 const conflict = (policy, facts, where) => {
@@ -1826,13 +1926,16 @@ const unchosen = ({ choices }) =>
   Object.keys(setupChoices.cloudSql).filter((key) => choices?.[key] == null);
 
 // Whether an answer is the one secret's that was asked for.
+const secretNamed = (found, facts, secret) =>
+  record(found) && named(found.name, facts, `secrets/${secret}`);
 const ofSecret = (found, facts, store) =>
-  record(found) &&
-  named(found.name, facts, `secrets/${facts.stores[store].secret}`);
+  secretNamed(found, facts, facts.stores[store].secret);
 // The versions of a secret as their numbers and states, or nothing where
 // the list does not say one of them as a version of this very secret.
 const versionStates = ["ENABLED", "DISABLED", "DESTROYED"];
-const versionsOf = (listed, facts, store) => {
+const versionsOf = (listed, facts, store) =>
+  versionsNamed(listed, facts, facts.stores[store].secret);
+const versionsNamed = (listed, facts, secret) => {
   if (!Array.isArray(listed)) return undefined;
   const versions = listed.map((version) => {
     const number =
@@ -1840,11 +1943,7 @@ const versionsOf = (listed, facts, store) => {
         ? version.name.split("/").pop()
         : undefined;
     return /^[1-9][0-9]*$/.test(number ?? "") &&
-      named(
-        version.name,
-        facts,
-        `secrets/${facts.stores[store].secret}/versions/${number}`,
-      ) &&
+      named(version.name, facts, `secrets/${secret}/versions/${number}`) &&
       versionStates.includes(version.state)
       ? { number, state: version.state }
       : undefined;
@@ -3059,6 +3158,1073 @@ export const satelliteAttachment = ({ env, named, core, keyed }) => {
   };
 };
 
+// An IPv4 range as `<address>/<bits>`, as where it begins and how many
+// addresses it holds, or nothing for anything else. `canonical` is whether
+// it begins where a range of its size does.
+const cidrOf = (value) => {
+  const [, address, bits] =
+    /^([0-9]{1,3}(?:\.[0-9]{1,3}){3})\/([0-9]{1,2})$/.exec(
+      text(value) ? value : "",
+    ) ?? [];
+  if (!address || !isIPv4(address) || Number(bits) > 32) return;
+  const base = address
+    .split(".")
+    .reduce((sum, part) => sum * 256 + Number(part), 0);
+  const size = 2 ** (32 - Number(bits));
+  return { base, size, bits: Number(bits), canonical: base % size == 0 };
+};
+const inside = (inner, outer) =>
+  inner.base >= outer.base &&
+  inner.base + inner.size <= outer.base + outer.size;
+const overlaps = (a, b) => a.base < b.base + b.size && b.base < a.base + a.size;
+// The ranges RFC 1918 sets apart for private networks.
+const privateRanges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+const privately = (cidr) =>
+  privateRanges.some((range) => inside(cidr, cidrOf(range)));
+// The least a subnet Cloud Run attaches services to may hold: a /26.
+const SUBNET_BITS = 26;
+const subnetSized = (cidr) =>
+  !!cidr && cidr.canonical && privately(cidr) && cidr.bits <= SUBNET_BITS;
+
+// The range whoever runs setup gives for the service subnet, with
+// --service-subnet-range: taken as it was given, or as every time the flag
+// was given, and answered as the one range or as null for none. One given
+// twice, or that is not a private range of /26 or larger written as a range
+// begins, is refused, and what was given is never said back. It is in no
+// file and in nothing setup prints.
+export const subnetRange = (given) => {
+  const values = given === undefined ? [] : [given].flat();
+  if (values.length > 1)
+    throw new Error("--service-subnet-range is given once.");
+  if (values.length && !subnetSized(cidrOf(values[0])))
+    throw new Error(
+      `--service-subnet-range must be a private IPv4 range of /${SUBNET_BITS} or larger, within ${privateRanges.join(", ")}, written as the range begins: 10.20.0.0/24, say.`,
+    );
+  return values[0] ?? null;
+};
+
+// What an answer is held to, each as its name, the value found, the kind of
+// value it is said as, whether it is as it is to be, and what is said where
+// it is not. A conflict is said before anything that is not said at all.
+const checked = (found, held) => {
+  if (!record(found)) return unformed;
+  const settings = held.map(([name, value, kind, right, told]) => ({
+    name,
+    value,
+    kind,
+    right,
+    said: told,
+  }));
+  const conflicts = settings.filter(wrong).map((setting) => setting.said);
+  if (conflicts.length) return ["DRIFT", conflicts.join(", ")];
+  const unsaid = settings
+    .filter((setting) => !said(setting))
+    .map(({ name }) => name);
+  if (unsaid.length)
+    return ["UNKNOWN", `the answer does not say its ${unsaid.join(", ")}`];
+};
+const whole_ = (value) => Number.isInteger(value);
+const texts = (value) => Array.isArray(value) && value.every(text);
+const sameSet = (expected) => (value) =>
+  value.length == expected.length &&
+  expected.every((item) => value.includes(item));
+// Whether a link Compute Engine gives names a thing of this project.
+const linked =
+  ({ project }, path) =>
+  (value) =>
+    value === `projects/${project}/${path}` ||
+    value.endsWith(`/projects/${project}/${path}`);
+
+// What a project holds for the network its services may share, for the
+// switches config.yaml sets, as the rows `blossm project check` and
+// `blossm project setup` read it by and the actions setup may take, each in
+// the order setup sees to it. With no switches there is nothing: no row, no
+// read, no role and no action.
+//
+// With Redis on: the APIs, what the operator holds to read it all, the VPC
+// network in custom mode and its one subnet, the range set apart for
+// Google's services and the connection that peers it, the two rules that
+// let a service tagged for Redis reach Redis and no other private address,
+// the two secrets a service is given and the build identity's leave to
+// grant them, the Redis instance itself, and what the two secrets hold.
+//
+// With Redis off, in a block that is there, only what may still be billed
+// is looked for, and nothing else is read: the instance, and a version of
+// either secret. One that is there is a person's to remove, and none of
+// those rows holds anything else back.
+//
+// Nothing here changes, replaces or removes a thing that is there. Every
+// action makes one thing a read has shown is not there, or adds one role.
+// No row and no action says a range, an address, a certificate or what a
+// secret holds: what a secret holds is never read at all.
+const net = serviceNetwork;
+const cache = net.redis;
+// The ranges no service tagged for Redis may reach but Redis itself: every
+// private, shared and reserved range.
+const privateDestinations = [...privateRanges, "100.64.0.0/10", "240.0.0.0/4"];
+const networkApis = ["compute", "redis", "servicenetworking"].map(api);
+// What whoever runs setup holds on the project, each outright, for the
+// actions that are planned and no others.
+const networkRoles = {
+  apis: "roles/serviceusage.serviceUsageAdmin",
+  network: "roles/compute.networkAdmin",
+  firewall: "roles/compute.securityAdmin",
+  redis: "roles/redis.admin",
+  secrets: "roles/secretmanager.admin",
+  viewers: "roles/resourcemanager.projectIamAdmin",
+};
+// The states an instance passes through on its way to READY, and the one
+// it does not come back from.
+const redisPassing = [
+  "CREATING",
+  "UPDATING",
+  "REPAIRING",
+  "MAINTENANCE",
+  "IMPORTING",
+  "FAILING_OVER",
+];
+const redisStuck = ["DELETING"];
+const ids = {
+  apis: "network:apis",
+  viewers: "operatorNetworkRoles",
+  vpc: "network:services-vpc",
+  subnet: "network:services-subnet",
+  range: "network:psa-range",
+  connection: "network:psa-connection",
+  allow: "network:redis-allow",
+  deny: "network:private-deny",
+  secret: (secret) => `cache:redis-secret:${secret}`,
+  admin: (secret) => `cache:redis-secret-admin:${secret}`,
+  redis: "cache:redis",
+  ready: "cache:redis:ready",
+  material: "cache:redis-material",
+  version: (which) => `cache:redis-material:${which}`,
+};
+const reading = {
+  vpc: () => ["compute", "networks", "describe", net.network],
+  subnet: ({ region }) => [
+    ...["compute", "networks", "subnets", "describe", net.subnet],
+    `--region=${region}`,
+  ],
+  range: () => ["compute", "addresses", "describe", net.psaRange, "--global"],
+  connection: () => [
+    ...["services", "vpc-peerings", "list"],
+    `--network=${net.network}`,
+    `--service=${net.psaService}`,
+  ],
+  rule: (name) => () => ["compute", "firewall-rules", "describe", name],
+  redis: ({ region }) => [
+    ...["redis", "instances", "describe", cache.instance],
+    `--region=${region}`,
+  ],
+  secret: (secret) => () => ["secrets", "describe", secret],
+  versions: (secret) => () => ["secrets", "versions", "list", secret],
+};
+// The range set apart for Google's services, from the address that holds
+// it, or nothing for one that is not a private /24.
+const servicesRange = (address) => {
+  const cidr = cidrOf(
+    `${within(address).address}/${within(address).prefixLength}`,
+  );
+  return cidr && cidr.canonical && cidr.bits == 24 && privately(cidr)
+    ? { cidr, text: `${address.address}/24` }
+    : undefined;
+};
+const versionOne = (versions) => {
+  const active = versions.filter(({ state }) => state != "DESTROYED");
+  return {
+    none: !active.length,
+    one:
+      active.length == 1 &&
+      active[0].number == cache.version &&
+      active[0].state == "ENABLED",
+  };
+};
+// Everything a Redis instance is held to but where it is and what it is
+// verified with, which wait for it to be READY.
+const redisProfile = (found, facts) => [
+  [
+    "name",
+    found.name,
+    text,
+    (value) =>
+      named(
+        value,
+        facts,
+        `locations/${facts.region}/instances/${cache.instance}`,
+      ),
+    "not this project's instance in this region",
+  ],
+  [
+    "network",
+    found.authorizedNetwork,
+    text,
+    (value) =>
+      named(value, facts, `global/networks/${net.network}`) ||
+      linked(facts, `global/networks/${net.network}`)(value),
+    `not on the network ${net.network}`,
+  ],
+  [
+    "connect mode",
+    found.connectMode,
+    text,
+    is("PRIVATE_SERVICE_ACCESS"),
+    "not reached by private services access",
+  ],
+  ["tier", found.tier, text, is("BASIC"), "not the Basic tier"],
+  ["size", found.memorySizeGb, whole_, is(1), "not 1 GiB"],
+  ["version", found.redisVersion, text, is("REDIS_7_2"), "not Redis 7.2"],
+  ["AUTH", found.authEnabled, flag, is(true), "AUTH is off"],
+  [
+    "transit encryption",
+    found.transitEncryptionMode,
+    text,
+    is("SERVER_AUTHENTICATION"),
+    "TLS is not required",
+  ],
+  [
+    "persistence",
+    within(found.persistenceConfig).persistenceMode,
+    text,
+    is("DISABLED"),
+    "persistence is on",
+  ],
+  ["port", found.port, whole_, is(cache.port), `its port is not ${cache.port}`],
+];
+// What a service is given to reach a READY instance with: its address, its
+// port and every authority its certificate may be signed by, or nothing
+// where the instance is not as it is to be, inside the range set apart.
+const redisEndpoint = (found, address, facts) => {
+  const range = servicesRange(address);
+  const instance = within(found);
+  const host = cidrOf(`${instance.host}/32`);
+  const authorities = instance.serverCaCerts;
+  if (
+    !range ||
+    instance.state !== "READY" ||
+    checked(instance, redisProfile(instance, facts)) ||
+    !host ||
+    !inside(host, range.cidr) ||
+    !Array.isArray(authorities) ||
+    !authorities.length ||
+    !authorities.every(
+      (authority) =>
+        record(authority) && text(authority.cert) && authority.cert,
+    )
+  )
+    return;
+  return {
+    host: instance.host,
+    port: cache.port,
+    ca: authorities.map(({ cert }) => cert),
+  };
+};
+// One of the two firewall rules, held to every part of it.
+const ruled = (found, facts, { name, priority, ranges, allowed, denied }) =>
+  checked(found, [
+    ["name", found?.name, text, is(name), "not the rule asked for"],
+    [
+      "network",
+      found?.network,
+      text,
+      linked(facts, `global/networks/${net.network}`),
+      `not of the network ${net.network}`,
+    ],
+    ["direction", found?.direction, text, is("EGRESS"), "not an egress rule"],
+    [
+      "priority",
+      found?.priority,
+      whole_,
+      is(priority),
+      `its priority is not ${priority}`,
+    ],
+    [
+      "target tags",
+      found?.targetTags,
+      texts,
+      sameSet([cache.tag]),
+      `not for the tag ${cache.tag} alone`,
+    ],
+    [
+      "destination ranges",
+      found?.destinationRanges,
+      texts,
+      sameSet(ranges),
+      "its destinations are not the ones it is to have",
+    ],
+    [
+      "rules",
+      [found?.allowed ?? [], found?.denied ?? []],
+      (value) =>
+        value.every(
+          (rules) =>
+            Array.isArray(rules) &&
+            rules.every(
+              (rule) =>
+                record(rule) &&
+                text(rule.IPProtocol) &&
+                (rule.ports === undefined || texts(rule.ports)),
+            ),
+        ),
+      ([allows, denies]) =>
+        JSON.stringify([
+          allows.map(({ IPProtocol, ports = [] }) => [IPProtocol, ports]),
+          denies.map(({ IPProtocol, ports = [] }) => [IPProtocol, ports]),
+        ]) == JSON.stringify([allowed, denied]),
+      "it does not allow or deny what it is to",
+    ],
+    ["disabled", found?.disabled ?? false, flag, is(false), "it is disabled"],
+  ]);
+
+export const redisNetworking = (switches) => {
+  if (!switches) return { rows: {}, actions: {}, roles: [], audits: [] };
+  const secrets = Object.values(cache.secrets);
+  const viewers = [
+    ...grants.operator.network,
+    "roles/redis.viewer",
+    "roles/secretmanager.viewer",
+    ...(switches.redis ? ["roles/servicenetworking.viewer"] : []),
+  ];
+  // What the operator holds to read all of this, whichever way the switch
+  // is: an off switch still has what it left looked for.
+  const reads = {
+    [ids.viewers]: policied(
+      onProject(
+        ids.viewers,
+        "operatorRoles",
+        "operator reads the service network",
+        "operator",
+        { roles: viewers },
+      ),
+    ),
+  };
+  const asking = (role) => (entries) =>
+    entries.map(([id, action]) => [id, { ...action, asks: role }]);
+  const giveViewers = asking(networkRoles.viewers)(
+    gives(identified(reads))(ids.viewers),
+  );
+  const authority = (actions) =>
+    policied({
+      id: "serviceNetworkAuthority",
+      capability: "operatorRoles",
+      what: () => "slice 7 setup authority",
+      read: things.project("get-iam-policy"),
+      decide: (policy, { account, changing, planned = [] }) =>
+        asked(
+          policy,
+          `user:${account}`,
+          [
+            ...new Set(
+              planned
+                .filter((id) => Object.hasOwn(actions, id))
+                .map((id) => actions[id].asks),
+            ),
+          ],
+          changing,
+        ),
+    });
+
+  if (!switches.redis) {
+    // What an off switch may have left that is billed.
+    const retained =
+      "it is retained while its switch is off, and may still be billed: remove it by hand once no revision uses it";
+    const rows = identified({
+      ...reads,
+      [ids.redis]: {
+        capability: "redisCache",
+        what: () => `Redis instance ${cache.instance}`,
+        read: reading.redis,
+        vacant: ["READY", "none, as its switch is off"],
+        decide: (found, facts) =>
+          record(found) &&
+          named(
+            found.name,
+            facts,
+            `locations/${facts.region}/instances/${cache.instance}`,
+          )
+            ? ["EXTERNAL", retained]
+            : ["UNKNOWN", "the answer is not this instance's"],
+      },
+      ...Object.fromEntries(
+        secrets.map((secret) => [
+          ids.secret(secret),
+          {
+            capability: "redisSecrets",
+            what: () => `Redis secret ${secret}`,
+            read: reading.secret(secret),
+            beside: reading.versions(secret),
+            vacant: ["READY", "none, as its switch is off"],
+            decide: (found, facts, { beside } = {}) => {
+              if (!secretNamed(found, facts, secret))
+                return ["UNKNOWN", "the answer is not this secret's"];
+              const versions = versionsNamed(beside, facts, secret);
+              if (!versions)
+                return [
+                  "UNKNOWN",
+                  "the answer does not say what its versions are",
+                ];
+              return versionOne(versions).none
+                ? ["READY", "an empty secret, which is not billed"]
+                : ["EXTERNAL", `a version of ${retained}`];
+            },
+          },
+        ]),
+      ),
+    });
+    const actions = Object.fromEntries(giveViewers);
+    return {
+      rows,
+      actions,
+      roles: Object.values(networkRoles),
+      authority: authority(actions),
+      // Every row but the operator's holds nothing back, whatever it says.
+      audits: [ids.redis, ...secrets.map(ids.secret)],
+      waits: [],
+    };
+  }
+
+  const rows = identified({
+    [ids.apis]: {
+      capability: "apis",
+      what: () => "service network APIs",
+      read: baseline.rows.apis.read,
+      decide: (services) =>
+        baseline.rows.apis
+          .decide(services, { needed: networkApis })
+          ?.with(2, ids.apis),
+    },
+    ...reads,
+    // In custom mode, so that it has no subnet but the one made for it.
+    [ids.vpc]: {
+      capability: "serviceNetwork",
+      what: () => `VPC network ${net.network}`,
+      read: reading.vpc,
+      decide: (found, facts) =>
+        checked(found, [
+          [
+            "name",
+            found?.name,
+            text,
+            is(net.network),
+            "not the network asked for",
+          ],
+          [
+            "self link",
+            found?.selfLink,
+            text,
+            linked(facts, `global/networks/${net.network}`),
+            "not this project's network",
+          ],
+          [
+            "subnet mode",
+            found?.autoCreateSubnetworks,
+            flag,
+            is(false),
+            "it makes its own subnets: it is not in custom mode",
+          ],
+        ]),
+      absent: ids.vpc,
+      needs: api("compute"),
+    },
+    // The one subnet services are attached to. Its range is whoever made
+    // it's to choose, and is held only to being a private one of a size
+    // Cloud Run takes.
+    [ids.subnet]: {
+      capability: "serviceNetwork",
+      what: () => `subnet ${net.subnet}`,
+      read: reading.subnet,
+      of: ids.vpc,
+      decide: (found, facts) =>
+        found === undefined
+          ? ["MISSING", "not there", ids.subnet]
+          : checked(found, [
+              [
+                "network",
+                found?.network,
+                text,
+                linked(facts, `global/networks/${net.network}`),
+                `not of the network ${net.network}`,
+              ],
+              [
+                "region",
+                found?.region,
+                text,
+                (value) =>
+                  value === facts.region ||
+                  value.endsWith(`/regions/${facts.region}`),
+                `not in ${facts.region}`,
+              ],
+              [
+                "purpose",
+                found?.purpose,
+                text,
+                is("PRIVATE"),
+                "not a regular private subnet",
+              ],
+              [
+                "stack type",
+                found?.stackType ?? "IPV4_ONLY",
+                text,
+                is("IPV4_ONLY"),
+                "not IPv4 alone",
+              ],
+              [
+                "Private Google Access",
+                found?.privateIpGoogleAccess,
+                flag,
+                is(true),
+                "Private Google Access is off",
+              ],
+              [
+                "range",
+                found?.ipCidrRange,
+                text,
+                (value) => subnetSized(cidrOf(value)),
+                `its range is not a private one of /${SUBNET_BITS} or larger`,
+              ],
+            ]),
+      absent: ids.subnet,
+      needs: api("compute"),
+    },
+    // The /24 set apart for Google's services, which Redis is given an
+    // address in. Read beside the subnet, whose range it must not overlap.
+    [ids.range]: {
+      capability: "serviceNetwork",
+      what: () => `private services range ${net.psaRange}`,
+      read: reading.subnet,
+      beside: reading.range,
+      of: ids.subnet,
+      decide: (subnet, facts, { beside: found } = {}) => {
+        if (subnet === undefined) return ["MISSING", "not there", ids.range];
+        const used = cidrOf(within(subnet).ipCidrRange);
+        return checked(found, [
+          [
+            "name",
+            found?.name,
+            text,
+            is(net.psaRange),
+            "not the range asked for",
+          ],
+          [
+            "network",
+            found?.network,
+            text,
+            linked(facts, `global/networks/${net.network}`),
+            `not of the network ${net.network}`,
+          ],
+          [
+            "address type",
+            found?.addressType,
+            text,
+            is("INTERNAL"),
+            "not an internal range",
+          ],
+          [
+            "purpose",
+            found?.purpose,
+            text,
+            is("VPC_PEERING"),
+            "not set apart for peering",
+          ],
+          ["prefix length", found?.prefixLength, whole_, is(24), "not a /24"],
+          [
+            "address",
+            found?.address,
+            text,
+            () =>
+              !!servicesRange(found) &&
+              !(used && overlaps(servicesRange(found).cidr, used)),
+            "its range is not private, or overlaps the service subnet's",
+          ],
+        ]);
+      },
+      absent: ids.range,
+      needs: api("compute"),
+    },
+    // The connection that peers that range with Google's services, and
+    // the peering it made, which the network itself says the state of.
+    [ids.connection]: {
+      capability: "serviceNetwork",
+      what: () => "private services connection",
+      read: reading.vpc,
+      beside: reading.connection,
+      of: ids.range,
+      decide: (vpc, facts, { beside: listed } = {}) => {
+        if (vpc === undefined) return ["MISSING", "not there", ids.connection];
+        if (facts.projectNumber == null)
+          return ["UNKNOWN", "the project's number could not be read"];
+        if (!Array.isArray(listed) || !listed.every(record)) return unformed;
+        if (!listed.length) return ["MISSING", "not there", ids.connection];
+        if (listed.length > 1)
+          return ["DRIFT", "the network has more than the one connection"];
+        const [found] = listed;
+        const held = checked(found, [
+          [
+            "service",
+            found.service,
+            text,
+            is(`services/${net.psaService}`),
+            "not to Google's service networking",
+          ],
+          [
+            "network",
+            found.network,
+            text,
+            is(
+              `projects/${facts.projectNumber}/global/networks/${net.network}`,
+            ),
+            `not of the network ${net.network}`,
+          ],
+          [
+            "ranges",
+            found.reservedPeeringRanges,
+            texts,
+            sameSet([net.psaRange]),
+            `its ranges are not ${net.psaRange} alone`,
+          ],
+          ["peering", found.peering, text, () => true],
+        ]);
+        if (held) return held;
+        const peerings = within(vpc).peerings ?? [];
+        if (!Array.isArray(peerings) || !peerings.every(record))
+          return unformed;
+        const peering = peerings.find(({ name }) => name === found.peering);
+        if (peering && !text(peering.state)) return unformed;
+        if (peering?.state !== "ACTIVE")
+          return [
+            "MISSING",
+            "its peering is not ACTIVE yet: run setup again once it is",
+          ];
+      },
+      absent: ids.connection,
+      needs: api("servicenetworking"),
+    },
+    // What lets a service tagged for Redis reach Redis, read beside the
+    // range it allows, and what keeps it from every other private address.
+    [ids.allow]: {
+      capability: "serviceNetwork",
+      what: () => `firewall rule ${cache.allow}`,
+      read: reading.range,
+      beside: reading.rule(cache.allow),
+      of: ids.range,
+      decide: (address, facts, { beside: found } = {}) => {
+        if (address === undefined) return ["MISSING", "not there", ids.allow];
+        const range = servicesRange(address);
+        if (!range)
+          return [
+            "UNKNOWN",
+            "the private services range is not as it is to be",
+          ];
+        return ruled(found, facts, {
+          name: cache.allow,
+          priority: 900,
+          ranges: [range.text],
+          allowed: [["tcp", [`${cache.port}`]]],
+          denied: [],
+        });
+      },
+      absent: ids.allow,
+      needs: api("compute"),
+    },
+    [ids.deny]: {
+      capability: "serviceNetwork",
+      what: () => `firewall rule ${cache.deny}`,
+      read: reading.rule(cache.deny),
+      of: ids.vpc,
+      decide: (found, facts) =>
+        found === undefined
+          ? ["MISSING", "not there", ids.deny]
+          : ruled(found, facts, {
+              name: cache.deny,
+              priority: 1000,
+              ranges: privateDestinations,
+              allowed: [],
+              denied: [["all", []]],
+            }),
+      absent: ids.deny,
+      needs: api("compute"),
+    },
+    // The two secrets, each kept wherever Google chooses, and what the
+    // build identity holds to let a service read it.
+    ...Object.fromEntries(
+      secrets.map((secret) => [
+        ids.secret(secret),
+        {
+          capability: "redisSecrets",
+          what: () => `Redis secret ${secret}`,
+          read: reading.secret(secret),
+          decide: (found, facts) => {
+            if (!secretNamed(found, facts, secret))
+              return ["UNKNOWN", "the answer is not this secret's"];
+            const { replication } = found;
+            if (!record(replication))
+              return ["UNKNOWN", "the answer does not say where it is kept"];
+            if (!("automatic" in replication))
+              return ["DRIFT", "not kept wherever Google chooses"];
+          },
+          absent: ids.secret(secret),
+          needs: api("secretmanager"),
+        },
+      ]),
+    ),
+    ...Object.fromEntries(
+      secrets.map((secret) => [
+        ids.admin(secret),
+        policied(
+          granted(
+            ids.admin(secret),
+            "buildSecretAdmin",
+            `build identity grants the Redis secret ${secret}`,
+            secret,
+            "build",
+          ),
+        ),
+      ]),
+    ),
+    // The instance: read beside the range it is given an address in.
+    [ids.redis]: {
+      capability: "redisCache",
+      what: () => `Redis instance ${cache.instance}`,
+      read: reading.range,
+      beside: reading.redis,
+      of: ids.connection,
+      decide: (address, facts, { beside: found } = {}) => {
+        if (address === undefined)
+          return ["MISSING", "not there", [ids.redis, ids.ready]];
+        const instance = within(found);
+        const held = checked(found, redisProfile(instance, facts));
+        if (held?.[0] == "DRIFT" || !record(found)) return held;
+        if (redisStuck.includes(instance.state))
+          return ["DRIFT", `it is ${instance.state}`];
+        if (redisPassing.includes(instance.state))
+          return [
+            "MISSING",
+            `not READY yet: it is ${instance.state}`,
+            [ids.ready],
+          ];
+        if (instance.state !== "READY")
+          return ["UNKNOWN", "the answer does not say it is READY"];
+        if (held) return held;
+        const range = servicesRange(address);
+        if (!range)
+          return [
+            "UNKNOWN",
+            "the private services range is not as it is to be",
+          ];
+        const host = cidrOf(`${instance.host}/32`);
+        if (!host) return ["UNKNOWN", "the answer does not say its host"];
+        if (!inside(host, range.cidr))
+          return ["DRIFT", "its host is not inside the private services range"];
+        if (!redisEndpoint(found, address, facts))
+          return ["UNKNOWN", "the answer does not say its server authorities"];
+      },
+      absent: [ids.redis, ids.ready],
+      needs: api("redis"),
+    },
+    // What the two secrets hold: version 1 of each alone, enabled, which
+    // is all that is read of either. What a version holds is not read, so
+    // only the run that wrote both knows they are right.
+    [ids.material]: {
+      capability: "redisSecrets",
+      what: () => "Redis connection and AUTH, version 1",
+      read: reading.versions(cache.secrets.connection),
+      beside: reading.versions(cache.secrets.auth),
+      of: ids.secret(cache.secrets.connection),
+      decide: (listed, facts, { beside, status, actions } = {}) => {
+        const both = Object.keys(cache.secrets).map(ids.version);
+        if (listed === undefined)
+          return ["MISSING", "holds no version yet", both];
+        const held = Object.entries(cache.secrets).map(([which, secret]) => {
+          const versions = versionsNamed(
+            which == "connection" ? listed : beside,
+            facts,
+            secret,
+          );
+          return versions && { which, ...versionOne(versions) };
+        });
+        if (!held.every(Boolean))
+          return ["UNKNOWN", "the answer does not say what its versions are"];
+        if (held.some(({ none, one }) => !none && !one))
+          return [
+            "DRIFT",
+            `a secret does not hold version ${cache.version} alone, enabled`,
+          ];
+        // A version written for an instance that is no longer there is
+        // never bound to another.
+        if (
+          held.some(({ one }) => one) &&
+          actions?.(ids.redis)?.includes(ids.redis)
+        )
+          return [
+            "DRIFT",
+            "a secret holds a version, and there is no Redis instance: remove the version by hand before another instance is made",
+          ];
+        const missing = held
+          .filter(({ none }) => none)
+          .map(({ which }) => ids.version(which));
+        if (missing.length)
+          return ["MISSING", "a secret holds no version yet", missing];
+        if (status?.(ids.redis) != "READY")
+          return [
+            "UNKNOWN",
+            "the secrets hold their versions, and the instance is not READY",
+          ];
+        return Object.keys(cache.secrets).every(
+          (which) => facts.flow?.[ids.version(which)] == "written",
+        )
+          ? ["READY", "written by this run, from the instance as it was read"]
+          : [
+              "EXTERNAL",
+              "what the secrets hold is not read: only a service that connects with them, over TLS and with AUTH, shows they are right",
+            ];
+      },
+      absent: Object.keys(cache.secrets).map(ids.version),
+      needs: api("secretmanager"),
+    },
+  });
+
+  const made_ = (id, does, asks, argv, more) => [
+    id,
+    { kind: "gcloud", does, row: id, asks, argv, ...more },
+  ];
+  const adding = (secret) => () => [
+    "secrets",
+    "versions",
+    "add",
+    secret,
+    "--data-file=-",
+  ];
+  const actions = Object.fromEntries([
+    made_(
+      ids.apis,
+      "enable the service network APIs",
+      networkRoles.apis,
+      () => ["services", "enable", ...networkApis],
+    ),
+    ...giveViewers,
+    made_(
+      ids.vpc,
+      `create the VPC network ${net.network}, in custom mode`,
+      networkRoles.network,
+      () => [
+        ...["compute", "networks", "create", net.network],
+        "--subnet-mode=custom",
+      ],
+    ),
+    // Made only with the range whoever runs setup gives, and only once
+    // every subnet and every range set apart for a service has been read
+    // and overlaps none of them.
+    made_(
+      ids.subnet,
+      `create the subnet ${net.subnet}, with the range given and Private Google Access`,
+      networkRoles.network,
+      ({ region }, member, range) => [
+        ...["compute", "networks", "subnets", "create", net.subnet],
+        `--network=${net.network}`,
+        `--region=${region}`,
+        `--range=${range}`,
+        "--enable-private-ip-google-access",
+      ],
+      {
+        kind: "checked",
+        stood: "<service-subnet-range>",
+        reads: () => [
+          ["compute", "networks", "subnets", "list"],
+          ["compute", "addresses", "list", "--global"],
+        ],
+        given: ([subnets, addresses], { subnetRange: range }) => {
+          const asked = cidrOf(range);
+          if (!subnetSized(asked))
+            return { failed: "no range was given for it" };
+          if (![subnets, addresses].every(Array.isArray))
+            return { failed: "the ranges in use could not be read" };
+          const used = [
+            ...subnets.flatMap((subnet) => [
+              within(subnet).ipCidrRange,
+              ...[within(subnet).secondaryIpRanges ?? []]
+                .flat()
+                .map((range) => within(range).ipCidrRange),
+            ]),
+            ...addresses
+              .filter((address) => within(address).purpose == "VPC_PEERING")
+              .map(({ address, prefixLength }) => `${address}/${prefixLength}`),
+          ].map(cidrOf);
+          if (!used.every(Boolean))
+            return { failed: "the ranges in use could not be read" };
+          return used.some((other) => overlaps(asked, other))
+            ? { failed: "the range given overlaps one in use" }
+            : { beside: range };
+        },
+      },
+    ),
+    made_(
+      ids.range,
+      `set apart the private services range ${net.psaRange}, a /24 Google chooses`,
+      networkRoles.network,
+      () => [
+        ...["compute", "addresses", "create", net.psaRange, "--global"],
+        "--purpose=VPC_PEERING",
+        "--prefix-length=24",
+        `--network=${net.network}`,
+      ],
+    ),
+    // Given half an hour: peering a network takes minutes. What it did is
+    // read afterwards whatever it answers.
+    made_(
+      ids.connection,
+      "connect the network to Google's services over that range",
+      networkRoles.network,
+      () => [
+        ...["services", "vpc-peerings", "connect"],
+        `--network=${net.network}`,
+        `--service=${net.psaService}`,
+        `--ranges=${net.psaRange}`,
+      ],
+      { timeout: 30 * 60_000 },
+    ),
+    made_(
+      ids.allow,
+      `allow services tagged ${cache.tag} to reach Redis in that range`,
+      networkRoles.firewall,
+      (facts, member, range) => [
+        ...["compute", "firewall-rules", "create", cache.allow],
+        `--network=${net.network}`,
+        "--direction=EGRESS",
+        "--priority=900",
+        `--target-tags=${cache.tag}`,
+        `--destination-ranges=${range}`,
+        "--action=ALLOW",
+        `--rules=tcp:${cache.port}`,
+      ],
+      {
+        kind: "checked",
+        stood: "<validated-PSA-CIDR>",
+        reads: () => [reading.range()],
+        given: ([address]) =>
+          servicesRange(address)
+            ? { beside: servicesRange(address).text }
+            : { failed: "the private services range is not as it is to be" },
+      },
+    ),
+    made_(
+      ids.deny,
+      `keep services tagged ${cache.tag} from every other private address`,
+      networkRoles.firewall,
+      () => [
+        ...["compute", "firewall-rules", "create", cache.deny],
+        `--network=${net.network}`,
+        "--direction=EGRESS",
+        "--priority=1000",
+        `--target-tags=${cache.tag}`,
+        `--destination-ranges=${privateDestinations.join(",")}`,
+        "--action=DENY",
+        "--rules=all",
+      ],
+    ),
+    ...secrets.map((secret) =>
+      made_(
+        ids.secret(secret),
+        `create the Redis secret ${secret}, empty`,
+        networkRoles.secrets,
+        () => ["secrets", "create", secret, "--replication-policy=automatic"],
+      ),
+    ),
+    ...asking(networkRoles.secrets)(
+      secrets.flatMap((secret) => gives(rows)(ids.admin(secret))),
+    ),
+    // Asked for and not waited on. Billed from the moment it is made.
+    made_(
+      ids.redis,
+      `create the Redis instance ${cache.instance}: Redis 7.2, Basic tier, 1 GiB, no persistence, AUTH and TLS required`,
+      networkRoles.redis,
+      ({ project, region }) => [
+        ...["redis", "instances", "create", cache.instance],
+        `--region=${region}`,
+        "--tier=basic",
+        "--size=1",
+        "--redis-version=redis_7_2",
+        `--network=projects/${project}/global/networks/${net.network}`,
+        "--connect-mode=private-service-access",
+        "--enable-auth",
+        "--transit-encryption-mode=server-authentication",
+        "--persistence-mode=disabled",
+        "--async",
+      ],
+    ),
+    [
+      ids.ready,
+      {
+        kind: "wait",
+        does: `wait for ${cache.instance} to be READY`,
+        row: ids.redis,
+        asks: networkRoles.redis,
+      },
+    ],
+    // Each written once, from the instance as it is read then, as the
+    // command's input: neither is in an argument, a file or anything said.
+    [
+      ids.version("connection"),
+      {
+        kind: "redis-connection",
+        does: `store where Redis is and the authorities that verify it as version ${cache.version} of ${cache.secrets.connection}, given as the command's input and never shown`,
+        row: ids.material,
+        asks: networkRoles.secrets,
+        reads: (facts) => [reading.redis(facts), reading.range()],
+        document: ([found, address], facts) =>
+          redisEndpoint(found, address, facts),
+        argv: adding(cache.secrets.connection),
+      },
+    ],
+    [
+      ids.version("auth"),
+      {
+        kind: "redis-auth",
+        does: `store the instance's AUTH string as version ${cache.version} of ${cache.secrets.auth}, given as the command's input and never shown`,
+        row: ids.material,
+        asks: networkRoles.redis,
+        fetch: ({ region }) => [
+          ...["redis", "instances", "get-auth-string", cache.instance],
+          `--region=${region}`,
+        ],
+        argv: adding(cache.secrets.auth),
+      },
+    ],
+  ]);
+
+  return {
+    rows,
+    actions,
+    roles: Object.values(networkRoles),
+    authority: authority(actions),
+    audits: [],
+    // What may be left to a person without holding anything else back.
+    waits: [ids.material],
+    // What whoever runs setup types to accept the instance, which is
+    // billed from the moment it is made, and what they are shown of it
+    // first. No price is said: none is known here.
+    billed: ids.redis,
+    acceptance: ({ project }) => `CREATE ${cache.instance} IN ${project}`,
+    panel: ({ project, region }) => [
+      "Memorystore for Redis begins billing as soon as this instance is created, and bills until it is deleted.",
+      `Project: ${project}`,
+      `Instance: ${cache.instance}`,
+      `Region: ${region}`,
+      "Profile: Redis 7.2, Basic tier, 1 GiB, no persistence, no standby",
+      "Connectivity: private services access only; AUTH and TLS required",
+      `Apply will require: CREATE ${cache.instance} IN ${project}`,
+    ],
+  };
+};
+// Whether any row found says an off switch has left something that may
+// still be billed.
+export const retained = (rows, switches) => {
+  const { audits } = redisNetworking(switches);
+  return rows.some(
+    ({ id, status }) => status == "EXTERNAL" && audits.includes(id),
+  );
+};
+export const RETAINED = "RETAINED RESOURCES MAY STILL BILL";
+
 // The subnet a procedure names to send its private traffic into, as the row
 // `blossm project check` reads it by: there, in the region, and of the
 // network the procedure names with it. Nothing here makes or changes one:
@@ -3095,8 +4261,9 @@ export const coreReads = (satellite) =>
       )
     : [];
 
-export const changesFor = (declared, satellite) => ({
+export const changesFor = (declared, satellite, switches) => ({
   ...changes,
   ...dnsAndKeys(declared).actions,
+  ...redisNetworking(switches).actions,
   ...(satellite && satelliteAttachment(satellite).actions),
 });

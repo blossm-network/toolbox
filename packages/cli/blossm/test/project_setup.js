@@ -377,7 +377,7 @@ describe("blossm project setup", () => {
             error instanceof Refusal &&
             // What was typed is not said back: it can be an address.
             !error.message.includes(OPERATOR) &&
-            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations\/<id>\|folders\/<id>> --billing-account <id> \[--plan \| --apply --adopt <project-id>\] \[--confirm-sql-roles <instance>\] \[--core-project <core-project-id> \[--adopt-core <core-project-id>\]\]\.$/.test(
+            /^blossm project setup takes: blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations\/<id>\|folders\/<id>> --billing-account <id> \[--plan \| --apply --adopt <project-id>\] \[--confirm-sql-roles <instance>\] \[--core-project <core-project-id> \[--adopt-core <core-project-id>\]\] \[--service-subnet-range <CIDR>\]\.$/.test(
               error.message,
             ),
           args.join(" "),

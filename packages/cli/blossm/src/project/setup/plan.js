@@ -5,6 +5,9 @@ import {
   dnsAndKeys,
   fixed,
   postgres,
+  redisNetworking,
+  RETAINED,
+  retained,
   satelliteAttachment,
   standing,
 } from "@blossm/gcp-project-contract";
@@ -39,13 +42,19 @@ import { table, told, toldOnce } from "../check/rows.js";
 // The rows that hold every action back: those that are not READY and that
 // no action of setup's mends, but for a row of PostgreSQL's that waits on a
 // person.
-export const blockingOf = (rows) =>
+// Nor does a row of the service network's that only says what an off
+// switch has left, whatever it says, or one of its that waits on what only
+// a running service shows: `lenient` is those, as `leniency` gives them.
+export const blockingOf = (rows, lenient = {}) =>
   rows.filter(
     ({ id, status, actions }) =>
       status != "READY" &&
       !actions &&
-      !(status == "EXTERNAL" && Object.hasOwn(postgres.rows, `${id}`)),
+      !(status == "EXTERNAL" && Object.hasOwn(postgres.rows, `${id}`)) &&
+      !lenient.audits?.includes(id) &&
+      !(status == "EXTERNAL" && lenient.waits?.includes(id)),
   );
+const leniency = ({ audits, waits }) => ({ audits, waits });
 
 export const slice = async ({
   config,
@@ -59,6 +68,8 @@ export const slice = async ({
   stores = [],
   shared,
   satellite,
+  networking,
+  subnetRange,
   choices,
   making,
   confirmed,
@@ -81,8 +92,10 @@ export const slice = async ({
     making,
     confirmed,
     flow,
+    subnetRange,
   };
   const { authority, ...resources } = baseline.rows;
+  const network = redisNetworking(networking);
   const kept = stores.length
     ? Object.values(postgres.rows).filter(
         ({ store }) => !store || stores.includes(store),
@@ -96,11 +109,13 @@ export const slice = async ({
     ...(kept.length ? [{ ...postgres, rows: kept }] : []),
     // Only where the procedures share a zone or a key.
     ...[dnsAndKeys(shared)].filter(({ rows }) => Object.keys(rows).length),
+    // Only where config.yaml has the switches of the service network.
+    ...(networking ? [network] : []),
     // Last, and only where the core's project was named: the one role
     // given in another project. The key the core gives is not setup's.
     ...(satellite ? [satelliteAttachment(satellite)] : []),
   ];
-  const changes = changesFor(shared, satellite);
+  const changes = changesFor(shared, satellite, networking);
   const rows = descriptors.flatMap(({ rows }) => Object.values(rows));
   const services = await read(resources.apis.read(known));
   // With what the project's own reads say of it.
@@ -153,9 +168,11 @@ export const slice = async ({
       changing: planned.some((id) => Object.hasOwn(actions, id)),
       planned,
     });
-  const blocking = blockingOf(report.rows);
+  const lenient = leniency(network);
+  const blocking = blockingOf(report.rows, lenient);
   return {
     rows: report.rows,
+    lenient,
     actions: blocking.length ? [] : planned,
     // The same, whether or not anything holds them back.
     planned,
@@ -177,26 +194,38 @@ export const code = ({ rows = [], actions, blocking }) =>
     ? exitCode(blocking)
     : actions.length
       ? 1
-      : rows.some(({ status }) => status == "EXTERNAL")
-        ? 3
-        : 0;
+      : // A row that holds nothing back and proves nothing is still said.
+        rows.some(({ status }) => status == "UNKNOWN")
+        ? 2
+        : rows.some(({ status }) => status == "EXTERNAL")
+          ? 3
+          : 0;
 
-// The one row of the instance, read alone and afresh: what setup waits on
-// while an instance is made.
+// The one row of an instance, read alone and afresh: what setup waits on
+// while an instance is made. `row` is the row a wait is of: the Cloud SQL
+// instance's, or the Redis instance's.
 export const instance = async ({
+  row,
   project,
   region,
+  number,
+  networking,
   choices,
   making,
   read,
   shown,
 }) => {
   const report = table({ project, read, shown });
-  await told(report, postgres.rows.sqlInstance, {
-    ...fixed({ project, region }),
-    choices,
-    making,
-  });
+  await told(
+    report,
+    { ...postgres.rows, ...redisNetworking(networking).rows }[row],
+    {
+      ...fixed({ project, region }),
+      projectNumber: number,
+      choices,
+      making,
+    },
+  );
   return report.rows[0];
 };
 
@@ -204,7 +233,7 @@ export const instance = async ({
 // setup back is worked out again, and nothing else is read.
 export const holding = (found, row) => {
   const rows = found.rows.map((old) => (old.id == row.id ? row : old));
-  const blocking = blockingOf(rows);
+  const blocking = blockingOf(rows, found.lenient);
   return {
     ...found,
     rows,
@@ -273,15 +302,16 @@ export const planned = (found, how) => {
       : !actions.length
         ? ["No changes.", ...(code(found) == 3 ? handoff(found, how) : [])]
         : [
-            ...(actions.includes("sqlInstance") ? [...how.panel, ""] : []),
+            ...(how.panel.length ? [...how.panel, ""] : []),
             "Plan:",
             ...actions.flatMap((id, index) => [
               `  ${index + 1}. ${changes[id].does}`,
               `     ${line(id)}`,
             ]),
             "",
-            `Nothing was changed. To make these changes: --apply --adopt ${how.project}${how.attaching ? " --adopt-core <core-project>" : ""}`,
+            `Nothing was changed. To make these changes: --apply --adopt ${how.project}${how.attaching ? " --adopt-core <core-project>" : ""}${how.ranging ? " --service-subnet-range=<an unused private range of /26 or larger>" : ""}`,
           ]),
+    ...(retained(rows, how.networking) ? ["", RETAINED] : []),
   ].join("\n");
 };
 
@@ -291,6 +321,17 @@ export const declined = ({ rows }, accepting) =>
     ...lines(rows),
     "",
     `Nothing was changed: the instance was not accepted. It is accepted at a terminal, by typing exactly: ${accepting}`,
+  ].join("\n");
+
+// What is said where the range of the service subnet was given and no
+// subnet is to be made, or one is to be made and no range was given.
+export const unranged = ({ rows }, given) =>
+  [
+    ...lines(rows),
+    "",
+    given
+      ? "Nothing was changed: --service-subnet-range is given only when the service subnet is to be made, and it is not."
+      : "Nothing was changed: the service subnet is to be made, and its range is yours to choose. Give one that nothing in the project uses: --service-subnet-range=<a private range of /26 or larger>",
   ].join("\n");
 
 // What is said where setup was told to stop before it did anything.
