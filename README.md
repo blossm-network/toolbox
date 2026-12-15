@@ -842,7 +842,7 @@ With `redis: true`, `blossm project setup` plans every step at once and makes th
 1. The APIs `compute`, `redis` and `servicenetworking`, and the roles you need to read what follows: `roles/compute.networkViewer`, `roles/redis.viewer`, `roles/secretmanager.viewer` and `roles/servicenetworking.viewer`.
 2. The network `blossm-services`, in custom mode, and its subnet `blossm-services` in the region, with Private Google Access.
 3. The range `blossm-private-services`, a `/24` Google chooses, and the private services connection over it.
-4. Two egress rules for the tag `blossm-redis`: `blossm-redis-egress` allows TCP 6378 to that range, and `blossm-private-egress-deny` denies every other private destination.
+4. Two egress rules for the tag `blossm-redis`: `blossm-redis-egress` allows TCP 6378 to that range, and `blossm-private-egress-deny` denies every other private destination. Both apply only to a tagged service. An untagged service on the same subnet, which fixed outbound puts there, is not kept from the range by any rule: what keeps it from Redis is Redis's AUTH and TLS, and that only the six kinds' runtime identities can read the two secrets. The rules are not network isolation.
 5. The secrets `blossm-redis-connection` and `blossm-redis-auth`, and `roles/secretmanager.admin` on each for the build identity.
 6. The instance `blossm-cache`: Redis 7.2, Basic tier, 1 GiB, AUTH and TLS required, no persistence.
 7. Version 1 of each secret, once the instance is ready: where it is and what verifies it, and its AUTH string. A secret is given a version only if it has never held one. One whose version 1 was destroyed is in `DRIFT` before the instance is made, since its next version would be 2, which nothing is bound to: delete the secret by hand, and setup makes it again.
@@ -934,7 +934,7 @@ After the shared part and after anything of the cache's, in this order, reading 
 3. The regional address `blossm-egress`, Premium tier. It is billed from the moment it is reserved, so setup makes it only once you type `CREATE blossm-egress IN <project>` at a terminal.
 4. The Cloud NAT `blossm-egress` on that router: manual addresses, that address alone, every range of the subnet, 64 ports per instance at least.
 
-Setup also reads the network's default route to the internet, which comes with the network and is never made: none, or another default route taken before it, is `DRIFT`. A router on another network, a NAT with another address, an address in the Standard tier or in use by anything but the router are `DRIFT` before the address is reserved. Logging on the NAT or more ports are yours and only `EXTERNAL`. Whether a service is seen leaving by the address stays `EXTERNAL`: only a deployed service shows it. Setup never prints the address. To learn it:
+Setup also reads the network's default route to the internet, which comes with the network and is never made: none, or another default route taken before it, is `DRIFT`. Another Public NAT on the network that already translates the subnet, a router on another network, a NAT with another address, an address in the Standard tier or in use by anything but the router are `DRIFT` before the address is reserved. Logging on the NAT or more ports are yours and only `EXTERNAL`. Whether a service is seen leaving by the address stays `EXTERNAL`: only a deployed service shows it. Setup never prints the address. To learn it:
 
 ```
 gcloud compute addresses describe blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(address)'
@@ -942,34 +942,43 @@ gcloud compute addresses describe blossm-egress --region=<region> --project=<PRO
 
 ### What a deployment does
 
-A deployment reads the same rows first, as for the cache, and refuses where one is not ready. Then every kind of procedure, all ten, is deployed onto `blossm-services` with `--vpc-egress=all-traffic`. Only the six kinds that use the cache, and only with `redis: true`, carry the tag `blossm-redis` and its two secrets; every other is deployed with `--clear-network-tags`. A procedure that names a network of its own under `vpcEgress` keeps it, with only its private traffic sent through it, and does not leave by the address. A service on the shared subnet without the tag is not kept from the range set apart for the cache by a firewall rule; Redis still asks for its AUTH string.
+A deployment reads the same rows first, as for the cache, and refuses where one is not ready. Then eight kinds of procedure are deployed onto `blossm-services` with `--vpc-egress=all-traffic`, and leave for the internet by the address: `command`, `fact`, `projection`, `job`, `view-composite`, `command-gateway`, `fact-gateway` and `view-gateway`. Only the six kinds that use the cache, and only with `redis: true`, carry the tag `blossm-redis` and its two secrets; every other is deployed with `--clear-network-tags`.
+
+The two stores, `event-store` and `view-store`, never leave by the address. A store sends nothing but to its database and to Google's APIs, so it has no reason to, and it reaches PostgreSQL by the Cloud SQL connector over the instance's public address, which Google does not support from a service that sends all its traffic into a network. A store is deployed as it is with the switch off: on no network, or on its own `vpcEgress`.
+
+A procedure that names a network of its own under `vpcEgress` keeps it, with only its private traffic sent through it, and does not leave by the address. A procedure on `blossm-services`, through either switch, is in the default region of **config.yaml**, where setup made the network: one whose **blossm.yaml** names another `region` is refused before anything is built, named by where it is.
 
 ### Turning it off
 
-As with the cache, one account from start to finish, `<YOUR_ACCOUNT>`. It needs, for the length of this, `roles/run.viewer` and `roles/compute.networkAdmin`, granted first:
+As with the cache, every command below runs as one operator account, `<YOUR_ACCOUNT>`, in `<PROJECT_ID>`. It needs two roles for the length of this, `roles/run.viewer` and `roles/compute.networkAdmin`, granted first by the project's administrator, `<ADMIN_ACCOUNT>`:
 
 ```
 for ROLE in roles/run.viewer roles/compute.networkAdmin; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
-    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
+    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None \
+    --account=<ADMIN_ACCOUNT>
 done
 ```
 
 Then, in this order:
 
 1. Set `fixedEgress: false` and keep the block, which is what makes check look for what is left.
-2. Deploy again every procedure, all ten kinds, each with `--account <YOUR_ACCOUNT>`.
-3. See, as for the cache, that no old revision of any of them still receives traffic.
-4. Delete the NAT, then release the address. The router bills nothing and may stay:
+2. Deploy again every procedure of the eight kinds, each with `--account <YOUR_ACCOUNT>`.
+3. See, as for the cache, that no old revision of any of them still receives traffic:
+
+   ```
+   gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
+   ```
+
+4. Delete the NAT, then release the address. Stop there: the router `blossm-egress` is free, may hold what others have put on it, and stays.
 
    ```
    gcloud compute routers nats delete blossm-egress --router=blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud compute addresses delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
-   gcloud compute routers delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
 
-5. Run `blossm project check`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
-6. Have the two roles taken away again: the same loop with `remove-iam-policy-binding`.
+5. Run `blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
+6. Have the administrator take the two roles away again: the same loop with `remove-iam-policy-binding`, as `<ADMIN_ACCOUNT>`.
 
 Turning either switch off leaves the other as it was: the network, subnet and anything the other switch made are untouched.
 

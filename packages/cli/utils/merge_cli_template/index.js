@@ -671,7 +671,7 @@ const writePackage = ({ config, baseConfig, workingDir }) => {
   fs.writeFileSync(packagePath, JSON.stringify(packageJson));
 };
 
-const configure = async (workingDir, configFn, env, strict) => {
+const configure = async (workingDir, configFn, env, strict, sourcePath) => {
   const configPath = path.resolve(workingDir, "blossm.yaml");
   const baseConfigPath = path.resolve(workingDir, "base_config.json");
 
@@ -842,7 +842,12 @@ const configure = async (workingDir, configFn, env, strict) => {
             })
           : undefined,
       // Every procedure names its own runtime identity in blossm.yaml.
-      cloudRun: cloudRun({ env, config: blossmConfig, procedure: config }),
+      cloudRun: cloudRun({
+        env,
+        config: blossmConfig,
+        procedure: config,
+        at: path.relative(rootDir.path(), path.resolve(sourcePath)) || ".",
+      }),
       buildServiceAccount: buildServiceAccount({ env, config: blossmConfig }),
       computeUrlId,
       dnsZone,
@@ -928,5 +933,5 @@ export default async ({
   const roles = path.resolve(process.cwd(), sourcePath, "..", "roles.yaml");
   if (fs.existsSync(roles))
     await fs.copy(roles, path.resolve(workingDir, "roles.yaml"));
-  await configure(workingDir, configFn, env, !dry);
+  await configure(workingDir, configFn, env, !dry, sourcePath);
 };

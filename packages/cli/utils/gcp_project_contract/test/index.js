@@ -12,7 +12,10 @@ describe("The project contract", () => {
 
   it("names only capabilities that are declared", () => {
     for (const [command, { needs, asks }] of Object.entries(operations))
-      for (const need of [...needs, ...Object.values(asks).flat()])
+      for (const need of [
+        ...needs,
+        ...Object.values(asks).flatMap((entry) => entry.needs ?? entry),
+      ])
         assert(need in capabilities, `${command}: ${need}`);
   });
 
@@ -45,16 +48,27 @@ describe("The project contract", () => {
       () => deploy("--add-volume=name=data"),
       /No one has said what `gcloud run deploy --add-volume` asks/,
     );
-    // A network by its value: the services' asks what setup makes, any
-    // other is a procedure's own. Clearing tags asks nothing.
-    assert(deploy("--network=n", "--subnet=s").includes("vpcNetwork"));
-    assert(!deploy("--network=n").includes("serviceNetwork"));
-    assert(deploy("--network=blossm-services").includes("serviceNetwork"));
-    assert(!deploy("--network=blossm-services").includes("vpcNetwork"));
-    assert.deepEqual(
-      deploy("--clear-network-tags"),
-      deploy("--subnet=s", "--vpc-egress=private-ranges-only"),
+    // A network is told apart by what comes with it, never by its name.
+    const own = ["--subnet=s", "--vpc-egress=private-ranges-only"];
+    for (const name of ["n", "blossm-services"]) {
+      assert(!deploy(`--network=${name}`, ...own).includes("vpcNetwork"));
+      const theirs = deploy(
+        `--network=${name}`,
+        ...own,
+        "--clear-network-tags",
+      );
+      assert(theirs.includes("vpcNetwork"));
+      assert(!theirs.includes("serviceNetwork"));
+    }
+    // The services' network, under the cache's tag or all traffic sent out.
+    const out = deploy(
+      "--network=blossm-services",
+      "--vpc-egress=all-traffic",
+      "--clear-network-tags",
     );
+    assert(out.includes("serviceNetwork") && out.includes("fixedEgress"));
+    assert(!out.includes("vpcNetwork"));
+    assert(deploy("--network-tags=t").includes("serviceNetwork"));
     assert(deploy("--network-tags=t").includes("redisCache"));
     // No service is attached through a connector, or has its secrets
     // replaced as a whole.

@@ -1338,9 +1338,7 @@ describe("blossm project setup and check, for the service network and Redis", ()
         assert.match(result.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
         // Neither the router nor the route is read while it is off.
         assert(
-          !result.lines.some((line) =>
-            /routes list|routers describe/.test(line),
-          ),
+          !result.lines.some((line) => /routes list|routers list/.test(line)),
         );
       }
       // A deployment with the Redis switch on reads none of it.
@@ -1949,10 +1947,41 @@ describe("blossm project setup and check, for the service network and Redis", ()
       assert.match(egressOff.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
       // The router, free, is not looked for once its switch is off.
       assert(
-        !egressOff.lines.some((line) =>
-          /routers describe|routes list/.test(line),
-        ),
+        !egressOff.lines.some((line) => /routers list|routes list/.test(line)),
       );
+    });
+
+    it("says, once it has made its part, what Redis left behind and what it could not read of it", async () => {
+      const state = whole();
+      const result = await ran(state, EGRESS_ON, {
+        ...applying,
+        ask: accepting,
+      });
+      assert.deepEqual(result.changes(), OUTBOUND);
+      assert.match(result.text, /^Changed:$/m);
+      assert.match(result.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
+      assert(!/^Every row is READY\.$/m.test(result.text), result.text);
+      // And where what Redis left cannot be read after the changes.
+      const unread = whole();
+      unread.faults[`redis instances describe ${CACHE}`] = (
+        state,
+        make,
+        usual,
+      ) => {
+        if (state.routers[`${R}/${EGRESS}`]?.nats[EGRESS]) throw denied;
+        return usual();
+      };
+      const after = await ran(unread, EGRESS_ON, {
+        ...applying,
+        ask: accepting,
+      });
+      assert.equal(after.by["cache:redis"].status, "UNKNOWN", after.text);
+      assert.equal(after.code, 2);
+      assert.match(
+        after.text,
+        /^Not every row is READY: some could not be read, as said above\.$/m,
+      );
+      assert(!/^Every row is READY\.$/m.test(after.text), after.text);
     });
 
     describe("a run that is interrupted", () => {
@@ -2156,6 +2185,35 @@ describe("blossm project setup and check, for the service network and Redis", ()
             (state) => (router(state).network = "other"),
             /not of the network blossm-services/,
           ],
+          // Another NAT, of another name, that already translates the
+          // subnet: no room for ours.
+          [
+            "network:egress-router",
+            (state) =>
+              (state.routers[`${R}/theirs`] = {
+                network: VPC,
+                nats: {
+                  "their-nat": {
+                    pool: ["theirs"],
+                    ranges: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+                    endpoints: ["ENDPOINT_TYPE_VM"],
+                    ports: 64,
+                  },
+                },
+              }),
+            /another Public NAT already translates blossm-services: theirs\/their-nat/,
+          ],
+          [
+            "network:egress-router",
+            (state) =>
+              (router(state).nats.other = {
+                pool: ["other"],
+                subnets: [VPC],
+                endpoints: ["ENDPOINT_TYPE_VM"],
+                ports: 64,
+              }),
+            /another Public NAT already translates blossm-services: blossm-egress\/other/,
+          ],
           [
             "network:egress-nat",
             (state) =>
@@ -2169,6 +2227,24 @@ describe("blossm project setup and check, for the service network and Redis", ()
           ],
         ])
           await blocked(taint, id, detail);
+      });
+
+      it("but a NAT of another network is no matter", async () => {
+        const state = based();
+        state.routers[`${R}/theirs`] = {
+          network: "another",
+          nats: {
+            "their-nat": {
+              pool: ["theirs"],
+              ranges: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+              endpoints: ["ENDPOINT_TYPE_VM"],
+              ports: 64,
+            },
+          },
+        };
+        const result = await egress(state);
+        assert.equal(result.code, 3, result.text);
+        assert.deepEqual(result.changes(), EGRESS_CHANGES);
       });
 
       it("an address that is in another tier or used by something else", async () => {
@@ -2310,6 +2386,28 @@ describe("blossm project setup and check, for the service network and Redis", ()
   });
 
   describe("across every test above", () => {
+    it("ran every command as the operator, and none as whichever account gcloud is set to", () => {
+      for (const line of everyRun)
+        assert.equal(
+          line
+            .split(" ")
+            .filter((arg) => arg.startsWith("--account="))
+            .join(),
+          `--account=${OPERATOR}`,
+          line,
+        );
+      // Fixed outbound's own changes among them.
+      for (const verb of [
+        "compute routers create",
+        "compute addresses create",
+        "compute routers nats create",
+      ])
+        assert(
+          everyRun.some((line) => line.startsWith(verb)),
+          verb,
+        );
+    });
+
     it("ran no connector command, no delete, update or force, and read nothing a secret holds", () => {
       assert(everyRun.length > 500);
       for (const line of everyRun)

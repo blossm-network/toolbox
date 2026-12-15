@@ -353,8 +353,11 @@ export const changed = (applied, found, how, halted) =>
     "",
     ...(found.actions.length || found.blocking.length
       ? ["Not every row is READY: plan again to see what is left."]
-      : code(found) == 3
-        ? ["Every row setup sees to is READY.", ...handoff(found, how)]
-        : ["Every row is READY."]),
+      : ({
+          // A row that holds nothing back and could not be read.
+          2: ["Not every row is READY: some could not be read, as said above."],
+          3: ["Every row setup sees to is READY.", ...handoff(found, how)],
+        }[code(found)] ?? ["Every row is READY."])),
+    ...(retained(found.rows, how.networking) ? ["", RETAINED] : []),
     ...(halted ? ["", STOPPED] : []),
   ].join("\n");

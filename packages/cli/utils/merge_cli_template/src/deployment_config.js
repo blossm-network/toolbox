@@ -270,9 +270,17 @@ export const reservedVariables = (maps) => {
 // Cloud Run options. An undefined entry lets the deploy step keep Cloud
 // Run's own default. `redis` is whether the service is attached to the
 // cache: the switch is on, the procedure is of a kind that uses it, and it
-// names no network of its own, which always wins.
+// names no network of its own, which always wins. `egress` is the same of
+// fixed outbound. A service on the services' network is in the region
+// setup made it in, the default one, and nowhere else: a procedure that
+// says another is refused, named by `at`, where it is.
 // `procedure` is the parsed blossm.yaml of the procedure being deployed.
-export const cloudRun = ({ env, config, procedure = {} }) => {
+export const cloudRun = ({
+  env,
+  config,
+  procedure = {},
+  at = "this procedure",
+}) => {
   noLegacyNetworking(config);
   const vpcNetwork = procedureNetwork({ env, procedure });
   const switches = serviceNetworkingOf(config, env);
@@ -280,9 +288,19 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
     !vpcNetwork &&
     switches?.redis === true &&
     serviceNetwork.redis.consumers.includes(procedure.procedure);
-  // Every kind leaves by the one address while fixed outbound is on, but
-  // for a procedure on a network of its own.
-  const egress = !vpcNetwork && switches?.fixedEgress === true;
+  const egress =
+    !vpcNetwork &&
+    switches?.fixedEgress === true &&
+    serviceNetwork.egress.kinds.includes(procedure.procedure);
+  const region = config.vendors?.cloud?.gcp?.defaults?.region;
+  if (
+    (redis || egress) &&
+    procedure.region !== undefined &&
+    procedure.region !== region
+  )
+    throw new Error(
+      `${at}: blossm.yaml region must be left out, or be the default region of config.yaml: the services' network is made there alone, and this procedure would be deployed onto it.`,
+    );
   const maxInstances = optional(
     config,
     "maxInstances",
