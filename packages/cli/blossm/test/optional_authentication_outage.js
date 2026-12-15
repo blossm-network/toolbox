@@ -22,7 +22,9 @@ describe("An origin key check while the core cannot verify tokens", () => {
     part({ alg: "ML-DSA-65", kid: "1" }),
     part({
       aud: "core.network,satellite.network",
-      exp: new Date(Date.now() + 60000).toISOString(),
+      // Set when the file loads, long before the tests run in a full suite:
+      // an hour holds on a busy machine where a minute did not.
+      exp: new Date(Date.now() + 3600000).toISOString(),
       context: {
         network: "core.network",
         origin: { root: "origin-key-root" },
