@@ -10,13 +10,15 @@ import {
   apis,
   capabilities,
   grants,
+  keyShapes,
   serviceAgents,
 } from "@blossm/gcp-project-contract";
+import signingKey from "@blossm/merge-cli-template/src/write_build/steps/create_asymmetric_sign_key.js";
+import encryptionKey from "@blossm/merge-cli-template/src/write_build/steps/create_symmetric_encrypt_key.js";
 
 import reader, { reads, unattended } from "../src/project/gcloud.js";
 import { check, exitCode, report } from "../src/project/check/index.js";
 import { Refusal } from "../src/project/load.js";
-import { expectedKey } from "../src/project/check/rows.js";
 import {
   P,
   N,
@@ -1030,15 +1032,28 @@ describe("blossm project check", () => {
         checked(`${session}/commands/start`, {
           answers: { ...ready(), ...(found && { [line]: found }) },
         }).then(({ by }) => by["key jwt/access"]);
-      assert.deepEqual(expectedKey("sign"), {
+      // The very flags a deployment's own steps make each kind of key
+      // with, and what a key made with them is described as.
+      assert.deepEqual(keyShapes.sign, {
         purpose: "ASYMMETRIC_SIGN",
         algorithm: "PQ_SIGN_ML_DSA_65",
+        create: [
+          "--purpose=asymmetric-signing",
+          "--default-algorithm=pq-sign-ml-dsa-65",
+        ],
       });
-      assert.deepEqual(expectedKey("verify"), expectedKey("sign"));
-      assert.deepEqual(expectedKey("decrypt"), {
+      assert.equal(keyShapes.verify, keyShapes.sign);
+      assert.deepEqual(keyShapes.decrypt, {
         purpose: "ENCRYPT_DECRYPT",
-        algorithm: undefined,
+        create: ["--purpose=encryption"],
       });
+      assert.equal(keyShapes.encrypt, keyShapes.decrypt);
+      for (const [step, shape] of [
+        [signingKey, keyShapes.sign],
+        [encryptionKey, keyShapes.encrypt],
+      ])
+        for (const flag of shape.create)
+          assert(step({}).args.includes(flag), flag);
       assert.equal(
         (
           await key({

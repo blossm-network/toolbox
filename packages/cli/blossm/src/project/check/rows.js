@@ -4,8 +4,10 @@ import {
   apis,
   baseline,
   capabilities,
+  gateways,
   slices,
   grants,
+  keyShapes,
   lacking,
   names,
   pushIdentity,
@@ -16,8 +18,6 @@ import {
 } from "@blossm/gcp-project-contract";
 import { storeKey } from "@blossm/merge-cli-template/src/deployment_config.js";
 import gatewayKeys from "@blossm/merge-cli-template/src/gateway_keys.js";
-import signingKey from "@blossm/merge-cli-template/src/write_build/steps/create_asymmetric_sign_key.js";
-import encryptionKey from "@blossm/merge-cli-template/src/write_build/steps/create_symmetric_encrypt_key.js";
 
 // Whether a project is ready for the first deployment of one procedure and
 // of every procedure it calls, as one row per thing those deployments rely
@@ -31,32 +31,6 @@ import encryptionKey from "@blossm/merge-cli-template/src/write_build/steps/crea
 //   UNKNOWN   a read was refused or incomplete, so nothing is proved
 //   EXTERNAL  it is a person's to do or confirm, where no read reaches
 export const statuses = ["READY", "MISSING", "DRIFT", "UNKNOWN", "EXTERNAL"];
-
-const gateways = ["command-gateway", "fact-gateway", "view-gateway"];
-
-// What a key made by a deployment's own steps is described as: the purpose
-// and algorithm those steps ask for, in the words `describe` answers with.
-const purposes = {
-  "asymmetric-signing": "ASYMMETRIC_SIGN",
-  encryption: "ENCRYPT_DECRYPT",
-};
-const keySteps = {
-  sign: signingKey,
-  verify: signingKey,
-  encrypt: encryptionKey,
-  decrypt: encryptionKey,
-};
-export const expectedKey = (use) => {
-  const { args } = keySteps[use]({});
-  const flag = (name) =>
-    args
-      .find((arg) => `${arg}`.startsWith(`--${name}=`))
-      ?.slice(name.length + 3);
-  return {
-    purpose: purposes[flag("purpose")],
-    algorithm: flag("default-algorithm")?.toUpperCase().replaceAll("-", "_"),
-  };
-};
 
 // The limit Cloud Run counts a region's CPU against, in thousandths.
 const cpuQuota = "run.googleapis.com/cpu_allocation";
@@ -473,7 +447,7 @@ export default async ({
       }),
     ];
     for (const { ring, name, location = "global", use } of keys) {
-      const expected = expectedKey(use);
+      const expected = keyShapes[use];
       const id = `${location}/${ring}/${name}/${expected.purpose}`;
       if (seen.has(id)) continue;
       seen.add(id);

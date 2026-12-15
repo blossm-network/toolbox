@@ -1,20 +1,19 @@
 import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import {
   accountName,
+  dnsName,
   identities,
   names,
   repositoryOf,
+  zoneName,
 } from "@blossm/gcp-project-contract";
 
 // What `blossm init` is told, held to what Google and DNS accept before
 // anything is written: a name refused here would otherwise be found out by a
 // failed setup or deployment, with the workspace already made around it.
-const dnsName =
-  /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const projectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const regionName = /^[a-z]+-[a-z]+[0-9]+$/;
 // The names made from them, and what each kind of name may be.
-const zoneName = /^[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const bucketName = /^[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]$/;
 
 const refuse = (message) => {

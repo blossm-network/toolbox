@@ -9,7 +9,7 @@ import {
   delivery,
   deadLetters,
 } from "../../utils/merge_cli_template/src/event_rules.js";
-import { pushIdentity } from "@blossm/gcp-project-contract";
+import { keyShapes, pushIdentity } from "@blossm/gcp-project-contract";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
 
@@ -70,6 +70,7 @@ process.exit(Number(args.includes("describe") ? process.env.DESCRIBE_STATUS : pr
             delivery,
             pushIdentity,
             deadLetters,
+            keyShapes,
           });
           const step = generate({
             name: "literal $(touch marker)",

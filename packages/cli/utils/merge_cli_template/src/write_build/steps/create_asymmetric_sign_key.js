@@ -1,5 +1,9 @@
+import { keyShapes } from "@blossm/gcp-project-contract";
+
 import ensureResource from "./ensure_resource.js";
 
+// The purpose and the algorithm are the project contract's, which
+// `blossm project` holds a key of this kind to.
 export default ({ name, ring, location, project }) =>
   ensureResource({
     describe: [
@@ -19,8 +23,7 @@ export default ({ name, ring, location, project }) =>
       `--keyring=${ring}`,
       `--location=${location}`,
       `--project=${project}`,
-      "--purpose=asymmetric-signing",
-      "--default-algorithm=pq-sign-ml-dsa-65",
+      ...keyShapes.sign.create,
       "--quiet",
     ],
   });
