@@ -367,6 +367,9 @@ export const grants = {
     // instance, its databases and what is said of its password secrets,
     // and nothing a secret holds.
     database: ["roles/cloudsql.viewer", "roles/secretmanager.viewer"],
+    // On the project, where a service is attached to a VPC network: reads
+    // the network, its subnets, addresses and firewall rules.
+    network: ["roles/compute.networkViewer"],
     // Never granted by setup, and reported where held directly.
     never: ["roles/owner", "roles/editor"],
   },
@@ -3055,6 +3058,27 @@ export const satelliteAttachment = ({ env, named, core, keyed }) => {
     },
   };
 };
+
+// The subnet a procedure names to send its private traffic into, as the row
+// `blossm project check` reads it by: there, in the region, and of the
+// network the procedure names with it. Nothing here makes or changes one:
+// a network a procedure names is its owner's.
+export const procedureSubnet = ({ network, subnet }) => ({
+  capability: "vpcNetwork",
+  what: () => `subnet ${subnet}`,
+  read: ({ region }) => [
+    "compute",
+    "networks",
+    "subnets",
+    "describe",
+    subnet,
+    `--region=${region}`,
+  ],
+  decide: (found) =>
+    `${found.network}`.split("/").pop() == network
+      ? []
+      : ["DRIFT", `not of the network ${network}`],
+});
 
 // Everything setup may do to one project, in the order it does it: what it
 // may do to any, then what the workspace has it do for the zone and the

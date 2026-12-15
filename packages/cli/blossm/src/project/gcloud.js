@@ -5,6 +5,7 @@ import {
   baseline,
   coreReads,
   formed,
+  grants,
   unformed,
 } from "@blossm/gcp-project-contract";
 
@@ -122,7 +123,7 @@ export const reads = {
     "vpcaccess.connectors.get",
   ),
   "compute networks subnets describe": read(
-    "roles/compute.networkViewer",
+    grants.operator.network[0],
     "compute.subnetworks.get",
   ),
   "compute url-maps describe": read(
