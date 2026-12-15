@@ -402,14 +402,34 @@ describe("What a network built around another's core holds in that core", () => 
           );
     });
 
-    it("is UNKNOWN for a policy that does not say its bindings, or says anything in another form", () => {
+    it("is MISSING for a policy that says no bindings, or none in its list: a policy nobody holds a role in", () => {
+      for (const held of [
+        {},
+        { etag: "Sentinel-Etag" },
+        { etag: "Sentinel-Etag", version: 1 },
+        { bindings: [] },
+        { bindings: [], etag: "Sentinel-Etag" },
+      ]) {
+        assert.deepEqual(
+          decided(row(), held),
+          ["MISSING", `lacks ${READER}`, "satellite:coreRegistryRead"],
+          JSON.stringify(held),
+        );
+        // And whoever runs setup then holds nothing there either.
+        assert.deepEqual(
+          decided(all().authority, held, { changing: true }),
+          ["MISSING", `lacks ${ADMIN} on the core repository`],
+          JSON.stringify(held),
+        );
+      }
+    });
+
+    it("is UNKNOWN for a policy that is not a record, or says its bindings in any other form than a list of them", () => {
       for (const held of [
         null,
         [],
         [policy(bind(READER, B))],
         "bindings",
-        {},
-        { etag: "Sentinel-Etag" },
         { bindings: null },
         { bindings: {} },
         { bindings: `${READER} ${B}` },
@@ -585,7 +605,7 @@ describe("What a network built around another's core holds in that core", () => 
       for (const held of [
         null,
         [],
-        {},
+        { bindings: null },
         { bindings: {} },
         { bindings: [{ role: ADMIN, members: O }] },
       ])

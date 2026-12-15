@@ -385,7 +385,8 @@ export const setup = async ({
     }
     const gcloud = reader({
       // The core's project is read only where it was named.
-      projects: [loaded.project, ...(satellite ? [core] : [])],
+      projects: [loaded.project],
+      satellite,
       account,
       ...(run && { run }),
       ...(sleep && { sleep }),

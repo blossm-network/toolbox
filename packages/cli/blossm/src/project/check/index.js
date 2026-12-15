@@ -78,11 +78,10 @@ export const check = async ({
   // A network that is not the core: what it leans on there.
   const { satellite } = loaded;
   const gcloud = reader({
-    // The one other project a read may be of: the core's registry.
-    projects: [
-      loaded.project,
-      ...(satellite?.core ? [satellite.core.project] : []),
-    ],
+    // The one other project a read may be of is the core's, and only of
+    // its repository.
+    projects: [loaded.project],
+    satellite,
     account,
     ...(run && { run }),
     ...(sleep && { sleep }),

@@ -749,6 +749,8 @@ A satellite's build tests its gateways against the core's own procedures, and pu
 
 For a network that is its own core, one whose **config.yaml** has no `core` or names itself there, none of the three is reported and nothing of another project is read.
 
+Of the core's project those two commands are all that is ever read. Whatever asks for anything else of it, another repository, a secret, a bucket, the project itself, or either command with an argument more or less, is refused by the reader before `gcloud` is run.
+
 The repository is the core's. A satellite never makes it, changes it or mends it:
 
 * **config.yaml** names no `core.registries.<env>`: `MISSING`, and nothing of another project is read.
@@ -759,7 +761,8 @@ The repository is the core's. A satellite never makes it, changes it or mends it
 
 While the repository is not `READY` its policy is not read, and the second row says the same status with `not read until the core repository is READY`. Once it is read:
 
-* A policy that is not a record, does not say its `bindings`, or says a binding in any other form than a `role` as text, `members` as a list of text and, where it has one, a `condition` with its `expression` as text: `UNKNOWN`. A policy that says no bindings is not taken for an empty one.
+* A policy that is not a record, says its `bindings` as anything but a list, or says a binding in any other form than a `role` as text, `members` as a list of text and, where it has one, a `condition` with its `expression` as text: `UNKNOWN`.
+* A policy that says no `bindings`, or an empty list of them: nobody holds a role there, so the row is `MISSING` as `lacks roles/artifactregistry.reader`. That is how `gcloud` prints a policy nobody has been given a role in.
 * `allUsers` or `allAuthenticatedUsers` anywhere in it: `DRIFT`.
 * The build identity holding any role there but `roles/artifactregistry.reader`, under a condition or not: `DRIFT`. Neither is ever mended.
 * The build identity holding `roles/artifactregistry.reader` only under a condition, or not at all: `MISSING` as `lacks roles/artifactregistry.reader`. A conditional binding is left as it is and does not count.
@@ -807,7 +810,7 @@ The second is yours to be given by the core's owner, on the repository itself, f
 None of this part has been run against a real project, and **no satellite has yet been accepted against two real projects**: everything above is proved against a stand-in for `gcloud` only. Each of these stays an assumption until someone runs it:
 
 * That `gcloud artifacts repositories describe --format=json` prints the repository's whole `name` under the project's id, and its `format` as `DOCKER`. A name under the project's number would read `UNKNOWN`.
-* That `gcloud artifacts repositories get-iam-policy --format=json` prints `bindings` whenever the policy holds one. A repository with no binding at all prints none, and reads `UNKNOWN` until its owner gives a role on it, the one you run this with among them.
+* That `gcloud artifacts repositories get-iam-policy --format=json` prints `bindings` whenever the policy holds one, and leaves them out for a repository with no binding at all. Such a repository reads `MISSING`, and `slice 8 setup authority` is `MISSING` with it, since you hold nothing there either: nothing is changed and setup exits 1 until the core's owner gives you the role.
 * That `roles/artifactregistry.admin` held on a repository alone lets its policy be read and added to.
 * That `add-iam-policy-binding` takes `--condition=None` and `--format=none` here, adds to what is there and leaves every other binding as it was.
 * That the role, once given, reaches Cloud Build, and that a build running as the satellite's build identity can pull an image from another project's repository with it.
