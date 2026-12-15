@@ -24,7 +24,8 @@ While no connection is ready, the same API answers from a process-local cache
 with the same TTLs. A connection is retired, never reused, when it fails, is
 not ready (TCP, TLS and AUTH together) within five seconds, or leaves a reply
 unanswered for a second, so nothing sent on it can run later. A new one is
-tried after a wait that doubles from half a second up to thirty seconds. The
+tried after a wait that doubles from half a second up to thirty seconds, and
+starts over only once a command has worked on a new connection. The
 fallback is not shared between instances, and entries written during an outage
 are not copied into Redis when it returns. Logs say only that Redis is ready,
 unavailable or refused a command, with the error's code or class.
@@ -32,8 +33,11 @@ unavailable or refused a command, with the error's code or class.
 ## Errors
 
 - A Redis outage never throws: the local cache answers.
-- An error reply from Redis, or a stored value this cache did not write, is
-  about one key. The connection stays, a read is a miss, a write or touch is
+- An error reply about the server or the session (`NOAUTH`, `WRONGPASS`,
+  `NOPERM`, `LOADING`, `READONLY`, `MASTERDOWN`, `CLUSTERDOWN`, `MISCONF`)
+  counts as the connection failing.
+- Any other error reply from Redis, or a stored value this cache did not
+  write, is about one key. The connection stays, a read is a miss, a write or touch is
   skipped, and nothing is cached locally for that key.
 - A value that is not JSON-serializable, or a TTL that is not a positive
   integer, throws a `TypeError` to the caller, with or without Redis.

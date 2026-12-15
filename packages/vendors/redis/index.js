@@ -137,7 +137,6 @@ const connect = ({ host, port, ca, password }) => {
   current.on("ready", () => {
     if (client !== current) return destroy();
     clearTimeout(deadline);
-    retirements = 0;
     reported = false;
     refusalReported = false;
     console.log("Redis ready");
@@ -147,6 +146,24 @@ const connect = ({ host, port, ca, password }) => {
 
 const configured = configuration(process.env);
 if (configured) connect(configured);
+
+// Error replies that are about the server or the session, not the key: the
+// connection is no longer authenticated or allowed, or the server cannot serve
+// or accept writes just now. Staying on that connection would not get better,
+// so these count as the connection failing.
+const STATE_REPLIES = new Set([
+  "NOAUTH",
+  "WRONGPASS",
+  "NOPERM",
+  "LOADING",
+  "READONLY",
+  "MASTERDOWN",
+  "CLUSTERDOWN",
+  "MISCONF",
+]);
+const isKeyReply = (error) =>
+  error instanceof deps.redis.ErrorReply &&
+  !STATE_REPLIES.has(String(error.message).split(" ")[0]);
 
 // Redis answered, but not with what was asked for: an error reply, or a value
 // this cache did not write. That is about one key, not the connection, so the
@@ -172,9 +189,13 @@ const remotely = async (command) => {
         timer = setTimeout(() => reject(timedOut()), COMMAND_TIMEOUT_MS);
       }),
     ]);
+    // Only a command that worked shows the new connection is good. Being ready
+    // does not: a server can accept a connection and then refuse every command,
+    // and the wait before the next one must keep growing while it does.
+    retirements = 0;
     return true;
   } catch (error) {
-    if (error instanceof deps.redis.ErrorReply) {
+    if (isKeyReply(error)) {
       refused(error);
       return true;
     }
