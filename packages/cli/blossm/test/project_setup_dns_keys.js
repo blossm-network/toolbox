@@ -6,11 +6,15 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import yaml from "yaml";
 
-import { apis, changes, changesFor } from "@blossm/gcp-project-contract";
+import { apis, changes, changesFor, names } from "@blossm/gcp-project-contract";
+import hash from "@blossm/operation-hash";
+import operationShortName from "@blossm/operation-short-name";
 
 import { Refusal } from "../src/project/load.js";
 import mutator from "../src/project/setup/gcloud.js";
+import { check } from "../src/project/check/index.js";
 import { setup } from "../src/project/setup/index.js";
+import writeBuild from "../../utils/merge_cli_template/src/write_build/index.js";
 import { cliDir } from "./load.js";
 import { PARENT, denied, failure } from "./project_check_stand_in.js";
 import {
@@ -1229,25 +1233,30 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
     });
 
     it("proves nothing, and changes nothing, where the project's policy is not read or is not one", async () => {
-      // A policy said in another form is one the rows of the earlier
-      // slices still read as they did, and may call MISSING: this row
-      // proves nothing of it, and that alone holds every change back.
-      for (const [fault, code] of [
-        [denied, 2],
-        [silent(), 2],
-        [
-          () =>
-            JSON.stringify({
-              bindings: [{ role: "roles/browser", members: member }],
-            }),
-          1,
-        ],
+      // A policy said in another form proves nothing to any row that is
+      // decided by it, of this part or of one before it.
+      for (const fault of [
+        denied,
+        silent(),
+        () =>
+          JSON.stringify({
+            bindings: [{ role: "roles/browser", members: member }],
+          }),
+        () => JSON.stringify({ bindings: "all" }),
+        () => "[]",
       ]) {
         const state = based();
         state.faults[POLICY] = fault;
         const result = await applied(state);
         assert.equal(result.by[AUTHORITY].status, "UNKNOWN");
-        assert.equal(result.code, code);
+        assert.equal(result.code, 2);
+        for (const what of [
+          "build identity's project roles",
+          "operator's project roles",
+          "slice 4 setup authority",
+        ])
+          assert.equal(result.by[what].status, "UNKNOWN", what);
+        assert(!result.rows.some(({ status }) => status == "DRIFT"));
         assert.deepEqual(result.changes(), []);
         assert(result.blocking.some(({ what }) => what == AUTHORITY));
       }
@@ -1365,11 +1374,11 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
         ],
         [
           [{ name: "access", use: "sign" }],
-          `${chirp}: keys[0].ring must be 1 to 63 letters, digits, dashes and underscores.`,
+          `${chirp}: keys[0].ring must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.`,
         ],
         [
           [{ ring: "jwt", name: `${SECRET} x`, use: "sign" }],
-          `${chirp}: keys[0].name must be 1 to 63 letters, digits, dashes and underscores.`,
+          `${chirp}: keys[0].name must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.`,
         ],
         [
           [
@@ -1390,6 +1399,194 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
         [{ ring: "jwt" }, `${chirp}: keys must be a list.`],
       ])
         await refused(at(keys), message);
+    });
+
+    it("are taken or refused alike by a generated build, the check and setup, whatever is declared", async () => {
+      // What a generated build makes of one procedure's keys: its steps'
+      // arguments, or what it refuses them with.
+      const built = (procedure, keys) => {
+        const directory = temporary("blossm-key-build-");
+        writeBuild({
+          workingDir: directory,
+          secretBucket: "secrets",
+          secretBucketKeyRing: "secrets-bucket",
+          secretBucketKeyLocation: "global",
+          buildServiceAccount: BUILD,
+          cloudRun: { serviceAccount: BUILD },
+          strict: true,
+          actions: [],
+          events: [],
+          callees: [],
+          name: "chirp",
+          domain: "bird",
+          service: "animals",
+          region: R,
+          network: "example.test",
+          project: P,
+          env: "development",
+          operationName: "operation",
+          operationHash: "hash",
+          procedure,
+          keys,
+        });
+        return yaml
+          .parse(fs.readFileSync(path.join(directory, "build.yaml"), "utf8"))
+          .steps.map(({ args }) => args.join(" "));
+      };
+      const outcome = async (run_) => {
+        try {
+          await run_();
+          return "taken";
+        } catch (error) {
+          if (
+            !(error instanceof Refusal) &&
+            !/^blossm\.yaml: /.test(error.message)
+          )
+            throw error;
+          said.push(error.message);
+          // Where it is said to be is each one's own: the rest is one rule.
+          return error.message.replace(/^[^:]+: /, "");
+        }
+      };
+      const NAME =
+        "must be 1 to 63 letters, digits, dashes and underscores, not starting with a dash.";
+      const PLACE = "must be a Cloud KMS location, such as us-east1.";
+      const USE = "must be one of sign, verify, encrypt, decrypt.";
+      const ok = { ring: "jwt", name: "access", use: "sign" };
+      for (const [keys, expected] of [
+        [undefined, "taken"],
+        [null, "taken"],
+        [[], "taken"],
+        [[ok], "taken"],
+        [[{ ...ok, use: "verify", location: "us-east1" }], "taken"],
+        [[{ ring: "a_B-1", name: "K_2", use: "encrypt" }], "taken"],
+        [
+          [{ ring: "secrets-bucket", name: "mail-key", use: "decrypt" }],
+          "taken",
+        ],
+        [[{ ...ok, more: "ignored" }], "taken"],
+        [{ ring: "jwt" }, "keys must be a list."],
+        ["jwt", "keys must be a list."],
+        [["jwt"], "keys[0] must be a ring, a name and a use."],
+        [[ok, null], "keys[1] must be a ring, a name and a use."],
+        [[{ name: "access", use: "sign" }], `keys[0].ring ${NAME}`],
+        [[{ ...ok, ring: "" }], `keys[0].ring ${NAME}`],
+        [[{ ...ok, ring: "--project=another" }], `keys[0].ring ${NAME}`],
+        [[{ ...ok, ring: "jwt/cryptoKeys/x" }], `keys[0].ring ${NAME}`],
+        [[{ ...ok, ring: 7 }], `keys[0].ring ${NAME}`],
+        [[{ ring: "jwt", use: "sign" }], `keys[0].name ${NAME}`],
+        [[{ ...ok, name: "a b" }], `keys[0].name ${NAME}`],
+        [[{ ...ok, name: "--quiet" }], `keys[0].name ${NAME}`],
+        [[{ ...ok, name: "a".repeat(64) }], `keys[0].name ${NAME}`],
+        [[{ ...ok, name: true }], `keys[0].name ${NAME}`],
+        [[{ ...ok, location: "" }], `keys[0].location ${PLACE}`],
+        [[{ ...ok, location: null }], `keys[0].location ${PLACE}`],
+        [[{ ...ok, location: "US" }], `keys[0].location ${PLACE}`],
+        [
+          [{ ...ok, location: "global --project=x" }],
+          `keys[0].location ${PLACE}`,
+        ],
+        [[{ ...ok, location: 7 }], `keys[0].location ${PLACE}`],
+        [[{ ring: "jwt", name: "access" }], `keys[0].use ${USE}`],
+        [[{ ...ok, use: "admin" }], `keys[0].use ${USE}`],
+        [[{ ...ok, use: "toString" }], `keys[0].use ${USE}`],
+        [[{ ...ok, use: ["sign"] }], `keys[0].use ${USE}`],
+      ]) {
+        const cwd = workspace({
+          keys: keys === undefined ? {} : { [chirp]: keys },
+        });
+        const stand = gcloud(based());
+        const asked = {
+          target: chirp,
+          env: "development",
+          account: OPERATOR,
+          cwd,
+          run: stand.run,
+        };
+        const outcomes = {
+          command: await outcome(() => built("command", keys)),
+          store: await outcome(() => built("event-store", keys)),
+          check: await outcome(() => check(asked)),
+          setup: await outcome(() =>
+            setup({
+              ...asked,
+              project: P,
+              parent: PARENT,
+              billingAccount: BILLING,
+              log: () => {},
+            }),
+          ),
+        };
+        assert.deepEqual(
+          outcomes,
+          {
+            command: expected,
+            store: expected,
+            check: expected,
+            setup: expected,
+          },
+          JSON.stringify(keys),
+        );
+        if (expected != "taken") assert.deepEqual(stand.ran, []);
+      }
+      // What a build is handed for one that is taken is its names, with
+      // `global` where it says no place.
+      const lines = built("command", [
+        ok,
+        { ring: "audit", name: "log", location: "us-east1", use: "verify" },
+      ]).filter((line) => line.startsWith("kms keys add-iam-policy-binding"));
+      assert(lines.length);
+      for (const line of lines)
+        assert.match(
+          line,
+          /^kms keys add-iam-policy-binding (access --keyring=jwt --location=global|log --keyring=audit --location=us-east1) /,
+        );
+    });
+
+    it("are refused where one signs or verifies in the ring a deployment makes for an event store among the procedures", async () => {
+      // The store the command writes to, named as its deployment names it.
+      const ring = names.blockRing(
+        names.service({
+          region: R,
+          operationName: operationShortName(["bird", "animals", "event-store"]),
+          operationHash: hash("bird", "animals", "event-store"),
+        }),
+      );
+      const RESERVED =
+        "keys[0].ring is the key ring a deployment makes for an event store's own keys: a key that signs or verifies is kept in another ring.";
+      for (const name of ["producer", "private", "another"])
+        for (const use of ["sign", "verify"])
+          for (const at_ of [chirp, gateway])
+            await refused(
+              { [at_]: [{ ring, name, use }] },
+              `${at_}: ${RESERVED}`,
+            );
+      // One that encrypts there is the deployment's own, and a ring of
+      // that name elsewhere is another ring.
+      const state = based();
+      const result = await applied(state, {
+        cwd: workspace({
+          keys: at([
+            { ring, name: "private", use: "encrypt" },
+            { ring, name: "producer", location: "us-east1", use: "sign" },
+          ]),
+        }),
+        reach: { zone: ZONE, keys: [`us-east1/${ring}/producer`] },
+      });
+      assert.equal(result.code, 0, result.text);
+      assert.deepEqual(Object.keys(state.keys), [`us-east1/${ring}/producer`]);
+      // With no event store among the procedures, the ring is reserved for
+      // none: the gateway of views, which calls no store.
+      const lone = await ran(based(), {
+        cwd: workspace({
+          keys: {
+            "views/view_gateway": [{ ring, name: "producer", use: "sign" }],
+          },
+        }),
+        target: "views/view_gateway",
+        reach: { zone: ZONE, keys: [`global/${ring}/producer`] },
+      });
+      assert.equal(lone.by[`key ${ring}/producer`].status, "MISSING");
     });
 
     it("are refused where one key is to sign and to encrypt, or signs in the ring of the stored secrets", async () => {

@@ -1,6 +1,6 @@
 import assert from "assert";
 import path from "path";
-import { names } from "@blossm/gcp-project-contract";
+import { declaredKeys, names } from "@blossm/gcp-project-contract";
 import { load } from "./load.js";
 
 const buildDir = "utils/merge_cli_template/src/write_build";
@@ -28,6 +28,7 @@ describe("Generated build steps", () => {
       yaml: { stringify: (value) => value },
       // The build identity's key and bucket grants, which are not under test.
       names,
+      declaredKeys,
       keyBindings: () => [],
       bucketBindings: () => [],
       ...Object.fromEntries(

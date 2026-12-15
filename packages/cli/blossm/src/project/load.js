@@ -6,6 +6,7 @@ import environmentPrefix from "@blossm/cli-root-dir/environment_prefix.js";
 import {
   expectations,
   gateways,
+  names,
   projectSetup,
   sharedKeys,
   zoneOf,
@@ -19,6 +20,7 @@ import {
   storeKey,
   storeKind,
 } from "@blossm/merge-cli-template/src/deployment_config.js";
+import { configFn as eventStoreNames } from "../event_store/index.js";
 import directCallees from "@blossm/merge-cli-template/src/direct_callees.js";
 import procedureConfigs from "@blossm/merge-cli-template/src/procedure_configs.js";
 import { dependencyIsConfig } from "@blossm/merge-cli-template/src/resolve_transient_info.js";
@@ -151,6 +153,16 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
         }),
         keys: sharedKeys(
           places.map(({ procedure, at }) => ({ at, keys: procedure.keys })),
+          {
+            // The ring a deployment makes for each event store among them.
+            reserved: places
+              .filter(({ procedure }) => procedure.procedure == "event-store")
+              .map(({ procedure }) =>
+                names.blockRing(
+                  names.service({ region, ...eventStoreNames(procedure) }),
+                ),
+              ),
+          },
         ),
       },
       procedures: places.map(({ procedure, at }) => {

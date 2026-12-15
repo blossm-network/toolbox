@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 
-import { apis, baseline } from "@blossm/gcp-project-contract";
+import { apis, baseline, formed, unformed } from "@blossm/gcp-project-contract";
 
 // How `blossm project` asks Google Cloud anything. Every command it may run
 // is listed here, and each one reads: nothing in this file can change a
@@ -292,7 +292,13 @@ export default ({ projects, account, run = gcloud, sleep = wait }) => {
       return run([...full, ...(account ? [`--account=${account}`] : [])]).then(
         (stdout) => {
           try {
-            return { value: JSON.parse(stdout) };
+            const value = JSON.parse(stdout);
+            // The project's policy decides rows of every part, so one that
+            // is not in the form of a policy proves nothing to any of them.
+            return args.slice(0, 2).join(" ") == "projects get-iam-policy" &&
+              !formed.policy(value)
+              ? { unknown: unformed[1] }
+              : { value };
           } catch {
             return { unknown: "the answer was incomplete" };
           }

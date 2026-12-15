@@ -1,4 +1,4 @@
-import { gateways } from "@blossm/gcp-project-contract";
+import { declaredKeys, gateways } from "@blossm/gcp-project-contract";
 import hash from "@blossm/operation-hash";
 import operationShortName from "@blossm/operation-short-name";
 
@@ -42,30 +42,29 @@ const keyRoles = {
 };
 
 // The declared use of each key, granted to one member. The build identity
-// takes the same grants ahead of the suites, which use the real keys.
-export const keyBindings = ({ keys = [], member, project }) =>
-  keys.flatMap(({ ring, name: key, location = "global", use }) => {
-    if (!ring || !key || !keyRoles[use])
-      throw new Error(
-        `Each entry of keys needs a ring, a name and a use of ${Object.keys(
-          keyRoles,
-        ).join(", ")}.`,
+// takes the same grants ahead of the suites, which use the real keys. The
+// keys are taken only as the project contract takes a declaration, as
+// `blossm project check` and `blossm project setup` do: nothing but a name
+// of its kind goes into a command.
+export const keyBindings = ({ keys, member, project }) =>
+  declaredKeys(keys, "blossm.yaml").flatMap(
+    ({ ring, name: key, location, use }) => {
+      return keyRoles[use].map((role) =>
+        addIamPolicyBinding({
+          group: ["kms", "keys"],
+          name: key,
+          flags: [
+            `--keyring=${ring}`,
+            `--location=${location}`,
+            "--condition=None",
+          ],
+          member,
+          role,
+          project,
+        }),
       );
-    return keyRoles[use].map((role) =>
-      addIamPolicyBinding({
-        group: ["kms", "keys"],
-        name: key,
-        flags: [
-          `--keyring=${ring}`,
-          `--location=${location}`,
-          "--condition=None",
-        ],
-        member,
-        role,
-        project,
-      }),
-    );
-  });
+    },
+  );
 
 // The buckets a procedure reads: the secrets bucket if it declares it decrypts
 // a secret, the roles bucket if a route of its looks roles up.

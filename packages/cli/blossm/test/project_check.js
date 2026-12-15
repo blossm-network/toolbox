@@ -1527,6 +1527,79 @@ describe("blossm project check", () => {
       assert(gone && unread);
     });
 
+    it("are reported in one order, the zone first and each ring with its keys after it, however they are declared", async () => {
+      const declared = [
+        { ring: "zeta", name: "b", use: "sign" },
+        { ring: "jwt", name: "challenge", use: "verify" },
+        { ring: "audit", name: "z", location: "us-east1", use: "sign" },
+        { ring: "zeta", name: "a", use: "verify" },
+        { ring: "audit", name: "a", location: "europe-west1", use: "sign" },
+        { ring: "jwt", name: "access", use: "sign" },
+      ];
+      const ORDER = [
+        "DNS zone example-development",
+        "build identity administers the zone",
+        "key ring audit in europe-west1",
+        "key audit/a in europe-west1",
+        "key ring jwt",
+        "key jwt/access",
+        "key jwt/challenge",
+        "key ring zeta",
+        "key zeta/a",
+        "key zeta/b",
+        "key ring audit in us-east1",
+        "key audit/z in us-east1",
+      ];
+      const reads = [];
+      for (const [keys, where] of [
+        [declared, "commands/start"],
+        [[...declared].reverse(), "commands/start"],
+        // Declared by the gateway, which is checked for before its command.
+        [[...declared].reverse(), "command_gateway"],
+      ]) {
+        const cwd = workspace((config, dir) => {
+          const start = path.join(dir, session, "commands/start/blossm.yaml");
+          const file = path.join(dir, session, where, "blossm.yaml");
+          const said = yaml.parse(fs.readFileSync(start, "utf8"));
+          delete said.keys;
+          fs.writeFileSync(start, yaml.stringify(said));
+          fs.writeFileSync(
+            file,
+            yaml.stringify({
+              ...yaml.parse(fs.readFileSync(file, "utf8")),
+              keys,
+            }),
+          );
+        });
+        const { rows, ran } = await checked(target, {
+          answers: gateway(),
+          cwd,
+        });
+        assert.deepEqual(
+          rows.map(({ what }) => what).filter((what) => ORDER.includes(what)),
+          ORDER,
+        );
+        // Together, with no row of another kind among them.
+        const at = rows.findIndex(({ what }) => what == ORDER[0]);
+        assert.deepEqual(
+          rows.slice(at, at + ORDER.length).map(({ what }) => what),
+          ORDER,
+        );
+        reads.push(
+          ran
+            .map((args) => args.join(" "))
+            .filter((line) =>
+              /^(dns managed-zones|kms (keyrings|keys)) /.test(line),
+            )
+            .filter((line) => !line.includes("secrets-bucket")),
+        );
+      }
+      // The same reads, in the same order.
+      assert.deepEqual(reads[1], reads[0]);
+      assert.deepEqual(reads[2], reads[0]);
+      assert(reads[0].length >= 4);
+    });
+
     it("are refused, with nothing read, where config.yaml names no zone or a procedure declares a key that is none", async () => {
       for (const [change, message] of [
         [

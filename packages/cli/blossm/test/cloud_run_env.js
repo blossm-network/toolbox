@@ -2,7 +2,7 @@ import assert from "assert";
 import fs from "fs";
 import path from "path";
 import yaml from "yaml";
-import { names } from "@blossm/gcp-project-contract";
+import { declaredKeys, names } from "@blossm/gcp-project-contract";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import writeBuild from "../../utils/merge_cli_template/src/write_build/index.js";
@@ -178,6 +178,7 @@ describe("Cloud Run environment file generation", () => {
       yaml: { stringify: (value) => value },
       // The build identity's key and bucket grants, which are not under test.
       names,
+      declaredKeys,
       keyBindings: () => [],
       bucketBindings: () => [],
       command: () => [{ name: "before" }, [prepare, deploy], { name: "after" }],

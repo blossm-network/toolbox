@@ -1602,7 +1602,7 @@ const flag = (value) => typeof value == "boolean";
 // known: a policy is a record whose bindings, where it has any, are a
 // list of records, each with a role, a list of members and, where it has
 // one, a condition that says its expression.
-const formed = {
+export const formed = {
   policy: (found) =>
     record(found) &&
     (found.bindings === undefined ||
@@ -1621,7 +1621,7 @@ const formed = {
     found.labels === undefined ||
     (record(found.labels) && Object.values(found.labels).every(text)),
 };
-const unformed = ["UNKNOWN", "the answer is not in the form expected"];
+export const unformed = ["UNKNOWN", "the answer is not in the form expected"];
 // A row that reads a policy, deciding only from one that is a policy. The
 // policy of a thing that is not there is not read, and is none.
 const policied = (row) => ({
@@ -2419,7 +2419,8 @@ export const changes = Object.assign(
 // permanent, and one of another purpose or algorithm is in DRIFT for good.
 
 // What Cloud KMS takes for the name of a ring or a key, and for a location.
-const kmsName = /^[a-zA-Z0-9_-]{1,63}$/;
+// A dash first would read as an option where the name is an argument.
+const kmsName = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}$/;
 const kmsLocation = /^[a-z][a-z0-9-]{0,62}$/;
 const nowhere = "global";
 
@@ -2438,7 +2439,7 @@ export const declaredKeys = (keys, at) => {
       if (!text(key[field]) || !kmsName.test(key[field]))
         throw wrong(
           `.${field}`,
-          "1 to 63 letters, digits, dashes and underscores",
+          "1 to 63 letters, digits, dashes and underscores, not starting with a dash",
         );
     if (
       key.location !== undefined &&
@@ -2463,8 +2464,10 @@ const signs = ({ use }) => keyShapes[use] == keyShapes.sign;
 // one is and the `keys` it declares. A key that one entry signs or
 // verifies with and another encrypts or decrypts with is refused, since a
 // key is of one purpose for good, and so is one that signs in the ring of
-// the stored secrets.
-export const sharedKeys = (procedures) => {
+// the stored secrets, or in a ring of `reserved`: the rings, in `global`,
+// a deployment makes for the event stores among the procedures, whose
+// keys are the deployment's to make.
+export const sharedKeys = (procedures, { reserved = [] } = {}) => {
   const declared = procedures.flatMap(({ at, keys }) =>
     declaredKeys(keys, at).map((key, index) => ({ ...key, at, index })),
   );
@@ -2475,6 +2478,10 @@ export const sharedKeys = (procedures) => {
     if (key.ring == secretsRing.name)
       throw new Error(
         `${where}.ring is ${secretsRing.name}, which holds the keys of stored secrets alone: a key that signs or verifies is kept in another ring.`,
+      );
+    if (key.location == nowhere && reserved.includes(key.ring))
+      throw new Error(
+        `${where}.ring is the key ring a deployment makes for an event store's own keys: a key that signs or verifies is kept in another ring.`,
       );
     if (encrypting.has(tuple(key)))
       throw new Error(
@@ -2783,8 +2790,6 @@ export const dnsAndKeys = ({ zone, keys = [] } = {}) => {
   return {
     rows,
     actions,
-    // The rows of one key: its ring's, and its own.
-    of: (key) => [rows[ringId(key)], rows[keyId(key)]],
     roles: Object.values(reachRoles),
     // Asked for by what is to change: `planned` is every action that is.
     authority: policied({

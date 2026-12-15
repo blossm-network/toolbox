@@ -1,4 +1,4 @@
-import { names } from "@blossm/gcp-project-contract";
+import { declaredKeys, names } from "@blossm/gcp-project-contract";
 import yaml from "yaml";
 import path from "path";
 import fs from "fs";
@@ -546,7 +546,7 @@ const imageExtension = ({ service, context, domain, name, procedure }) => {
 export default ({
   callees,
   readsRoles,
-  keys,
+  keys: declared,
   startupKeys = [],
   cloudRun,
   eventStore: eventStoreKind,
@@ -595,6 +595,11 @@ export default ({
   computeUrlId,
   strict,
 }) => {
+  // The keys the procedure declares, taken once as the project contract
+  // takes a declaration, so that a build is refused what `blossm project
+  // check` and `blossm project setup` refuse, and every step that names a
+  // key is handed a name of its kind.
+  const keys = declaredKeys(declared, "blossm.yaml");
   const buildPath = path.resolve(workingDir, "build.yaml");
 
   const i = imageExtension({
@@ -731,7 +736,11 @@ export default ({
             keys,
             buckets,
             cloudRun,
-            serviceName: `${region}-${operationName}-${operationHash}`,
+            serviceName: names.service({
+              region,
+              operationName,
+              operationHash,
+            }),
             region,
             project,
           })
