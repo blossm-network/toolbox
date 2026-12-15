@@ -11,3 +11,10 @@ A token is cached under `_cToken.` followed by the JSON array of this network
 after its last use. A token got with a key that has since been replaced is
 therefore never returned for the new key. The token's own signed expiration is
 still enforced on every use.
+
+## Known limit
+
+A node key is replaced with a new root. Changing a key's secret while keeping
+its root is not supported: a token cached under that root would still be
+returned until its signed expiration. If that kind of rotation is ever
+introduced, add an unchanging revision of the credential to the cache key.
