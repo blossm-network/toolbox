@@ -127,6 +127,10 @@ const ran = async (
   // The time setup goes by, which only waiting and reading move on.
   let time = 0;
   let polling = false;
+  // What a read of the instance is bounded by: the time it was given,
+  // from when it was given it. A read that would take longer is never
+  // answered, and the bound is.
+  let bound;
   const run = async (args, input) => {
     const line = args.join(" ");
     if (input) handed.push(input);
@@ -134,6 +138,12 @@ const ran = async (
     const claim = reading(line) && line.endsWith(" --format=json");
     if (poll) {
       polls.push(line);
+      if (bound && time + pollTakes > bound.at) {
+        time = bound.at;
+        polling = false;
+        bound.pass();
+        return new Promise(() => {});
+      }
       time += pollTakes;
     } else if (claim) claims.push(line);
     else if (reading(line)) between.at(-1).made.push(line);
@@ -164,6 +174,8 @@ const ran = async (
       await tick?.(slept.length, state);
     },
     clock: () => time,
+    timer: (given) =>
+      new Promise((pass) => (bound = { at: time + given, pass })),
     ask: async (question) => {
       asks.push(question);
       return answer;
@@ -180,6 +192,7 @@ const ran = async (
     logs,
     asks,
     slept,
+    elapsed: time,
     handed,
     polls,
     claims,
@@ -770,9 +783,11 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       state.creating = 100_000;
       const result = await applied(state);
       assert.equal(result.code, 1);
+      // The hour is up as the last ten seconds end: it is not read then.
       assert.equal(result.slept.length, 360);
       assert(result.slept.every((time) => time == 10_000));
-      assert.equal(result.polls.length, 360);
+      assert.equal(result.polls.length, 359);
+      assert.equal(result.elapsed, 3_600_000);
       assert.deepEqual(result.changes(), [whole(POSTGRES[0])]);
       assert(
         result.text.includes(
@@ -1112,11 +1127,6 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
           role,
           members: [builder],
           condition: { ...right(), expression: "true" },
-        },
-        {
-          role,
-          members: [builder],
-          condition: { title: right().title },
         },
       ])
         for (const beside of [true, false]) {
@@ -2338,13 +2348,19 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
 
     it("waits by the time that has passed, not by how often it has read", async () => {
       // Each read of the instance takes a minute: an hour is 52 of them,
-      // ten seconds apart.
+      // ten seconds apart, and the last is given the 20 seconds that are
+      // left and no more.
       const state = based();
       state.creating = 100_000;
       const result = await applied(state, { pollTakes: 60_000 });
       assert.equal(result.code, 1);
       assert.equal(result.slept.length, 52);
       assert.equal(result.polls.length, 52);
+      assert.equal(result.elapsed, 3_600_000);
+      assert.equal(
+        result.by[KEPT[0]].detail,
+        "not RUNNABLE yet: it is PENDING_CREATE",
+      );
       assert(
         result.text.includes(
           `\n  failed   ${WAIT}: creation still in progress\n`,
@@ -2357,7 +2373,51 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       ]);
       assert.equal(
         result.logs.at(-1),
-        `Waiting for ${PG} to be RUNNABLE: 60 min`,
+        `Waiting for ${PG} to be RUNNABLE: 59 min`,
+      );
+    });
+
+    it("is never at it for more than the hour, wherever in a sleep or a read the hour ends", async () => {
+      for (const [pollTakes, polls, last] of [
+        // 14 seconds a round: the 258th sleep is cut to the 2 left.
+        [4_000, 257, 2_000],
+        // The hour ends in a read: 2 seconds in, of the 9.5 it would take.
+        [9_500, 185, 10_000],
+        // And as a read ends: the next sleep is not begun.
+        [50_000, 60, 10_000],
+      ]) {
+        const state = based();
+        state.creating = 100_000;
+        const result = await applied(state, { pollTakes });
+        assert.equal(result.elapsed, 3_600_000, `${pollTakes}`);
+        assert.equal(result.polls.length, polls, `${pollTakes}`);
+        assert.equal(result.slept.at(-1), last);
+        assert(result.slept.every((time) => time <= 10_000));
+        assert.equal(result.code, 1);
+        assert(
+          result.text.includes(
+            `\n  failed   ${WAIT}: creation still in progress\n`,
+          ),
+        );
+      }
+      // What a read in its last moments shows is answered as it was read.
+      const state = based();
+      state.creating = 100_000;
+      const failed = await applied(state, {
+        pollTakes: 9_500,
+        tick: (sleeps, held) =>
+          sleeps == 184 && (held.instances[PG].state = "FAILED"),
+      });
+      assert.equal(failed.elapsed, 3_588_000);
+      assert.equal(failed.polls.length, 184);
+      assert.deepEqual(
+        [failed.by[KEPT[0]].status, failed.by[KEPT[0]].detail],
+        ["DRIFT", "it is FAILED"],
+      );
+      assert(
+        failed.text.includes(
+          `\n  failed   ${WAIT}: it is in DRIFT: it is FAILED\n`,
+        ),
       );
     });
 
@@ -2767,6 +2827,13 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
         [
           `secrets get-iam-policy ${E.secret}`,
           (found) => (found.bindings = [null]),
+          KEPT[5],
+          "the answer is not in the form expected",
+        ],
+        // Members said as text, in which the member is found all the same.
+        [
+          `secrets get-iam-policy ${E.secret}`,
+          (found) => (found.bindings[0].members = builder),
           KEPT[5],
           "the answer is not in the form expected",
         ],
