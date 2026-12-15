@@ -9,7 +9,7 @@ reviving one.
 
 Two environment variables, set together or not at all:
 
-- `REDIS_CONNECTION`: JSON `{"host": "<address or host name>", "port": <integer>, "ca": ["<PEM certificate>", ...]}`.
+- `REDIS_CONNECTION`: JSON `{"host": "<address or host name>", "port": <integer>, "ca": ["<PEM certificate>", ...]}`. The host is an IP literal or a DNS name; each `ca` entry is one or more complete PEM certificates and nothing else.
 - `REDIS_PASSWORD`: the AUTH string, not empty.
 
 With both, the client authenticates over TLS and verifies the server against
@@ -20,9 +20,12 @@ There is no plaintext or unauthenticated mode.
 
 ## Outages
 
-While Redis is not ready, or a command fails or waits more than a second for
-its reply, the same API answers from a process-local cache with the same TTLs.
-A failed command pauses Redis use for five seconds. The fallback is not shared
-between instances, and entries written during an outage are not copied into
-Redis when it returns. Cache functions do not throw for a Redis failure. Logs
-say only that Redis is ready or unavailable, with the error's code or class.
+While no connection is ready, the same API answers from a process-local cache
+with the same TTLs. A connection is retired, never reused, when it fails, is
+not ready (TCP, TLS and AUTH together) within five seconds, or leaves a reply
+unanswered for a second, so nothing sent on it can run later. A new one is
+tried after a wait that doubles from half a second up to thirty seconds. The
+fallback is not shared between instances, and entries written during an outage
+are not copied into Redis when it returns. Cache functions do not throw for a
+Redis failure. Logs say only that Redis is ready or unavailable, with the
+error's code or class.

@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import { stub, replace, restore, useFakeTimers } from "sinon";
 import deps from "../deps.js";
+import net from "node:net";
 import { certificates, standIn } from "./stand_in.js";
+
+// Every cache loaded here gets its client from the running test, and an inert
+// one once that test is over, so a cache that is still reconnecting cannot
+// reach a later test's server.
+const { createClient: actualCreateClient } = deps.redis;
+const inert = {
+  on: () => {},
+  connect: () => new Promise(() => {}),
+  destroy: () => {},
+};
+let createClient;
+deps.redis = { createClient: (options) => createClient?.(options) ?? inert };
 
 const value = { some: "value" };
 const password = "stand-in-password";
@@ -27,9 +40,11 @@ describe("Redis cache", () => {
     process.env.REDIS_CONNECTION = connection(fields);
     process.env.REDIS_PASSWORD = password;
   };
-  const logged = async (text) => {
-    for (let waited = 0; !lines.some((line) => line.includes(text)); waited++) {
-      assert.ok(waited < 500, `never logged: ${text}`);
+  // Waits, generously, until a line has been logged that many times.
+  const logged = async (text, times = 1) => {
+    const count = () => lines.filter((line) => line.includes(text)).length;
+    for (let waited = 0; count() < times; waited++) {
+      assert.ok(waited < 2000, `never logged ${times} times: ${text}`);
       await wait(20);
     }
   };
@@ -46,6 +61,7 @@ describe("Redis cache", () => {
   });
   afterEach(() => {
     restore();
+    createClient = undefined;
     for (const [index, name] of variables.entries()) {
       if (previous[index] === undefined) delete process.env[name];
       else process.env[name] = previous[index];
@@ -54,9 +70,8 @@ describe("Redis cache", () => {
 
   describe("configuration", () => {
     let client;
-    let createClient;
     beforeEach(() => {
-      const actualClient = deps.redis.createClient();
+      const actualClient = actualCreateClient();
       for (const command of ["SET", "GET", "EXPIRE"])
         assert.equal(typeof actualClient[command], "function");
       client = {
@@ -64,11 +79,12 @@ describe("Redis cache", () => {
         SET: stub().resolves("OK"),
         GET: stub().resolves(JSON.stringify(value)),
         EXPIRE: stub().resolves(1),
-        on: stub(),
+        // Ready at once, as the cache waits only so long for that.
+        on: (event, handler) => event === "ready" && handler(),
         connect: stub().resolves(),
+        destroy: stub(),
       };
       createClient = stub().returns(client);
-      replace(deps, "redis", { createClient });
     });
     it("authenticates over verified TLS with every configured authority", async () => {
       configure({ ca: [certs.authority, certs.otherAuthority] });
@@ -85,6 +101,7 @@ describe("Redis cache", () => {
               ca: [certs.authority, certs.otherAuthority],
               rejectUnauthorized: true,
               connectTimeout: 5000,
+              reconnectStrategy: false,
             },
           },
         ],
@@ -130,6 +147,19 @@ describe("Redis cache", () => {
       assert.deepEqual(await cache.readObject("key"), value);
       assert.equal(createClient.callCount, 0);
     });
+    const accepted = {
+      "a host name": () => ({ host: "cache.internal.test" }),
+      "an IPv6 address": () => ({ host: "::1" }),
+      "several authorities in one entry": () => ({
+        ca: [`${certs.authority}\n${certs.otherAuthority}`],
+      }),
+    };
+    for (const [name, fields] of Object.entries(accepted))
+      it(`accepts ${name}`, async () => {
+        configure(fields());
+        await load();
+        assert.equal(createClient.callCount, 1);
+      });
     const refusals = {
       "only the connection": () => delete process.env.REDIS_PASSWORD,
       "only the password": () => delete process.env.REDIS_CONNECTION,
@@ -141,6 +171,19 @@ describe("Redis cache", () => {
       "no host": () => configure({ host: undefined }),
       "a host that is not text": () => configure({ host: 127 }),
       "a host with a scheme": () => configure({ host: "rediss://127.0.0.1" }),
+      "a host with an empty label": () => configure({ host: "cache..test" }),
+      "a host ending with a dot": () => configure({ host: "cache.test." }),
+      "a host label starting with a hyphen": () =>
+        configure({ host: "-cache.test" }),
+      "a host label ending with a hyphen": () =>
+        configure({ host: "cache-.test" }),
+      "a host label that is too long": () =>
+        configure({ host: `${"a".repeat(64)}.test` }),
+      "a host that is too long": () =>
+        configure({ host: `${"a.".repeat(126)}test` }),
+      "an address with a part out of range": () =>
+        configure({ host: "256.0.0.1" }),
+      "an address with too few parts": () => configure({ host: "10.0.1" }),
       "no port": () => configure({ port: undefined }),
       "a port as text": () => configure({ port: "6378" }),
       "a port out of range": () => configure({ port: 65536 }),
@@ -150,6 +193,14 @@ describe("Redis cache", () => {
       "one authority outside a list": () => configure({ ca: certs.authority }),
       "an authority that is not a certificate": () =>
         configure({ ca: [certs.authority, "not a certificate"] }),
+      "an authority followed by a truncated one": () =>
+        configure({
+          ca: [certs.authority + certs.otherAuthority.slice(0, 200)],
+        }),
+      "an authority followed by other text": () =>
+        configure({ ca: [`${certs.authority}trailing text`] }),
+      "an authority after other text": () =>
+        configure({ ca: [`leading text\n${certs.authority}`] }),
     };
     for (const [name, arrange] of Object.entries(refusals))
       it(`refuses to start with ${name}`, async () => {
@@ -223,7 +274,7 @@ describe("Redis cache", () => {
 
   // Real sockets, TLS and time against the stand-in server, which is not Redis.
   describe("against a stand-in server", function () {
-    this.timeout(20000);
+    this.timeout(60000);
     let servers;
     let clients;
     const serve = async (options) => {
@@ -240,13 +291,13 @@ describe("Redis cache", () => {
     beforeEach(() => {
       servers = [];
       clients = [];
-      const { createClient } = deps.redis;
-      replace(deps, "redis", {
-        createClient: (options) => {
-          clients.push(createClient(options));
-          return clients.at(-1);
-        },
-      });
+      // Only for this test's servers: a cache from an earlier test may still
+      // be reconnecting to its own.
+      createClient = (options) => {
+        if (!servers.some(({ port }) => port === options.socket.port)) return;
+        clients.push(actualCreateClient(options));
+        return clients.at(-1);
+      };
     });
     afterEach(async () => {
       // Nothing the cache logs may name the endpoint or carry a secret.
@@ -258,7 +309,13 @@ describe("Redis cache", () => {
           ...servers.map(({ port }) => String(port)),
         ])
           assert.ok(!line.includes(secret), line);
-      for (const client of clients) client.destroy();
+      createClient = undefined;
+      for (const client of clients)
+        try {
+          client.destroy();
+        } catch {
+          // Already retired by the cache.
+        }
       for (const server of servers) await server.close();
     });
 
@@ -305,7 +362,8 @@ describe("Redis cache", () => {
       },
       "a server without TLS": {
         server: () => ({ key: undefined, cert: undefined }),
-        kind: "ConnectionTimeoutError",
+        // The cache's deadline or the client's, whichever is noticed first.
+        kind: "(ETIMEDOUT|ConnectionTimeoutError)",
       },
     };
     for (const [
@@ -316,9 +374,11 @@ describe("Redis cache", () => {
         const server = await serve(serverOptions?.());
         const cache = await connect(server, { ready: false, ...client?.() });
         await logged("Redis unavailable, caching locally");
-        assert.deepEqual(lines, [
-          `Redis unavailable, caching locally (${kind})`,
-        ]);
+        assert.equal(lines.length, 1);
+        assert.match(
+          lines[0],
+          new RegExp(`^Redis unavailable, caching locally \\(${kind}\\)$`),
+        );
         await cache.writeObject("key", value, { seconds: 60 });
         assert.deepEqual(await cache.readObject("key"), value);
         assert.deepEqual(server.commands, []);
@@ -352,36 +412,86 @@ describe("Redis cache", () => {
       assert.deepEqual(await cache.readObject("key"), value);
       assert.equal(server.entries.size, 0);
       server.behaviour.dropOn = undefined;
-      lines.length = 0;
-      await logged("Redis ready");
+      await logged("Redis ready", 2);
       await cache.writeObject("after", value, { seconds: 60 });
       assert.equal(server.entries.get("after").value, JSON.stringify(value));
+      assert.deepEqual(await cache.readObject("after"), value);
     });
-    it("waits a bounded time for a reply, then pauses before trying again", async () => {
+    // Only the server holds this, so reading it proves a Redis round trip.
+    const held = (server, key) =>
+      server.entries.set(key, {
+        value: JSON.stringify({ held: key }),
+        expiresAt: Date.now() + 60000,
+      });
+    const closed = async (server) => {
+      for (let waited = 0; server.connections() > 0; waited++) {
+        assert.ok(waited < 500, "the stalled connection stayed open");
+        await wait(20);
+      }
+    };
+    it("retires a connection that leaves a reply unanswered, then recovers on a new one", async () => {
       const server = await serve();
       const cache = await connect(server);
-      const clock = useFakeTimers({ now: Date.now(), toFake: ["Date"] });
-      try {
-        server.behaviour.silent = true;
-        const started = performance.now();
-        assert.equal(await cache.readObject("key"), undefined);
-        const waited = performance.now() - started;
-        assert.ok(waited >= 900 && waited < 3000, `waited ${waited}ms`);
-        assert.deepEqual(lines.slice(1), [
-          "Redis unavailable, caching locally (ETIMEDOUT)",
-        ]);
-        // During the pause nothing is sent, so nothing is waited for.
-        const sent = server.commands.length;
-        await cache.writeObject("key", value, { seconds: 60 });
-        assert.deepEqual(await cache.readObject("key"), value);
-        assert.equal(server.commands.length, sent);
-        server.behaviour.silent = false;
-        clock.tick(5000);
-        await cache.writeObject("after", value, { seconds: 60 });
-        assert.equal(server.entries.get("after").value, JSON.stringify(value));
-      } finally {
-        clock.restore();
+      held(server, "before");
+      server.behaviour.silent = true;
+      assert.equal(await cache.readObject("before"), undefined);
+      assert.deepEqual(lines.slice(1), [
+        "Redis unavailable, caching locally (ETIMEDOUT)",
+      ]);
+      // The connection is gone, so nothing sent on it can still be answered,
+      // and nothing is sent or waited for until a new one is ready.
+      assert.equal(clients[0].isOpen, false);
+      await closed(server);
+      const sent = server.commands.filter((name) => name !== "CLIENT").length;
+      await cache.writeObject("local", value, { seconds: 60 });
+      assert.deepEqual(await cache.readObject("local"), value);
+      assert.equal(
+        server.commands.filter((name) => name !== "CLIENT").length,
+        sent,
+      );
+      server.behaviour.silent = false;
+      await logged("Redis ready", 2);
+      assert.ok(clients.length >= 2);
+      held(server, "after");
+      assert.deepEqual(await cache.readObject("after"), { held: "after" });
+      assert.equal(await cache.readObject("local"), undefined);
+    });
+    it("retires a connection that completes TLS but never answers AUTH, then recovers", async () => {
+      const server = await serve();
+      server.behaviour.silent = true;
+      const cache = await connect(server, { ready: false });
+      await logged("Redis unavailable, caching locally (ETIMEDOUT)");
+      // TLS completed and AUTH was sent: the stall is after the handshake.
+      assert.ok(server.received().includes("AUTH"));
+      assert.equal(clients[0].isOpen, false);
+      await cache.writeObject("local", value, { seconds: 60 });
+      assert.deepEqual(await cache.readObject("local"), value);
+      server.behaviour.silent = false;
+      await logged("Redis ready");
+      held(server, "after");
+      assert.deepEqual(await cache.readObject("after"), { held: "after" });
+      assert.equal(lines.length, 2);
+    });
+    it("is served by a stand-in that survives bytes that are not commands", async () => {
+      const server = await serve({ key: undefined, cert: undefined });
+      const send = (bytes) =>
+        new Promise((resolve) => {
+          const socket = net.connect(server.port, "127.0.0.1", () =>
+            socket.end(bytes, resolve),
+          );
+        });
+      // TLS records that happen to contain line ends, as a handshake may.
+      await send(Buffer.from([0x16, 0x03, 0x01, 0x0d, 0x0a, 0x2a, 0x30]));
+      await send(Buffer.from([0x0d, 0x0a, 0x16, 0x03, 0x0d, 0x0a]));
+      await send("*0\r\n");
+      await send(
+        `*2\r\n$4\r\nAUTH\r\n$${password.length}\r\n${password}\r\n*1\r\n$4\r\nPING\r\n`,
+      );
+      for (let waited = 0; server.commands.length < 1; waited++) {
+        assert.ok(waited < 500, "the stand-in stopped serving");
+        await wait(20);
       }
+      assert.deepEqual(server.commands, ["PING"]);
     });
   });
 });
