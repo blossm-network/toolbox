@@ -54,9 +54,9 @@ A value cached locally because Redis was unavailable or refused the write is
 not looked at once a connection is ready again: the read then returns what
 Redis holds, which is a miss or the value stored before the failure. Callers
 must therefore write only what they would accept losing to an older entry that
-is still within its TTL. Both callers do. A permission lookup writes only after
-a miss, so an older entry is at most five minutes old, the staleness the cache
-already allows. A connection token is also rewritten when its signed expiry
-has passed, and the older entry is then an expired token, which the caller
-refuses and replaces: an extra exchange for each use while Redis refuses
-writes, never an expired token in use.
+is still within its TTL, and put in the key whatever else decides whether a
+value is still good. Both callers do. A permission lookup writes only after a
+miss, so an older entry is at most five minutes old, the staleness the cache
+already allows. A connection token's key names the node key it was got with,
+so an older entry is a token for the same key: either still good, or past its
+signed expiry, which the caller refuses and replaces with an extra exchange.
