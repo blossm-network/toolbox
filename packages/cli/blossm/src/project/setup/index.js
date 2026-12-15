@@ -473,9 +473,10 @@ export const setup = async ({
       : []),
     ...network.billed
       .filter(({ id }) => found.planned.includes(id))
-      .map(({ panel, acceptance }) => ({
+      .map(({ panel, acceptance, thing }) => ({
         panel: panel(here),
         accepting: acceptance(here),
+        thing,
       })),
   ];
   how.panel = billed.flatMap(({ panel }, index) => [
@@ -497,7 +498,7 @@ export const setup = async ({
 
   // An instance is made only once it is accepted, with what was typed
   // exactly, and without that nothing at all is changed.
-  for (const { panel, accepting } of billed) {
+  for (const { panel, accepting, thing } of billed) {
     log(panel.join("\n"));
     const answer = await ask(
       `Type exactly “${accepting}” to accept this billed resource: `,
@@ -506,7 +507,7 @@ export const setup = async ({
       return {
         ...found,
         code: 1,
-        text: declined(found, accepting),
+        text: declined(found, accepting, thing),
       };
   }
 

@@ -133,7 +133,11 @@ such procedure a subnet of its own.
 `src/write_build/cloud_run_attachment.js` the arguments. A service has the
 procedure's network; else, for one of the six kinds that use the cache with
 `projectSetup.<env>.serviceNetworking.redis` on, the services' network under
-the cache's tag and the cache's two secrets; else neither. Every deploy says
+the cache's tag and the cache's two secrets; else neither. With
+`projectSetup.<env>.serviceNetworking.fixedEgress` on (`egress`), every kind
+without a network of its own is on the services' network with
+`--vpc-egress=all-traffic`, so it leaves by the project's one outbound
+address, and carries the cache's tag only where it is attached. Every deploy says
 which network, with `--clear-network` and `--clear-network-tags` for what is
 not in use, because Cloud Run keeps all of it across deploys. A procedure's
 own network always wins. The cache has three states: attached (`redis`);

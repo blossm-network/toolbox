@@ -88,6 +88,13 @@ const profiles = {
   "the cache": { cloudRun: { ...cloudRun, redis: true } },
   // The switches there, and the cache off: no kind is attached.
   "the cache off": { cloudRun: { ...cloudRun, redisDetached: true } },
+  // Every kind leaves by the one address, with the cache off or on.
+  "fixed outbound": {
+    cloudRun: { ...cloudRun, egress: true, redisDetached: true },
+  },
+  "fixed outbound and the cache": {
+    cloudRun: { ...cloudRun, egress: true, redis: true },
+  },
   "a direct VPC": {
     cloudRun: {
       ...cloudRun,
@@ -308,6 +315,13 @@ describe("What a generated build asks of a project", function () {
       cached.includes(kind)
         ? [...needs, "redisCache", "redisSecrets", "serviceNetwork"]
         : needs,
+    "fixed outbound": (needs) => [...needs, "serviceNetwork", "fixedEgress"],
+    "fixed outbound and the cache": (needs, kind) => [
+      ...needs,
+      "serviceNetwork",
+      "fixedEgress",
+      ...(cached.includes(kind) ? ["redisCache", "redisSecrets"] : []),
+    ],
     "a direct VPC": (needs) => [...needs, "vpcNetwork"],
     "a load balancer": (needs, kind) =>
       gateways.includes(kind)

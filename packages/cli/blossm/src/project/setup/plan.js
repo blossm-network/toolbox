@@ -315,12 +315,13 @@ export const planned = (found, how) => {
   ].join("\n");
 };
 
-// What is said where an instance that would be made was not accepted.
-export const declined = ({ rows }, accepting) =>
+// What is said where an instance, or another billed thing, that would be
+// made was not accepted.
+export const declined = ({ rows }, accepting, thing = "the instance") =>
   [
     ...lines(rows),
     "",
-    `Nothing was changed: the instance was not accepted. It is accepted at a terminal, by typing exactly: ${accepting}`,
+    `Nothing was changed: ${thing} was not accepted. It is accepted at a terminal, by typing exactly: ${accepting}`,
   ].join("\n");
 
 // What is said where the range of the service subnet was given and no

@@ -280,6 +280,9 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
     !vpcNetwork &&
     switches?.redis === true &&
     serviceNetwork.redis.consumers.includes(procedure.procedure);
+  // Every kind leaves by the one address while fixed outbound is on, but
+  // for a procedure on a network of its own.
+  const egress = !vpcNetwork && switches?.fixedEgress === true;
   const maxInstances = optional(
     config,
     "maxInstances",
@@ -305,6 +308,7 @@ export const cloudRun = ({ env, config, procedure = {} }) => {
     serviceAccount: runtimeAccount({ env, config, procedure }),
     vpcNetwork,
     redis,
+    egress,
     // The three states of a service and the cache: attached (`redis`),
     // detached where config.yaml has the switches and it is not attached
     // (`redisDetached`), and neither where config.yaml has no switches,

@@ -833,7 +833,7 @@ vendors:
             fixedEgress: false
 ```
 
-The block holds exactly these two switches, each `true` or `false`, or is left out. Left out, nothing here exists: no row, no read, no role and no action, and `blossm init` writes none. `fixedEgress: true` is refused before anything is read: a fixed outbound address is not in this release.
+The block holds exactly these two switches, each `true` or `false`, or is left out. Left out, nothing here exists: no row, no read, no role and no action, and `blossm init` writes none. Each switch works alone or with the other, turned on in either order; `fixedEgress` is described under [Fixed outbound](#fixed-outbound). With either on, setup makes the network `blossm-services` and its subnet once, and both share them.
 
 ### What setup makes
 
@@ -912,12 +912,70 @@ A new grant can take a minute or two to work. Then, in this order:
    gcloud secrets delete blossm-redis-auth --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
 
-6. Run `blossm project check` once more for every procedure. Only when it shows every access row and every retained row `READY`, remove the block, if you want it gone. Removing the block opts out of all of the above: nothing of the cache is read, reported or unbound after that. It is the last step, never an earlier one.
+6. Run `blossm project check` once more for every procedure. Only when it shows every access row and every retained row `READY`, and `fixedEgress` is off too, remove the block, if you want it gone. Removing the block opts out of all of the above: nothing of the cache is read, reported or unbound after that. It is the last step, never an earlier one.
 7. Have the three roles taken away again: the same loop with `remove-iam-policy-binding`.
+
+## Fixed outbound
+
+With `fixedEgress: true`, every service leaves for the internet from one regional address the project keeps, so another party can allow that one address.
+
+```yaml
+          serviceNetworking:
+            redis: false
+            fixedEgress: true
+```
+
+### What setup makes
+
+After the shared part and after anything of the cache's, in this order, reading the project again after each:
+
+1. The APIs `compute` and `redis`, the read roles above, the network and its subnet, as for the cache. The account that applies needs `roles/compute.networkAdmin`.
+2. The router `blossm-egress` on `blossm-services` in the region.
+3. The regional address `blossm-egress`, Premium tier. It is billed from the moment it is reserved, so setup makes it only once you type `CREATE blossm-egress IN <project>` at a terminal.
+4. The Cloud NAT `blossm-egress` on that router: manual addresses, that address alone, every range of the subnet, 64 ports per instance at least.
+
+Setup also reads the network's default route to the internet, which comes with the network and is never made: none, or another default route taken before it, is `DRIFT`. A router on another network, a NAT with another address, an address in the Standard tier or in use by anything but the router are `DRIFT` before the address is reserved. Logging on the NAT or more ports are yours and only `EXTERNAL`. Whether a service is seen leaving by the address stays `EXTERNAL`: only a deployed service shows it. Setup never prints the address. To learn it:
+
+```
+gcloud compute addresses describe blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(address)'
+```
+
+### What a deployment does
+
+A deployment reads the same rows first, as for the cache, and refuses where one is not ready. Then every kind of procedure, all ten, is deployed onto `blossm-services` with `--vpc-egress=all-traffic`. Only the six kinds that use the cache, and only with `redis: true`, carry the tag `blossm-redis` and its two secrets; every other is deployed with `--clear-network-tags`. A procedure that names a network of its own under `vpcEgress` keeps it, with only its private traffic sent through it, and does not leave by the address. A service on the shared subnet without the tag is not kept from the range set apart for the cache by a firewall rule; Redis still asks for its AUTH string.
+
+### Turning it off
+
+As with the cache, one account from start to finish, `<YOUR_ACCOUNT>`. It needs, for the length of this, `roles/run.viewer` and `roles/compute.networkAdmin`, granted first:
+
+```
+for ROLE in roles/run.viewer roles/compute.networkAdmin; do
+  gcloud projects add-iam-policy-binding <PROJECT_ID> \
+    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
+done
+```
+
+Then, in this order:
+
+1. Set `fixedEgress: false` and keep the block, which is what makes check look for what is left.
+2. Deploy again every procedure, all ten kinds, each with `--account <YOUR_ACCOUNT>`.
+3. See, as for the cache, that no old revision of any of them still receives traffic.
+4. Delete the NAT, then release the address. The router bills nothing and may stay:
+
+   ```
+   gcloud compute routers nats delete blossm-egress --router=blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   gcloud compute addresses delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   gcloud compute routers delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
+   ```
+
+5. Run `blossm project check`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
+6. Have the two roles taken away again: the same loop with `remove-iam-policy-binding`.
+
+Turning either switch off leaves the other as it was: the network, subnet and anything the other switch made are untouched.
 
 ### What is assumed about gcloud here
 
-None of this has been run against a real project. Every command and every answer was held against a stand-in for gcloud. A first real run shows whether each read answers in the form taken here, whether the private services connection is ready when its command returns, whether the instance says its persistence is off, and whether a service connects over TLS with what the secrets hold.
+None of this has been run against a real project. Every command and every answer was held against a stand-in for gcloud. A first real run shows whether each read answers in the form taken here, whether the private services connection is ready when its command returns, whether the instance says its persistence is off, whether a service connects over TLS with what the secrets hold, whether the router, address and NAT read in the forms taken here, and whether a service's outbound traffic is seen from the address.
 
 1. [Compute](#compute)
 2. [Databases](#databases)
