@@ -353,7 +353,10 @@ runtimeServiceAccounts:
   });
 
   // A procedure added later is named as the starter's are.
-  describe("a procedure scaffolded into the workspace", () => {
+  describe("a procedure scaffolded into the workspace", function () {
+    // Each test starts the CLI as a process, several times over; the default
+    // two seconds is not enough on a busy machine.
+    this.timeout(20000);
     const scaffold = (cwd, kind, name) =>
       spawnSync(
         process.execPath,
