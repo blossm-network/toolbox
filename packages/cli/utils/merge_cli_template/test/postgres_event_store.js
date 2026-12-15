@@ -177,6 +177,7 @@ describe("PostgreSQL event-store deployment profile", () => {
         "blossm-session@blossm-network-development.iam.gserviceaccount.com",
       vpcNetwork: undefined,
       redis: false,
+      egress: false,
       redisDetached: false,
       ingress: "all",
       maxInstances: 1,
@@ -475,10 +476,10 @@ describe("PostgreSQL event-store build", () => {
   });
 
   const blossm = (kind) => ({ ...procedure, procedure: kind });
-  const switched = (redis) => {
+  const switched = (redis, fixedEgress = false) => {
     const config = profile();
     config.vendors.cloud.gcp.projectSetup = {
-      development: { serviceNetworking: { redis, fixedEgress: false } },
+      development: { serviceNetworking: { redis, fixedEgress } },
     };
     return config;
   };
@@ -532,6 +533,63 @@ describe("PostgreSQL event-store build", () => {
       assert.equal(detached(switched(false)), true, kind);
       assert.equal(detached(profile()), false, kind);
     }
+  });
+
+  it("sends all of every kind's traffic out by the one address with fixed outbound on, tagged for the cache only where it uses it", () => {
+    const secrets =
+      "--update-secrets=REDIS_CONNECTION=blossm-redis-connection:1,REDIS_PASSWORD=blossm-redis-auth:1";
+    for (const kind of [...consumers, ...others]) {
+      const run = (config) =>
+        deployment(
+          generate({
+            postgres: undefined,
+            cloudRun: cloudRun({ env, config, procedure: blossm(kind) }),
+          }),
+        ).deploy;
+      const out = [
+        "--network=blossm-services",
+        "--subnet=blossm-services",
+        "--vpc-egress=all-traffic",
+      ];
+      // Alone: no tag, and the cache's secrets taken off.
+      assert.deepEqual(
+        attached(run(switched(false, true))),
+        [...out, "--clear-network-tags", cleared[1]],
+        kind,
+      );
+      // With the cache: its tag and secrets only where the kind uses it.
+      assert.deepEqual(
+        attached(run(switched(true, true))),
+        consumers.includes(kind)
+          ? [...out, "--network-tags=blossm-redis", secrets]
+          : [...out, "--clear-network-tags", cleared[1]],
+        kind,
+      );
+    }
+    // A procedure's own network still wins, and only its private traffic
+    // goes through it.
+    const own = cloudRun({
+      env,
+      config: switched(true, true),
+      procedure: {
+        ...blossm("command"),
+        vpcEgress: {
+          development: { network: "some-network", subnet: "some-subnet" },
+        },
+      },
+    });
+    assert.equal(own.egress, false);
+    assert.deepEqual(
+      attached(
+        deployment(generate({ postgres: undefined, cloudRun: own })).deploy,
+      ).slice(0, 4),
+      [
+        "--network=some-network",
+        "--subnet=some-subnet",
+        "--vpc-egress=private-ranges-only",
+        "--clear-network-tags",
+      ],
+    );
   });
 
   it("sends a procedure's private traffic into the network it names, which always wins", () => {
@@ -642,13 +700,6 @@ describe("PostgreSQL event-store build", () => {
           !error.message.includes("example.test"),
       );
     }
-    // And fixed outbound, which this release deploys nothing for.
-    const config = switched(true);
-    config.vendors.cloud.gcp.projectSetup.development.serviceNetworking.fixedEgress = true;
-    assert.throws(
-      () => cloudRun({ env, config, procedure }),
-      /fixedEgress must be false/,
-    );
   });
 
   it("lets no procedure set what a service is told of the cache", () => {

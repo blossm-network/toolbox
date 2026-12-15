@@ -12,26 +12,23 @@ import {
 const at = "vendors.cloud.gcp.projectSetup.development.serviceNetworking";
 
 describe("the service network's switches", () => {
-  it("are exactly redis and fixedEgress, each true or false, with fixed outbound left off", () => {
-    assert.deepEqual(
-      serviceNetworking({ redis: true, fixedEgress: false }, at),
-      {
-        redis: true,
-        fixedEgress: false,
-      },
-    );
+  it("are exactly redis and fixedEgress, each true or false", () => {
+    for (const redis of [true, false])
+      for (const fixedEgress of [true, false])
+        assert.deepEqual(serviceNetworking({ redis, fixedEgress }, at), {
+          redis,
+          fixedEgress,
+        });
     for (const value of [
       null,
       [],
       {},
       { redis: true },
+      { fixedEgress: true },
       { redis: 1, fixedEgress: 0 },
+      { redis: false, fixedEgress: "true" },
     ])
       assert.throws(() => serviceNetworking(value, at), /must hold exactly/);
-    assert.throws(
-      () => serviceNetworking({ redis: false, fixedEgress: true }, at),
-      /fixedEgress must be false/,
-    );
   });
 
   it("with none, there is no row, action, role, audit, wait or billed thing", () => {

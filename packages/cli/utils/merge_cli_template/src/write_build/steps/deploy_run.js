@@ -30,6 +30,7 @@ export default ({
     serviceAccount,
     vpcNetwork,
     redis,
+    egress,
     redisDetached,
     ingress = "internal",
     loadBalancer,
@@ -79,7 +80,7 @@ export default ({
         "--platform=managed",
         `--memory=${memory}`,
         `--timeout=${timeout}`,
-        ...networkArguments({ vpcNetwork, redis }),
+        ...networkArguments({ vpcNetwork, redis, egress }),
         // Reachable ingress is never public access: internal services always
         // require an authenticated invoker. A public service turns the invoker
         // check off instead of binding allUsers, which organizations with

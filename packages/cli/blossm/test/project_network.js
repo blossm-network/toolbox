@@ -23,6 +23,7 @@ import {
   CONNECTION,
   DENY,
   EGRESS,
+  EGRESS_ADDRESS,
   NETWORKING,
   PSA,
   RANGE,
@@ -417,14 +418,6 @@ describe("blossm project setup and check, for the service network and Redis", ()
         { redis: true, fixedEgress: null },
       ])
         await refused(block, both);
-    });
-
-    it("fixed outbound turned on, which this release sets up and deploys nothing for", async () => {
-      for (const redis of [true, false])
-        await refused(
-          { redis, fixedEgress: true },
-          /^config\.yaml vendors\.cloud\.gcp\.projectSetup\.development\.serviceNetworking\.fixedEgress must be false: fixed outbound is not in this release of the CLI, which sets up and deploys nothing for it\. Leave it false until a release that has it\.$/,
-        );
     });
 
     it("a subnet range that is not a private range of /26 or larger as it begins, or is given twice, and is never said back", async () => {
@@ -1722,6 +1715,600 @@ describe("blossm project setup and check, for the service network and Redis", ()
     });
   });
 
+  describe("fixed outbound", () => {
+    // Every change the fixed outbound switch has setup make on its own,
+    // written out here apart from the contract, in its order.
+    const EGRESS_ON = { redis: false, fixedEgress: true };
+    const BOTH = { redis: true, fixedEgress: true };
+    const ACCEPT_EGRESS = `CREATE ${EGRESS} IN ${P}`;
+    const accepting = async (question) =>
+      question.includes(EGRESS) ? ACCEPT_EGRESS : ACCEPT;
+    const line = (words) => `${of(words)} --format=none`;
+    const ENABLE_EGRESS = line(`services enable ${COMPUTE} ${REDIS}`);
+    const ROUTER = line(
+      `compute routers create ${EGRESS} --region=${R} --network=${VPC}`,
+    );
+    const ADDRESS = line(
+      `compute addresses create ${EGRESS} --region=${R} --network-tier=PREMIUM`,
+    );
+    const NAT = line(
+      `compute routers nats create ${EGRESS} --router=${EGRESS} --region=${R} --nat-external-ip-pool=${EGRESS} --nat-custom-subnet-ip-ranges=${VPC}:ALL --endpoint-types=ENDPOINT_TYPE_VM --min-ports-per-vm=64`,
+    );
+    const OUTBOUND = [ROUTER, ADDRESS, NAT];
+    const EGRESS_CHANGES = [
+      ENABLE_EGRESS,
+      ...VIEWERS.slice(0, 3).map(viewer),
+      ...MAKES.slice(0, 2),
+      ...OUTBOUND,
+    ];
+    const OUTBOUND_ACTIONS = [
+      "network:egress-router",
+      "network:egress-address",
+      "network:egress-nat",
+    ];
+    const EGRESS_ACTIONS = [
+      "network:apis",
+      ...VIEWERS.slice(0, 3).map((role) => `operatorNetworkRoles:${role}`),
+      "network:services-vpc",
+      "network:services-subnet",
+      ...OUTBOUND_ACTIONS,
+    ];
+    const EGRESS_ROWS = [
+      "network:internet-route",
+      ...OUTBOUND_ACTIONS,
+      "network:egress-observation",
+    ];
+    const REDIS_AUDIT = [
+      "cache:redis",
+      `cache:redis-secret:${CONNECTION}`,
+      `cache:redis-secret:${AUTH}`,
+    ];
+    const egress = (state) =>
+      ran(state, EGRESS_ON, { ...flipping, ask: accepting });
+    // The whole of what fixed outbound asks for, the operator able to read
+    // it, and nothing of Redis.
+    const outbound = () => {
+      const state = egressed(based());
+      state.roles.push(...VIEWERS.slice(0, 3));
+      return state;
+    };
+    const ready = (result, also = {}) =>
+      assert.deepEqual(statuses(result), {
+        ...Object.fromEntries(result.seven.map(({ id }) => [id, "READY"])),
+        "network:egress-observation": "EXTERNAL",
+        ...also,
+      });
+
+    it("plans every step at once on its own, says no address, and asks for the address to be accepted before it is reserved", async () => {
+      const state = based();
+      const kept = JSON.stringify(state);
+      const result = await ran(state, EGRESS_ON);
+      assert.equal(result.code, 1, result.text);
+      assert.deepEqual(result.planned, EGRESS_ACTIONS);
+      assert.deepEqual(
+        result.seven.map(({ id }) => id),
+        [
+          "network:apis",
+          "operatorNetworkRoles",
+          "network:services-vpc",
+          "network:services-subnet",
+          ...REDIS_AUDIT,
+          ...EGRESS_ROWS,
+          "serviceNetworkAuthority",
+        ],
+      );
+      // The route comes with the network, and is not made.
+      assert.deepEqual(result.by["network:internet-route"].actions, [
+        "network:services-vpc",
+      ]);
+      assert.deepEqual(result.changes(), []);
+      assert.equal(JSON.stringify(state), kept);
+      for (const said of [
+        `gcloud compute routers create ${EGRESS} --region=${R} --network=${VPC} --project=${P} --account=<selected-account> --format=none`,
+        `gcloud compute addresses create ${EGRESS} --region=${R} --network-tier=PREMIUM --project=${P} --account=<selected-account> --format=none`,
+        `gcloud compute routers nats create ${EGRESS} --router=${EGRESS} --region=${R} --nat-external-ip-pool=${EGRESS} --nat-custom-subnet-ip-ranges=${VPC}:ALL --endpoint-types=ENDPOINT_TYPE_VM --min-ports-per-vm=64 --project=${P} --account=<selected-account> --format=none`,
+        "A regional external address begins billing as soon as it is reserved, and bills until it is released. Cloud NAT adds charges for what it serves.",
+        `Apply will require: ${ACCEPT_EGRESS}`,
+      ])
+        assert(result.text.includes(said), `${said}\n${result.text}`);
+      assert(!result.text.includes("Memorystore"));
+    });
+
+    it("makes it all in order, reading the project afresh after each step, and leaves only the address's use to a person", async () => {
+      const state = based();
+      const questions = [];
+      const result = await ran(state, EGRESS_ON, {
+        ...flipping,
+        ask: async (question) => {
+          questions.push(question);
+          return accepting(question);
+        },
+      });
+      assert.equal(result.code, 3, result.text);
+      assert.deepEqual(result.changes(), EGRESS_CHANGES);
+      assert.deepEqual(
+        result.applied.map(({ id, failed, skipped }) => [id, failed, skipped]),
+        EGRESS_ACTIONS.map((id) => [id, undefined, undefined]),
+      );
+      ready(result);
+      assert.equal(questions.length, 1);
+      assert(questions[0].includes(ACCEPT_EGRESS));
+      assert.deepEqual(state.caches, {});
+      assert.deepEqual(state.regional[`${R}/${EGRESS}`].users.length, 1);
+      // Again, there is nothing to do.
+      for (const options of [{}, applying]) {
+        const again = await ran(state, EGRESS_ON, options);
+        assert.equal(again.code, 3, again.text);
+        assert.deepEqual(again.changes(), []);
+        ready(again);
+      }
+    });
+
+    it("applies nothing where the address is not accepted", async () => {
+      for (const typed of [ACCEPT, "yes", null]) {
+        const state = based();
+        const kept = JSON.stringify(state);
+        const result = await ran(state, EGRESS_ON, {
+          ...flipping,
+          ask: async () => typed,
+        });
+        assert.equal(result.code, 1);
+        assert.match(
+          result.text,
+          new RegExp(
+            `^Nothing was changed: the address was not accepted\\. It is accepted at a terminal, by typing exactly: CREATE blossm-egress IN ${P}$`,
+            "m",
+          ),
+        );
+        assert.deepEqual(result.changes(), []);
+        assert.equal(JSON.stringify(state), kept);
+      }
+    });
+
+    it("with both switches on at once, makes the cache's part and then outbound's, each billed thing accepted first", async () => {
+      const state = based();
+      const questions = [];
+      const result = await ran(state, BOTH, {
+        ...flipping,
+        ask: async (question) => {
+          questions.push(question);
+          return accepting(question);
+        },
+      });
+      // The address's use is left to a person.
+      assert.equal(result.code, 3, result.text);
+      assert.deepEqual(result.changes(), [...CHANGES, ...OUTBOUND]);
+      assert.deepEqual(
+        result.applied.map(({ id }) => id),
+        [...ACTIONS, ...OUTBOUND_ACTIONS],
+      );
+      assert.deepEqual(
+        questions.map((question) => question.includes(EGRESS)),
+        [false, true],
+      );
+      // Run again, both are whole, and what is left is a person's.
+      const again = await ran(state, BOTH, applying);
+      assert.equal(again.code, 3, again.text);
+      assert.deepEqual(again.changes(), []);
+      ready(again, { "cache:redis-material": "EXTERNAL" });
+    });
+
+    it("turned on after Redis, makes only its own part, on the network Redis made", async () => {
+      const state = whole();
+      const result = await ran(state, BOTH, {
+        ...applying,
+        ask: accepting,
+      });
+      assert.equal(result.code, 3, result.text);
+      assert.deepEqual(result.changes(), OUTBOUND);
+      ready(result, { "cache:redis-material": "EXTERNAL" });
+      // No range is taken: the subnet is there.
+      const ranged = await ran(state, BOTH, flipping);
+      assert.match(ranged.text, /--service-subnet-range is given only when/);
+    });
+
+    it("with Redis turned on after it, makes only Redis's part, on the network it made", async () => {
+      const state = outbound();
+      const result = await ran(state, BOTH, applying);
+      assert.equal(result.code, 3, result.text);
+      assert.deepEqual(result.changes(), [
+        ENABLE,
+        viewer(VIEWERS[3]),
+        ...MAKES.slice(2),
+        AUTH_READ,
+        LAST,
+      ]);
+      ready(result);
+      assert.deepEqual(Object.keys(state.networks), [VPC]);
+    });
+
+    it("turning either off leaves the other as it was, and says what the one turned off left", async () => {
+      const both = () => {
+        const state = egressed(whole());
+        return state;
+      };
+      const redisOff = await ran(both(), EGRESS_ON, applying);
+      assert.deepEqual(redisOff.changes(), []);
+      assert.deepEqual(
+        REDIS_AUDIT.map((id) => redisOff.by[id].status),
+        ["EXTERNAL", "EXTERNAL", "EXTERNAL"],
+      );
+      for (const id of EGRESS_ROWS.slice(0, -1))
+        assert.equal(redisOff.by[id].status, "READY", id);
+      assert.equal(redisOff.by["network:services-subnet"].status, "READY");
+      assert.match(redisOff.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
+      const egressOff = await ran(both(), ON, applying);
+      assert.deepEqual(egressOff.changes(), []);
+      assert.deepEqual(
+        ["network:egress-address", "network:egress-nat"].map(
+          (id) => egressOff.by[id].status,
+        ),
+        ["EXTERNAL", "EXTERNAL"],
+      );
+      assert.equal(egressOff.by["cache:redis"].status, "READY");
+      assert.match(egressOff.text, /^RETAINED RESOURCES MAY STILL BILL$/m);
+      // The router, free, is not looked for once its switch is off.
+      assert(
+        !egressOff.lines.some((line) =>
+          /routers describe|routes list/.test(line),
+        ),
+      );
+    });
+
+    describe("a run that is interrupted", () => {
+      const words = (line) =>
+        line
+          .split(" ")
+          .filter((word) => !word.startsWith("--"))
+          .join(" ");
+      const resume = async (state) => {
+        const second = await ran(state, EGRESS_ON, {
+          ...applying,
+          ask: accepting,
+          ...(state.subnets[`${R}/${VPC}`]
+            ? {}
+            : { serviceSubnetRange: RANGE }),
+        });
+        assert.equal(second.code, 3, second.text);
+        assert(second.seven.every(({ status }) => status != "DRIFT"));
+        return second;
+      };
+      const once = (state) =>
+        assert.deepEqual(
+          [Object.keys(state.regional), Object.keys(state.routers)],
+          [[`${R}/${EGRESS}`], [`${R}/${EGRESS}`]],
+        );
+
+      it("at any step, changes nothing after it, and when run again makes only what is left, each thing once", async () => {
+        for (const target of [
+          ...new Set(
+            EGRESS_CHANGES.filter((line) => !line.startsWith("projects ")).map(
+              words,
+            ),
+          ),
+        ]) {
+          const state = based();
+          state.faults[target] = denied;
+          const first = await egress(state);
+          assert.notEqual(first.code, 3, target);
+          const failed = first.applied.findIndex(({ failed }) => failed);
+          assert(failed != -1, target);
+          assert(
+            first.applied.slice(failed + 1).every(({ skipped }) => skipped),
+            target,
+          );
+          delete state.faults[target];
+          const second = await resume(state);
+          const all = [...first.changes(), ...second.changes()];
+          assert.deepEqual(
+            all.filter((line, at) => all.indexOf(line) == at),
+            EGRESS_CHANGES,
+            target,
+          );
+          once(state);
+        }
+      });
+
+      it("takes a step whose answer was lost as done, by what is read afterwards, and never makes it twice", async () => {
+        for (const target of OUTBOUND.map(words)) {
+          const state = based();
+          state.faults[target] = (project, make) => {
+            make();
+            throw silent();
+          };
+          const result = await egress(state);
+          assert.equal(result.code, 3, `${target}\n${result.text}`);
+          assert.deepEqual(
+            result.applied.filter(({ failed, skipped }) => failed || skipped),
+            [],
+            target,
+          );
+          assert.deepEqual(result.changes(), EGRESS_CHANGES, target);
+        }
+      });
+
+      it("told to stop as any step begins, lets it finish, takes none after it, and when run again makes only what is left", async () => {
+        const changing = (args) =>
+          !/ (describe|list|get-iam-policy)( |$)/.test(args.join(" "));
+        for (let at = 0; at < EGRESS_CHANGES.length; at++) {
+          const state = based();
+          const stopping = new AbortController();
+          let begun = 0;
+          const first = await ran(state, EGRESS_ON, {
+            ...flipping,
+            ask: accepting,
+            signal: stopping.signal,
+            wrap:
+              (run) =>
+              (args, ...rest) => {
+                if (changing(args) && begun++ == at) stopping.abort();
+                return run(args, ...rest);
+              },
+          });
+          assert.deepEqual(
+            first.changes(),
+            EGRESS_CHANGES.slice(0, at + 1),
+            EGRESS_CHANGES[at],
+          );
+          const second =
+            at + 1 == EGRESS_CHANGES.length ? first : await resume(state);
+          assert.deepEqual(
+            [...first.changes(), ...(second == first ? [] : second.changes())],
+            EGRESS_CHANGES,
+            EGRESS_CHANGES[at],
+          );
+          once(state);
+        }
+      });
+
+      it("told to stop at the question of the address, changes nothing whatever is typed", async () => {
+        for (const typed of [ACCEPT_EGRESS, "", null]) {
+          const state = based();
+          const kept = JSON.stringify(state);
+          const stopping = new AbortController();
+          const result = await ran(state, EGRESS_ON, {
+            ...flipping,
+            signal: stopping.signal,
+            ask: async () => {
+              stopping.abort();
+              return typed;
+            },
+          });
+          assert.equal(result.code, 1);
+          assert.deepEqual(result.changes(), []);
+          assert.equal(JSON.stringify(state), kept);
+        }
+      });
+
+      it("stops before the NAT where the address's answer was lost and it cannot then be read, and never reserves another", async () => {
+        const state = based();
+        const read = `compute addresses describe ${EGRESS}`;
+        state.faults[words(ADDRESS)] = (project, make) => {
+          make();
+          state.faults[read] = denied;
+          throw silent();
+        };
+        const first = await egress(state);
+        assert.equal(first.code, 2, first.text);
+        assert.equal(first.by["network:egress-address"].status, "UNKNOWN");
+        assert.deepEqual(first.changes(), EGRESS_CHANGES.slice(0, -1));
+        // Again while it still cannot be read: nothing is tried.
+        delete state.faults[words(ADDRESS)];
+        const again = await ran(state, EGRESS_ON, {
+          ...applying,
+          ask: accepting,
+        });
+        assert.equal(again.code, 2, again.text);
+        assert.deepEqual(again.changes(), []);
+        // Once it can, only the NAT is left.
+        delete state.faults[read];
+        const last = await ran(state, EGRESS_ON, {
+          ...applying,
+          ask: accepting,
+        });
+        assert.equal(last.code, 3, last.text);
+        assert.deepEqual(last.changes(), [NAT]);
+        once(state);
+      });
+    });
+
+    describe("what it never changes, and reserves no address over", () => {
+      // Only the network and subnet there, and something in the way.
+      const blocked = async (taint, id, detail) => {
+        const state = egressed(based());
+        state.roles.push(...VIEWERS.slice(0, 3));
+        delete state.regional[`${R}/${EGRESS}`];
+        state.routers[`${R}/${EGRESS}`].nats = {};
+        taint(state);
+        const result = await ran(state, EGRESS_ON, {
+          ...applying,
+          ask: accepting,
+        });
+        assert.equal(result.by[id].status, "DRIFT", result.text);
+        assert.match(result.by[id].detail, detail);
+        assert.equal(result.code, 1);
+        assert.deepEqual(result.changes(), []);
+        assert.equal(state.regional[`${R}/${EGRESS}`], undefined);
+      };
+
+      it("a route, a router or a NAT that conflicts", async () => {
+        const router = (state) => state.routers[`${R}/${EGRESS}`];
+        for (const [id, taint, detail] of [
+          [
+            "network:internet-route",
+            (state) => (state.routes = []),
+            /no untagged default route to the internet/,
+          ],
+          [
+            "network:internet-route",
+            (state) =>
+              state.routes.push({
+                name: "elsewhere",
+                network: VPC,
+                destRange: "0.0.0.0/0",
+                priority: 10,
+                hop: "10.20.0.9",
+              }),
+            /another default route is taken before/,
+          ],
+          [
+            "network:egress-router",
+            (state) => (router(state).network = "other"),
+            /not of the network blossm-services/,
+          ],
+          [
+            "network:egress-nat",
+            (state) =>
+              (router(state).nats[EGRESS] = {
+                pool: ["other"],
+                subnets: [VPC],
+                endpoints: ["ENDPOINT_TYPE_VM"],
+                ports: 64,
+              }),
+            /its address is not blossm-egress alone/,
+          ],
+        ])
+          await blocked(taint, id, detail);
+      });
+
+      it("an address that is in another tier or used by something else", async () => {
+        for (const [taint, detail] of [
+          [{ tier: "STANDARD", users: [] }, /not of the Premium tier/],
+          [
+            {
+              tier: "PREMIUM",
+              users: [
+                `https://www.googleapis.com/compute/v1/projects/${P}/zones/${R}-b/instances/vm`,
+              ],
+            },
+            /not used by the router blossm-egress alone/,
+          ],
+        ]) {
+          const state = outbound();
+          state.routers[`${R}/${EGRESS}`].nats = {};
+          Object.assign(state.regional[`${R}/${EGRESS}`], taint);
+          const result = await ran(state, EGRESS_ON, applying);
+          assert.equal(result.by["network:egress-address"].status, "DRIFT");
+          assert.match(result.by["network:egress-address"].detail, detail);
+          assert.deepEqual(result.changes(), []);
+        }
+      });
+    });
+
+    it("asks only for the network admin role while only the NAT is left", async () => {
+      const state = outbound();
+      state.routers[`${R}/${EGRESS}`].nats = {};
+      state.regional[`${R}/${EGRESS}`].users = [];
+      state.roles = state.roles.filter(
+        (role) => role != "roles/compute.networkAdmin",
+      );
+      const result = await ran(state, EGRESS_ON, applying);
+      assert.deepEqual(result.planned, ["network:egress-nat"]);
+      assert.equal(result.by.serviceNetworkAuthority.status, "MISSING");
+      assert.equal(
+        result.by.serviceNetworkAuthority.detail,
+        "lacks roles/compute.networkAdmin",
+      );
+      assert.deepEqual(result.changes(), []);
+    });
+
+    it("is read by the check, which leaves the address's use to a person", async () => {
+      const stand = gcloud(outbound(), { ordered: false });
+      const found = await check({
+        target: store,
+        env: "development",
+        account: OPERATOR,
+        cwd: workspace(EGRESS_ON),
+        run: stand.run,
+        sleep: async () => {},
+      });
+      const text = report(found.rows, found);
+      said.push(text, JSON.stringify(found.rows));
+      everyRun.push(...stand.ran.map((args) => args.join(" ")));
+      const seven = found.rows.filter(slice7);
+      assert.deepEqual(
+        Object.fromEntries(
+          seven
+            .filter(({ id }) => /^network:/.test(id))
+            .map(({ id, status }) => [id, status]),
+        ),
+        {
+          "network:apis": "READY",
+          "network:services-vpc": "READY",
+          "network:services-subnet": "READY",
+          "network:internet-route": "READY",
+          "network:egress-router": "READY",
+          "network:egress-address": "READY",
+          "network:egress-nat": "READY",
+          "network:egress-observation": "EXTERNAL",
+        },
+      );
+      assert.equal(capabilities.fixedEgress, "bootstrap");
+    });
+
+    describe("a deployment, before it changes anything", () => {
+      const flown = async (state, block, account = OPERATOR) => {
+        const stand = gcloud(state, { ordered: false });
+        const result = await preflight({
+          config: yaml.parse(
+            fs.readFileSync(path.join(workspace(block), "config.yaml"), "utf8"),
+          ),
+          env: "development",
+          account,
+          run: stand.run,
+          sleep: async () => {},
+        }).then(
+          () => undefined,
+          (error) => error.message,
+        );
+        const lines = stand.ran.map((args) => args.join(" "));
+        everyRun.push(...lines);
+        if (result) said.push(result);
+        assert.deepEqual(stand.changes(), []);
+        return { result, lines };
+      };
+
+      it("goes ahead where setup has run, and reads nothing of what Redis may have left", async () => {
+        const { result, lines } = await flown(outbound(), EGRESS_ON);
+        assert.equal(result, undefined);
+        assert(
+          lines.some((line) =>
+            line.startsWith("compute routers nats describe"),
+          ),
+        );
+        assert(!lines.some((line) => line.includes(CACHE)));
+        for (const line of lines)
+          assert(line.endsWith(` --account=${OPERATOR}`), line);
+        const both = await flown(egressed(whole()), BOTH);
+        assert.equal(both.result, undefined);
+      });
+
+      it("refuses where setup has not run, or what it made has changed, and where no account is named", async () => {
+        const none = await flown(based(), EGRESS_ON);
+        assert.match(
+          none.result,
+          /^Nothing was deployed: config\.yaml has the fixed outbound switch on, and the project is not ready for it\. .*Cloud NAT blossm-egress is MISSING.*\. Run blossm project setup --apply, then deploy again\.$/,
+        );
+        const drifted = outbound();
+        drifted.regional[`${R}/${EGRESS}`].tier = "STANDARD";
+        assert.match(
+          (await flown(drifted, EGRESS_ON)).result,
+          /outbound address blossm-egress is DRIFT: not of the Premium tier/,
+        );
+        assert.match(
+          (await flown(whole(), BOTH)).result,
+          /^Nothing was deployed: config\.yaml has the Redis and fixed outbound switches on/,
+        );
+        const unnamed = await flown(outbound(), EGRESS_ON, "");
+        assert.equal(
+          unnamed.result,
+          "Nothing was deployed: config.yaml has the fixed outbound switch on, so the project is read first, and no account was named to read it as. Deploy with --account <operator>.",
+        );
+        assert.deepEqual(unnamed.lines, []);
+      });
+    });
+  });
+
   describe("across every test above", () => {
     it("ran no connector command, no delete, update or force, and read nothing a secret holds", () => {
       assert(everyRun.length > 500);
@@ -1755,6 +2342,8 @@ describe("blossm project setup and check, for the service network and Redis", ()
       for (const secret of [
         RANGE,
         SERVICES_RANGE,
+        EGRESS_ADDRESS,
+        "203.0.113.",
         "10.240.",
         "10.20.",
         OPERATOR,

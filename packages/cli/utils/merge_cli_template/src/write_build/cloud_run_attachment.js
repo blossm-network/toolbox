@@ -8,13 +8,15 @@ import { serviceNetwork } from "@blossm/gcp-project-contract";
 const { network, subnet, redis: cache } = serviceNetwork;
 
 // A service has one way into a VPC or none. A procedure's own network
-// always wins, and is never the cache's: it carries no tag of it. Else a
-// service attached to the cache is on the services' network under the tag
-// the cache's firewall rules are for. Either way only private addresses go
-// through the network: it has no route to the internet, which the service
-// still needs. Any other service has no network, and a service with none
-// has no tags to clear: gcloud takes `--clear-network` alone.
-export const networkArguments = ({ vpcNetwork, redis }) =>
+// always wins: only its private traffic goes through it, and it carries no
+// tag of the cache. Else a service is on the services' network where it is
+// attached to the cache (`redis`), under the tag the cache's firewall rules
+// are for, or where fixed outbound is on (`egress`), with no tag but the
+// cache's. With fixed outbound on all its traffic goes through the network
+// and out by the one address; with it off only private traffic does. Any
+// other service has no network, and a service with none has no tags to
+// clear: gcloud takes `--clear-network` alone.
+export const networkArguments = ({ vpcNetwork, redis, egress }) =>
   vpcNetwork
     ? [
         `--network=${vpcNetwork.network}`,
@@ -22,12 +24,12 @@ export const networkArguments = ({ vpcNetwork, redis }) =>
         "--vpc-egress=private-ranges-only",
         "--clear-network-tags",
       ]
-    : redis
+    : redis || egress
       ? [
           `--network=${network}`,
           `--subnet=${subnet}`,
-          "--vpc-egress=private-ranges-only",
-          `--network-tags=${cache.tag}`,
+          `--vpc-egress=${egress ? "all-traffic" : "private-ranges-only"}`,
+          redis ? `--network-tags=${cache.tag}` : "--clear-network-tags",
         ]
       : ["--clear-network"];
 

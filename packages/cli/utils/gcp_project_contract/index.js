@@ -287,10 +287,6 @@ export const projectSetup = (
 // that is there holds exactly both, each true or false. A switch that is
 // false in a block that is there is one that was on once: what it may have
 // left that is billed is still looked for.
-//
-// Fixed outbound is not in this release: a block that turns it on is
-// refused whole, before anything is read, so that no project is ever
-// partly set up for it.
 export const serviceNetworking = (
   value,
   path = "vendors.cloud.gcp.projectSetup.<env>.serviceNetworking",
@@ -304,11 +300,7 @@ export const serviceNetworking = (
     throw new Error(
       `config.yaml ${path} must hold exactly redis and fixedEgress, each true or false.`,
     );
-  if (value.fixedEgress)
-    throw new Error(
-      `config.yaml ${path}.fixedEgress must be false: fixed outbound is not in this release of the CLI, which sets up and deploys nothing for it. Leave it false until a release that has it.`,
-    );
-  return { redis: value.redis, fixedEgress: false };
+  return { redis: value.redis, fixedEgress: value.fixedEgress };
 };
 // The same, read from a whole config.yaml for one environment: the
 // switches, or nothing where there is no block.
@@ -746,6 +738,9 @@ export const operations = {
       [`--network=${serviceNetwork.network}`]: ["serviceNetwork"],
       "--network": ["vpcNetwork"],
       "--network-tags": ["redisCache", "redisSecrets"],
+      // Every address a service sends to, through the network: out to the
+      // internet by the NAT and the address fixed outbound keeps.
+      "--vpc-egress=all-traffic": ["fixedEgress"],
       // Anyone may call the service, which an organization can forbid.
       "--no-invoker-iam-check": ["organizationPolicy"],
     },
@@ -4724,6 +4719,7 @@ const egressPart = (switches) => {
     billed: [
       {
         id: ids.address,
+        thing: "the address",
         acceptance: ({ project }) => `CREATE ${egress.address} IN ${project}`,
         panel: ({ project, region }) => [
           "A regional external address begins billing as soon as it is reserved, and bills until it is released. Cloud NAT adds charges for what it serves.",
