@@ -177,10 +177,9 @@ export const serviceNetwork = {
   // What the fixed outbound switch keeps on it: the router, the regional
   // address every service attached to the network leaves by, and the NAT
   // that sends it out through that address. `kinds` are the procedures
-  // that leave by it. A store is not among them: it sends nothing but to
-  // its database and Google's APIs, and it reaches PostgreSQL by the Cloud
-  // SQL connector over the instance's public address, which Google does
-  // not have a service that sends all its traffic into a network do.
+  // that leave by it. A store is not among them: it reaches PostgreSQL by
+  // the Cloud SQL connector over the instance's public address, which
+  // conflicts with sending all its traffic into a network.
   egress: {
     router: "blossm-egress",
     address: "blossm-egress",
@@ -4388,33 +4387,54 @@ const routerLink = ({ region }) => `regions/${region}/routers/${egress.router}`;
 // could never be. Nothing is answered for a list or a NAT that is not in
 // the form expected.
 const theirNats = (routers, facts) => {
-  if (!Array.isArray(routers) || !routers.every(record)) return;
-  const onNetwork = routers.filter(
-    (router) =>
-      text(router.network) &&
-      linked(facts, `global/networks/${net.network}`)(router.network),
-  );
-  if (
-    !onNetwork.every(
-      (router) =>
-        text(router.name) &&
-        (router.nats === undefined ||
-          (Array.isArray(router.nats) &&
-            router.nats.every(
-              (nat) =>
-                record(nat) &&
-                text(nat.name) &&
-                (nat.type === undefined || text(nat.type)) &&
-                text(nat.sourceSubnetworkIpRangesToNat) &&
-                (nat.subnetworks === undefined ||
-                  (Array.isArray(nat.subnetworks) &&
-                    nat.subnetworks.every(
-                      (subnet) => record(subnet) && text(subnet.name),
-                    ))),
+  // The whole list is held to its form before any of it is passed over:
+  // a router or NAT that cannot be told apart could be the one in the way.
+  const networkLink = (value) =>
+    text(value) &&
+    /\/global\/networks\/[a-z]([-a-z0-9]*[a-z0-9])?$/.test(value);
+  const selectors = [
+    "ALL_SUBNETWORKS_ALL_IP_RANGES",
+    "ALL_SUBNETWORKS_ALL_PRIMARY_IP_RANGES",
+    "LIST_OF_SUBNETWORKS",
+  ];
+  const rangeSelectors = [
+    "ALL_IP_RANGES",
+    "PRIMARY_IP_RANGE",
+    "LIST_OF_SECONDARY_IP_RANGES",
+  ];
+  const natFormed = (nat) =>
+    record(nat) &&
+    text(nat.name) &&
+    (nat.type === undefined || ["PUBLIC", "PRIVATE"].includes(nat.type)) &&
+    selectors.includes(nat.sourceSubnetworkIpRangesToNat) &&
+    (nat.sourceSubnetworkIpRangesToNat == "LIST_OF_SUBNETWORKS"
+      ? Array.isArray(nat.subnetworks)
+      : nat.subnetworks === undefined || Array.isArray(nat.subnetworks)) &&
+    (nat.subnetworks ?? []).every(
+      (subnet) =>
+        record(subnet) &&
+        text(subnet.name) &&
+        (subnet.sourceIpRangesToNat === undefined ||
+          (Array.isArray(subnet.sourceIpRangesToNat) &&
+            subnet.sourceIpRangesToNat.every((range) =>
+              rangeSelectors.includes(range),
             ))),
+    );
+  if (
+    !Array.isArray(routers) ||
+    !routers.every(
+      (router) =>
+        record(router) &&
+        text(router.name) &&
+        networkLink(router.network) &&
+        (router.nats === undefined ||
+          (Array.isArray(router.nats) && router.nats.every(natFormed))),
     )
   )
     return;
+  const onNetwork = routers.filter((router) =>
+    linked(facts, `global/networks/${net.network}`)(router.network),
+  );
   const ours = linked(
     facts,
     `regions/${facts.region}/subnetworks/${net.subnet}`,
