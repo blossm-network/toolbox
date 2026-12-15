@@ -211,11 +211,13 @@ describe("What a generated build asks of a project", function () {
               `${procedure} with ${profile}: \`${command}\` calls ${name}, which setup does not enable`,
             );
         }
-        for (const { words, flags } of stepCommands(step)) {
+        // Each flag by its name, and as it is given: what is declared of
+        // one value is declared of that.
+        for (const { words, flags, given } of stepCommands(step)) {
           const command = Object.keys(used).find(
             (key) => words == key || words.startsWith(`${key} `),
           );
-          flags.forEach((flag) => used[command].add(flag));
+          [...flags, ...given].forEach((flag) => used[command].add(flag));
         }
       }
     // Nothing is declared for a command or a flag that no build gives.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 import {
   changesFor,
-  redisNetworking,
+  networkSlice,
   retained,
   serviceNetwork,
   serviceNetworking,
@@ -34,18 +34,20 @@ describe("the service network's switches", () => {
     );
   });
 
-  it("with none, there is no row, action, role or audit", () => {
-    assert.deepEqual(redisNetworking(undefined), {
+  it("with none, there is no row, action, role, audit, wait or billed thing", () => {
+    assert.deepEqual(networkSlice(undefined), {
       rows: {},
       actions: {},
       roles: [],
       audits: [],
+      waits: [],
+      billed: [],
     });
     assert.deepEqual(changesFor({}, undefined, undefined), changesFor({}));
   });
 
   it("never names a connector, a delete, an update or a force in a command", () => {
-    const { actions } = redisNetworking({ redis: true, fixedEgress: false });
+    const { actions } = networkSlice({ redis: true, fixedEgress: false });
     const facts = { project: "p", region: "r", subnetRange: "10.20.0.0/24" };
     for (const action of Object.values(actions)) {
       const words = [

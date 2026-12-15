@@ -45,8 +45,16 @@ describe("The project contract", () => {
       () => deploy("--add-volume=name=data"),
       /No one has said what `gcloud run deploy --add-volume` asks/,
     );
-    assert(!deploy("--network=n", "--subnet=s").includes("vpcNetwork"));
-    assert(deploy("--clear-network-tags").includes("vpcNetwork"));
+    // A network by its value: the services' asks what setup makes, any
+    // other is a procedure's own. Clearing tags asks nothing.
+    assert(deploy("--network=n", "--subnet=s").includes("vpcNetwork"));
+    assert(!deploy("--network=n").includes("serviceNetwork"));
+    assert(deploy("--network=blossm-services").includes("serviceNetwork"));
+    assert(!deploy("--network=blossm-services").includes("vpcNetwork"));
+    assert.deepEqual(
+      deploy("--clear-network-tags"),
+      deploy("--subnet=s", "--vpc-egress=private-ranges-only"),
+    );
     assert(deploy("--network-tags=t").includes("redisCache"));
     // No service is attached through a connector, or has its secrets
     // replaced as a whole.

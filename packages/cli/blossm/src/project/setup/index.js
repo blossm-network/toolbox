@@ -11,7 +11,7 @@ import {
   identities,
   names,
   postgres,
-  redisNetworking,
+  networkSlice,
   subnetRange,
 } from "@blossm/gcp-project-contract";
 import {
@@ -436,7 +436,7 @@ export const setup = async ({
   making = found.planned.includes("sqlInstance");
   // Everything setup may do to this project, for this workspace.
   const networking = loaded.setup?.serviceNetworking;
-  const network = redisNetworking(networking);
+  const network = networkSlice(networking);
   const changes = changesFor(loaded.shared, satellite, networking);
   change = mutator({
     ...here,
@@ -471,9 +471,12 @@ export const setup = async ({
           },
         ]
       : []),
-    ...(found.planned.includes(network.billed)
-      ? [{ panel: network.panel(here), accepting: network.acceptance(here) }]
-      : []),
+    ...network.billed
+      .filter(({ id }) => found.planned.includes(id))
+      .map(({ panel, acceptance }) => ({
+        panel: panel(here),
+        accepting: acceptance(here),
+      })),
   ];
   how.panel = billed.flatMap(({ panel }, index) => [
     ...(index ? [""] : []),

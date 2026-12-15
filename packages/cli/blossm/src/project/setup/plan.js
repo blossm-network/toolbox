@@ -5,7 +5,7 @@ import {
   dnsAndKeys,
   fixed,
   postgres,
-  redisNetworking,
+  networkSlice,
   RETAINED,
   retained,
   satelliteAttachment,
@@ -95,7 +95,7 @@ export const slice = async ({
     subnetRange,
   };
   const { authority, ...resources } = baseline.rows;
-  const network = redisNetworking(networking);
+  const network = networkSlice(networking);
   const kept = stores.length
     ? Object.values(postgres.rows).filter(
         ({ store }) => !store || stores.includes(store),
@@ -218,7 +218,7 @@ export const instance = async ({
   const report = table({ project, read, shown });
   await told(
     report,
-    { ...postgres.rows, ...redisNetworking(networking).rows }[row],
+    { ...postgres.rows, ...networkSlice(networking).rows }[row],
     {
       ...fixed({ project, region }),
       projectNumber: number,

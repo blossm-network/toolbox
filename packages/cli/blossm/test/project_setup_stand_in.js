@@ -5,7 +5,7 @@ import {
   baseline,
   dnsAndKeys,
   postgres,
-  redisNetworking,
+  networkSlice,
   standing,
 } from "@blossm/gcp-project-contract";
 
@@ -171,7 +171,7 @@ export const made = () => ({
       ...standing.roles,
       ...postgres.roles,
       ...dnsAndKeys().roles,
-      ...redisNetworking({ redis: true, fixedEgress: false }).roles,
+      ...networkSlice({ redis: true, fixedEgress: false }).roles,
     ]),
   ],
   bindings: [

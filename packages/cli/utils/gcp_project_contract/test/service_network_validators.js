@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { redisNetworking } from "../index.js";
+import { networkSlice } from "../index.js";
 
 // What each row of the service network holds an answer to, one setting at
 // a time: every setting is put wrong, and then left out, in an answer that
@@ -12,7 +12,7 @@ const facts = { project, region, projectNumber: "123456789012" };
 const link = (path) =>
   `https://www.googleapis.com/compute/v1/projects/${project}/${path}`;
 const network = link("global/networks/blossm-services");
-const { rows, actions, authority } = redisNetworking({
+const { rows, actions, authority } = networkSlice({
   redis: true,
   fixedEgress: false,
 });
