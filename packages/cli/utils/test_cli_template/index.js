@@ -9,9 +9,9 @@ const { red } = chalk;
 const installDependenciesIfNeeded = async (workingDir, input) => {
   const lockFile = "yarn.lock";
 
-  const lock = path.resolve(workingDir, lockFile);
-
-  if (fs.existsSync(lock)) return;
+  // Every build carries a lock, so what says it is installed is its
+  // modules, copied in with a source a previous run installed.
+  if (fs.existsSync(path.resolve(workingDir, "node_modules"))) return;
 
   deps.execFileSync("yarn", [], {
     stdio: [process.stdin, process.stdout, process.stderr],
@@ -22,7 +22,7 @@ const installDependenciesIfNeeded = async (workingDir, input) => {
 
   fs.copyFileSync(
     path.resolve(workingDir, lockFile),
-    path.resolve(srcDir, lockFile)
+    path.resolve(srcDir, lockFile),
   );
 
   const modules = "node_modules";
@@ -39,14 +39,13 @@ export default async ({ workingDir, input }) => {
   try {
     await installDependenciesIfNeeded(workingDir, input);
   } catch (err) {
-    //eslint-disable-next-line no-console
     console.error(err);
-    //eslint-disable-next-line no-console
+
     console.error(
       roboSay(
         "I couldn't install the dependencies needed to run tests. Reach out to bugs@blossm.network please, it's in everyone's best interest.",
-        red.bold("internal error")
-      )
+        red.bold("internal error"),
+      ),
     );
     throw err;
   }

@@ -1,23 +1,23 @@
 {
   "dependencies": {
-    "@blossm/fact": "*",
-    "@blossm/fact-rpc": "*",
-    "@blossm/event-store-rpc": "*",
-    "@blossm/node-external-token": "*",
-    "@blossm/gcp-token": "*"
+    "@blossm/event-store-rpc": "0.0.316",
+    "@blossm/fact": "0.0.88",
+    "@blossm/fact-rpc": "0.0.213",
+    "@blossm/gcp-token": "0.0.89",
+    "@blossm/node-external-token": "0.0.214"
   },
   "devDependencies": {
-    "chai": "^5.2.0",
-    "mocha": "^11.7.0",
-    "express": "^4.17.1",
-    "sinon": "^21.0.0",
-    "sinon-chai": "^4.0.0",
-    "@blossm/event-store-rpc": "*",
-    "@blossm/request": "*",
-    "@blossm/gcp-pubsub": "*",
-    "@blossm/create-event": "*",
-    "@blossm/crypt": "*",
-    "localenv": "^0.2.2",
-    "chai-datetime": "^1.8.1"
+    "@blossm/create-event": "0.0.58",
+    "@blossm/crypt": "0.0.11",
+    "@blossm/event-store-rpc": "0.0.316",
+    "@blossm/gcp-pubsub": "0.0.28",
+    "@blossm/request": "0.0.70",
+    "chai": "5.3.3",
+    "chai-datetime": "1.8.1",
+    "express": "4.22.3",
+    "localenv": "0.2.2",
+    "mocha": "11.8.0",
+    "sinon": "21.1.2",
+    "sinon-chai": "4.0.1"
   }
 }

@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "cliVersion": "0.0.2011",
+  "packageManager": "yarn@1.22.22",
+  "locks": {
+    "command": "locks/command.yarn.lock",
+    "command-gateway": "locks/command-gateway.yarn.lock",
+    "event-store": {
+      "mongodb": "locks/event-store.mongodb.yarn.lock",
+      "postgres": "locks/event-store.postgres.yarn.lock"
+    },
+    "fact": "locks/fact.yarn.lock",
+    "fact-gateway": "locks/fact-gateway.yarn.lock",
+    "job": "locks/job.yarn.lock",
+    "projection": "locks/projection.yarn.lock",
+    "view-composite": "locks/view-composite.yarn.lock",
+    "view-gateway": "locks/view-gateway.yarn.lock",
+    "view-store": {
+      "mongodb": "locks/view-store.mongodb.yarn.lock",
+      "postgres": "locks/view-store.postgres.yarn.lock"
+    }
+  },
+  "httpDependency": {
+    "lockfile": "locks/http-dependency.yarn.lock"
+  }
+}

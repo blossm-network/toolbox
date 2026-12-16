@@ -1,26 +1,26 @@
 {
   "dependencies": {
-    "@blossm/command-gateway": "*",
-    "@blossm/verify-access-token": "*",
-    "@blossm/gcp-kms": "*",
-    "@blossm/gcp-token": "*",
-    "@blossm/gcp-storage": "*",
-    "@blossm/gcp-secret": "*",
-    "@blossm/key-claims": "*",
-    "@blossm/terminated-session-check": "*",
-    "@blossm/deleted-scene-check": "*",
-    "@blossm/permissions-lookup": "*",
-    "@blossm/node-external-token": "*"
+    "@blossm/command-gateway": "0.0.590",
+    "@blossm/deleted-scene-check": "0.0.81",
+    "@blossm/gcp-kms": "0.0.46",
+    "@blossm/gcp-secret": "0.0.68",
+    "@blossm/gcp-storage": "0.0.18",
+    "@blossm/gcp-token": "0.0.89",
+    "@blossm/key-claims": "0.0.210",
+    "@blossm/node-external-token": "0.0.214",
+    "@blossm/permissions-lookup": "0.0.190",
+    "@blossm/terminated-session-check": "0.0.148",
+    "@blossm/verify-access-token": "0.0.71"
   },
   "devDependencies": {
-    "localenv": "^0.2.2",
-    "chai": "^5.2.0",
-    "mocha": "^11.6.0",
-    "sinon": "^21.0.0",
-    "sinon-chai": "^4.0.0",
-    "@blossm/request": "*",
-    "@blossm/datetime": "*",
-    "@blossm/get-token": "*",
-    "@blossm/gcp-pubsub": "*"
+    "@blossm/datetime": "0.0.19",
+    "@blossm/gcp-pubsub": "0.0.28",
+    "@blossm/get-token": "0.0.420",
+    "@blossm/request": "0.0.70",
+    "chai": "5.3.3",
+    "localenv": "0.2.2",
+    "mocha": "11.8.0",
+    "sinon": "21.1.2",
+    "sinon-chai": "4.0.1"
   }
 }

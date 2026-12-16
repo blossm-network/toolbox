@@ -17,6 +17,7 @@ const access = promisify(fs.access);
 import writeCompose from "./src/write_compose/index.js";
 import layers from "./src/layers.js";
 import writePackage from "./src/package_manifest.js";
+import { readRelease, writeLocks } from "./src/build_release.js";
 import writeConfig from "./src/write_config.js";
 import writeBuild from "./src/write_build/index.js";
 import checkTesting from "./src/testing_contract.js";
@@ -283,7 +284,14 @@ const copySource = async (p, workingDir) => {
   await fs.copy(srcDir, workingDir);
 };
 
-const configure = async (workingDir, configFn, env, strict, sourcePath) => {
+const configure = async (
+  workingDir,
+  configFn,
+  env,
+  strict,
+  sourcePath,
+  { scriptDir, kind },
+) => {
   const configPath = path.resolve(workingDir, "blossm.yaml");
   const baseConfigPath = path.resolve(workingDir, "base_config.json");
 
@@ -316,7 +324,15 @@ const configure = async (workingDir, configFn, env, strict, sourcePath) => {
       await import(baseConfigPath, { with: { type: "json" } })
     ).default;
 
-    writePackage({ config, baseConfig, workingDir });
+    const release = readRelease(scriptDir);
+    writeLocks({
+      release,
+      kind,
+      store: storeKind(blossmConfig, kind),
+      workingDir,
+      source: path.resolve(process.cwd(), sourcePath),
+    });
+    writePackage({ config, baseConfig, release, workingDir });
     delete config.dependencies;
     delete config.devDependencies;
 
@@ -536,11 +552,10 @@ export default async ({
   };
   // A selected store may replace parts of the default entrypoint. Each kind
   // of store is selected on its own, and no other procedure has one.
-  const store = () =>
-    storeKind(
-      rootDir.config(),
-      path.basename(path.resolve(scriptDir, "..")).replaceAll("_", "-"),
-    );
+  const kind = path
+    .basename(path.resolve(scriptDir, ".."))
+    .replaceAll("_", "-");
+  const store = () => storeKind(rootDir.config(), kind);
   for (const [layer, dir] of layers({ scriptDir, store, source: sourcePath }))
     await copy[layer](dir, workingDir);
   // A domain's role file sits beside its gateways' folders. A gateway's
@@ -548,5 +563,8 @@ export default async ({
   const roles = path.resolve(process.cwd(), sourcePath, "..", "roles.yaml");
   if (fs.existsSync(roles))
     await fs.copy(roles, path.resolve(workingDir, "roles.yaml"));
-  await configure(workingDir, configFn, env, !dry, sourcePath);
+  await configure(workingDir, configFn, env, !dry, sourcePath, {
+    scriptDir,
+    kind,
+  });
 };

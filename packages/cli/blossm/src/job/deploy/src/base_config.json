@@ -1,13 +1,15 @@
 {
   "dependencies": {
-    "@blossm/job": "*"
+    "@blossm/job": "0.0.72"
   },
   "devDependencies": {
-    "localenv": "^0.2.2",
-    "chai": "^5.2.0",
-    "mocha": "^11.6.0",
-    "sinon": "^21.0.0",
-    "sinon-chai": "^4.0.0",
-    "@blossm/request": "*"
+    "@blossm/datetime": "0.0.19",
+    "@blossm/request": "0.0.70",
+    "chai": "5.3.3",
+    "chai-datetime": "1.8.1",
+    "localenv": "0.2.2",
+    "mocha": "11.8.0",
+    "sinon": "21.1.2",
+    "sinon-chai": "4.0.1"
   }
 }

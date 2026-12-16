@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "yaml";
 import { cliDir } from "./load.js";
-import { profile, deploy, deployment } from "./postgres_deploy_fixture.js";
+import {
+  profile,
+  deploy,
+  deployment,
+  workspaceVersion,
+  releaseLock,
+} from "./postgres_deploy_fixture.js";
 
 // The real deploy command and generator, for a view store. See the fixture:
 // no cloud command can run.
@@ -66,7 +72,14 @@ describe("PostgreSQL view-store deployment", function () {
     );
 
     const manifest = JSON.parse(read("package.json"));
-    assert.equal(manifest.dependencies["@blossm/postgres-view-store"], "*");
+    assert.equal(
+      manifest.dependencies["@blossm/postgres-view-store"],
+      workspaceVersion("procedures/view_stores/postgres"),
+    );
+    assert.equal(
+      read("yarn.lock"),
+      releaseLock("locks/view-store.postgres.yarn.lock"),
+    );
     for (const name of Object.keys({
       ...manifest.dependencies,
       ...manifest.devDependencies,
@@ -148,7 +161,11 @@ describe("PostgreSQL view-store deployment", function () {
       JSON.parse(read("package.json")).dependencies[
         "@blossm/mongodb-view-store"
       ],
-      "*",
+      workspaceVersion("procedures/view_stores/mongodb"),
+    );
+    assert.equal(
+      read("yarn.lock"),
+      releaseLock("locks/view-store.mongodb.yarn.lock"),
     );
     const { args, variables } = deployment(yaml.parse(read("build.yaml")));
     assert(!args.some((arg) => arg.startsWith("--add-cloudsql-instances")));

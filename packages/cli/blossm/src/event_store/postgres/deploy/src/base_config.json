@@ -1,25 +1,25 @@
 {
   "dependencies": {
-    "@blossm/postgres-event-store": "*",
-    "@blossm/gcp-pubsub": "*",
-    "@blossm/gcp-token": "*",
-    "@blossm/gcp-queue": "*",
-    "@blossm/event-store-rpc": "*",
-    "@blossm/gcp-kms": "*"
+    "@blossm/event-store-rpc": "0.0.316",
+    "@blossm/gcp-kms": "0.0.46",
+    "@blossm/gcp-pubsub": "0.0.28",
+    "@blossm/gcp-queue": "0.0.40",
+    "@blossm/gcp-token": "0.0.89",
+    "@blossm/postgres-event-store": "0.0.14"
   },
   "devDependencies": {
-    "localenv": "^0.2.2",
-    "mocha": "^11.6.0",
-    "chai": "^5.2.0",
-    "sinon-chai": "^4.0.0",
-    "chai-datetime": "^1.8.1",
-    "@blossm/request": "*",
-    "@blossm/datetime": "*",
-    "@blossm/uuid": "*",
-    "@blossm/cononical-string": "*",
-    "@blossm/hash": "*",
-    "@blossm/format-mongodb-schema": "*",
-    "@blossm/rlp": "*",
-    "@blossm/merkle-tree": "*"
+    "@blossm/cononical-string": "0.0.10",
+    "@blossm/datetime": "0.0.19",
+    "@blossm/format-mongodb-schema": "0.0.20",
+    "@blossm/hash": "0.0.14",
+    "@blossm/merkle-tree": "0.0.10",
+    "@blossm/request": "0.0.70",
+    "@blossm/rlp": "0.0.5",
+    "@blossm/uuid": "0.0.11",
+    "chai": "5.3.3",
+    "chai-datetime": "1.8.1",
+    "localenv": "0.2.2",
+    "mocha": "11.8.0",
+    "sinon-chai": "4.0.1"
   }
 }
