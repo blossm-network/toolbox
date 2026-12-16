@@ -903,8 +903,10 @@ export const gateways = ${JSON.stringify(oracle.gateways)};
         integrity: archiveIntegrity(name),
       };
     }),
+  // A candidate run's @blossm/redis is unpublished; in registry mode
+  // every package is published.
   registryIntegrity: async (name) =>
-    name == "@blossm/redis" ? null : "sha512-x",
+    name == "@blossm/redis" && broken.mode == "candidate" ? null : "sha512-x",
   blossm: (box, bin, cwd, args, extra = {}) => {
     const done = (stdout = "") => ({ status: 0, stdout, stderr: "" });
     if (args[0] == "init") {
@@ -987,41 +989,39 @@ export default {};
       );
       write(top, `node_modules/${name}/index.js`, "export default 1;\n");
     }
-    if (broken.mode == "candidate") {
-      write(
-        top,
-        "yarn.lock",
-        registryLock(
-          packages.map((name) => ({
-            name,
-            integrity:
-              name == "@blossm/redis" ? "sha512-candidate" : "sha512-x",
-          })),
-        ),
-      );
-      write(
-        top,
-        "http_dependency/yarn.lock",
-        registryLock([
-          {
-            name: "express",
-            integrity: broken.badHttp ? "sha512-bad" : "sha512-x",
-          },
-        ]),
-      );
-      write(top, "http_dependency/package.json", "{}");
-      write(
-        top,
-        "http_dependency/Dockerfile",
-        "FROM node\nRUN yarn install --production --frozen-lockfile --non-interactive\n",
-      );
-    }
+    write(
+      top,
+      "yarn.lock",
+      registryLock(
+        packages.map((name) => ({
+          name,
+          integrity:
+            name == "@blossm/redis" && broken.mode == "candidate"
+              ? "sha512-candidate"
+              : "sha512-x",
+        })),
+      ),
+    );
+    write(
+      top,
+      "http_dependency/yarn.lock",
+      registryLock([
+        {
+          name: "express",
+          integrity: broken.badHttp ? "sha512-bad" : "sha512-x",
+        },
+      ]),
+    );
+    write(top, "http_dependency/package.json", "{}");
+    write(
+      top,
+      "http_dependency/Dockerfile",
+      "FROM node\nRUN yarn install --production --frozen-lockfile --non-interactive\n",
+    );
     write(
       top,
       "build.yaml",
-      broken.mode == "candidate"
-        ? "steps:\n  - entrypoint: yarn\n    args: [install, --frozen-lockfile, --non-interactive]\n"
-        : "steps:\n  - entrypoint: yarn\n    args: [install]\n",
+      "steps:\n  - entrypoint: yarn\n    args: [install, --frozen-lockfile, --non-interactive]\n",
     );
     write(
       top,
@@ -1070,12 +1070,6 @@ export default {};
     const installed = readdirSync(join(cwd, "node_modules/@blossm")).map(
       (name) => `@blossm/${name}`,
     );
-    if (broken.mode != "candidate")
-      return write(
-        cwd,
-        "yarn.lock",
-        registryLock(installed.map((name) => ({ name }))),
-      );
     // Frozen: Yarn leaves the lock as it is, unless it is broken.
     if (args.includes("--frozen-lockfile")) {
       broken.installs?.push({
@@ -1302,6 +1296,24 @@ test("an installed package must be the package its path names", () => {
   );
 });
 
+test("a registry entry is from the canonical registry or the run's own", () => {
+  const entry = {
+    name: "@blossm/redis",
+    version: "1.0.0",
+    resolved: "http://127.0.0.1:1/@blossm/redis/-/redis-1.0.0.tgz#a1",
+  };
+  assert.deepEqual(provenance("command", entry, { mode: "registry" }), [
+    `command: @blossm/redis is not from the registry but ${entry.resolved}`,
+  ]);
+  assert.deepEqual(
+    provenance("command", entry, {
+      mode: "registry",
+      origin: "http://127.0.0.1:1",
+    }),
+    [],
+  );
+});
+
 test("a lock entry must name the archive it resolved to", () => {
   const entry = {
     name: "@blossm/redis",
@@ -1439,12 +1451,23 @@ test("each locked @blossm entry is one source, or fails", async () => {
       "build: @blossm/missing@1.0.0 has no archive in this run",
     ]);
     // The execution copy changes the candidate's resolved line alone.
-    const execution = transport(lockfile, sources);
+    const { text: execution, changed } = transport(lockfile, sources);
+    assert.equal(changed, 1);
     const canonical = readFileSync(lockfile, "utf8");
     assert(resolvedOnly(canonical, execution, 1));
     assert(!resolvedOnly(canonical, execution, 0));
     assert(!resolvedOnly(canonical, `${execution}x`, 1));
     assert.match(execution, /resolved "file:\/archives\/candidate\.tgz"/);
+    // Read through another registry, every other entry is at its origin.
+    const origin = "http://127.0.0.1:1";
+    const moved = transport(lockfile, sources, origin);
+    assert.equal(moved.changed, 9);
+    assert(resolvedOnly(canonical, moved.text, 9, origin));
+    assert(!resolvedOnly(canonical, moved.text, 9));
+    assert.match(
+      moved.text,
+      /resolved "http:\/\/127\.0\.0\.1:1\/@blossm\/same\//,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -29,7 +29,7 @@
     "minor": "lerna version minor",
     "major": "lerna version major",
     "check-packages": "yarn runtime:check && yarn workspace:check && yarn lint && yarn test",
-    "lerna-publish": "lerna publish -y from-package && yarn check:archives:registry",
+    "release:publish": "node tools/publish_bundle.js && yarn check:archives:registry",
     "format": "prettier --write .",
     "runtime:check": "node tools/runtime.js",
     "runtime:sync": "node tools/runtime.js --write",
