@@ -544,7 +544,8 @@ export const judgeGraph = (top, { edges }) => {
 // The import proves its whole module graph loads; an error that is not a
 // refused connection fails it, as does an aggregate holding anything else.
 // A start left waiting on a refused connection ends with its top-level
-// await unsettled, which is no failure of the graph. Each branch a choosing
+// await unsettled, which is no failure of the graph; a branch left so
+// fails. Each branch a choosing
 // import could take is imported beside the entrypoint, all at once, so
 // neither a refusal nor a wait in one keeps another from being judged.
 const importBuild = `${denyNetwork}
@@ -562,10 +563,18 @@ const refused = (error) => {
 };
 process.on("uncaughtException", refused);
 process.on("unhandledRejection", refused);
+// Each branch must settle, loaded or refused: only the entrypoint may be
+// left waiting on a refused connection.
+const unsettled = new Set(process.argv.slice(2));
 process.on("exit", (code) => {
-  if (code != 13 || !connections) return;
-  console.log(JSON.stringify({ refused: connections }));
-  process.exitCode = 0;
+  if (code != 13) return;
+  if (unsettled.size) {
+    console.error(\`Never settled: \${[...unsettled].join(", ")}\`);
+    process.exitCode = 1;
+  } else if (connections) {
+    console.log(JSON.stringify({ refused: connections }));
+    process.exitCode = 0;
+  }
 });
 await Promise.all([
   import(process.argv[1]).then(
@@ -573,7 +582,11 @@ await Promise.all([
       assert(Object.keys(entry).length > 0, "The entrypoint exports nothing."),
     refused,
   ),
-  ...process.argv.slice(2).map((branch) => import(branch).catch(refused)),
+  ...[...unsettled].map((branch) =>
+    import(branch)
+      .catch(refused)
+      .finally(() => unsettled.delete(branch)),
+  ),
 ]);
 await new Promise(setImmediate);
 console.log(JSON.stringify({ refused: connections }));
