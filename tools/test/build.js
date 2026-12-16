@@ -21,11 +21,13 @@ test("ordinary CI verifies frozen dependencies without release authority", () =>
     scripts["check-packages"],
     "yarn runtime:check && yarn workspace:check && yarn lint && yarn test",
   );
-  // Candidate archives gate versioning; the published ones gate declaring
-  // a release usable.
+  // Candidate archives are checked once Lerna has rewritten the versions,
+  // before the commit and tag; the published ones gate declaring a release
+  // usable.
+  assert.equal(scripts.preversion, "yarn test");
   assert.equal(
-    scripts.preversion,
-    "yarn test && yarn check:archives:candidate",
+    scripts.version,
+    "yarn check:archives:candidate && auto-changelog && git add CHANGELOG.md",
   );
   assert.equal(
     scripts["lerna-publish"],

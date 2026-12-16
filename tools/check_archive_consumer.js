@@ -16,7 +16,7 @@
 // `gcloud` that answers from the CLI's project stand-in and copies a
 // submitted build instead of sending it. Nothing reaches a cloud provider.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync,
@@ -78,7 +78,8 @@ const starters = {
 
 // How many outbound connections a build's start attempts as it is
 // imported, each refused: its database, or the metadata server for a
-// token. More than this fails: a new reach on start is to be looked at.
+// token. Any other count fails, zero included: a start that stops reaching
+// for its database has lost something, and a new reach is to be looked at.
 export const expectedRefusals = {
   "command-gateway scaffold": 3,
   "command-gateway starter": 3,
@@ -100,23 +101,64 @@ const builtin = (specifier) =>
 const bare = (specifier) =>
   !/^(\.|\/|#|[a-z]+:)/.test(specifier) && !builtin(specifier);
 
-// The specifiers a module names with a literal string.
-// ponytail: regular expressions, not a parser; a computed import or one
-// written inside a comment is missed or caught as named. A parser if either
-// ever hides a missing file.
+// The specifiers a module names: each literal, and both targets of an
+// import that chooses between two literals, as a store chooses its local or
+// cloud clients. Both are judged, whichever one a run would load.
+// ponytail: regular expressions, not a parser; an import inside a comment
+// is caught as named. A parser if that ever hides a missing file.
+const ternary =
+  /\bimport\s*\(\s*[^?,()]*\?\s*["']([^"'\n]+)["']\s*:\s*["']([^"'\n]+)["']\s*\)/g;
 const specifierPatterns = [
   /\bimport\s*(?:[\w*${}\s,]+?\s*from\s*)?["']([^"'\n]+)["']/g,
   /\bexport\s*(?:\*(?:\s*as\s+\w+)?|\{[^}]*\})\s*from\s*["']([^"'\n]+)["']/g,
   /\bimport\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
+  ternary,
   /\brequire\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
 ];
 export const specifiers = (source) => [
   ...new Set(
     specifierPatterns.flatMap((pattern) =>
-      [...source.matchAll(pattern)].map(([, specifier]) => specifier),
+      [...source.matchAll(pattern)].flatMap((match) =>
+        match.slice(1).filter(Boolean),
+      ),
     ),
   ),
 ];
+// A procedure's optional files, each named by a literal
+// `new URL("./<file>", import.meta.url)`: judged where present, since an
+// absent one is a hook the procedure does not use.
+export const optionalFiles = (source) => [
+  ...new Set(
+    [
+      ...source.matchAll(
+        /\bnew URL\(\s*["']([^"'\n]+\.js)["']\s*,\s*import\.meta\.url\s*\)/g,
+      ),
+    ].map(([, file]) => file),
+  ),
+];
+
+// The imports whose target no literal names, which nothing here can judge:
+// each fails the gate until it is written as one of the forms above. The
+// two that load an optional file are judged through the literal URL that
+// names it: the shared loader, given it by every caller, and a test that
+// names its own.
+const optionalLoader = (file, source, argument) =>
+  (basename(file) == "optional_import.js" && argument == "url") ||
+  (argument == "filename.href" &&
+    /\bconst filename = new URL\(\s*["'][^"'\n]+["']\s*,\s*import\.meta\.url\s*\)/.test(
+      source,
+    ));
+export const computed = (source, file = "") => {
+  const chosen = new Set(
+    [...source.matchAll(ternary)].map(({ index }) => index),
+  );
+  return [...source.matchAll(/\bimport\s*\(\s*(?!["'])([^)]*)\)/g)]
+    .filter(({ index }) => !chosen.has(index))
+    .filter(([, argument]) => !optionalLoader(file, source, argument.trim()))
+    .map(({ index }) =>
+      source.slice(index, source.indexOf("\n", index)).trim(),
+    );
+};
 
 // The manifest that owns a file: the nearest one with a name, or the build
 // itself, whose generated manifest has none.
@@ -132,7 +174,6 @@ const declared = (manifest) => ({
   ...manifest.dependencies,
   ...manifest.optionalDependencies,
   ...manifest.peerDependencies,
-  ...(!manifest.name && manifest.devDependencies),
 });
 
 // Run in the build's own environment with --experimental-import-meta-resolve:
@@ -159,7 +200,19 @@ const resolveGraph = (top) => {
   const edges = [];
   while (queue.length) {
     const file = queue.shift();
-    for (const specifier of specifiers(readFileSync(file, "utf8"))) {
+    const source = readFileSync(file, "utf8");
+    for (const call of computed(source, file))
+      edges.push({ file, computed: call });
+    for (const optional of optionalFiles(source)) {
+      const resolved = fileURLToPath(new URL(optional, pathToFileURL(file)));
+      if (!existsSync(resolved)) continue;
+      edges.push({ file, specifier: optional, resolved, error: null });
+      if (!seen.has(resolved)) {
+        seen.add(resolved);
+        queue.push(resolved);
+      }
+    }
+    for (const specifier of specifiers(source)) {
       if (builtin(specifier)) continue;
       let resolved = null;
       let error = null;
@@ -223,9 +276,14 @@ export const judgeGraph = (top, { edges }) => {
   const unresolved = [];
   const undeclared = [];
   const outside = [];
+  const unjudged = [];
   const reached = new Map();
-  for (const { file, specifier, resolved, error } of edges) {
+  for (const { file, specifier, resolved, error, computed } of edges) {
     const at = relative(top, file);
+    if (computed) {
+      unjudged.push(`${at}: ${computed}`);
+      continue;
+    }
     if (!resolved) {
       unresolved.push(`${at}: ${specifier} (${error})`);
       continue;
@@ -233,8 +291,14 @@ export const judgeGraph = (top, { edges }) => {
     if (!bare(specifier)) continue;
     const name = packageOf(specifier);
     const owner = ownerOf(file, top);
-    if (name != owner.manifest.name && !(name in declared(owner.manifest)))
-      undeclared.push(`${relative(top, owner.dir) || "."}: ${name}`);
+    // The generated manifest's declarations are the generator's to prove,
+    // by its own tests; here only installed packages are held to theirs.
+    if (
+      owner.manifest.name &&
+      name != owner.manifest.name &&
+      !(name in declared(owner.manifest))
+    )
+      undeclared.push(`${relative(top, owner.dir)}: ${name}`);
     if (!name.startsWith("@blossm/")) continue;
     const dir = ownerOf(resolved, top).dir;
     if (!resolved.startsWith(modules) || realpathSync(resolved) != resolved)
@@ -245,6 +309,7 @@ export const judgeGraph = (top, { edges }) => {
     unresolved: [...new Set(unresolved)].sort(),
     undeclared: [...new Set(undeclared)].sort(),
     outside: [...new Set(outside)].sort(),
+    unjudged: [...new Set(unjudged)].sort(),
     reached: Object.fromEntries([...reached].sort()),
   };
 };
@@ -256,8 +321,12 @@ export const judgeGraph = (top, { edges }) => {
 // ends with its top-level await unsettled, which is no failure of the
 // graph.
 const importBuild = `${denyNetwork}
+const isRefusal = (error) =>
+  refusals.has(error) ||
+  refusals.has(error?.cause) ||
+  (error?.errors ?? []).some((each) => refusals.has(each));
 const refused = (error) => {
-  if (!connections) {
+  if (!isRefusal(error)) {
     console.error(error);
     process.exit(1);
   }
@@ -433,20 +502,37 @@ const tools = (box) => {
 const yarn = ({ env }, args, cwd) =>
   ok(run(join(env.PATH, "yarn"), args, { cwd, env }), `yarn ${args.join(" ")}`);
 
+// Every file of the checkout's source, as path, size and modification
+// time: read from the filesystem, since a CI source snapshot has no Git.
+const sourceFiles = (dir = root) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory())
+      return [".git", ".nx", "node_modules"].includes(entry.name)
+        ? []
+        : sourceFiles(path);
+    const { size, mtimeMs } = statSync(path);
+    return [`${relative(root, path)} ${size} ${mtimeMs}`];
+  });
+
+// Every named package of the workspace, by name.
+export const workspacePackages = () =>
+  new Map(
+    sourceFiles(join(root, "packages"))
+      .map((line) => line.split(" ")[0])
+      .filter((file) => basename(file) == "package.json")
+      .map((file) => ({
+        dir: join(root, dirname(file)),
+        manifest: readJson(join(root, file)),
+      }))
+      .filter(({ manifest }) => manifest.name)
+      .map((found) => [found.manifest.name, found]),
+  );
+
 // Candidate mode's closure: the CLI's runtime dependencies and every
 // generated base manifest's, followed through the workspace manifests.
 const closure = () => {
-  const files = execFileSync("git", ["-C", root, "ls-files", "-z"], {
-    encoding: "utf8",
-  })
-    .split("\0")
-    .filter((file) => file.endsWith("package.json"));
-  const local = new Map(
-    files.map((file) => {
-      const manifest = readJson(join(root, file));
-      return [manifest.name, { dir: join(root, dirname(file)), manifest }];
-    }),
-  );
+  const local = workspacePackages();
   const bases = globSync("**/deploy/src/base_config.json", {
     cwd: join(cliDir, "src"),
   }).map((file) => readJson(join(cliDir, "src", file)));
@@ -472,17 +558,10 @@ const closure = () => {
   return [...names].sort().map((name) => ({ name, ...local.get(name) }));
 };
 
-const gitStatus = () =>
-  execFileSync(
-    "git",
-    ["-C", root, "status", "--porcelain", "--untracked-files=all"],
-    { encoding: "utf8" },
-  );
-
 // Packs the closure into the archives directory, refusing a pack that
 // changes the checkout.
 const packCandidates = (box) => {
-  const before = gitStatus();
+  const before = sourceFiles().sort().join("\n");
   const packages = closure();
   const packed = JSON.parse(
     npm(
@@ -497,7 +576,11 @@ const packCandidates = (box) => {
       box.at.archives,
     ).stdout,
   );
-  assert.equal(gitStatus(), before, "Packing changed the checkout.");
+  assert.equal(
+    sourceFiles().sort().join("\n"),
+    before,
+    "Packing changed the checkout.",
+  );
   return packed.map(({ name, version, filename, entryCount, integrity }) => {
     const file = join(box.at.archives, filename);
     assert.equal(sha512(file), integrity, `${name}: packed integrity`);
@@ -516,22 +599,30 @@ export const lockedBlossm = (lockfile) =>
   readFileSync(lockfile, "utf8")
     .split(/\n\n/)
     .filter((block) => /^"?@blossm\//m.test(block))
-    .map((block) => ({
-      name: packageOf(block.match(/^"?(@blossm\/[^@"\s]+)/m)[1]),
-      version: block.match(/^\s+version "([^"]+)"/m)?.[1],
-      resolved: block.match(/^\s+resolved "([^"]+)"/m)?.[1],
-      integrity: block.match(/^\s+integrity (\S+)/m)?.[1] ?? null,
-    }));
+    .map((block) => {
+      const resolved = block.match(/^\s+resolved "([^"]+)"/m)?.[1];
+      // Yarn writes a local archive relative to the lockfile.
+      const local = resolved?.match(/^file:([^#]+)(#.*)?$/);
+      return {
+        name: packageOf(block.match(/^"?(@blossm\/[^@"\s]+)/m)[1]),
+        version: block.match(/^\s+version "([^"]+)"/m)?.[1],
+        resolved: local
+          ? `file:${resolve(dirname(lockfile), local[1])}${local[2] ?? ""}`
+          : resolved,
+        integrity: block.match(/^\s+integrity (\S+)/m)?.[1] ?? null,
+      };
+    });
 
-// The consumer an operator would have: the CLI archive installed outside
-// any workspace with install scripts off.
-const installConsumer = (box, cliArchive, overrides) => {
+// The consumer an operator would have: the CLI installed outside any
+// workspace with install scripts off, from its archive or, in registry
+// mode, through Yarn's own registry path by its exact version.
+const installConsumer = (box, cli, overrides) => {
   const consumer = box.at.consumer;
   writeFileSync(
     join(consumer, "package.json"),
     JSON.stringify({
       private: true,
-      dependencies: { "@blossm/cli": `file:${cliArchive}` },
+      dependencies: { "@blossm/cli": cli },
       ...(overrides && { resolutions: overrides }),
     }),
   );
@@ -764,32 +855,84 @@ const generate = (box, consumer, builds, overrides) => {
           ),
         };
       }
-      return results;
+      const matrix = {
+        kinds: new Set(builds.map(({ kind }) => kind)).size,
+        builds: builds.length,
+        consumers: serviceNetwork.redis.consumers,
+        gateways,
+      };
+      return { results, matrix };
     },
   );
 };
 
-export const failures = (report) => {
+// Where a locked @blossm package came from, against what the run allows:
+// in candidate mode, only the archives this run packed; in registry mode,
+// only the version the release's workspace manifest names.
+export const provenance = (label, { name, version, resolved }, run) => {
+  if (run.mode == "candidate") {
+    const file = resolved?.startsWith("file:")
+      ? resolved.slice("file:".length).replace(/#.*$/, "")
+      : null;
+    if (!run.packed.includes(file))
+      return [
+        `${label}: ${name} is not from this run's archives but from ${file ? "another source" : "the registry"}`,
+      ];
+  } else if (run.versions) {
+    if (!run.versions[name])
+      return [`${label}: ${name} has no workspace source`];
+    if (run.versions[name] != version)
+      return [
+        `${label}: ${name} ${version} is not the release's ${run.versions[name]}`,
+      ];
+  }
+  return [];
+};
+
+// Every way a run fails. `report` holds the mode, each build's inspection
+// by label, the consumer's lock, the archives with their integrity, what
+// provenance is held to and the size of the matrix.
+export const failures = (report, expected = expectedRefusals) => {
   const found = [];
-  for (const [kind, build] of Object.entries(report.kinds)) {
-    for (const key of ["unresolved", "undeclared", "outside"])
-      for (const item of build[key]) found.push(`${kind}: ${key} ${item}`);
+  for (const { name, integrity } of report.archives ?? [])
+    if (integrity != "match")
+      found.push(`${name}: archive integrity ${integrity}`);
+  if (report.matrix) {
+    const { matrix } = report;
+    for (const [what, size, wanted] of [
+      ["kinds", matrix.kinds, 10],
+      ["builds", matrix.builds, 16],
+      ["Redis consumers", matrix.consumers.length, 6],
+      ["gateways", matrix.gateways.length, 3],
+    ])
+      if (size != wanted) found.push(`matrix: ${size} ${what}, not ${wanted}`);
+    for (const kind of [...matrix.consumers, ...matrix.gateways])
+      if (!kinds.includes(kind))
+        found.push(`matrix: ${kind} is not a kind generated`);
+  }
+  for (const entry of report.consumer?.locked ?? [])
+    found.push(...provenance("consumer", entry, report));
+  for (const [label, build] of Object.entries(report.kinds)) {
+    for (const key of ["unresolved", "undeclared", "outside", "unjudged"])
+      for (const item of build[key]) found.push(`${label}: ${key} ${item}`);
     if (build.imported != "pass")
-      found.push(`${kind}: import ${build.imported}`);
-    else if (build.refused > (expectedRefusals[kind] ?? 0))
+      found.push(`${label}: import ${build.imported}`);
+    else if (build.refused != (expected[label] ?? 0))
       found.push(
-        `${kind}: its start reached for the network ${build.refused} times, more than the ${expectedRefusals[kind] ?? 0} expected`,
+        `${label}: its start reached for the network ${build.refused} times, not the ${expected[label] ?? 0} recorded`,
       );
     for (const [name, version] of Object.entries(build.needs))
-      if (version == "MISSING") found.push(`${kind}: ${name} not reached`);
-    for (const { name, resolved } of build.locked)
-      if (report.mode == "candidate" && !resolved?.startsWith("file:"))
-        found.push(`${kind}: ${name} resolved from the registry`);
+      if (version == "MISSING") found.push(`${label}: ${name} not reached`);
+    for (const entry of build.locked)
+      found.push(...provenance(label, entry, report));
   }
-  // One version of a package has one integrity across every build.
+  // One version of a package has one integrity across every lock.
   const seen = new Map();
-  for (const build of Object.values(report.kinds))
-    for (const { name, version, integrity } of build.locked) {
+  for (const locked of [
+    report.consumer?.locked ?? [],
+    ...Object.values(report.kinds).map(({ locked }) => locked),
+  ])
+    for (const { name, version, integrity } of locked) {
       const key = `${name}@${version}`;
       if (seen.has(key) && seen.get(key) != integrity)
         found.push(`${key}: locked with two integrities`);
@@ -803,47 +946,77 @@ const check = async (mode, { version, report: reportFile }) => {
   const box = sandbox();
   try {
     const yarnVersion = tools(box);
-    let cliArchive, overrides, archives;
+    const workspace = workspacePackages();
+    let cliSpec, overrides, archives, packed, versions, published;
     if (mode == "registry") {
-      const [packed] = JSON.parse(
+      // npm fetches the archive to compare with the registry's integrity;
+      // the consumer then gets the CLI through Yarn's own registry path.
+      const [cliPack] = JSON.parse(
         npm(box, ["pack", `@blossm/cli@${version}`, "--json"], box.at.archives)
           .stdout,
       );
-      cliArchive = join(box.at.archives, packed.filename);
-      const published = JSON.parse(
+      assert.equal(cliPack.version, version);
+      published = JSON.parse(
         npm(
           box,
           ["view", `@blossm/cli@${version}`, "dist", "--json"],
           box.at.archives,
         ).stdout,
-      );
+      ).integrity;
       archives = [
         {
-          name: packed.name,
-          version: packed.version,
-          files: packed.entryCount,
+          name: cliPack.name,
+          version: cliPack.version,
+          files: cliPack.entryCount,
           integrity:
-            sha512(cliArchive) == published.integrity ? "match" : "MISMATCH",
+            sha512(join(box.at.archives, cliPack.filename)) == published
+              ? "match"
+              : "MISMATCH",
         },
       ];
-      assert.equal(packed.version, version);
+      cliSpec = version;
+      // The release is the workspace as versioned: every locked @blossm
+      // package must be the version its manifest names. Another version
+      // of the CLI is checked without that map.
+      versions =
+        version == workspace.get("@blossm/cli").manifest.version
+          ? Object.fromEntries(
+              [...workspace].map(([name, { manifest }]) => [
+                name,
+                manifest.version,
+              ]),
+            )
+          : null;
     } else {
-      const packed = packCandidates(box);
-      cliArchive = packed.find(({ name }) => name == "@blossm/cli").file;
-      overrides = resolutions(packed);
-      archives = packed.map(({ name, version, files }) => ({
+      const candidates = packCandidates(box);
+      cliSpec = `file:${candidates.find(({ name }) => name == "@blossm/cli").file}`;
+      overrides = resolutions(candidates);
+      packed = candidates.map(({ file }) => file);
+      archives = candidates.map(({ name, version, files }) => ({
         name,
         version,
         files,
         integrity: "match",
       }));
     }
-    const consumer = installConsumer(box, cliArchive, overrides);
+    const consumer = installConsumer(box, cliSpec, overrides);
+    const consumerLocked = lockedBlossm(join(box.at.consumer, "yarn.lock"));
+    if (mode == "registry") {
+      const cliLocked = consumerLocked.find(
+        ({ name }) => name == "@blossm/cli",
+      );
+      if (cliLocked?.integrity != published) archives[0].integrity = "MISMATCH";
+    }
     const cli = readJson(join(consumer.installed, "package.json"));
     const { stand, profiles } = await initProfiles(box, consumer);
     checkAndPlan(box, consumer, stand, profiles);
     const builds = prepareSatellite(box, consumer, stand);
-    const kindsReport = await generate(box, consumer, builds, overrides);
+    const { results: kindsReport, matrix } = await generate(
+      box,
+      consumer,
+      builds,
+      overrides,
+    );
     const asked = readFileSync(box.env.STAND_IN_ASKED, "utf8")
       .trim()
       .split("\n");
@@ -855,11 +1028,12 @@ const check = async (mode, { version, report: reportFile }) => {
       archives,
       consumer: {
         blossm: Object.fromEntries(
-          lockedBlossm(join(box.at.consumer, "yarn.lock")).map(
-            ({ name, version }) => [name, version],
-          ),
+          consumerLocked.map(({ name, version }) => [name, version]),
         ),
       },
+      matrix,
+      versionMap:
+        mode == "registry" ? (versions ? "checked" : "skipped") : null,
       profiles,
       gcloud: {
         asked: asked.length,
@@ -877,6 +1051,7 @@ const check = async (mode, { version, report: reportFile }) => {
             unresolved: build.unresolved,
             undeclared: build.undeclared,
             outside: build.outside,
+            unjudged: build.unjudged,
             imported: build.imported,
             refused: build.refused,
             locked: build.locked.map(({ name, version, resolved }) => ({
@@ -888,10 +1063,18 @@ const check = async (mode, { version, report: reportFile }) => {
         ]),
       ),
     };
-    const found = failures({ mode, kinds: kindsReport });
+    const found = failures({
+      mode,
+      archives,
+      matrix,
+      packed,
+      versions,
+      consumer: { locked: consumerLocked },
+      kinds: kindsReport,
+    });
     report.failures = found;
-    // Known limit: files a build holds but never runs are not held to
-    // resolving, and are named here.
+    // Known limit: a file of the build that nothing the build runs
+    // reaches is not judged; its unresolved literal imports are listed.
     report.unusedUnresolved = Object.fromEntries(
       Object.entries(kindsReport)
         .filter(([, build]) => build.unused.length)
