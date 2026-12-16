@@ -3,6 +3,8 @@ import arg from "arg";
 import inquirer from "inquirer";
 import chalk from "chalk";
 
+import { UnknownFlag } from "./unknown_flag.js";
+
 const { red } = chalk;
 
 const { prompt } = inquirer;
@@ -71,6 +73,10 @@ const parseArgs = async (
         permissive,
       },
     );
+
+    // A router passes the flags it does not know on, but a word that starts
+    // with a dash is never what it chooses: it is refused by its name.
+    if (args._[0]?.[0] == "-") throw new UnknownFlag(args._[0].split("=")[0]);
 
     for (const flag of flags) flag.value = await flagValue(flag, args);
 

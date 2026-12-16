@@ -203,4 +203,55 @@ describe("CLI asynchronous dispatch", () => {
         fs.rmSync(directory, { recursive: true, force: true });
       }
     });
+
+  // No word that starts with a dash is ever the domain or the action: each
+  // router refuses it by name before choosing anything.
+  for (const router of [
+    [],
+    ...[
+      "command",
+      "projection",
+      "event-store",
+      "view-store",
+      "command-gateway",
+      "view-gateway",
+      "fact-gateway",
+      "job",
+      "fact",
+      "view-composite",
+      "project",
+      "secret",
+      "queue",
+      "roles",
+    ].map((word) => [word]),
+  ])
+    for (const flag of ["--typo", "-x"])
+      it(`refuses ${flag} where blossm ${[...router, ""].join(" ")}chooses, by name and before reading anything`, () => {
+        const directory = fs.mkdtempSync(
+          path.join(os.tmpdir(), "blossm-router-"),
+        );
+        try {
+          const secret = "s3cr3t-token-value";
+          const result = spawnSync(
+            process.execPath,
+            [
+              path.join(cliDir, "blossm/bin/blossm"),
+              ...router,
+              flag,
+              secret,
+              ".",
+            ],
+            { cwd: directory, encoding: "utf8", env: { PATH: "" } },
+          );
+          assert.strictEqual(result.status, 1, result.stderr);
+          assert.strictEqual(
+            result.stderr,
+            `🌸 unknown or unexpected option: ${flag} error\n`,
+          );
+          assert(!result.stdout.includes(secret));
+          assert.deepStrictEqual(fs.readdirSync(directory), []);
+        } finally {
+          fs.rmSync(directory, { recursive: true, force: true });
+        }
+      });
 });

@@ -1,5 +1,6 @@
 import assert from "assert";
 import arg from "arg";
+import { UnknownFlag } from "../../utils/normalize_cli/unknown_flag.js";
 import { load } from "./load.js";
 
 const fixture = async () => {
@@ -7,6 +8,7 @@ const fixture = async () => {
   let prompts = 0;
   const normalize = await load("utils/normalize_cli/index.js", {
     arg,
+    UnknownFlag,
     roboSay: (value) => value,
     chalk: { red: { bold: (value) => value } },
     inquirer: {
@@ -185,6 +187,21 @@ describe("unknown flags", () => {
       assert.match(message, /unknown or unexpected option: (--typo|-q)$/);
       assert.doesNotMatch(message, /value/);
     });
+
+  it("are never what a router chooses: one there is refused by its name", async () => {
+    const test = await fixture();
+    await assert.rejects(
+      test.normalize({
+        entrypointType: "action",
+        permissive: true,
+        choices: ["deploy"],
+        args: ["--typo=value", "deploy"],
+      }),
+      /exit 1/,
+    );
+    const [[message]] = test.messages;
+    assert.equal(message, "unknown or unexpected option: --typo");
+  });
 
   it("are passed on by a router to the command it chooses", async () => {
     const test = await fixture();

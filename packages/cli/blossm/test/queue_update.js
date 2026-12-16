@@ -2,6 +2,7 @@ import { runtimeAccount } from "../../utils/merge_cli_template/src/deployment_co
 import arg from "arg";
 import assert from "assert";
 import path from "path";
+import { UnknownFlag } from "../../utils/normalize_cli/unknown_flag.js";
 import { load } from "./load.js";
 import queueSettings from "../../utils/merge_cli_template/src/write_build/steps/queue_settings.js";
 import jobBuild from "../../utils/merge_cli_template/src/write_build/job.js";
@@ -133,6 +134,7 @@ describe("Generated build steps", () => {
       const refused = [];
       const normalize = await load("utils/normalize_cli/index.js", {
         arg,
+        UnknownFlag,
         roboSay: (value) => value,
         chalk: { red: { bold: (value) => value } },
         inquirer: {},
