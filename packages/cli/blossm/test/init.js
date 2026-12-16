@@ -63,9 +63,11 @@ const roots = [];
 const init = (args, { existing } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-init-"));
   roots.push(root);
-  if (existing) {
+  // A folder already there: empty when `existing` is "", else holding it.
+  if (existing != undefined) {
     fs.mkdirSync(path.join(root, "starter"));
-    fs.writeFileSync(path.join(root, "starter", existing), "kept");
+    if (existing)
+      fs.writeFileSync(path.join(root, "starter", existing), "kept");
   }
   const result = spawnSync(
     process.execPath,
@@ -450,6 +452,24 @@ runtimeServiceAccounts:
       assert.deepEqual(fs.readdirSync(root), []);
     });
 
+    it("refuses a folder that holds anything, and leaves it as it was", () => {
+      const dir = started("core");
+      const at = path.join(dir, "services/added");
+      fs.mkdirSync(at);
+      fs.writeFileSync(path.join(at, "blossm.yaml"), "kept");
+      const result = scaffold(path.join(dir, "services"), "command", "added");
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(
+        result.stderr,
+        /added is already there and is not an empty folder: init writes only into a new or empty folder, and wrote nothing\./,
+      );
+      assert.deepEqual(fs.readdirSync(at), ["blossm.yaml"]);
+      assert.equal(
+        fs.readFileSync(path.join(at, "blossm.yaml"), "utf8"),
+        "kept",
+      );
+    });
+
     it("refuses a flag it does not have, and nothing is written", () => {
       const dir = started("core");
       const result = scaffold(path.join(dir, "services"), "command", [
@@ -475,6 +495,26 @@ runtimeServiceAccounts:
           file,
         );
     });
+  });
+
+  it("refuses a folder that holds anything, and leaves it as it was", () => {
+    const result = init(flags("core"), { existing: "mine.txt" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(
+      result.stderr,
+      /starter is already there and is not an empty folder: init writes only into a new or empty folder, and wrote nothing\./,
+    );
+    assert.deepEqual(fs.readdirSync(result.dir), ["mine.txt"]);
+    assert.equal(
+      fs.readFileSync(path.join(result.dir, "mine.txt"), "utf8"),
+      "kept",
+    );
+  });
+
+  it("writes into an empty folder that is already there", () => {
+    const result = init(flags("core"), { existing: "" });
+    assert.equal(result.status, 0, result.stderr);
+    assert(fs.existsSync(path.join(result.dir, "config.yaml")));
   });
 
   it("refuses a flag it does not have, writes nothing and removes nothing", () => {

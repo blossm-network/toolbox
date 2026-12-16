@@ -1,8 +1,7 @@
 import fs from "fs-extra";
 import path from "path";
-import inquirer from "inquirer";
 import normalize from "@blossm/normalize-cli";
-import roboSay from "@blossm/robo-say";
+import destination from "@blossm/init-cli-template/destination.js";
 import runtimeIdentity from "@blossm/init-cli-template/runtime_identity.js";
 import { fileURLToPath } from "url";
 import { dirname } from "path";
@@ -12,8 +11,6 @@ import validate from "./input.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-
-const { prompt } = inquirer;
 
 // The starter's procedures. A core's own services are not in the starter,
 // so it holds no projection: a core's projection pushes each update through
@@ -42,29 +39,8 @@ const create = async (input) => {
   // Before the target is looked at, let alone replaced.
   validate(input, written);
 
-  const blossmDir = path.resolve(process.cwd(), input.dir || "");
-
-  //If there's already a directory in the intended location, ask if it should be overwritten.
-  if (fs.existsSync(blossmDir) && input.dir) {
-    const { flag } = await prompt({
-      type: "Boolean",
-      name: "flag",
-      default: true,
-      message: roboSay(
-        "There's already a directory here. Do you really want to overwrite it?",
-      ),
-    });
-
-    if (!flag) {
-      console.log(roboSay("Got it. I left everything untouched."));
-      process.exit(1);
-    }
-  }
-
-  if (input.dir) {
-    fs.removeSync(blossmDir);
-    fs.mkdirSync(blossmDir);
-  }
+  const blossmDir = path.resolve(process.cwd(), input.dir);
+  destination(blossmDir, input.dir);
 
   fs.writeFileSync(path.resolve(blossmDir, "config.yaml"), config(input));
   for (const part of ["services", "views"])
