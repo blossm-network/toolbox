@@ -165,3 +165,36 @@ it("retains the generic diagnostic when a custom flag parser throws no Error", a
     ),
   );
 });
+
+describe("unknown flags", () => {
+  const env = { name: "env", short: "e", type: String };
+  for (const typed of [["--typo", "value"], ["--typo=value"], ["-q"]])
+    it(`refuses ${typed.join(" ")} by its name alone, before any prompt`, async () => {
+      const test = await fixture();
+      await assert.rejects(
+        test.normalize({
+          entrypointType: "path",
+          entrypointDefault: ".",
+          args: [".", ...typed, "-e", "development"],
+          flags: [env],
+        }),
+        /exit 1/,
+      );
+      assert.equal(test.promptCount(), 0);
+      const [[message]] = test.messages;
+      assert.match(message, /unknown or unexpected option: (--typo|-q)$/);
+      assert.doesNotMatch(message, /value/);
+    });
+
+  it("are passed on by a router to the command it chooses", async () => {
+    const test = await fixture();
+    const result = await test.normalize({
+      entrypointType: "action",
+      permissive: true,
+      choices: ["deploy"],
+      args: ["deploy", "--typo=value", "-e", "development"],
+    });
+    assert.equal(result.action, "deploy");
+    assert.deepEqual(result.args, ["--typo=value", "-e", "development"]);
+  });
+});

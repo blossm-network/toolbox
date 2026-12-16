@@ -49,7 +49,7 @@ const flagValue = async (flag, args) => {
 
 const parseArgs = async (
   rawArgs,
-  { permissive = true, flags = [], entrypointDefault } = {},
+  { permissive = false, flags = [], entrypointDefault } = {},
 ) => {
   const flagArgs = flags.reduce((map, flag) => {
     return {
@@ -142,8 +142,10 @@ const format = (options, { entrypointType } = {}) => {
   return options;
 };
 
-// A router passes the words after its entrypoint on to the command it
-// chooses, so it is `permissive`: a flag it does not know is that command's.
+// A flag the command does not have is refused, by its name alone: what was
+// typed after it can be an address. A router passes the words after its
+// entrypoint on to the command it chooses, so it is `permissive`: a flag it
+// does not know is that command's to refuse.
 export default async ({
   entrypointType,
   entrypointDefault,

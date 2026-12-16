@@ -366,7 +366,7 @@ runtimeServiceAccounts:
     const scaffold = (cwd, kind, name) =>
       spawnSync(
         process.execPath,
-        [path.join(cliDir, "blossm/bin/blossm"), kind, "init", name],
+        [path.join(cliDir, "blossm/bin/blossm"), kind, "init", name].flat(),
         { cwd, encoding: "utf8", env: { PATH: "" } },
       );
     for (const kind of [
@@ -417,7 +417,13 @@ runtimeServiceAccounts:
         ["1bird", "p-1bird-11e506"],
         ["---", names.runtimeIdentity("services/---")],
       ]) {
-        const result = scaffold(path.join(dir, "services"), "command", folder);
+        // A folder that starts with a dash is typed as a path, or it would
+        // be read as a flag.
+        const result = scaffold(
+          path.join(dir, "services"),
+          "command",
+          `./${folder}`,
+        );
         assert.equal(result.status, 0, result.stderr);
         assert.match(name, /^p-/);
         const at = `services/${folder}`;
@@ -444,6 +450,21 @@ runtimeServiceAccounts:
       assert.deepEqual(fs.readdirSync(root), []);
     });
 
+    it("refuses a flag it does not have, and nothing is written", () => {
+      const dir = started("core");
+      const result = scaffold(path.join(dir, "services"), "command", [
+        "added",
+        "--typo=value",
+      ]);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(
+        result.stderr,
+        /unknown or unexpected option: --typo error\n/,
+      );
+      assert.doesNotMatch(result.stderr, /value/);
+      assert(!fs.existsSync(path.join(dir, "services/added")));
+    });
+
     it("has no template that names a database library", () => {
       for (const file of fs.globSync("**/template*/**/blossm.yaml", {
         cwd: path.join(cliDir, "blossm/src"),
@@ -454,6 +475,13 @@ runtimeServiceAccounts:
           file,
         );
     });
+  });
+
+  it("refuses a flag it does not have, writes nothing and removes nothing", () => {
+    const fresh = init([...flags("core"), "--typo", "value"]);
+    assert.equal(fresh.status, 1, fresh.stdout);
+    assert.match(fresh.stderr, /unknown or unexpected option: --typo error\n/);
+    assert(!fs.existsSync(fresh.dir));
   });
 
   // Each is refused before the target is looked at: nothing is written, and

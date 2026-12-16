@@ -278,6 +278,8 @@ yarn install --frozen-lockfile
 
 Every `blossm` command is typed as `"$(yarn --silent bin blossm)" ...`, from this directory or any folder inside it. `yarn bin` prints the path of the `blossm` this directory installed, found from any folder inside it, and the command then runs in the folder you typed it in. Where none is installed, `yarn bin` says `Couldn't find a binary named "blossm"` and prints no path, so the command fails and never runs a `blossm` installed elsewhere on the machine. Neither `npx`, which falls back to a global install, nor `yarn blossm`, which runs the CLI from this directory instead of the folder you are in, is used, and this directory's `package.json` holds no script named `blossm`. Where the text below names a command, as `blossm project check`, it is typed this way.
 
+A command refuses a flag it does not have: it names the flag, never what was typed after it, does nothing and exits non-zero. A word that starts with a dash is read as a flag, so a folder named that way is given as a path, such as `./-draft`.
+
 `blossm deploy` and `blossm project` run `gcloud`, and `blossm deploy` submits builds with `gcloud beta builds submit`, so install the Google Cloud CLI and its beta commands (`gcloud components install beta`) on the machine that deploys.
 
 Then initialize the network, in a folder of its own inside this directory. Say what the network is, whether it is its own core or is built around another's, the Google Cloud project and region of the environment you are starting with, and what comes before the network in that environment's hostnames:
