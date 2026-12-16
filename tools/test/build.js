@@ -11,10 +11,24 @@ test("ordinary CI verifies frozen dependencies without release authority", () =>
   assert.match(build, /args: \["install", "--frozen-lockfile"\]/);
   assert.match(build, /args: \["check-packages"\]/);
   assert.match(build, /HUSKY=0/);
+  // The archive gate runs after the package checks, as a step of its own.
+  assert.match(
+    build,
+    /args: \["check-packages"\]\n {2}- name: \$_NODE_IMAGE\n {4}id: archive-consumer\n {4}entrypoint: yarn\n {4}args: \["check:archives:candidate"\]\n/,
+  );
   const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
   assert.equal(
     scripts["check-packages"],
     "yarn runtime:check && yarn workspace:check && yarn lint && yarn test",
   );
-  assert.equal(scripts["lerna-publish"], "lerna publish -y from-package");
+  // Candidate archives gate versioning; the published ones gate declaring
+  // a release usable.
+  assert.equal(
+    scripts.preversion,
+    "yarn test && yarn check:archives:candidate",
+  );
+  assert.equal(
+    scripts["lerna-publish"],
+    "lerna publish -y from-package && yarn check:archives:registry",
+  );
 });
