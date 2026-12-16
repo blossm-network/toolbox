@@ -16,7 +16,7 @@ const fail = (path, expectation, file = "config.yaml") => {
   throw new Error(`${file} ${path} must be ${expectation}.`);
 };
 
-const backends = ["mongodb", "postgres"];
+export const backends = ["mongodb", "postgres"];
 // The procedures that keep data, and where config.yaml names each one's
 // backend and its connections.
 const storeKeys = { "event-store": "eventStore", "view-store": "viewStore" };

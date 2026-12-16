@@ -13,6 +13,17 @@ const deployUrl = pathToFileURL(
   path.join(cliDir, "utils/deploy_cli_template/index.js"),
 ).href;
 
+// The version of a workspace package, by its folder under packages, which a
+// generated manifest names exactly.
+export const workspaceVersion = (dir) =>
+  JSON.parse(
+    fs.readFileSync(path.join(cliDir, "..", dir, "package.json"), "utf8"),
+  ).version;
+
+// A lock of the CLI release, which a generated build installs from.
+export const releaseLock = (file) =>
+  fs.readFileSync(path.join(cliDir, "blossm/src/build_release", file), "utf8");
+
 export const profile = (overrides = {}) => ({
   network: "blossm.network",
   blockSchedule: "0 5 * * *",

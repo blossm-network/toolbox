@@ -7,11 +7,11 @@ domain: some-optional-domain
 service: some-optional-service
 
 #
-# Add dependencies and devDependencies, just like a package.json file.
+# Optionally add dependencies and devDependencies the CLI release does not
+# already name, each at an exact version such as 1.2.3.
 #
+dependencies:
 devDependencies:
-  "chai-datetime": "^1.8.1"
-  "@blossm/datetime": "*"
 
 #don't change
 procedure: job

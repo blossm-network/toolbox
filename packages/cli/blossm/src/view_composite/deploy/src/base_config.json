@@ -1,17 +1,17 @@
 {
   "dependencies": {
-    "@blossm/view-composite": "*",
-    "@blossm/gcp-token": "*",
-    "@blossm/view-store-rpc": "*"
+    "@blossm/gcp-token": "0.0.89",
+    "@blossm/view-composite": "0.0.46",
+    "@blossm/view-store-rpc": "0.0.325"
   },
   "devDependencies": {
-    "chai": "^5.2.0",
-    "mocha": "^11.6.0",
-    "sinon": "^21.0.0",
-    "sinon-chai": "^4.0.0",
-    "chai-datetime": "^1.8.1",
-    "@blossm/view-store-rpc": "*",
-    "@blossm/request": "*",
-    "localenv": "^0.2.2"
+    "@blossm/request": "0.0.70",
+    "@blossm/view-store-rpc": "0.0.325",
+    "chai": "5.3.3",
+    "chai-datetime": "1.8.1",
+    "localenv": "0.2.2",
+    "mocha": "11.8.0",
+    "sinon": "21.1.2",
+    "sinon-chai": "4.0.1"
   }
 }

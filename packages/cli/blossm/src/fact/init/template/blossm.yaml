@@ -7,14 +7,11 @@ domain: some-domain
 service: some-service
 
 #
-# Add dependencies and devDependencies, just like a package.json file.
+# Optionally add dependencies and devDependencies the CLI release does not
+# already name, each at an exact version such as 1.2.3.
 #
 dependencies:
-  "@blossm/event-store-rpc": "*"
-  "@blossm/gcp-token": "*"
-
 devDependencies:
-  "chai-datetime": "^1.8.1"
 
 #
 # The following properties are used for automated testing.

@@ -13,7 +13,8 @@ const fixture = async ({ installed = true, fail, execute } = {}) => {
     console: { error: () => {} },
     path,
     fs: {
-      existsSync: (target) => !target.endsWith("yarn.lock") || installed,
+      // Every build has a lock; an installed one also has its modules.
+      existsSync: (target) => !target.endsWith("node_modules") || installed,
       copyFileSync: () => {},
       removeSync: () => {},
       mkdirSync: () => {},
@@ -39,7 +40,7 @@ describe("CLI local test runner", () => {
     await assert.rejects(test.run(), /subprocess failed/);
     assert.deepStrictEqual(
       test.calls.map(({ args }) => args),
-      [[]]
+      [[]],
     );
   });
   it("fails when either inherited-stdio unit-test subprocess fails", async () => {
@@ -72,7 +73,7 @@ describe("CLI local test runner", () => {
       await test.run();
       assert.deepStrictEqual(
         test.calls.map(({ args }) => args),
-        [...(installed ? [] : [[]]), ["test:base-unit"], ["test:unit"]]
+        [...(installed ? [] : [[]]), ["test:base-unit"], ["test:unit"]],
       );
     }
   });

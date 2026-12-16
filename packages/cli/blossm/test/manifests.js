@@ -79,6 +79,7 @@ describe("CLI and generated manifest contracts", () => {
     const { dependencies: runtime, devDependencies } = packageManifest({
       config: yaml,
       baseConfig: JSON.parse(readFileSync(files["base_config.json"], "utf8")),
+      release: {},
     });
     const all = { ...devDependencies, ...runtime };
     const ignored = files[".dockerignore"]
@@ -149,6 +150,12 @@ describe("CLI and generated manifest contracts", () => {
     const yaml = parse(
       readFileSync(path.join(scaffold, "blossm.yaml"), "utf8"),
     );
+    // What a build of it installs is the CLI release's alone, named in the
+    // kind's base manifest.
+    it(`leaves ${path.relative(src, scaffold)} naming no packages`, () => {
+      assert.equal(yaml.dependencies ?? null, null);
+      assert.equal(yaml.devDependencies ?? null, null);
+    });
     const kind = path.join(src, yaml.procedure.replaceAll("-", "_"));
     // Each store with replacements of its own, and the default.
     const stores = [

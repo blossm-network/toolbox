@@ -356,6 +356,8 @@ Each procedure is a small directory made up of a `blossm.yaml` file where it's c
 
 The `testing` block of a `blossm.yaml` holds only what the build of that kind of procedure runs. Anything else stops the build and names the member, so a test can't be written that nothing runs. [What `testing` may hold](packages/cli/utils/merge_cli_template/README.md#what-testing-may-hold) lists the members of each kind.
 
+A build installs the packages the CLI release names for its kind and store, each at an exact version, starting from the Yarn lock that release resolved for it. A `blossm.yaml` may add other packages under `dependencies` and `devDependencies`, each at an exact version such as `1.2.3`. A range, a tag, a URL or a path stops the build and names the package, and so does a package the release already names. A procedure directory may keep its own `yarn.lock` only if it holds every entry of the release's lock as the release resolved it. Otherwise the build stops: remove that lock and the build starts from the release's.
+
 On the write side:
 
 * `event-store`

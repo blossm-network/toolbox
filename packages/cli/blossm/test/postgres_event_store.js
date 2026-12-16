@@ -13,6 +13,8 @@ import {
   node,
   deploy,
   deployment,
+  workspaceVersion,
+  releaseLock,
 } from "./postgres_deploy_fixture.js";
 import { runtimeAccount } from "../../utils/merge_cli_template/src/deployment_config.js";
 import environmentPrefix from "../../utils/cli_root_dir/environment_prefix.js";
@@ -46,6 +48,25 @@ describe("PostgreSQL event-store deployment", function () {
   });
   after(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  // The same inputs in another place make the same build, byte for byte.
+  it("generates the same files twice", () => {
+    const files = (capture) =>
+      Object.fromEntries(
+        fs
+          .readdirSync(capture, { recursive: true })
+          .filter((file) => fs.statSync(path.join(capture, file)).isFile())
+          .sort()
+          .map((file) => [file, fs.readFileSync(path.join(capture, file))]),
+      );
+    const [first, second] = [0, 1].map(() => {
+      const { result, capture } = deploy(root, profile());
+      assert.equal(result.status, 0, result.stderr);
+      return files(capture);
+    });
+    assert.ok(first["yarn.lock"]);
+    assert.deepEqual(second, first);
+  });
+
   it("assembles and submits a PostgreSQL service from blossm.yaml and handlers.js", async () => {
     const { result, read, calls, capture, remaining } = deploy(root, profile());
     assert.equal(result.status, 0, result.stderr);
@@ -61,7 +82,20 @@ describe("PostgreSQL event-store deployment", function () {
     assert.deepEqual(remaining, []);
 
     const manifest = JSON.parse(read("package.json"));
-    assert.equal(manifest.dependencies["@blossm/postgres-event-store"], "*");
+    assert.equal(
+      manifest.dependencies["@blossm/postgres-event-store"],
+      workspaceVersion("procedures/event_stores/postgres/server"),
+    );
+    // The build installs from the CLI release's lock for its kind and store,
+    // and its HTTP stand-in from its own.
+    assert.equal(
+      read("yarn.lock"),
+      releaseLock("locks/event-store.postgres.yarn.lock"),
+    );
+    assert.equal(
+      read("http_dependency/yarn.lock"),
+      releaseLock("locks/http-dependency.yarn.lock"),
+    );
     for (const name of Object.keys({
       ...manifest.dependencies,
       ...manifest.devDependencies,
@@ -651,7 +685,9 @@ describe("PostgreSQL event-store deployment", function () {
     delete expected["@blossm/mongodb-event-store"];
     // Only the Mongo entrypoint reads its password through this client.
     delete expected["@blossm/gcp-secret"];
-    expected["@blossm/postgres-event-store"] = "*";
+    expected["@blossm/postgres-event-store"] = workspaceVersion(
+      "procedures/event_stores/postgres/server",
+    );
     assert.deepEqual(postgres.dependencies, expected);
     assert.deepEqual(postgres.devDependencies, mongo.devDependencies);
   });

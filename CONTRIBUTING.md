@@ -79,6 +79,28 @@ Runtime images and Node versions have one owner at
 versions and digests, `yarn runtime:sync` updates the checked engine, Dockerfile,
 CI and `.nvmrc` copies; `yarn runtime:check` rejects drift.
 
+## Generated-build release
+
+What a generated build installs is owned by the CLI. Each kind's
+`packages/cli/blossm/src/<kind>/deploy/src/base_config.json`, or a store's
+`<kind>/<store>/deploy/src/base_config.json`, names its direct packages at
+exact versions. Its `@blossm` packages are at their workspace versions.
+Third-party versions are chosen by hand and changed only on purpose. The lock
+each of the 12 kinds and stores starts from, and the HTTP stand-in's lock for
+`merge_cli_template/template/http_dependency/package.json`, are in
+`packages/cli/blossm/src/build_release/locks`, named by `release.json`.
+
+After changing a base manifest, the stand-in's manifest or a workspace
+version, run `node tools/generated_build_release.js --write`. It sets each
+base manifest's `@blossm` versions to the workspace's, then resolves every lock
+with Yarn 1.22.22 against `registry.yarnpkg.com` in a home of its own, with
+install scripts off. Review the lock changes like any dependency update. Run
+without `--write`, it reads the committed release offline and fails on a
+version that is not exact, an `@blossm` version that is not the workspace's, a
+lock missing a direct package, an entry not from the registry or without
+integrity, or a `release.json` that does not match. `yarn test:tooling` runs
+that check.
+
 ## Archive-consumer gate
 
 `yarn check-packages` tests the workspace, where every `@blossm` package is
@@ -156,9 +178,11 @@ it. Nothing reaches a cloud provider. Each mode then:
 It prints a report of versions, file counts, dependency results and
 integrity comparisons; `--report <file>` keeps it. A build file that
 nothing the build runs reaches is not judged: the report lists its
-unresolved literal imports under `unusedUnresolved`. Internal dependencies are wildcards, so a
-pass proves the closure installs today, not that a later rebuild resolves
-the same versions.
+unresolved literal imports under `unusedUnresolved`. Each build starts
+from the CLI release's lock, but candidate mode still adds `resolutions` to
+its manifest and installs it the way the build does, without
+`--frozen-lockfile`. A pass therefore proves the closure installs with the
+candidate archives, not that the release's lock installs unchanged.
 
 When each mode runs in a release, and what its failure means, is the
 release order under [Versions and publishing](#versions-and-publishing).
