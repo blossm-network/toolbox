@@ -12,16 +12,27 @@ export const readRelease = (scriptDir) => {
   };
 };
 
-// Every release entry a procedure's own lock must keep, the whole entry as
-// the release wrote it: the same selectors, fields and values in the same
-// order.
+// Every release entry a procedure's own lock must keep: all its selectors
+// on one entry of that lock, which may add selectors of its own as Yarn
+// does, with every field after the selector line as the release wrote it.
 const keepsRelease = (own, releaseLock) => {
-  const kept = new Set(lockEntries(own).map(({ block }) => block));
-  for (const entry of lockEntries(releaseLock))
-    if (!kept.has(entry.block))
+  const holders = new Map();
+  for (const entry of lockEntries(own))
+    for (const selector of entry.selectors)
+      holders.set(selector, [...(holders.get(selector) ?? []), entry]);
+  const fields = ({ block }) => block.slice(block.indexOf("\n"));
+  for (const entry of lockEntries(releaseLock)) {
+    const held = entry.selectors.map((selector) => holders.get(selector));
+    if (
+      !held.every(
+        (entries) => entries?.length == 1 && entries[0] == held[0][0],
+      ) ||
+      fields(held[0][0]) != fields(entry)
+    )
       throw new Error(
         `${own} does not keep the CLI release's ${entry.selectors.join(", ")} at ${entry.version}. Remove it to build from the release's lock.`,
       );
+  }
 };
 
 // A build installs from the lock of its kind and store, and its HTTP

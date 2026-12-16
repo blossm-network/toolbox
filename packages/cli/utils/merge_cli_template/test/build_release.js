@@ -143,4 +143,60 @@ describe("A build's release locks", () => {
         message: `${join(source, "yarn.lock")} does not keep the CLI release's @blossm/command@0.0.2 at 0.0.2. Remove it to build from the release's lock.`,
       });
     });
+
+  // Entries of the job release's lock, and the same after a real Yarn
+  // 1.22.22 install added `debug: 4.4.3` to the procedure: Yarn put the new
+  // selector on the release's entry and left its fields as they were.
+  const debugBody = `
+  version "4.4.3"
+  resolved "https://registry.yarnpkg.com/debug/-/debug-4.4.3.tgz#c6ae432d9bd9662582fce08709b038c58e9e3d6a"
+  integrity sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==
+  dependencies:
+    ms "^2.1.3"
+`;
+  const ms = `ms@2.1.3, ms@^2.1.1, ms@^2.1.3:
+  version "2.1.3"
+  resolved "https://registry.yarnpkg.com/ms/-/ms-2.1.3.tgz#574c8138ce1d2b5861f0b44579dbadd60c6615b2"
+  integrity sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==
+`;
+  const debug = (selectors) => `${selectors}:${debugBody}`;
+  const releaseDebug = "debug@4, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3";
+  const withDebug = () =>
+    writeFileSync(
+      join(top, "src/build_release/locks/command.yarn.lock"),
+      lock(debug(releaseDebug), ms),
+    );
+
+  it("keeps an entry Yarn gave a selector of the procedure's own", () => {
+    withDebug();
+    const merged = lock(
+      debug("debug@4, debug@4.4.3, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3"),
+      ms,
+    );
+    own(merged);
+    write("command");
+    assert.equal(read("yarn.lock"), merged);
+  });
+
+  for (const [what, text] of [
+    [
+      "splits a release entry's selectors",
+      lock(
+        debug("debug@4, debug@^4.3.4"),
+        debug("debug@^4.3.5, debug@^4.4.3"),
+        ms,
+      ),
+    ],
+    [
+      "leaves a release selector out",
+      lock(debug("debug@4, debug@^4.3.4, debug@^4.3.5"), ms),
+    ],
+  ])
+    it(`refuses a procedure's lock that ${what}`, () => {
+      withDebug();
+      own(text);
+      assert.throws(() => write("command"), {
+        message: `${join(source, "yarn.lock")} does not keep the CLI release's ${releaseDebug} at 4.4.3. Remove it to build from the release's lock.`,
+      });
+    });
 });
