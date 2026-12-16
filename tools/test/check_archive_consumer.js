@@ -582,6 +582,25 @@ test("a cloud branch that never settles fails, though the entrypoint refused", (
   assert.match(found[0], /^fixture: import fail: .*unsettled top-level await/);
 });
 
+test("a branch inside an installed @blossm package must settle too", () => {
+  const at = "node_modules/@blossm/beta";
+  const branching = (cloud) => (top) => {
+    write(
+      top,
+      `${at}/index.js`,
+      'const clients = await import(process.env.NODE_ENV == "local" ? "./local.js" : "./cloud.js");\nexport default clients.default;\n',
+    );
+    write(top, `${at}/local.js`, fixture[`${at}/index.js`]);
+    write(top, `${at}/cloud.js`, cloud);
+  };
+  assert.deepEqual(judged(branching(fixture[`${at}/index.js`])), []);
+  const found = judged(
+    branching(`await new Promise(() => {});\n${fixture[`${at}/index.js`]}`),
+  );
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /^fixture: import fail: .*unsettled top-level await/);
+});
+
 test("an aggregate passes only when every member is a refusal", () => {
   const aggregate = (other) =>
     connecting(
