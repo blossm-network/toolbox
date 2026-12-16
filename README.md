@@ -310,7 +310,7 @@ Every `blossm` command after this is run inside the network's folder. `blossm pr
 
 `--environment-prefix` is always said, since it is in every address the network is reached at: `development.` puts the environment at `development.example.test`, and `""` puts it at `example.test` itself, as production usually is. A satellite uses the prefix its core does. `--env` picks the environment, and is `development` unless you say otherwise.
 
-Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet. Everything you give it is checked first, and so are the names it makes from them, such as the DNS zone. If anything is not a name Google Cloud or DNS would take, init says which, writes nothing and leaves a folder that is already there as it was. Init writes only into a new folder or an empty one: a folder that holds anything is refused, with nothing written and nothing in it replaced.
+Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet. Everything you give it is checked first, and so are the names it makes from them, such as the DNS zone. If anything is not a name Google Cloud or DNS would take, init says which, writes nothing and leaves a folder that is already there as it was. Init writes only into a new folder or an empty one: a folder that holds anything, a file or a link is refused, with nothing written and nothing in it replaced.
 
 The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `"$(yarn --silent bin blossm)" projection init` once those services are in your workspace.
 
@@ -332,7 +332,7 @@ Three things init cannot know are left empty for you to fill in:
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
 
-Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them. Run one from the folder inside the network where the procedure is to go: it makes a folder named for its kind there, or at the path you give it after `init`, and is refused where no **config.yaml** is above that folder. As with `blossm init`, a folder that is already there must be empty: one that holds anything is refused, with nothing written.
+Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them. Run one from the folder inside the network where the procedure is to go: it makes a folder named for its kind there, or at the path you give it after `init`, and is refused where no **config.yaml** is above that folder. As with `blossm init`, a folder that is already there must be empty: one that holds anything, a file or a link is refused, with nothing written.
 
 <!-- owner-excerpt:start procedure-init -->
 ```sh

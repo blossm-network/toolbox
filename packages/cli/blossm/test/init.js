@@ -60,9 +60,11 @@ const kinds = {
 };
 
 const roots = [];
-const init = (args, { existing } = {}) => {
+const init = (args, { existing, link } = {}) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-init-"));
   roots.push(root);
+  // A link where the folder would be, to what `link` makes in the root.
+  if (link) fs.symlinkSync(link(root), path.join(root, "starter"));
   // A folder already there: empty when `existing` is "", else holding it.
   if (existing != undefined) {
     fs.mkdirSync(path.join(root, "starter"));
@@ -528,6 +530,41 @@ runtimeServiceAccounts:
       "kept",
     );
   });
+
+  for (const [what, target] of [
+    ["an empty folder", (root) => fs.mkdirSync(path.join(root, "elsewhere"))],
+    [
+      "a file",
+      (root) => fs.writeFileSync(path.join(root, "elsewhere"), "kept"),
+    ],
+    ["nothing", () => {}],
+  ])
+    it(`refuses a link to ${what}, and writes nothing through it`, () => {
+      const result = init(flags("core"), {
+        link: (root) => {
+          target(root);
+          return path.join(root, "elsewhere");
+        },
+      });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(
+        result.stderr,
+        /starter is already there and is not an empty folder: init writes only into a new or empty folder, and wrote nothing\./,
+      );
+      const root = path.dirname(result.dir);
+      assert(fs.lstatSync(result.dir).isSymbolicLink());
+      assert.deepEqual(
+        fs.readdirSync(root).sort(),
+        what == "nothing" ? ["starter"] : ["elsewhere", "starter"],
+      );
+      if (what == "an empty folder")
+        assert.deepEqual(fs.readdirSync(path.join(root, "elsewhere")), []);
+      if (what == "a file")
+        assert.equal(
+          fs.readFileSync(path.join(root, "elsewhere"), "utf8"),
+          "kept",
+        );
+    });
 
   it("writes into an empty folder that is already there", () => {
     const result = init(flags("core"), { existing: "" });
