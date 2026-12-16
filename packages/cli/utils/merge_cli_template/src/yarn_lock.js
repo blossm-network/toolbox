@@ -18,6 +18,18 @@ export default (lockfile) =>
       // An entry's own fields; its dependencies are indented further.
       const field = (key) =>
         scalar(block.match(new RegExp(`^  ${key} (.+)$`, "m"))?.[1]);
+      // A map of what it asks for in turn, by name: its lines below the key,
+      // indented further.
+      const map = (key) =>
+        Object.fromEntries(
+          [
+            ...(
+              block.match(
+                new RegExp(`^  ${key}:\n((?:    .+\n?)*)`, "m"),
+              )?.[1] ?? ""
+            ).matchAll(/^ {4}("[^"]+"|\S+) (.+)$/gm),
+          ].map(([, name, spec]) => [scalar(name), scalar(spec)]),
+        );
       const resolved = field("resolved");
       const local = resolved?.match(/^file:([^#]+)(#.*)?$/);
       return [
@@ -29,6 +41,8 @@ export default (lockfile) =>
             ? `file:${resolve(dirname(lockfile), local[1])}${local[2] ?? ""}`
             : resolved,
           integrity: field("integrity") ?? null,
+          dependencies: map("dependencies"),
+          optionalDependencies: map("optionalDependencies"),
         },
       ];
     });

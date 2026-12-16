@@ -11,17 +11,20 @@ import { join } from "node:path";
 
 import { readRelease, writeLocks } from "../src/build_release.js";
 
-const entry = (selector, version, integrity = `sha512-${version}`) =>
+const entry = (selector, version, integrity = `sha512-${version}`, more = "") =>
   `"${selector}":
   version "${version}"
   resolved "https://registry.yarnpkg.com/x/-/x-${version}.tgz#0"
   integrity ${integrity}
-`;
+${more}`;
 const lock = (...entries) => `# yarn lockfile v1\n\n\n${entries.join("\n")}`;
 
 describe("A build's release locks", () => {
   let top, scriptDir, workingDir, source;
-  const commandLock = lock(entry("@blossm/command@0.0.2", "0.0.2"));
+  const moment = '  dependencies:\n    moment "^2.31.0"\n';
+  const commandEntry = (more = moment, integrity = undefined) =>
+    entry("@blossm/command@0.0.2", "0.0.2", integrity, more);
+  const commandLock = lock(commandEntry());
   const httpLock = lock(entry("express@4.22.3", "4.22.3"));
   beforeEach(() => {
     top = mkdtempSync(join(tmpdir(), "blossm-release-"));
@@ -95,10 +98,7 @@ describe("A build's release locks", () => {
   };
 
   it("keeps a procedure's lock that extends the release's", () => {
-    const extended = lock(
-      entry("@blossm/command@0.0.2", "0.0.2"),
-      entry("zod@3.0.0", "3.0.0"),
-    );
+    const extended = lock(commandEntry(), entry("zod@3.0.0", "3.0.0"));
     own(extended);
     write("command");
     assert.equal(read("yarn.lock"), extended);
@@ -107,9 +107,20 @@ describe("A build's release locks", () => {
   for (const [what, text] of [
     ["leaves an entry out", lock(entry("zod@3.0.0", "3.0.0"))],
     ["resolves it otherwise", lock(entry("@blossm/command@0.0.2", "0.0.3"))],
+    ["changes its integrity", lock(commandEntry(moment, "sha512-other"))],
+    // What the entry asks for in turn is resolved as well.
     [
-      "changes its integrity",
-      lock(entry("@blossm/command@0.0.2", "0.0.2", "sha512-other")),
+      "changes what it depends on",
+      lock(commandEntry('  dependencies:\n    moment "^2.0.0"\n')),
+    ],
+    ["drops what it depends on", lock(commandEntry(""))],
+    [
+      "adds an optional dependency",
+      lock(
+        commandEntry(
+          `${moment}  optionalDependencies:\n    fsevents "~2.3.2"\n`,
+        ),
+      ),
     ],
   ])
     it(`refuses a procedure's lock that ${what}`, () => {
