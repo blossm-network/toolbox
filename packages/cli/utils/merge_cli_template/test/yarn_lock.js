@@ -26,6 +26,11 @@ describe("Yarn lockfile entries", () => {
 acorn@^8.0.0:
   version "8.15.0"
   resolved "https://registry.yarnpkg.com/acorn/-/acorn-8.15.0.tgz#def"
+
+"old-hashes@1.0.0":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/old-hashes/-/old-hashes-1.0.0.tgz"
+  integrity "sha1-first sha512-second"
 `,
       );
       assert.deepEqual(lockEntries(lockfile), [
@@ -42,6 +47,16 @@ acorn@^8.0.0:
           version: "8.15.0",
           resolved: "https://registry.yarnpkg.com/acorn/-/acorn-8.15.0.tgz#def",
           integrity: null,
+        },
+        // Quoted where Yarn quotes: the selector line, the resolution and an
+        // integrity of several hashes.
+        {
+          selectors: ["old-hashes@1.0.0"],
+          name: "old-hashes",
+          version: "1.0.0",
+          resolved:
+            "https://registry.yarnpkg.com/old-hashes/-/old-hashes-1.0.0.tgz",
+          integrity: "sha1-first sha512-second",
         },
       ]);
     } finally {
