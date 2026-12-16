@@ -182,11 +182,15 @@ Both lanes go through every check below. Registry mode
 installs the published `@blossm/cli` through Yarn's registry path, by
 default the version `packages/cli/blossm/package.json` names
 (`--version <v>` for another), compares the archive npm fetches and the Yarn lock with
-the registry's integrity, and lets Yarn fetch every other package from the
-registry. It fails if any `@blossm` lock entry, the consumer's or a
+the registry's integrity, and installs each build in the frozen lane alone,
+with no bundle: every `@blossm` entry of the untouched committed locks must
+be published with the integrity it is locked with. It fails if any `@blossm` lock entry, the consumer's or a
 build's, resolved anywhere but the registry's own archive of that package
 and version. At the workspace's own CLI version, every locked `@blossm`
-package must be the version its workspace manifest names.
+package must be the version its workspace manifest names. `--registry <url>`
+reads another registry, such as the local stand-in, in place of the
+canonical one: the installed copies of the locks point their canonical URLs
+at it, and nothing else changes.
 
 Both install the CLI into a consumer outside the workspace, in a fresh
 temporary directory with an empty home, their own npm and Yarn caches, and
@@ -256,28 +260,41 @@ Release commands remain explicit:
 yarn patch
 yarn minor
 yarn major
-yarn lerna-publish
+yarn release:publish
 ```
 
 Lerna versions packages independently and permits versioning on `master`.
-Root version hooks run tests, update the changelog and push. These commands can
-modify versions, tags and remote Git state; they are not verification commands.
-`lerna-publish` invokes `lerna publish -y from-package`, publishing versions not
-yet on the registry. It does not bump versions or provide test filtering.
+Root version hooks run tests, pack the release, update the changelog and
+push. These commands can modify versions, tags and remote Git state; they
+are not verification commands.
 
 Release order:
 
-1. Before publication, candidate mode (`yarn check:archives:candidate`) runs
-   as the `archive-consumer` CI step and from the root `version` script,
-   after Lerna rewrites the versions and before it commits and tags.
-2. After publication, registry mode (`yarn check:archives:registry`) runs:
-   `lerna-publish` chains it, and after the final upload of the manual
-   fallback below it is run by hand. A release is not usable, and no
-   procedure is built from it, until registry mode passes. A metadata lookup
-   alone is not enough.
-3. Registry processing can be delayed. A registry 404 right after
-   publication means rerun `yarn check:archives:registry`, never publish
-   again.
+1. `yarn patch` (or `minor`, `major`) runs `lerna version`. After Lerna
+   rewrites the versions, and before it commits and tags, the root
+   `version` script packs the release bundle into `.release-bundle/`,
+   writes the release locks through it (see
+   [Generated-build release](#generated-build-release)) and runs the
+   candidate gate on that bundle. Lerna commits the versions, the locks
+   and the changelog together. Keep `.release-bundle/` until the release
+   is published: it holds the only bytes the locks name.
+2. `yarn release:publish` runs `node tools/publish_bundle.js`, which
+   uploads exactly the bundle's archives with `npm publish <archive.tgz>`;
+   nothing is packed again. Before each upload it proves the archive's own
+   manifest names the recorded package and version, its SRI is the
+   recorded one, and every entry for that version in the committed release
+   locks has that SRI and the canonical registry URL. After each upload
+   the registry's `dist.integrity` and a downloaded tarball's SRI must be
+   the recorded one.
+3. Registry mode (`yarn check:archives:registry`) then runs on the
+   untouched committed locks; `release:publish` chains it. A release is not
+   usable, and no procedure is built from it, until registry mode passes. A
+   metadata lookup alone is not enough.
+4. If an upload, its proof or registry mode is interrupted, or the registry
+   is slow to show a version, run `yarn release:publish` again. A version
+   the registry already has is skipped only once its integrity and
+   downloaded tarball are proven to be the bundle's; a version published
+   with other bytes stops the run. Never pack or bump again to retry.
 
 If either mode finds a missing file or dependency, fix it in its own package
 PR; publishing the fix needs release authorization.
@@ -290,28 +307,19 @@ access, registry and account 2FA before starting. Do not place tokens in source,
 command arguments, documentation or captured logs. If modern npm needs browser
 approval, complete that existing authorization flow rather than disabling 2FA.
 
-For security-key browser authentication, keep the publishing scope explicit:
+The owner publishes from the release commit's clean checkout, with the
+`.release-bundle/` its `yarn patch` (or `minor`, `major`) wrote, using
+security-key browser authentication and an explicit scope:
 
 ```sh
 npm login --scope=@blossm --auth-type=web --registry=https://registry.npmjs.org/
-npm_config_scope=@blossm yarn lerna-publish
+npm_config_scope=@blossm yarn release:publish
 ```
 
-Login and publication can require separate browser approvals. If Lerna stops at
-an OTP-only prompt, stop that publisher before using the modern npm browser
-fallback for the exact Lerna-selected, packed archives:
+Login and each upload can require separate browser approvals; choose
+scope-wide authorization when npm offers it. Authentication retries do not
+require another version bump: rerun `yarn release:publish`.
 
-```sh
-npm publish /path/to/approved-package.tgz --scope=@blossm --access public --registry=https://registry.npmjs.org/
-```
-
-Keep `--scope=@blossm` on fallback uploads and choose scope-wide authorization
-when npm offers it. A scoped publication approval allowed subsequent uploads in
-the verified workflow; follow actual challenges if that authorization expires.
-Use the selected browser flow rather than requesting a new token by default.
-Record accepted uploads so processing delays cannot trigger duplicate uploads.
-Authentication retries do not require another version bump.
-
-After publication, verify the exact version, `latest` tag and downloaded tarball
-integrity/content against tested source, with registry mode as the release
-order says. CI verification must not silently serve as release authorization.
+After publication, check the `latest` tag of each published package;
+`release:publish` has proven each version's integrity and registry mode its
+use. CI verification must not silently serve as release authorization.

@@ -9,19 +9,19 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { archiveManifest, sri, start } from "../registry_stand_in.js";
 import { npmCli } from "../npm.js";
+import { proveArchive, publish } from "../publish_bundle.js";
 
 // A package packed at `version`, as its archive's path.
-const pack = (top, version) => {
-  const dir = join(top, `pkg-${version}`);
-  mkdirSync(dir);
+const pack = (top, version, source = "export default 1;\n") => {
+  const dir = mkdtempSync(join(top, `pkg-${version}-`));
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: "@blossm/stand-in-test", version }),
   );
-  writeFileSync(join(dir, "index.js"), "export default 1;\n");
+  writeFileSync(join(dir, "index.js"), source);
   const [packed] = JSON.parse(
     execFileSync(
       process.execPath,
@@ -87,6 +87,89 @@ test("serves a bundle's archives by their bytes, and publishes each version once
       await fetch(`${registry.url}/@blossm%2fstand-in-test`)
     ).json();
     assert.deepEqual(Object.keys(whole.versions).sort(), ["1.0.0", "2.0.0"]);
+  } finally {
+    await registry.close();
+    rmSync(top, { recursive: true, force: true });
+  }
+});
+
+// A bundle of one archive, with release locks that lock it as `locked`.
+const bundleOf = (top, file, locked = {}) => {
+  const bytes = readFileSync(file);
+  const { name, version } = archiveManifest(bytes);
+  const record = { name, version, file: basename(file), integrity: sri(bytes) };
+  const dir = mkdtempSync(join(top, "bundle-"));
+  writeFileSync(join(dir, record.file), bytes);
+  writeFileSync(
+    join(dir, "bundle.json"),
+    JSON.stringify({ records: [record] }),
+  );
+  const locks = join(dir, "locks");
+  mkdirSync(locks);
+  const resolved =
+    locked.resolved ??
+    `https://registry.yarnpkg.com/${name}/-/stand-in-test-${version}.tgz#a1`;
+  writeFileSync(
+    join(locks, "build.yarn.lock"),
+    `"${name}@${version}":\n  version "${version}"\n  resolved "${resolved}"\n  integrity ${locked.integrity ?? record.integrity}\n`,
+  );
+  return { dir, locks, record, file: join(dir, record.file) };
+};
+
+test("an archive is uploaded only as its record, locked with its integrity", () => {
+  const top = mkdtempSync(join(tmpdir(), "prove-"));
+  try {
+    const file = pack(top, "3.0.0");
+    const { record, locks } = bundleOf(top, file);
+    proveArchive(record, file, locks);
+    assert.throws(
+      () => proveArchive({ ...record, version: "3.0.1" }, file, locks),
+      /its manifest/,
+    );
+    assert.throws(
+      () => proveArchive({ ...record, integrity: "sha512-other" }, file, locks),
+      /its integrity/,
+    );
+    const otherSri = bundleOf(top, file, { integrity: "sha512-other" });
+    assert.throws(
+      () => proveArchive(record, file, otherSri.locks),
+      /is locked with sha512-other/,
+    );
+    const elsewhere = bundleOf(top, file, {
+      resolved: "https://registry.example.test/x.tgz#a1",
+    });
+    assert.throws(
+      () => proveArchive(record, file, elsewhere.locks),
+      /is locked to https:\/\/registry\.example\.test/,
+    );
+  } finally {
+    rmSync(top, { recursive: true, force: true });
+  }
+});
+
+test("a bundle is uploaded once and proven, and other bytes at its version are refused", async () => {
+  const top = mkdtempSync(join(tmpdir(), "publish-"));
+  const registry = await start({ upstream: null });
+  try {
+    const userconfig = join(top, ".npmrc");
+    writeFileSync(
+      userconfig,
+      `//${new URL(registry.url).host}/:_authToken=stand-in\n`,
+    );
+    const env = { ...process.env, npm_config_userconfig: userconfig };
+    const bundle = bundleOf(top, pack(top, "4.0.0"));
+    await publish({ ...bundle, registry: registry.url, env });
+    const entry = await (
+      await fetch(`${registry.url}/@blossm/stand-in-test/4.0.0`)
+    ).json();
+    assert.equal(entry.dist.integrity, bundle.record.integrity);
+    // Again, as after an interruption: nothing is uploaded twice.
+    await publish({ ...bundle, registry: registry.url, env });
+    const other = bundleOf(top, pack(top, "4.0.0", "export default 2;\n"));
+    await assert.rejects(
+      publish({ ...other, registry: registry.url, env }),
+      /published with other bytes/,
+    );
   } finally {
     await registry.close();
     rmSync(top, { recursive: true, force: true });

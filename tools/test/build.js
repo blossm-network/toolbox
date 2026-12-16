@@ -7,7 +7,7 @@ const manifest = new URL("../../package.json", import.meta.url);
 
 test("ordinary CI verifies frozen dependencies without release authority", () => {
   const build = readFileSync(source, "utf8");
-  assert.doesNotMatch(build, /lerna-publish|npm\s+publish|NPM_TOKEN/);
+  assert.doesNotMatch(build, /release:publish|npm\s+publish|NPM_TOKEN/);
   assert.match(build, /args: \["install", "--frozen-lockfile"\]/);
   assert.match(build, /args: \["check-packages"\]/);
   assert.match(build, /HUSKY=0/);
@@ -30,8 +30,9 @@ test("ordinary CI verifies frozen dependencies without release authority", () =>
     scripts.version,
     "node tools/generated_build_release.js --release && node tools/check_archive_consumer.js candidate --bundle .release-bundle && auto-changelog && git add CHANGELOG.md",
   );
+  // Exactly the bundle's archives are uploaded, then used as published.
   assert.equal(
-    scripts["lerna-publish"],
-    "lerna publish -y from-package && yarn check:archives:registry",
+    scripts["release:publish"],
+    "node tools/publish_bundle.js && yarn check:archives:registry",
   );
 });

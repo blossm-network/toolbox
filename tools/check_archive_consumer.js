@@ -2,7 +2,7 @@
 // a consumer outside this workspace and proves what an operator's install
 // and every generated build get from them.
 //
-//   node tools/check_archive_consumer.js registry [--version <v>] [--report <file>]
+//   node tools/check_archive_consumer.js registry [--version <v>] [--registry <url>] [--report <file>]
 //   node tools/check_archive_consumer.js candidate [--bundle <dir>] [--report <file>]
 //
 // Registry mode fetches the published @blossm/cli (by default the version
@@ -775,7 +775,8 @@ const ok = (result, what) => {
 };
 
 // The temporary root, its PATH and its environment.
-const sandbox = () => {
+// `origin` is the registry the run reads, where not the canonical one.
+const sandbox = (origin) => {
   const top = mkdtempSync(join(realpathSync(tmpdir()), "blossm-archives-"));
   const at = Object.fromEntries(
     ["home", "bin", "archives", "consumer", "builds", "tmp", "workspaces"].map(
@@ -797,6 +798,7 @@ const sandbox = () => {
     STAND_IN_STATE: join(top, "project.json"),
     STAND_IN_ASKED: join(top, "asked"),
     STAND_IN_WRONG: join(top, "wrong"),
+    ...(origin && { npm_config_registry: origin, YARN_REGISTRY: origin }),
   };
   writeFileSync(env.STAND_IN_ASKED, "");
   writeFileSync(env.STAND_IN_WRONG, "");
@@ -1321,27 +1323,34 @@ export const classify = async (
 };
 
 // The copy of a lock a run installs from: each entry supplied from an
-// archive resolved to that archive, and nothing else changed.
-export const transport = (lockfile, sources) => {
+// archive resolved to that archive and, where the run reads another
+// registry than the canonical one, each canonical registry URL at that
+// registry's `origin`; nothing else changed. Says the copy and how many
+// `resolved` lines it changed.
+const canonicalOrigin = "https://registry.yarnpkg.com/";
+export const transport = (lockfile, sources, origin) => {
   let text = readFileSync(lockfile, "utf8");
-  for (const { name, version, block } of lockEntries(lockfile)) {
+  let changed = 0;
+  for (const { name, version, block, resolved } of lockEntries(lockfile)) {
     const source = sources.get(`${name}@${version}`);
-    if (source?.from == "archive")
-      text = text
-        .split(block)
-        .join(
-          block.replace(
-            /^ {2}resolved .*$/m,
-            `  resolved "file:${source.file}"`,
-          ),
-        );
+    const to =
+      source?.from == "archive"
+        ? `file:${source.file}`
+        : origin && resolved?.startsWith(canonicalOrigin)
+          ? `${origin}/${resolved.slice(canonicalOrigin.length)}`
+          : null;
+    if (!to) continue;
+    changed++;
+    text = text
+      .split(block)
+      .join(block.replace(/^ {2}resolved .*$/m, `  resolved "${to}"`));
   }
-  return text;
+  return { text, changed };
 };
 
 // Whether two copies of a lock differ only in `resolved` lines, and in
-// exactly `count` of them.
-export const resolvedOnly = (canonical, execution, count) => {
+// exactly `count` of them, each now an archive or at `origin`.
+export const resolvedOnly = (canonical, execution, count, origin) => {
   const [was, is] = [canonical, execution].map((text) => text.split("\n"));
   const changed = is
     .map((line, at) => [was[at], line])
@@ -1352,7 +1361,8 @@ export const resolvedOnly = (canonical, execution, count) => {
     changed.every(
       ([before, after]) =>
         before.startsWith("  resolved ") &&
-        after.startsWith('  resolved "file:'),
+        (after.startsWith('  resolved "file:') ||
+          (origin && after.startsWith(`  resolved "${origin}/`))),
     )
   );
 };
@@ -1389,15 +1399,10 @@ const canonicalFiles = (dir) =>
 // build: `prepare` changes that copy and says how Yarn is run, and what it
 // says of the lock after.
 const lanes = {
-  // As published: the build's own install step, every @blossm package
-  // from the registry.
-  registry: () => ({
-    name: "kinds",
-    prepare: async ({ args }) => ({ args, from: () => "registry" }),
-  }),
   // The build's own frozen step on its committed manifest and an execution
-  // copy of its lock that only points release-plan entries at archives.
-  frozen: ({ consumer, run }) => ({
+  // copy of its lock that only points the bundle's entries at archives, and
+  // the canonical registry at `origin` where the run reads another.
+  frozen: ({ consumer, run, origin }) => ({
     name: "kinds",
     prepare: async ({ top, label, kind, args }) => {
       const lockfile = join(top, "yarn.lock");
@@ -1425,30 +1430,36 @@ const lanes = {
       );
       const canonical = readFileSync(lockfile, "utf8");
       const manifest = readFileSync(join(top, "package.json"), "utf8");
-      const execution = transport(lockfile, own.sources);
+      const { text: execution, changed } = transport(
+        lockfile,
+        own.sources,
+        origin,
+      );
       writeFileSync(lockfile, execution);
       // The HTTP stand-in's image installs from its own lock the same way.
       const standIn = standInInstall(top);
       const httpCanonical = readFileSync(http, "utf8");
-      const httpExecution = transport(http, nested.sources);
+      const { text: httpExecution, changed: httpChanged } = transport(
+        http,
+        nested.sources,
+        origin,
+      );
       writeFileSync(http, httpExecution);
-      const httpCandidates = [...nested.sources.values()].filter(
-        ({ from }) => from == "archive",
-      ).length;
       const httpDependencyLock = {
         frozenInstall:
           standIn[0] == "install" && standIn.includes("--frozen-lockfile"),
         resolvedOnly: resolvedOnly(
           httpCanonical,
           httpExecution,
-          httpCandidates,
+          httpChanged,
+          origin,
         ),
       };
       const sources = [...own.sources.values()];
       lock.entries = lockEntries(lockfile).length;
       lock.candidate = sources.filter(({ from }) => from == "archive").length;
       lock.registry = sources.length - lock.candidate;
-      lock.resolvedOnly = resolvedOnly(canonical, execution, lock.candidate);
+      lock.resolvedOnly = resolvedOnly(canonical, execution, changed, origin);
       return {
         args,
         http: standIn,
@@ -1595,6 +1606,9 @@ const generate = async (box, consumer, builds, chosen, io) => {
 // the version the release's workspace manifest names. An entry says where
 // its lane takes it from; otherwise the mode does.
 const registryOrigin = /^https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\//;
+const fromRegistry = (resolved, origin) =>
+  registryOrigin.test(resolved) ||
+  Boolean(origin && resolved.startsWith(`${origin}/`));
 export const provenance = (label, { name, version, resolved, from }, run) => {
   if (
     (from ?? (run.mode == "candidate" ? "archive" : "registry")) == "archive"
@@ -1610,7 +1624,7 @@ export const provenance = (label, { name, version, resolved, from }, run) => {
     if (archive.name != name)
       return [`${label}: ${name} is locked to the archive of ${archive.name}`];
   } else {
-    if (!registryOrigin.test(resolved ?? ""))
+    if (!fromRegistry(resolved ?? "", run.origin))
       return [
         `${label}: ${name} is not from the registry but ${resolved ?? "nowhere"}`,
       ];
@@ -1785,9 +1799,11 @@ const packPublished = (box, version) => {
 
 // The integrity the registry publishes for a package at a version, or null
 // where it answers that there is no such version. Any other answer fails.
-const registryIntegrity = async (name, version) =>
-  (await versionDist("https://registry.yarnpkg.com", name, version))
-    ?.integrity ?? null;
+const registryIntegrity = async (
+  name,
+  version,
+  origin = "https://registry.yarnpkg.com",
+) => (await versionDist(origin, name, version))?.integrity ?? null;
 
 // What a run does to the world, each replaced by a stand-in in the gate's
 // own tests; everything between them is the gate as it runs.
@@ -1804,13 +1820,14 @@ const io = {
 // One run of the gate, as its report: what it found and every way it
 // failed, under `failures`.
 // `bundle` is a release bundle's directory and records: its versions are
-// the release plan, and its archives those packages' candidates.
-export const check = async (mode, { version, bundle }, given = io) => {
+// the release plan, and its archives those packages' candidates. `origin`
+// is a registry read in place of the canonical one, such as a stand-in.
+export const check = async (mode, { version, bundle, origin }, given = io) => {
   const plan = (bundle?.records ?? []).map(
     ({ name, version }) => `${name}@${version}`,
   );
   const started = Date.now();
-  const box = sandbox();
+  const box = sandbox(origin);
   try {
     const yarnVersion = given.tools(box);
     const workspace = workspacePackages();
@@ -1891,15 +1908,23 @@ export const check = async (mode, { version, bundle }, given = io) => {
     const registry = (name, version) => {
       const key = `${name}@${version}`;
       if (!answers.has(key))
-        answers.set(key, given.registryIntegrity(name, version));
+        answers.set(key, given.registryIntegrity(name, version, origin));
       return answers.get(key);
     };
     const { results, matrix } = await generate(
       box,
       consumer,
       builds,
+      // Published, every locked @blossm package is the registry's; a
+      // candidate run installs the bundle's archives in their place.
       mode == "registry"
-        ? [lanes.registry()]
+        ? [
+            lanes.frozen({
+              consumer,
+              run: { plan: [], archives: [], published: registry },
+              origin,
+            }),
+          ]
         : [
             lanes.frozen({
               consumer,
@@ -1977,6 +2002,7 @@ export const check = async (mode, { version, bundle }, given = io) => {
     };
     report.failures = failures({
       mode,
+      origin,
       bundle: plan,
       bundled,
       archives,
@@ -2020,6 +2046,8 @@ if (process.argv[1] && resolve(process.argv[1]) == self) {
         dir: resolve(option("bundle")),
         ...readJson(join(resolve(option("bundle")), "bundle.json")),
       },
+      // A registry read in place of the canonical one, such as a stand-in.
+      origin: option("registry"),
     });
     const text = `${JSON.stringify(report, null, 2)}\n`;
     if (option("report")) writeFileSync(resolve(option("report")), text);
@@ -2032,7 +2060,7 @@ if (process.argv[1] && resolve(process.argv[1]) == self) {
     }
   } else {
     process.stderr.write(
-      "Usage: check_archive_consumer.js registry [--version <v>] [--report <file>] | candidate [--bundle <dir>] [--report <file>]\n",
+      "Usage: check_archive_consumer.js registry [--version <v>] [--registry <url>] [--report <file>] | candidate [--bundle <dir>] [--report <file>]\n",
     );
     process.exitCode = 64;
   }
