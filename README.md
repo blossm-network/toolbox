@@ -306,7 +306,7 @@ cd my-network
 ```
 <!-- owner-excerpt:end enter-network -->
 
-Every `blossm` command after this is run inside the network's folder. `blossm project check`, `blossm project setup` and `blossm secret create` are run from the network's folder itself, where **config.yaml** is. The `--for` that `blossm project check` and `blossm project setup` are given is the procedure's path from there. `blossm test`, `blossm deploy` and `blossm replay` are run from the folder of the procedure they are for, where its **blossm.yaml** is.
+Every `blossm` command after this is run inside the network's folder. `blossm project check`, `blossm project setup` and `blossm secret create` are run from the network's folder itself, where **config.yaml** is. The `--for` that `blossm project check` and `blossm project setup` are given is the procedure's path from there. `blossm test`, `blossm deploy`, `blossm lock` and `blossm replay` are run from the folder of the procedure they are for, where its **blossm.yaml** is.
 
 `--environment-prefix` is always said, since it is in every address the network is reached at: `development.` puts the environment at `development.example.test`, and `""` puts it at `example.test` itself, as production usually is. A satellite uses the prefix its core does. Init writes the prefix under `environmentPrefixes` in **config.yaml**; an environment added later needs its own entry there, `""` for none, and a command run for an environment with no entry is refused. `--env` picks the environment, and is `development` unless you say otherwise.
 
@@ -356,7 +356,15 @@ Each procedure is a small directory made up of a `blossm.yaml` file where it's c
 
 The `testing` block of a `blossm.yaml` holds only what the build of that kind of procedure runs. Anything else stops the build and names the member, so a test can't be written that nothing runs. [What `testing` may hold](packages/cli/utils/merge_cli_template/README.md#what-testing-may-hold) lists the members of each kind.
 
-A build installs the packages the CLI release names for its kind and store, each at an exact version, starting from the Yarn lock that release resolved for it. A `blossm.yaml` may add other packages under `dependencies` and `devDependencies`, each at an exact version such as `1.2.3`. A range, a tag, a URL or a path stops the build and names the package, and so does a package the release already names. A procedure directory may keep its own `yarn.lock` only if it holds every entry of the release's lock as the release resolved it. Otherwise the build stops: remove that lock and the build starts from the release's.
+A build installs the packages the CLI release names for its kind and store, each at an exact version, starting from the Yarn lock that release resolved for it. A `blossm.yaml` may add other packages under `dependencies` and `devDependencies`, each at an exact version such as `1.2.3`. A range, a tag, a URL or a path stops the build and names the package, and so does a package the release already names. Every install, in a build, its image and `blossm test`, is frozen: it installs what the lock names and never resolves anything, so a package of `blossm.yaml` that the lock has no entry for stops the deployment before anything is submitted.
+
+A procedure with packages of its own keeps its own `yarn.lock`, which holds every entry of the release's lock as the release resolved it, and its own beside them. Make it, and remake it after changing those packages or upgrading the CLI, from the procedure's folder:
+
+```sh
+"$(yarn --silent bin blossm)" lock
+```
+
+It assembles the manifest a build would install, starts from the procedure's lock while that still holds the release's, otherwise from the release's, and resolves it with Yarn 1.22.22 against the registry, with install scripts off and in a home of its own. Only `yarn.lock` is written, and only when it differs from the lock the procedure's builds use now: its own, or the release's when it has none. Review and commit it. A procedure with no packages of its own and no `yarn.lock` needs none: `lock` says so and writes nothing. One whose `yarn.lock` already equals the release's is reported up to date. When the last package of its own is removed, `lock` rewrites its `yarn.lock` to the release's bytes; that lock can then be deleted. `lock --check` writes nothing and exits non-zero when the lock is not the one `lock` would write, which suits CI. A deployment refuses a lock that does not hold the release's entries, and names the command.
 
 On the write side:
 

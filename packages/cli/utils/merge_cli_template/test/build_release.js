@@ -71,6 +71,7 @@ describe("A build's release locks", () => {
       store,
       workingDir,
       source,
+      manifest: {},
     });
   const read = (file) => readFileSync(join(workingDir, file), "utf8");
 
@@ -140,7 +141,7 @@ describe("A build's release locks", () => {
     it(`refuses a procedure's lock that ${what}`, () => {
       own(text);
       assert.throws(() => write("command"), {
-        message: `${join(source, "yarn.lock")} does not keep the CLI release's @blossm/command@0.0.2 at 0.0.2. Remove it to build from the release's lock.`,
+        message: `${join(source, "yarn.lock")} does not keep the CLI release's @blossm/command@0.0.2 at 0.0.2. Run "$(yarn --silent bin blossm)" lock in the procedure's folder.`,
       });
     });
 
@@ -196,7 +197,7 @@ describe("A build's release locks", () => {
       withDebug();
       own(text);
       assert.throws(() => write("command"), {
-        message: `${join(source, "yarn.lock")} does not keep the CLI release's ${releaseDebug} at 4.4.3. Remove it to build from the release's lock.`,
+        message: `${join(source, "yarn.lock")} does not keep the CLI release's ${releaseDebug} at 4.4.3. Run "$(yarn --silent bin blossm)" lock in the procedure's folder.`,
       });
     });
 
@@ -234,7 +235,7 @@ describe("A build's release locks", () => {
       withDebug();
       own(text);
       assert.throws(() => write("command"), {
-        message: `${join(source, "yarn.lock")} names ${selector} on more than one entry. Remove it to build from the release's lock.`,
+        message: `${join(source, "yarn.lock")} names ${selector} on more than one entry. Run "$(yarn --silent bin blossm)" lock in the procedure's folder.`,
       });
     });
 
@@ -247,7 +248,7 @@ describe("A build's release locks", () => {
       merged().replace('ms "^2.1.3"', 'ms "^2.1.0"').replaceAll("\n", "\r\n"),
     );
     assert.throws(() => write("command"), {
-      message: `${join(source, "yarn.lock")} does not keep the CLI release's debug@4, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3 at 4.4.3. Remove it to build from the release's lock.`,
+      message: `${join(source, "yarn.lock")} does not keep the CLI release's debug@4, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3 at 4.4.3. Run "$(yarn --silent bin blossm)" lock in the procedure's folder.`,
     });
   });
 });

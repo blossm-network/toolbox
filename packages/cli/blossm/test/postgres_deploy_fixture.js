@@ -103,7 +103,7 @@ export const node = (script, args, options) =>
   });
 
 // What is deployed unless a test names another kind of procedure.
-const eventStore = {
+export const eventStore = {
   domain: "event-store",
   scriptDir,
   source: "core/session/event_store",
@@ -113,13 +113,14 @@ const eventStore = {
 
 // `overrides` are merged into the procedure's blossm.yaml. `kind` is the
 // procedure deployed: its CLI domain and script, its folder, blossm.yaml and
-// source files.
+// source files. `tools` are more executables for its PATH, by name.
 export const deploy = (
   root,
   config,
   args = [],
   overrides = {},
   { domain, scriptDir, source: folder, procedure, files } = eventStore,
+  tools = {},
 ) => {
   const workspace = fs.mkdtempSync(path.join(root, "workspace-"));
   const source = path.join(workspace, folder);
@@ -143,6 +144,8 @@ export const deploy = (
     `#!/bin/sh\necho "$@" >> "${calls}"\n/bin/cp -R . "${capture}"\n`,
     { mode: 0o755 },
   );
+  for (const [name, contents] of Object.entries(tools))
+    fs.writeFileSync(path.join(bin, name), contents, { mode: 0o755 });
   const result = node(
     `const [deploy, domain, dir, ...args] = process.argv.slice(1);
      await (await import(deploy)).default({ domain, dir })(
@@ -155,6 +158,7 @@ export const deploy = (
   const read = (file) => fs.readFileSync(path.join(capture, file), "utf8");
   return {
     result,
+    source,
     capture,
     read,
     calls: fs.existsSync(calls)

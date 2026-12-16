@@ -52,7 +52,7 @@ import * as acorn from "acorn";
 import yaml from "yaml";
 import { denyNetwork } from "./import_only.js";
 import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
-import { keepsRelease } from "../packages/cli/utils/merge_cli_template/src/build_release.js";
+import { releaseGap } from "../packages/cli/utils/merge_cli_template/src/build_release.js";
 import buildInstall from "../packages/cli/utils/merge_cli_template/src/write_build/steps/yarn_install.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -1371,12 +1371,10 @@ const lanes = {
         await classify(`${label} http_dependency`, http, run),
       ];
       // The committed lock, before its execution copy replaces it.
-      try {
-        keepsRelease(lockfile, releaseLockOf(consumer, kind, label));
-        lock.releaseEntriesPreserved = true;
-      } catch {
-        lock.releaseEntriesPreserved = false;
-      }
+      lock.releaseEntriesPreserved = !releaseGap(
+        lockfile,
+        releaseLockOf(consumer, kind, label),
+      );
       const canonical = readFileSync(lockfile, "utf8");
       const manifest = readFileSync(join(top, "package.json"), "utf8");
       const execution = transport(lockfile, own.sources);

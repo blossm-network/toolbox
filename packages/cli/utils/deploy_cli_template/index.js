@@ -1,6 +1,6 @@
 import normalize from "@blossm/normalize-cli";
 import roboSay from "@blossm/robo-say";
-import mergeCliTemplate from "@blossm/merge-cli-template";
+import mergeCliTemplate, { lock } from "@blossm/merge-cli-template";
 import testCliTemplate from "@blossm/test-cli-template";
 import fs from "fs-extra";
 import deps from "./deps.js";
@@ -77,6 +77,34 @@ export default ({ domain, dir, preflight }) =>
       flags: flags(blossmConfig),
     });
 
+    if (input.check && !input.lock)
+      throw new Error("--check goes with lock: blossm lock --check.");
+    if (input.lock) {
+      const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-"));
+      try {
+        const locked = await lock({
+          scriptDir: dir,
+          workingDir,
+          path: input.path,
+          check: input.check,
+        });
+        console.log(
+          roboSay(
+            {
+              written:
+                "Wrote yarn.lock. Commit it: the procedure's builds install from it.",
+              current: "yarn.lock is up to date.",
+              release:
+                "This procedure adds no dependencies of its own, so its builds install from the CLI release's lock and it needs no yarn.lock.",
+            }[locked],
+          ),
+        );
+      } finally {
+        fs.removeSync(workingDir);
+      }
+      return;
+    }
+
     await Promise.all(
       (input.env == "all"
         ? ["development", "staging", "sandbox", "production"]
@@ -103,7 +131,7 @@ export default ({ domain, dir, preflight }) =>
 
           if (input.unitTest) {
             console.log(roboSay("Running your tests..."));
-            await testCliTemplate({ workingDir, input });
+            await testCliTemplate({ workingDir });
             fs.removeSync(workingDir);
 
             console.log(roboSay(), green.bold("done"));
