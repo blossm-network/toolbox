@@ -304,7 +304,7 @@ cd my-network
 ```
 <!-- owner-excerpt:end enter-network -->
 
-Every `blossm` command after this is run inside the network's folder. `blossm project check`, `blossm project setup` and `blossm secret create` are run from the network's folder itself, where **config.yaml** is, and the `--for` they are given is the procedure's path from there. `blossm test`, `blossm deploy` and `blossm replay` are run from the folder of the procedure they are for, where its **blossm.yaml** is.
+Every `blossm` command after this is run inside the network's folder. `blossm project check`, `blossm project setup` and `blossm secret create` are run from the network's folder itself, where **config.yaml** is. The `--for` that `blossm project check` and `blossm project setup` are given is the procedure's path from there. `blossm test`, `blossm deploy` and `blossm replay` are run from the folder of the procedure they are for, where its **blossm.yaml** is.
 
 `--environment-prefix` is always said, since it is in every address the network is reached at: `development.` puts the environment at `development.example.test`, and `""` puts it at `example.test` itself, as production usually is. A satellite uses the prefix its core does. `--env` picks the environment, and is `development` unless you say otherwise.
 
@@ -326,7 +326,7 @@ Three things init cannot know are left empty for you to fill in:
 
 * `vendors.cloud.gcp.computeUrlIds`, the project's number. `blossm project setup` writes it once the project is made, or you can.
 * `vendors.cloud.gcp.projectSetup`, what the project is to be made with: under `cloudSql`, the `cpu`, `memory`, `availability`, `storageSize` and `backupStartTime` of its database instance. `blossm project setup` makes the instance only once all five are chosen, and `blossm project check` compares the instance with them. What the project is under and the account that pays for it are not written here or anywhere in **config.yaml**: you give them to `blossm project check` and `blossm project setup` when you run them, and a `projectSetup` that holds either is refused.
-* For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `"$(yarn --silent bin blossm)" secret create` under the `secretName` beside it.
+* For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `"$(yarn --silent bin blossm)" secret create <secretName>`, named by the `secretName` beside it.
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
 

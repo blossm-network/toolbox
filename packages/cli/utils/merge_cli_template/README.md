@@ -461,23 +461,25 @@ deployment project. `blossm project setup` gives it the predefined project
 roles named below, and `blossm deploy` gives it `roles/iam.serviceAccountUser`
 on each runtime identity:
 
-| For                                                          | Permissions                                                                                    |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| KMS key grants                                               | `cloudkms.cryptoKeys.getIamPolicy`, `cloudkms.cryptoKeys.setIamPolicy`                         |
-| Topic grants                                                 | `pubsub.topics.getIamPolicy`, `pubsub.topics.setIamPolicy`                                     |
-| Queue grant                                                  | `cloudtasks.queues.getIamPolicy`, `cloudtasks.queues.setIamPolicy`                             |
-| Runtime self grant                                           | `iam.serviceAccounts.getIamPolicy`, `iam.serviceAccounts.setIamPolicy` on the runtime identity |
-| Service invoker grant                                        | `run.services.getIamPolicy`, `run.services.setIamPolicy`                                       |
-| Deploying as the runtime, and Scheduler jobs that call as it | `iam.serviceAccounts.actAs` on the runtime identity                                            |
+| For                                                          | Permissions                                                            |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| KMS key grants                                               | `cloudkms.cryptoKeys.getIamPolicy`, `cloudkms.cryptoKeys.setIamPolicy` |
+| Topic grants                                                 | `pubsub.topics.getIamPolicy`, `pubsub.topics.setIamPolicy`             |
+| Queue grant                                                  | `cloudtasks.queues.getIamPolicy`, `cloudtasks.queues.setIamPolicy`     |
+| Service invoker grant                                        | `run.services.getIamPolicy`, `run.services.setIamPolicy`               |
+| Deploying as the runtime, and Scheduler jobs that call as it | `iam.serviceAccounts.actAs` on the runtime identity                    |
 
 Predefined roles that hold the policy permissions are `roles/cloudkms.admin`,
 `roles/pubsub.admin`, `roles/cloudtasks.queueAdmin` and `roles/run.admin`.
 `roles/iam.serviceAccountUser` holds `iam.serviceAccounts.actAs`, and the build
 identity needs it on the runtime identity: the build deploys the service as
 that account and creates both Scheduler jobs with it as their OIDC account.
-The runtime's own `roles/iam.serviceAccountUser` grant on itself, which
-`blossm deploy` makes before the build, covers the tasks the store enqueues,
-not the build. These are in
+The runtime's own `roles/iam.serviceAccountUser` grant on itself covers the
+tasks the store enqueues, not the build. Making it takes
+`iam.serviceAccounts.getIamPolicy` and `iam.serviceAccounts.setIamPolicy` on
+the runtime identity, which are the deployer's and not the build identity's:
+`blossm deploy` makes it with the deployer's credentials before it submits
+the build. The table's permissions are in
 addition to what the build already needs to create keys, topics, queues,
 Scheduler jobs and the service. The Cloud Tasks and Cloud Scheduler service
 agents must be able to mint the runtime identity's OIDC tokens.
