@@ -2,7 +2,10 @@ import fs from "node:fs";
 import readline from "node:readline";
 import { setTimeout as later } from "node:timers/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
+import chalk from "chalk";
 import yaml from "yaml";
+import roboSay from "@blossm/robo-say";
+import { UnknownFlag } from "@blossm/normalize-cli/unknown_flag.js";
 
 import {
   changesFor,
@@ -75,8 +78,9 @@ const subnet = "network:services-subnet";
 // the exit code:
 //
 //   0   nothing to change, or everything applied and every row READY
-//   1   a plan with something to change, something MISSING or in DRIFT, an
-//       instance that was not accepted or is still being made
+//   1   a flag it does not have, a plan with something to change,
+//       something MISSING or in DRIFT, an instance that was not accepted
+//       or is still being made
 //   2   a read, or what a change left, proved nothing (UNKNOWN)
 //   3   only the logins, a person's to make in SQL, are left
 //   64  refused, with nothing read
@@ -87,10 +91,36 @@ const refuse = (message) => {
   throw new Refusal(message);
 };
 
-// The command line as what it says. A flag setup does not have, a word that
-// is no flag and a flag with nothing after it are refused, and not said
-// back: what was typed can be an address.
+// The command line as what it says. A flag setup does not have is refused by
+// its name, as every command refuses one. A word that is no flag and a flag
+// with nothing after it are refused, and not said back: what was typed can
+// be an address.
 export const flags = (args) => {
+  const options = {
+    env: { type: "string", short: "e" },
+    for: { type: "string", short: "f" },
+    project: { type: "string", short: "p" },
+    account: { type: "string", short: "a" },
+    // Each time it is given, for one given twice to be refused.
+    parent: { type: "string", multiple: true },
+    "billing-account": { type: "string", multiple: true },
+    plan: { type: "boolean" },
+    apply: { type: "boolean" },
+    adopt: { type: "string" },
+    "confirm-sql-roles": { type: "string", multiple: true },
+    "core-project": { type: "string", multiple: true },
+    "adopt-core": { type: "string", multiple: true },
+    "service-subnet-range": { type: "string", multiple: true },
+  };
+  const unknown = parseArgs({
+    args,
+    options,
+    strict: false,
+    tokens: true,
+  }).tokens.find(
+    ({ kind, name }) => kind == "option" && !Object.hasOwn(options, name),
+  );
+  if (unknown) throw new UnknownFlag(unknown.rawName);
   try {
     const {
       "billing-account": billingAccount,
@@ -101,22 +131,7 @@ export const flags = (args) => {
       ...values
     } = parseArgs({
       args,
-      options: {
-        env: { type: "string", short: "e" },
-        for: { type: "string", short: "f" },
-        project: { type: "string", short: "p" },
-        account: { type: "string", short: "a" },
-        // Each time it is given, for one given twice to be refused.
-        parent: { type: "string", multiple: true },
-        "billing-account": { type: "string", multiple: true },
-        plan: { type: "boolean" },
-        apply: { type: "boolean" },
-        adopt: { type: "string" },
-        "confirm-sql-roles": { type: "string", multiple: true },
-        "core-project": { type: "string", multiple: true },
-        "adopt-core": { type: "string", multiple: true },
-        "service-subnet-range": { type: "string", multiple: true },
-      },
+      options,
       strict: true,
       allowPositionals: false,
     }).values;
@@ -681,6 +696,11 @@ export default async (args) => {
     if (error instanceof Refusal) {
       console.error(`Refused: ${error.message}`);
       process.exitCode = 64;
+      return;
+    }
+    if (error instanceof UnknownFlag) {
+      console.error(roboSay(error.message), chalk.red.bold("error"));
+      process.exitCode = 1;
       return;
     }
     // Reads, and changes, may have been made by now. Only the kind of fault
