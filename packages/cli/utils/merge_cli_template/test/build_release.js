@@ -114,6 +114,20 @@ describe("A build's release locks", () => {
       lock(commandEntry('  dependencies:\n    moment "^2.0.0"\n')),
     ],
     ["drops what it depends on", lock(commandEntry(""))],
+    // Any field Yarn writes counts, named or not.
+    ["adds a name", lock(commandEntry(`${moment}  name "other"\n`))],
+    [
+      "adds prebuilt variants",
+      lock(
+        commandEntry(`${moment}  prebuiltVariants:\n    darwin-arm64 "x"\n`),
+      ),
+    ],
+    [
+      "reorders its fields",
+      lock(
+        commandEntry().replace(/( {2}version .*\n)( {2}resolved .*\n)/, "$2$1"),
+      ),
+    ],
     [
       "adds an optional dependency",
       lock(

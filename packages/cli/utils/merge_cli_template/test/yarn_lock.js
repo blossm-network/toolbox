@@ -38,6 +38,15 @@ acorn@^8.0.0:
       );
       assert.deepEqual(lockEntries(lockfile), [
         {
+          block: `"@blossm/command@*", "@blossm/command@^0.0.1":
+  version "0.0.2"
+  resolved "file:archives/command-0.0.2.tgz#abc"
+  integrity sha512-command
+  dependencies:
+    "@blossm/rpc" "*"
+    moment "^2.31.0"
+  optionalDependencies:
+    fsevents "~2.3.2"`,
           selectors: ["@blossm/command@*", "@blossm/command@^0.0.1"],
           name: "@blossm/command",
           version: "0.0.2",
@@ -47,6 +56,9 @@ acorn@^8.0.0:
           optionalDependencies: { fsevents: "~2.3.2" },
         },
         {
+          block: `acorn@^8.0.0:
+  version "8.15.0"
+  resolved "https://registry.yarnpkg.com/acorn/-/acorn-8.15.0.tgz#def"`,
           selectors: ["acorn@^8.0.0"],
           name: "acorn",
           version: "8.15.0",
@@ -58,6 +70,10 @@ acorn@^8.0.0:
         // Quoted where Yarn quotes: the selector line, the resolution and an
         // integrity of several hashes.
         {
+          block: `"old-hashes@1.0.0":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/old-hashes/-/old-hashes-1.0.0.tgz"
+  integrity "sha1-first sha512-second"`,
           selectors: ["old-hashes@1.0.0"],
           name: "old-hashes",
           version: "1.0.0",
