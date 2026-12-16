@@ -15,17 +15,14 @@
 3. [Core layer](#core-layer)
 4. [Setup CLI](#setup-cli)
 5. [Setup deployment infrastructure](#setup-deployment-infrastructure)
-6. [New developer onboarding](#new-developer-onboarding)
+6. [Running a deployed network](#running-a-deployed-network)
 7. [TODOs](#todos)
 
 ---
 
 # Install 
 
-```javascript
-npm install -g @blossm/cli
-blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
-```
+Install the CLI and initialize a network as [Setup CLI](#setup-cli) says.
 
 # Overview
 
@@ -47,12 +44,12 @@ For all of its goodness, the tradeoff of CQRS is that it requires a solid unders
 
 *Thank you for all the work you've done and continue to do.* **🍻**
 
-Blossm uses 8 types of procedures, all of which can be run as lambda functions on GCP Cloud Run, configured entirely with `blossm.yaml` files, and deployed with a CLI tool:
+Blossm uses 10 kinds of procedures, all of which run as services on GCP Cloud Run, configured entirely with `blossm.yaml` files, and deployed with a CLI tool:
 
 On the write side:
 
 * `event-store` 
-  Deployed to log events with a shared schema. Events that share a `root` refer to the same entity, and can be aggregated to determine the state of that entity at any point in time. `event-stores` connect to a Collection in a MongoDB Atlas instance. 
+  Deployed to log events with a shared schema. Events that share a `root` refer to the same entity, and can be aggregated to determine the state of that entity at any point in time. A workspace `blossm init` writes keeps events in PostgreSQL.
 
 
 * `command`
@@ -61,6 +58,10 @@ On the write side:
 
 * `fact`
   Deployed to deliver some specic information about the state of the app.
+
+
+* `job`
+  Deployed to run a single-purpose routine on a payload it is posted, returning nothing to the caller.
 
 
 * `command-gateway` 
@@ -74,11 +75,15 @@ On the write side:
 On the read side:
 
 * `view-store` 
-  Deployed to store denormalized data that is intended to be queried. `view-stores` connect to a Collection in a MongoDB Atlas.
+  Deployed to store denormalized data that is intended to be queried. A workspace `blossm init` writes keeps views in PostgreSQL.
   
 
 * `projection`
   Deployed to listen for Events and map their data to a `view-store`. If the projection is changed, it can be replayed on-demand using a CLI, which will update the `view-stores` with the most recent mapping.
+
+
+* `view-composite`
+  Deployed to answer a query by reading one or more `view-stores` and returning a response composed from them.
 
 
 * `view-gateway` 
@@ -252,21 +257,26 @@ It's worth nothing that Blossm core layers are set up just like any other Blossm
 
 Here's how to set up your Blossm workflow.
 
-If you already use Node, the only thing you'll have to install is the Blossm CLI tool which makes it easy to spin up procedures, run tests, deploy to any environment, replay events over projections, and manage various other details of your application:
+If you already use Node, install the Blossm CLI tool, which makes it easy to spin up procedures, run tests, deploy to any environment, replay events over projections, and manage various other details of your application:
 
-```javascript
+<!-- owner-excerpt: cli-install -->
+```sh
 npm install -g @blossm/cli
 ```
 
+`blossm deploy` and `blossm project` run `gcloud`, and `blossm deploy` submits builds with `gcloud beta builds submit`, so install the Google Cloud CLI and its beta commands (`gcloud components install beta`) on the machine that deploys.
+
 Then initialize a Blossm project. Say what the network is, whether it is its own core or is built around another's, the Google Cloud project and region of the environment you are starting with, and what comes before the network in that environment's hostnames:
 
-```
+<!-- owner-excerpt: init-core -->
+```sh
 blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
 ```
 
 A network built around another network's core is a `satellite`, and names that core and the Artifact Registry path its images are pulled from:
 
-```
+<!-- owner-excerpt: init-satellite -->
+```sh
 blossm init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
 ```
 
@@ -296,17 +306,20 @@ The first version of a new password secret is `1`, which is what each store's `p
 
 Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them:
 
-```javascript
-// write side:
+<!-- owner-excerpt: procedure-init -->
+```sh
+# write side:
 blossm event-store init
 blossm command init
 blossm fact init
+blossm job init
 blossm command-gateway init
 blossm fact-gateway init
 
-// read side:
+# read side:
 blossm view-store init
 blossm projection init
+blossm view-composite init
 blossm view-gateway init
 ```
 
@@ -330,6 +343,11 @@ On the write side:
   * `blossm.yaml` - Specify what the `domain` and `service` of this fact are, define the schema of a valid payload that should be accepted, and write some example queries for the unit tests and integration tests to check against that must pass before deployment is possible.
   * `main.js` - Write a function that runs when the fact is called that reads from the state of the app or from anywhere else on the internet to produces some formatted data to return the requester.
 
+* `job`
+  * `blossm.yaml` - Give the job a name, optionally the `domain` and `service` it is for, and the packages it depends on.
+  * `main.js` - Write a function that runs with the payload the job is posted, and returns nothing.
+  * `deps.js` - Export external dependencies that can be used in `main.js` and easily mocked out in tests.
+
 * `command-gateway`
   * `blossm.yaml` - Specify what the `domain` and `service` of this command-gateway are, list the commands that it exposes, and define the conditions that must be met for a requester to issue each command. 
 
@@ -346,34 +364,43 @@ On the read side:
   * `blossm.yaml` - Specify which `view-store` event data gets mapped to, list the event actions that are listened for, and write some example events for the unit tests and integration tests to check against that must pass before deployment is possible.
   * `handlers.js` - Write instructions for how to map aggregate state into views for each state change is listened for. 
 
+* `view-composite`
+  * `blossm.yaml` - Specify the `name` and `context` of this view-composite, and the view stores its integration tests run against.
+  * `main.js` - Write a function that answers a query by reading view stores through `viewsFn`, and returns the response.
+  * `deps.js` - Export external dependencies that can be used in `main.js` and easily mocked out in tests.
+
 * `view-gateway`
   * `blossm.yaml` - Specify what the `context` of this view-gateway fateway, list the view stores that it exposes, and define the conditions that must be met for a requester to query each store. 
 
 
 Once you're ready to run unit tests locally:
 
-```javascript
+<!-- owner-excerpt: procedure-test -->
+```sh
 blossm test
 ```
 
 Once you're ready to run unit tests and integration tests remotely:
 
-```javascript
-blossm deploy --dry-run 
+<!-- owner-excerpt: procedure-dry-run -->
+```sh
+blossm deploy --dry-run
 ```
 
 A dry run is test-only: it builds the service, runs the tests in Cloud Build and deploys nothing. If an integration suite fails, the build still prints the container logs and then finishes as failed, so the command exits with an error.
 
 And finally once you're ready to deploy after running unit and integration tests remotely:
 
-```javascript
-blossm deploy 
+<!-- owner-excerpt: procedure-deploy -->
+```sh
+blossm deploy
 ```
 
 You can always replay a projection with:
 
-```javascript
-blossm replay 
+<!-- owner-excerpt: projection-replay -->
+```sh
+blossm replay
 ```
 
 ---
@@ -382,17 +409,19 @@ blossm replay
 
 Make sure you've setup your CLI (previous section) before taking this on.
 
-The steps under [Compute](#compute) and [Databases](#databases) were written before `blossm init` wrote the configuration described above, and still describe the older ways of running a project where they differ: the default Cloud Build account, one runtime identity shared by every service, and MongoDB. For a workspace `blossm init` wrote, what a project has to hold is what the check below reports, row by row.
+What a project has to hold for a workspace `blossm init` wrote is what the check below reports, row by row, and `blossm project setup` makes what it can of it.
 
 To see whether a project is ready for a procedure's first deployment, run this from your workspace:
 
-```
+<!-- owner-excerpt: project-check -->
+```sh
 blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
 ```
 
 To have it compare what the project is under and the account that pays for it as well, give it either or both, from shell variables so that neither is typed into the command or kept in your history:
 
-```
+<!-- owner-excerpt: project-check-parent-billing -->
+```sh
 read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
 read "BILLING_ACCOUNT?Billing account id: "
 blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
@@ -446,7 +475,8 @@ You make the project and link its billing account yourself. Setup makes no proje
 
 From your workspace, see what it would do:
 
-```
+<!-- owner-excerpt: project-setup-plan -->
+```sh
 read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
 read "BILLING_ACCOUNT?Billing account id: "
 blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
@@ -456,7 +486,8 @@ That is a plan, which is what you get unless you ask for more. It reads the proj
 
 To make the changes, name the project once more:
 
-```
+<!-- owner-excerpt: project-setup-apply -->
+```sh
 blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
 ```
 
@@ -637,7 +668,8 @@ Setup makes nothing else for a key and gives nothing on one. These stay a deploy
 
 **A key ring and a key can never be deleted.** So before it asks anything of the project, on every plan and every apply, there already or not, setup prints each one it is asked for:
 
-```
+<!-- owner-excerpt: project-setup-permanent-kms-output -->
+```text
 Permanent KMS resources:
   ring projects/example-network-development/locations/global/keyRings/jwt
   key  projects/example-network-development/locations/global/keyRings/jwt/cryptoKeys/access purpose ASYMMETRIC_SIGN algorithm PQ_SIGN_ML_DSA_65
@@ -778,13 +810,15 @@ A satellite whose every other row is `READY` is reported as `PROJECT READY; EXTE
 
 `blossm project setup` gives that one role, and only when you name the core's project. Without `--core-project` it reads and changes nothing outside the project it is run for, and has no row for the core. To plan:
 
-```
+<!-- owner-excerpt: satellite-setup-plan -->
+```sh
 blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
 ```
 
 To apply, the core's project is named a third time: by **config.yaml**'s core registry, by `--core-project` and by `--adopt-core`:
 
-```
+<!-- owner-excerpt: satellite-setup-apply -->
+```sh
 blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
 ```
 
@@ -792,7 +826,8 @@ Neither flag is read from **config.yaml**, an environment variable or a file, an
 
 The plan shows the one change with nothing of the core in it:
 
-```
+<!-- owner-excerpt: satellite-setup-plan-change -->
+```text
 gcloud artifacts repositories add-iam-policy-binding blossm --location=<core-location> --project=<core-project> --member=<satellite-build-member> --role=roles/artifactregistry.reader --condition=None --account=<selected-account> --format=none
 ```
 
@@ -822,6 +857,7 @@ A first acceptance needs one real core and one real satellite: the role given by
 
 Six kinds of procedure keep a connection token or a principal's permissions in a cache: `command`, `fact`, `projection`, `command-gateway`, `fact-gateway` and `view-gateway`. With nothing said, each instance keeps its own in memory. To have them share one in Redis, say so in **config.yaml**, under the environment's `projectSetup`:
 
+<!-- owner-excerpt: service-networking-config -->
 ```yaml
 vendors:
   cloud:
@@ -849,7 +885,8 @@ With `redis: true`, `blossm project setup` plans every step at once and makes th
 
 The subnet's range is yours to choose, and is given only on the run that makes the subnet:
 
-```
+<!-- owner-excerpt: service-subnet-apply -->
+```sh
 blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
 ```
 
@@ -879,7 +916,8 @@ Setup removes nothing, and neither does a deployment beyond unbinding the two va
 
 That account already holds what `blossm project check` reads with: `roles/compute.networkViewer`, `roles/redis.viewer` and `roles/secretmanager.viewer`. The steps below need three roles more, which neither setup nor a deployment asks for and which nothing here grants: `roles/run.viewer` to read which revisions take traffic, `roles/secretmanager.admin` to take a role off a secret and to delete one, and `roles/redis.admin` to delete the instance. Without them the commands answer `PERMISSION_DENIED`. Have the project's administrator grant them for the length of this and take them away after:
 
-```
+<!-- owner-excerpt: redis-off-roles -->
+```sh
 for ROLE in roles/run.viewer roles/secretmanager.admin roles/redis.admin; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
     --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
@@ -892,13 +930,15 @@ A new grant can take a minute or two to work. Then, in this order:
 2. Deploy again each procedure that was attached, the six kinds, each with `--account <YOUR_ACCOUNT>`. `redis: false` changes new revisions only.
 3. See that no old revision of any of them still receives traffic. For each service, this shows only the newest revision, at 100 percent, with no tag on an older one:
 
-   ```
+   <!-- owner-excerpt: redis-off-traffic -->
+   ```sh
    gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
    ```
 
 4. Run `blossm project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
 
-   ```
+   <!-- owner-excerpt: redis-off-unbind -->
+   ```sh
    gcloud secrets remove-iam-policy-binding <secret> --member=serviceAccount:<runtime-identity> --role=roles/secretmanager.secretAccessor --condition=None --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
 
@@ -906,7 +946,8 @@ A new grant can take a minute or two to work. Then, in this order:
 
 5. Delete what may still be billed. With the block there and the switch off, `blossm project check` and `blossm project setup` read the instance and the two secrets, and say `RETAINED RESOURCES MAY STILL BILL` while any is there:
 
-   ```
+   <!-- owner-excerpt: redis-off-delete -->
+   ```sh
    gcloud redis instances delete blossm-cache --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud secrets delete blossm-redis-connection --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud secrets delete blossm-redis-auth --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
@@ -919,6 +960,7 @@ A new grant can take a minute or two to work. Then, in this order:
 
 With `fixedEgress: true`, the eight kinds named under [What a deployment does](#what-a-deployment-does-1), where a procedure names no network of its own, leave for the internet from one regional address the project keeps, so another party can allow that one address.
 
+<!-- owner-excerpt: fixed-egress-config -->
 ```yaml
           serviceNetworking:
             redis: false
@@ -936,7 +978,8 @@ After the shared part and after anything of the cache's, in this order, reading 
 
 Setup also reads the network's default route to the internet, which comes with the network and is never made: none, or another default route taken before it, is `DRIFT`. Another Public NAT on the network that already translates the subnet, a router on another network, a NAT with another address, an address in the Standard tier or in use by anything but the router are `DRIFT` before the address is reserved. Logging on the NAT or more ports are yours and only `EXTERNAL`. Whether a service is seen leaving by the address stays `EXTERNAL`: only a deployed service shows it. Setup never prints the address. To learn it:
 
-```
+<!-- owner-excerpt: fixed-egress-address -->
+```sh
 gcloud compute addresses describe blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(address)'
 ```
 
@@ -952,7 +995,8 @@ A procedure that names a network of its own under `vpcEgress` keeps it, with onl
 
 As with the cache, every command below runs as one operator account, `<YOUR_ACCOUNT>`, in `<PROJECT_ID>`. It needs two roles for the length of this, `roles/run.viewer` and `roles/compute.networkAdmin`, granted first by the project's administrator, `<ADMIN_ACCOUNT>`:
 
-```
+<!-- owner-excerpt: fixed-egress-off-roles -->
+```sh
 for ROLE in roles/run.viewer roles/compute.networkAdmin; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
     --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None \
@@ -966,7 +1010,8 @@ Then, in this order:
 2. Deploy again every procedure of the eight kinds, each with `--account <YOUR_ACCOUNT>`.
 3. See, as for the cache, that no old revision of any of them still receives traffic:
 
-   ```
+   <!-- owner-excerpt: fixed-egress-off-traffic -->
+   ```sh
    gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
    ```
 
@@ -974,7 +1019,8 @@ Then, in this order:
 
 5. Delete the NAT, then release the address. Stop there: the router `blossm-egress` is free, may hold what others have put on it, and stays.
 
-   ```
+   <!-- owner-excerpt: fixed-egress-off-delete -->
+   ```sh
    gcloud compute routers nats delete blossm-egress --router=blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud compute addresses delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
@@ -988,346 +1034,20 @@ Turning either switch off leaves the other as it was: the network, subnet and an
 
 None of this has been run against a real project. Every command and every answer was held against a stand-in for gcloud. A first real run shows whether each read answers in the form taken here, whether the private services connection is ready when its command returns, whether the instance says its persistence is off, whether a service connects over TLS with what the secrets hold, whether the router, address and NAT read in the forms taken here, and whether a service's outbound traffic is seen from the address. Setup records nothing of what it made, so whether it made the NAT and the address, or took ones it found, cannot be told afterwards; nor can it tell whether anything outside Blossm depends on them. Turning fixed outbound off leaves that to whoever knows the network.
 
-1. [Compute](#compute)
-2. [Databases](#databases)
+# Running a deployed network
 
-## Compute 
+`blossm project setup` makes what a first deployment needs. What follows is what deployments then make and keep, and the parts an operator still makes or looks after by hand.
 
-1. [GCP](#gcp)
-2. [Others](#others)
-
-### GCP 
-
-Below are instructions for how to orchestrate your Blossm procedures on Google's Cloud Run serverless infrastructure. Each GCP Organization corresponds to a `network`, and each GCP project within that network corresponds to an environment. The `production` environment is required, but feel free to skip setting up `development`, `staging`, and `sandbox`, if you don't yet need them.
-
-Within each GCP project, you'll be using:
-
-* __Cloud Run__ to serve your Blossm procedures as serverless functions.
-* __Cloud Pub/Sub__ to publish messages when `events` are logged, which in turn trigger the execution of relevant `projections`.
-* __Cloud Tasks__ to schedule procedure execution on a queue to manage load.
-* __Cloud DNS__ to manage your network's top-level domain and any subdomains in your network.
-* __Cloud Storage__ to store any static Roles your Blossm application may want to reference, and any encrypted secrets you may want to save ahead of time to give your app runtime access to.
-* __Cloud KMS__ to manage cryptographic keys for JWT token signing and to encrypt any secrets you may want to reference during the runtime of your app.
-* __Cloud IAM__ to manage permissions and create Service Accounts.
-* __Cloud Scheduler__ to schedule commands to be executed later.
-* __Cloud Memorystore__ for using a shared cache between procedures for optimization.
-
-
-#### Web domains
-
-1. Get a domain where your network and websites can be accessed.
-    * This is the `--network` you give `blossm init`, written as the `network` property of **config.yaml**.
-    * If you're building on top of another network's Blossm core layer, that network's domain is the `--core-network` you give `blossm init`.
-
-2. Setup a [Google Workspace](https://workspace.google.com/) account for your domain and create an email address for yourself under this domain. 
-    * Go through the steps to setup and verify your domain and setup a gMail account. Sometimes the verification process takes some time to work properly, the MX and TXT records take up to 12 hours to take effect.
-    
-You should now have access to GCP under your new Google account!
-
-#### GCP project environments
-
-1. Go to GCP. Create separate projects called "production", "sandbox", "staging", and "development" where each environment is contained within your domain’s organization. The project ID’s can be whatever.
-    * Set the billing account for the projects when prompted.
-
-2. Each project's id is the `--project` you give `blossm init` for that environment, written under **vendors.cloud.gcp.projects** in **config.yaml**. Write the project's number under **vendors.cloud.gcp.computeUrlIds**, or let `blossm project setup` write it.
-
-#### CLI prereqs
-
-1. Download and install the gcloud at https://cloud.google.com/sdk/docs/quickstarts. Move the folder into your home directory and make it invisible ~/.google-cloud-sdk.
-Install by running `~/.google-cloud-sdk/install.sh`
-
-2. Run `gcloud auth login` and login to your 
-
-3. Install the beta commands with `gcloud components install beta`. `blossm deploy` submits with `gcloud beta builds submit`, the release track that streams a build's Cloud Logging output to your terminal.
-
-4. Grant the account you deploy with `roles/logging.viewer` on each project, the permission needed to read that build output.
-
-#### Networking
-
-Set up your network domain.
-
-1. Verify that you own the domain on [this site](https://search.google.com/u/1/search-console/users?resource_id=sc-domain).
-    * Click **Search Property** at the top left.
-      * Click Add property.
-      * Add your domain on the left side under *Domain*, and click continue.
-
-2. In the `production` project:
-    * In **Network Services > Cloud DNS**, enable Cloud DNS.
-      * Create a public DNS Zone named **“network”**. With DNS name \[your-domain\].
-        * Turn on DNSSEC.
-      * Set the Name servers of your domain in its domain registry to the data of the NS record set.
-      * If you set TXT and MX records in your domain registry as part of step 3 of Initial Setup, move those records to GCP also.
-  
-3. In the `development` project:
-    * In **Network Services > Cloud DNS**, enable Cloud DNS.
-      * Create a public DNS Zone named **“network”**. With DNS name dev.\[your-domain\].
-        * Turn on DNSSEC.
-      * Note the NS Data domains. There should be four.
-
-4. Back in the `production` project:
-    * Add a record set named dev.\[your-domain\] of type NS. 
-    * Add the NS data domains from step 2 as name servers.
-
-5. Repeat steps 2 & 3 with the `sandbox` and `staging` projects using snd.[your domain] and stg.[your domain].
-
-6. Open [Search Console](https://search.google.com/search-console) and add your domain as a property.
-    * Click the property menu at the top left, then **Add property**.
-    * Choose **Domain**, enter your domain, and continue. You’ll be given a TXT record to use. Keep this site open.
-
-7. Back in the `production` project:
-    * Add a record set for your domain of type TXT. For the value, use the one shown in step 6.
-
-8. Click Verify in Search Console. Sometimes it takes a little while for the TXT record to propagate, so keep trying to verify if you don’t succeed at first.
-
-Once you own the domain, a Domain property for one of its subdomains, such as dev.\[your-domain\], is verified automatically when you add it.
-
-
-#### VPC
-
-No procedure needs a VPC network, and none is attached through a Serverless VPC Access connector. The one network Blossm makes is the one its services reach the cache over, which `blossm project setup` makes when you turn it on: see [The cache, and the network services reach it over](#the-cache-and-the-network-services-reach-it-over).
-
-
-#### Permissions
-
-Lets specific Blossm processes manipulate specific parts of your compute infrastructure on your behalf, and gives your developers specified access to certain Blossm CLI tools.
-
-1. In the `development` project:
-  * In **Cloud Build**, enable the Cloud Build API. 
-  * In **IAM & Admin > Roles**, create a Role named **“Blossm Developer”** with id **“BlossmDeveloper”** in Alpha role launch stage. This will be the role given to developers’ machines. Give it the permissions:
-      * **storage.buckets.create** - allows the machine to create storage buckets.
-      * **storage.objects.create** - allows the machine to store objects in buckets, including the build artifacts and the encrypted key in a storage bucket.
-      * **cloudkms.cryptoKeys.create** - allows the machine to create crypto keys.
-      * **cloudkms.cryptoKeyVersions.useToEncrypt** - allows the machine to encrypt a message using a Crypto key.
-      * **cloudtasks.queues.create** - allows the machine to create task queues.
-      * **cloudtasks.tasks.create** - allows the machine to create tasks.
-      * **iam.serviceAccounts.actAs** - allows the machine to execute commands.
-   * In **IAM & Admin > Service Accounts**, grant the **Service Account User** role to the **Cloud Build** service account on the **\[projectNumber\]-<span>compute</span>@developer.gserviceaccount.com** Service Account. See [here](https://cloud.google.com/cloud-build/docs/deploying-builds/deploy-cloud-run) and [here](https://cloud.google.com/run/docs/reference/iam/roles#additional-configuration) for more info.
-      * Do this by clicking the checkbox next to the **\[projectNumber\]-<span>compute</span>@developer.gserviceaccount.com** Service Account in the table, then clicking **Show info panel** at the top right.
-      * Click **Add member** and locate the **\[projectNumber\]@cloudbuild.gserviceaccount.com**. Select the **Service Account User** role, then save.
-   * **In IAM & Admin > IAM**, add the following roles to the **@cloudbuild.gserviceaccount.com** service account (the same one from the previous step):
-      * **Cloud Run Admin** - allows the build process to deploy services.
-      * **Cloud Tasks Queue Admin** - to create queues.
-      * **DNS Administrator** - to configure domains. This role can be granted on the environment's DNS zone alone instead of the whole project: a build only reads and adds records in that zone.
-      * **Pub/Sub Admin** - to create topics and subscriptions, and to let Pub/Sub's own account use the dead-letter topic and the subscriptions of projections and of commands that run on events.
-      * **Cloud Scheduler Admin** - to create and modify jobs.
-      * **Cloud KMS CryptoKey Signer/Verifier** - to sign and verify messages. Used in integration tests.
-      * **Cloud KMS CryptoKey Encrypter/Decrypter** - to encrypt and decrypt messages. Used in integration tests.
-      * **Cloud KMS Admin** - to create keys for private event-stores.
-      * **Service Account User** - to assign a push subscription to a Cloud Run service. 
-   * In **IAM & Admin > IAM**, remove any roles associated with the **\[projectNumber\]-<span>compute</span>@developer.gserviceaccount.com** service account, and instead grant it the following roles:
-      * **Cloud Run Invoker** - allows a service to invoke other services.
-      * **Storage Object Viewer** - allows a service to access buckets for secrets and roles.
-      * **Cloud KMS CryptoKey Encrypter/Decrypter** - to decrypt encrypted values.
-      * **Cloud KMS CryptoKey Signer/Verifier** - to sign data with encryption keys, and verify the signatures.
-
-   **Alternative: a named build identity.** Instead of the default **@cloudbuild.gserviceaccount.com** account, builds can run as a service account you create, named under `vendors.cloud.gcp.buildServiceAccounts.<env>` in **config.yaml**. Give it the build roles listed above, plus **Logs Writer** on the project, and **Storage Object Viewer** on the bucket `gs://[project-id]_cloudbuild` that `blossm deploy` uploads source to. Use its email wherever these instructions name the Cloud Build account, including domain ownership in step 3. Each person who deploys needs **Service Account User** on it, **Cloud Build Editor**, **Service Usage Consumer** and **Logs Viewer** on the project, and **Storage Object Admin** on that bucket.
-
-   **Narrower alternative: one identity per service.** Instead of sharing the default identity above, a procedure can name its own runtime identity under `runtimeServiceAccounts.<env>` in its `blossm.yaml`. `blossm deploy` then creates that identity if it is missing, using the deployer's own credentials, and the build grants it exactly the services, queues and declared keys the procedure uses. No per-service IAM commands are needed. The first deployment of a new identity, and the first of a service that queues tasks, needs a deployer who may create service accounts and set their policy. See [Access granted by each deployment](packages/cli/utils/merge_cli_template/README.md#access-granted-by-each-deployment).
-   * In **IAM & Admin > Service Accounts**
-      * Create a service account named **“Cloud Run PubSub Invoker”** with ID **cloud-run-pubsub-invoker@**. Give it no project roles: each deployment grants it **Cloud Run Invoker** on its own service. Every event subscription pushes as this account: a projection's, and a command's that runs on events. See [Event subscriptions](#event-subscriptions).
-
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects.
-
-3. In the **development** project:
-    * Give the **@cloudbuild.gserviceaccount.com** service account ownership over the environment's domain, so its builds can map gateway subdomains to services. In [Search Console](https://search.google.com/search-console):
-      * Select the property for the environment's domain from the top-left menu, for example dev.\[your-domain\]. Add it as a Domain property first if it isn't listed.
-      * Open **Settings**, then **Users and permissions**.
-      * Click **Add user**, enter the email address of the **@cloudbuild.gserviceaccount.com** service account, and choose the **Owner** permission.
-
-   Ownership of an environment's domain covers the gateway subdomains beneath it, so the build of one environment does not need ownership of your whole domain.
-
-4. Repeat step 3 with the **production**, **sandbox** and **staging** projects.
-
-**Public gateways and domain restricted sharing.** Command, fact and view gateways are the only public services. They are deployed with Cloud Run's invoker check turned off for that one service, not with an `allUsers` binding, so they work in organizations that enforce domain restricted sharing (`constraints/iam.allowedPolicyMemberDomains`, the default for organizations created since 2024). No organization policy change is needed. See [Private and public stores](packages/cli/utils/merge_cli_template/README.md#private-and-public-stores).
-
-#### Authentication
-
-Create keys that will be used by your application to verify the authenticity of certain functionality.
-
-1. In the `development` project:
-    * In **Security > Cryptographic Keys**, enable **Cloud KMS**.
-    * Create a global Key Ring named **“jwt”**. 
-      * Create a Generated key named **“access”** for Asymmetric signing using Elliptic Curve P-256 - SHA256 Digest.
-      * Create two other keys in the same ring with the same specs named **“challenge”** and **"updates"**.
-
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
-
-#### Blockchain 
-
-Blossm keeps a blockchain in your `event-store` which can be useful when auditing your system. Information for verifying the authenticity of any event is stored in your blockchain. Configuring it is easy:
-
-1. In the `development` project:
-    * In **Security > Cryptographic Keys**, enable **Cloud KMS**.
-    * Create a global Key Ring named **“blockchain”**. 
-      * In it, create a Generated key named **“producer”** for Asymmetric signing using Elliptic Curve P-256 - SHA256 Digest.
-      * Create another Generated key named **“private”** for Symmetric signing with a rotation period of your choosing. 90 days is fine.
-
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
-
-3. In your **config.yaml** file, change the `blockSchedule` property to reflect how often you want blocks issued. Note that snapshots of each root also get made and stored when creating a block. 
-
-#### Secrets 
-
-Configure the storage of encrypted secrets that your application decrypts and uses during runtime using Blossm tools.
-
-1. In the `development` project:
-    * In **Security > Cryptographic Keys**, create a global Key ring named **“secrets-bucket”**. No need to create a key in it.
-
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
-
-3. Back in the `development` project:
-    * In **Storage > Browser**, create a storage bucket where encrypted secrets will be stored.
-    * Give it some unique name, like "development-secrets-12345".
-    * Keep all the default options, or change them if you want.
-
-4. Repeat step 3 with the `production`, `sandbox` and `staging` projects. 
-
-5. Update the top level Blossm `config.yaml` so that the properties **vendors.cloud.gcp.secretsBuckets** reference the secrets Storage bucket names.
-
-The command to save a secret using the CLI is:
-
-```javascript
-blossm secret create mongodb -m <YOUR-SECRET> -e <development, staging, sandbox, or production>
-```
-
-#### Roles
-
-Configure the storage of roles that your application uses during runtime.
-
-1. In the `development` project:
-    * In **Storage > Browser**, create a storage bucket where your roles.yaml file will be stored.
-    * Give it some unique name, like "development-roles-12345".
-    * Keep all the default options, or change them if you want.
-
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
-
-5. Update the top level Blossm `config.yaml` so that the properties **vendors.cloud.gcp.rolesBuckets** reference the role Storage bucket names.
-
-#### Tasks
-
-Configure the task queues that Blossm uses to manage load and asychronisity.
-
-1. In the `development` project:
-    * In **APIs & Services**, select the **Cloud Tasks API**.
-      * Enable the API.
-    * In **App Engine**, click **"Create an Application"** in us-central1.
-      * There’s no need to fill out subsequent forms. Just cancel out.
- 
-2. Repeat step 1 with the `production`, `sandbox` and `staging` projects. 
-
-Each deployment creates the queues its procedure answers and gives every one the same retry policy, which `@blossm/task-queue` owns. A deployment also sets the policy again on a queue that is already there.
-
-| Setting | Every queue | Why |
-| --- | --- | --- |
-| Attempts | 200 | A task that can never succeed ends, and its end can be counted. |
-| Task age | No limit (`0s`) | Only the attempts end a task, so a long outage does not delete it early. |
-| Backoff | 10 seconds, doubling 8 times, then once an hour | A task that always fails is not a hot loop, and has about 8 days of attempts. Cloud Tasks may slow a busy queue further, and deletes any task that is 31 days old. |
-| Logging | Every attempt (`1.0`) | Cloud Tasks' own logs show an attempt that never reached the service. |
-
-Cloud Tasks has no dead letters: a task whose 200th attempt fails is deleted. The service that fails it writes one structured log entry whose message is `cloud_task_terminal_failure`, with the queue, the task, its retry and execution counts, the previous response and reason, the status it answered with, the method and the pattern of the route, such as `/:id`. It holds no body, query string, token, header or address. It is one entry with the same fields in every environment, so one filter on `jsonPayload.message` counts it. Count it, and alert on it, to know that work was lost. The entry makes the loss visible and does not make the work recoverable: what the task carried is gone, and whether it can be done again depends on the procedure. Work whose loss could leave someone with access they should no longer have must not rest on a queue alone.
-
-Treat the entry as a hint, never as proof. The Cloud Tasks headers it is read from are informational, and anything allowed to invoke the service can send them. Public gateways never write it, because anyone can call them. Before acting on an entry, find Cloud Tasks' own `AttemptResponse` log for the same queue and task, and do not send work again or acknowledge anything on the entry alone.
-
-A queue made by hand with `blossm queue create` gets the same policy.
-
-#### Event subscriptions
-
-An event store publishes a notice of each event it saves to the Pub/Sub topic `<action>.<domain>.<service>`. A procedure that declares `events` in its **blossm.yaml** gets one push subscription per action when it is deployed:
-
-```yaml
-events:
-  - domain: challenge
-    service: core
-    actions:
-      - issue
-      - answer
-```
-
-A projection declares the events it projects this way. A command can declare the same block, unchanged, to also be run once for each such event that is saved; see the README of `@blossm/command-event` for how its **main.js** is written. Each deployment creates its own subscriptions and grants, so there is no command to run per procedure.
-
-Once per project, before the first of either is deployed:
-
-1. Create the **cloud-run-pubsub-invoker@** service account, as described under [Permissions](#permissions). Every subscription pushes as it, and each deployment lets it invoke that one service.
-2. Let Pub/Sub's own account make tokens for it. Either click **"Grant"** as described in step 13 of [Deploying](#deploying) after the first subscription exists, or run:
-
-    ```
-    gcloud iam service-accounts add-iam-policy-binding \
-      cloud-run-pubsub-invoker@<PROJECT_ID>.iam.gserviceaccount.com \
-      --member=serviceAccount:service-<PROJECT_NUMBER>@gcp-sa-pubsub.iam.gserviceaccount.com \
-      --role=roles/iam.serviceAccountTokenCreator \
-      --condition=None \
-      --project=<PROJECT_ID>
-    ```
-
-A projection's and a command's subscriptions are delivered the same way. A projection is pushed at its service's address, a command at a route of its own:
-
-| Setting | Every push subscription |
-| --- | --- |
-| Route | For a command, `/_events/<action>.<domain>.<service>` on its own service. For a projection, the service's address. |
-| Acknowledgement deadline | 600 seconds, the longest Pub/Sub allows. A command's `timeout` may not be longer, and its build is refused if it is. |
-| Retry | After 10 seconds at first, 600 at most. |
-| Dead letters | After about 20 failed attempts the notice is moved to the topic `event-dead-letters`. Pub/Sub counts attempts as best it can, so it may be a few fewer or more. |
-| Retention | 7 days. |
-| Expiry | Never. |
-
-A redeploy sets all of these again on a subscription that is already there, so one made by an earlier version is brought up to date. It never moves a subscription to another topic or address: the build stops instead.
-
-A command's events must come from PostgreSQL event stores in the same workspace.
-
-##### Dead letters
-
-Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a projection or of a command that runs on events. A notice lands there when a command or a projection could not finish its work in about 20 attempts. The dead letter is kept for 31 days, the longest Pub/Sub keeps a message, and then dropped, so look and send again within that time. Nothing alerts you that one has arrived yet; that comes with a later change. The event itself stays in its store whatever happens, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
-
-The account you run these steps as needs two roles on the project, which an account that only deploys does not have: `roles/pubsub.subscriber` to pull and acknowledge a dead letter, and `roles/pubsub.publisher` to send its notice again. Without them the commands below answer `IAM_PERMISSION_DENIED`. Grant them for the length of the recovery and take them away after:
-
-```
-for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
-  gcloud projects add-iam-policy-binding <PROJECT_ID> \
-    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
-done
-```
-
-A new grant can take a minute or two to work. When you are done, run the same loop with `remove-iam-policy-binding`.
-
-To look at what is there, without removing anything:
-
-```
-gcloud pubsub subscriptions pull event-dead-letters \
-  --project=<PROJECT_ID> --limit=10 --format=json > dead-letters.json
-```
-
-Each entry has an `ackId` and a `message`. `message.data` is the notice as it was first published, encoded in base64, and `message.attributes.CloudPubSubDeadLetterSourceSubscription` names the subscription of the command or projection that failed. To read the first notice:
-
-```
-jq -r '.[0].message.data' dead-letters.json | base64 --decode > notice.json
-cat notice.json
-```
-
-Find the cause in that command's logs, where each failure is logged with the event's hash, and fix it. Then send the notice again and, only once that has succeeded, remove the dead letter. The first command publishes the same bytes to the topic they first went to, and `&&` runs the second only if the first succeeded:
-
-```
-gcloud pubsub topics publish \
-  "$(jq -r '"\(.action).\(.domain).\(.service)"' notice.json)" \
-  --project=<PROJECT_ID> --message="$(cat notice.json)" \
-&& gcloud pubsub subscriptions ack event-dead-letters \
-  --project=<PROJECT_ID> --ack-ids="$(jq -r '.[0].ackId' dead-letters.json)"
-```
-
-Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after about another 20 attempts.
-
-A projection's dead letter can also be put right without its notice: fix the cause, replay the projection, wait for its queues to empty, check the view, and then acknowledge the dead letter. A replay rebuilds the view. It does not send again what the projection pushed to connected clients.
-
-Email addresses, codes, tokens and other personal or secret values never go into a log line, a label, a notice or the event that records a command's completion. A command that needs such a value reads it from the stored event, encrypted there if it is secret, and refers to the event by its hash everywhere else.
-
-#### Gateway load balancer
+## Gateway load balancer
 
 Put your public gateways behind a load balancer with a rate limit. Without this step nothing limits how fast a client can call a gateway. Each gateway's deployment then adds itself to the load balancer; this step creates the shared parts once. Expect roughly $25 to $30 a month per environment at low traffic.
 
-1. In the `development` project, enable the **Compute Engine API** and the **Certificate Manager API**.
+1. In the environment's project, enable the **Compute Engine API** and the **Certificate Manager API**.
 
 2. Create the shared parts. `gateways` is the name used throughout; replace `PROJECT` with the project id.
 
-    ```
+    <!-- owner-excerpt: load-balancer-shared-parts -->
+    ```sh
     gcloud compute addresses create gateways --global --ip-version=IPV4 --project=PROJECT
 
     gcloud compute security-policies create gateways --project=PROJECT
@@ -1353,14 +1073,16 @@ Put your public gateways behind a load balancer with a rate limit. Without this 
 
     The rule allows each client address 300 requests a minute to each gateway, counted separately per gateway, and answers 429 beyond that. Change the two threshold numbers to suit your traffic. `gateways-default` has no backends on purpose: it answers hostnames that no gateway owns.
 
-3. Let the build identity add gateways to the load balancer. It needs to create network endpoint groups and backend services, edit the url map, use the security policy (`compute.securityPolicies.use`, `compute.backendServices.setSecurityPolicy`), and create Certificate Manager certificates and map entries. **Compute Load Balancer Admin** (`roles/compute.loadBalancerAdmin`) and **Certificate Manager Editor** (`roles/certificatemanager.editor`) are expected to cover these; confirm what each holds with `gcloud iam roles describe` before granting.
+3. Let the build identity add gateways to the load balancer. It needs to create network endpoint groups and backend services, edit the url map, use the security policy (`compute.securityPolicies.use`, `compute.backendServices.setSecurityPolicy`), and create Certificate Manager certificates and map entries. **Compute Load Balancer Admin** (`roles/compute.loadBalancerAdmin`) and **Certificate Manager Editor** (`roles/certificatemanager.editor`) are expected to cover these; confirm what each holds with `gcloud iam roles describe` before granting. `blossm project setup` does not give them, and once **config.yaml** names a load balancer it lets them stand.
 
 4. Read the address, and name the load balancer in your **config.yaml**:
 
-    ```
+    <!-- owner-excerpt: load-balancer-address -->
+    ```sh
     gcloud compute addresses describe gateways --global --project=PROJECT --format="value(address)"
     ```
 
+    <!-- owner-excerpt: load-balancer-config -->
     ```yaml
     vendors:
       cloud:
@@ -1373,132 +1095,122 @@ Put your public gateways behind a load balancer with a rate limit. Without this 
               address: <the address>
     ```
 
-5. Repeat steps 1 to 4 with the `production`, `sandbox` and `staging` projects.
+5. Repeat steps 1 to 4 for each environment's project.
 
 Gateways deployed after this are reachable from the internet only through the load balancer. A gateway's certificate is issued a few minutes after its first deployment.
 
 A gateway that was already deployed without a load balancer keeps its Cloud Run domain mapping and its `CNAME` record. Remove both before redeploying it: its build cannot create the `A` record while the `CNAME` exists. See the [build generator's guide](packages/cli/utils/merge_cli_template/README.md#gateways-behind-a-load-balancer) for what each deployment adds.
 
-###### [Deploy your database](#databases) and [onboard a developer](#new-developer-onboarding), then proceed to the next section.
+**Public gateways and domain restricted sharing.** Command, fact and view gateways are the only public services. They are deployed with Cloud Run's invoker check turned off for that one service, not with an `allUsers` binding, so they work in organizations that enforce domain restricted sharing (`constraints/iam.allowedPolicyMemberDomains`, the default for organizations created since 2024). No organization policy change is needed. See [Private and public stores](packages/cli/utils/merge_cli_template/README.md#private-and-public-stores).
 
-#### Deploying 
+## Task queues
 
-At this point you should have the majority of GCP configured, your MongoDB Atlas stores configured, and your **config.yaml** almost entirely filled out to tie it all together.
-  * **vendors.gcp.computeUrlIds** should still be blank. You'll get to this soon. 
+Each deployment creates the queues its procedure answers and gives every one the same retry policy, which `@blossm/task-queue` owns. A deployment also sets the policy again on a queue that is already there.
 
-You're now ready to deploy your first procedures. You'll do so while filling out a few final peices of your GCP along the way.
+| Setting | Every queue | Why |
+| --- | --- | --- |
+| Attempts | 200 | A task that can never succeed ends, and its end can be counted. |
+| Task age | No limit (`0s`) | Only the attempts end a task, so a long outage does not delete it early. |
+| Backoff | 10 seconds, doubling 8 times, then once an hour | A task that always fails is not a hot loop, and has about 8 days of attempts. Cloud Tasks may slow a busy queue further, and deletes any task that is 31 days old. |
+| Logging | Every attempt (`1.0`) | Cloud Tasks' own logs show an attempt that never reached the service. |
 
-1. * In **APIs & Services**, select the **Cloud Run API**.
-      * Enable the API.
+Cloud Tasks has no dead letters: a task whose 200th attempt fails is deleted. The service that fails it writes one structured log entry whose message is `cloud_task_terminal_failure`, with the queue, the task, its retry and execution counts, the previous response and reason, the status it answered with, the method and the pattern of the route, such as `/:id`. It holds no body, query string, token, header or address. It is one entry with the same fields in every environment, so one filter on `jsonPayload.message` counts it. Count it, and alert on it, to know that work was lost. The entry makes the loss visible and does not make the work recoverable: what the task carried is gone, and whether it can be done again depends on the procedure. Work whose loss could leave someone with access they should no longer have must not rest on a queue alone.
 
-2. In your blossm directory, `cd services/animals/domains/birds/event_store`.
+Treat the entry as a hint, never as proof. The Cloud Tasks headers it is read from are informational, and anything allowed to invoke the service can send them. Public gateways never write it, because anyone can call them. Before acting on an entry, find Cloud Tasks' own `AttemptResponse` log for the same queue and task, and do not send work again or acknowledge anything on the entry alone.
 
-3. Deploy your event store, `blossm deploy`. This should take about 5 minutes as it runs all of your unit and integration tests, wires up the store with everything it needs to do its job, and deploys it to the network where it immediately becomes available.
+A queue made by hand with `blossm queue create` gets the same policy.
 
-4. In **Cloud Run**, there should be one row in the table, which represents the event store you just deployed. Click it.
-Somewhere at the top, you should see the service’s URL, which ends in **XXXXXXXXX.<region>.run.app**. Copy the **XXXXXXXXX** part of the address and paste it in your **config.yaml** for the **computeUrlIds** property.
+## Event subscriptions
 
-5. Now let's go to your command, `cd ../commands/chirp`.
+An event store publishes a notice of each event it saves to the Pub/Sub topic `<action>.<domain>.<service>`. A procedure that declares `events` in its **blossm.yaml** gets one push subscription per action when it is deployed:
 
-6. Deploy it with `blossm deploy`. Instead if you had wanted to run unit test locally, try `blossm test`. If you want to run unit and integrations tests remotely, go with `blossm deploy --dry-run`. Add `-e <production | sandbox | staging | development>`, otherwise the default environment specified in **config.yaml** is used.
+<!-- owner-excerpt: event-subscription-config -->
+```yaml
+events:
+  - domain: challenge
+    service: core
+    actions:
+      - issue
+      - answer
+```
 
-7. Now let's go to the command gateway, `cd ../../command_gateway`.
+A projection declares the events it projects this way. A command can declare the same block, unchanged, to also be run once for each such event that is saved; see the README of `@blossm/command-event` for how its **main.js** is written. Each deployment creates its own subscriptions and grants, so there is no command to run per procedure.
 
-8. Deploy it with `blossm deploy`. By the way, check out the **blossm.yaml** of each of these folders were deploying from to get a sense of how they work.
+Every subscription pushes as the push identity `cloud-run-pubsub-invoker`, which `blossm project setup` makes, and each deployment lets it invoke that one service. Once per project, before the first projection or command that runs on events is deployed, let Pub/Sub's own account make tokens for it:
 
-9. It takes about 20 minutes for a new URL to become available the first time you deploy it, so sit tight, you'll soon be able to issue your first command to `https://c.bird.animals.<YOUR_NETWORK>/chirp`
+<!-- owner-excerpt: pubsub-push-token-grant -->
+```sh
+gcloud iam service-accounts add-iam-policy-binding \
+  cloud-run-pubsub-invoker@<PROJECT_ID>.iam.gserviceaccount.com \
+  --member=serviceAccount:service-<PROJECT_NUMBER>@gcp-sa-pubsub.iam.gserviceaccount.com \
+  --role=roles/iam.serviceAccountTokenCreator \
+  --condition=None \
+  --project=<PROJECT_ID>
+```
 
-10. Now let's deploy the procedures you'll need to read the data. Go to your projection `cd ../../../../../views/stores/dashboard/view_store`.
+A projection's and a command's subscriptions are delivered the same way. A projection is pushed at its service's address, a command at a route of its own:
 
-11. Deploy it with `blossm deploy`. 
+| Setting | Every push subscription |
+| --- | --- |
+| Route | For a command, `/_events/<action>.<domain>.<service>` on its own service. For a projection, the service's address. |
+| Acknowledgement deadline | 600 seconds, the longest Pub/Sub allows. A command's `timeout` may not be longer, and its build is refused if it is. |
+| Retry | After 10 seconds at first, 600 at most. |
+| Dead letters | After about 20 failed attempts the notice is moved to the topic `event-dead-letters`. Pub/Sub counts attempts as best it can, so it may be a few fewer or more. |
+| Retention | 7 days. |
+| Expiry | Never. |
 
-12. Next, your projection `cd ../projection` followed by `blossm deploy`
+A redeploy sets all of these again on a subscription that is already there, so one made by an earlier version is brought up to date. It never moves a subscription to another topic or address: the build stops instead.
 
-13. * In **Pub/Sub > Subscriptions**, there should be one row in the table, which represents the subscription from the projection you just deployed. Click it.
-      * Click **Edit** at the top. 
-      * Under "Enable authentication", you should see a form that pops up that says "Cloud Pub/Sub needs the role roles/iam.serviceAccountTokenCreator granted to service account [<SOME IDENTIFIER>]@gcp-sa-pubsub.iam.gserviceaccount.com on this project to create identity tokens. You can change this later.".
-        * Click **"Grant"**. You'll only have to do this once per project, for every event subscription: those of projections and those of commands that run on events. [Event subscriptions](#event-subscriptions) gives the same grant as a command.
+A command's events must come from PostgreSQL event stores in the same workspace.
 
-14. Lastly you'll want to deploy your view gateway, `cd ../../view_gateway` and `blossm deploy`
+### Dead letters
 
-15. Again, it takes about 20 minutes for a new URL to become available the first time you deploy it, so sit tight, you'll soon be able to access your first view at `https://v.<YOUR_NETWORK>/dashboard`
+Each project has one topic named `event-dead-letters` and one pull subscription of the same name, created by the first deployment of a projection or of a command that runs on events. A notice lands there when a command or a projection could not finish its work in about 20 attempts. The dead letter is kept for 31 days, the longest Pub/Sub keeps a message, and then dropped, so look and send again within that time. Nothing alerts you that one has arrived yet; that comes with a later change. The event itself stays in its store whatever happens, and the notice says which one. A notice holds the event's hash, root, action, domain, service and network and the time it was saved, never its payload.
 
-16. If you ever want to replay events over your projection to update the view store, run `blossm replay` within the projection directory.
+The account you run these steps as needs two roles on the project, which an account that only deploys does not have: `roles/pubsub.subscriber` to pull and acknowledge a dead letter, and `roles/pubsub.publisher` to send its notice again. Without them the commands below answer `IAM_PERMISSION_DENIED`. Grant them for the length of the recovery and take them away after:
 
+<!-- owner-excerpt: dead-letter-roles -->
+```sh
+for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
+  gcloud projects add-iam-policy-binding <PROJECT_ID> \
+    --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
+done
+```
 
-### Others
+A new grant can take a minute or two to work. When you are done, run the same loop with `remove-iam-policy-binding`.
 
-Only a GCP adapter is currently implemented. If other's are needed, I'd be happy to support their development.
+To look at what is there, without removing anything:
 
-## Databases
+<!-- owner-excerpt: dead-letter-pull -->
+```sh
+gcloud pubsub subscriptions pull event-dead-letters \
+  --project=<PROJECT_ID> --limit=10 --format=json > dead-letters.json
+```
 
-1. [MongoDB Atlas](#mongodb-atlas)
-2. [Others](#others)
+Each entry has an `ackId` and a `message`. `message.data` is the notice as it was first published, encoded in base64, and `message.attributes.CloudPubSubDeadLetterSourceSubscription` names the subscription of the command or projection that failed. To read the first notice:
 
-### MongoDB Atlas
+<!-- owner-excerpt: dead-letter-read -->
+```sh
+jq -r '.[0].message.data' dead-letters.json | base64 --decode > notice.json
+cat notice.json
+```
 
-Below are instructions for setting up `view-stores` or `event-stores` on MongoDB Atlas, connected to from GCP. To connect from another compute infrastructure, some modifications may be warranted to get the most out of your setup.
+Find the cause in that command's logs, where each failure is logged with the event's hash, and fix it. Then send the notice again and, only once that has succeeded, remove the dead letter. The first command publishes the same bytes to the topic they first went to, and `&&` runs the second only if the first succeeded:
 
-1. (Create a MongoDB Atlas account)[https://account.mongodb.com/account/register].
+<!-- owner-excerpt: dead-letter-resend -->
+```sh
+gcloud pubsub topics publish \
+  "$(jq -r '"\(.action).\(.domain).\(.service)"' notice.json)" \
+  --project=<PROJECT_ID> --message="$(cat notice.json)" \
+&& gcloud pubsub subscriptions ack event-dead-letters \
+  --project=<PROJECT_ID> --ack-ids="$(jq -r '.[0].ackId' dead-letters.json)"
+```
 
-2. Create an Organization with the name of your `network`, and a project named **"development-event-store"**.
+Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after about another 20 attempts.
 
-3. Create a **Shared** cluster for free (you can upgrade this later).
-    * If your compute is through GCP, have your databases also run on GCP. The **"us-central1"** region is a good starting spot if you're unsure of a region to setup in. 
-    * The Cluster Tier can be kept as M0 Sandbox, and the additional settings left as-is.
-    * Change the cluster name to **"event-store"**, and click Create.
+A projection's dead letter can also be put right without its notice: fix the cause, replay the projection, wait for its queues to empty, check the view, and then acknowledge the dead letter. A replay rebuilds the view. It does not send again what the projection pushed to connected clients.
 
-4. On the left side of the screen, click on **Database access**.
-    * Add a new database user.
-      * Name the user **"blossm"**, create a password for it, and make sure it has access to read and write from any database.
-      * Save the password to blossm on the cli with:
-      ```javascript
-      blossm secrets create mongodb-event-store -m <YOUR MONGODB USERPASSWORD> -e development
-      ```
-
-5. On the left side of the screen, click on **Network access**.
-    * Add a new IP address to the access list.
-      * If your compute is through GCP, enter the same IP address specified for your GCP VPC serverless setup, **10.8.0.0/28**.
-      * You can leave a description such as "GCP default VPC serverless connection".
-
-6. On the left side of the screen, click back to **Clusters**.
-    * Click **"Connect"** on your "event-store" cluster, and then "Connect to your application".
-    * You should see a connection string. You’ll want to pick out pieces of this string and them to the **config.yaml** file under **vendors.eventStore.mongodb**
-      * The protocol is the bit before the ://
-        * i.e. mongodb+srv
-      * The host is the bit between the @ and the first /
-
-7. In the second dropdown from the top-left, you'll see an option to **"Create a new project"**. Name this project **"development-view-store"**
-  * Repeat steps 3-6 for this project.
-
-8. Repeat steps 2-7 for the rest of your staging, sandbox, and production stores. 
-
-
-### Others
-
-Only a MongoDB adapter is currently implemented. Again, if other's are needed, I'd be happy to support.
-
----
-
-# New developer onboarding
-
-Once you've got a deployment environment set up, here's how to get a new developer writing, testing, and deploying Blossm procedures.
-
-### GCP
-
-1. In the `development` project:
-    * In **IAM > Service Accounts**, create a Service Account for a developer’s machine with the role **Blossm Developer** given to it.
-    * Create a key for this Service Account. Download it to the developers machine, and create an environment variable named **GOOGLE_APPLICATION_CREDENTIALS** that points to where the key file is stored.
-
-2. In the `staging` project:
-    * In **IAM & Admin > IAM**, add a service account.
-      * Add the email of the service account created in step 1 with the role **Blossm Developer**.
-
-3. Repeat step 2 with the `production` and `sandbox` projects if the developer should have access to those environments.
-
-### Others
-
-Only a GCP adapter is currently implemented.
+Email addresses, codes, tokens and other personal or secret values never go into a log line, a label, a notice or the event that records a command's completion. A command that needs such a value reads it from the stored event, encrypted there if it is secret, and refers to the event by its hash everywhere else.
 
 ----
 
@@ -1508,7 +1220,6 @@ Only a GCP adapter is currently implemented.
 
 - [x] Start documentation for Blossm. 
 - [ ] Add an "examples" top level directory with a bunch of examples of what each procedure can do, from simple cases to more complex ones. 
-- [x] Document MongoDB Atlas deployment info. 
 - [ ] Add documentation about adding a permission once a subscription has been made. 
 - [ ] Add a hello world application that is included with `blossm init`. 
 - [ ] Create richer docs with more specifics about the inputs and expected outputs of certin procedure functions. 
