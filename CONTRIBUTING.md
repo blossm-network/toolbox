@@ -114,9 +114,37 @@ yarn check:archives:registry
 
 Candidate mode packs the closure a release would publish with `npm pack`:
 the CLI, every package a generated base manifest names, and their workspace
-dependencies, found from the filesystem. It fails if packing changes the
-checkout, and if any `@blossm` package in the consumer's or a build's lock
-comes from anywhere but this run's archive of that package. Registry mode
+dependencies, found from the filesystem, and proves each archive's own
+manifest names its package and version. It fails if packing changes the
+checkout. The consumer installs the CLI and its `@blossm` packages from
+these archives only. Each generated build is then installed in two lanes,
+each in its own copy, and the generated build itself must stay byte for byte
+as it was:
+
+- **Frozen.** The build's own step, which must be exactly
+  `yarn install --frozen-lockfile --non-interactive`, on its untouched
+  manifest. Every `@blossm` entry of its lock, and of the HTTP stand-in's,
+  is one source. A version the registry publishes must be locked with the
+  integrity the registry publishes, and installs from the registry. A
+  version the registry answers it does not have must be named, as
+  `name@version`, in the release plan (`--release-plan <file>`, a JSON
+  list, empty unless given), and its archive must have the integrity the
+  lock names. Only that entry's `resolved` URL is pointed at the archive,
+  in the copy installed. A planned version already published with the same
+  integrity is a published one; with another, it fails. Anything else, or
+  a registry lookup that fails, fails the run. The copy installed must
+  differ from the committed lock only in those URLs, the install must leave
+  it and the manifest unchanged, and the lock must keep every entry of the
+  CLI release's lock. The report gives, per build, `lock` with these facts
+  and the count of entries from archives and from the registry.
+- **Overlay.** The copy's manifest gets Yarn `resolutions` naming this
+  run's archive of every workspace package, and Yarn runs without
+  `--frozen-lockfile`, so the copy's lock may change. Every `@blossm` entry
+  must then come from this run's archives. This proves the workspace's
+  unversioned changes install and run together, not the committed locks;
+  the report keeps it apart under `overlay`.
+
+Both lanes go through every check below. Registry mode
 installs the published `@blossm/cli` through Yarn's registry path, by
 default the version `packages/cli/blossm/package.json` names
 (`--version <v>` for another), compares the archive npm fetches and the Yarn lock with
@@ -142,7 +170,7 @@ it. Nothing reaches a cloud provider. Each mode then:
   scaffold, every procedure the core's and the satellite's `blossm init`
   writes, and both stores again on MongoDB; each store build must reach
   exactly its backend's packages;
-- installs each build with the build's own Yarn step, in a directory with no
+- installs each build with its lane's Yarn step, in a directory with no
   `node_modules` above it, and resolves every import of what the build runs;
 - reads each module with a JavaScript parser, so a comment is never an
   import; a module that does not parse fails, as does any `require()` or
@@ -178,11 +206,10 @@ it. Nothing reaches a cloud provider. Each mode then:
 It prints a report of versions, file counts, dependency results and
 integrity comparisons; `--report <file>` keeps it. A build file that
 nothing the build runs reaches is not judged: the report lists its
-unresolved literal imports under `unusedUnresolved`. Each build starts
-from the CLI release's lock, but candidate mode still adds `resolutions` to
-its manifest and installs it the way the build does, without
-`--frozen-lockfile`. A pass therefore proves the closure installs with the
-candidate archives, not that the release's lock installs unchanged.
+unresolved literal imports under `unusedUnresolved`. Until a release plan
+names the versions a release publishes, the frozen lane installs every
+`@blossm` package from the registry at its committed integrity: it proves
+the committed locks, and the overlay proves the workspace's changes.
 
 When each mode runs in a release, and what its failure means, is the
 release order under [Versions and publishing](#versions-and-publishing).
