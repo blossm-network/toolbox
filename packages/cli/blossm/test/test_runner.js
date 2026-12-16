@@ -1,5 +1,7 @@
 import assert from "assert";
 import path from "path";
+import os from "os";
+import fsExtra from "fs-extra";
 import { load } from "./load.js";
 import { deployment } from "./deploy.js";
 import processDeps from "../../utils/test_cli_template/deps.js";
@@ -13,12 +15,9 @@ const fixture = async ({ fail, execute } = {}) => {
     console: { error: () => {} },
     path,
     fs: {
-      // Everything an earlier run could leave is there: lock and modules.
       existsSync: () => true,
       copyFileSync: () => {},
       removeSync: () => {},
-      mkdirSync: () => {},
-      copy: async () => {},
     },
     deps: {
       execFileSync: (command, args, options) => {
@@ -77,5 +76,79 @@ describe("CLI local test runner", () => {
       test.calls.map(({ args }) => args),
       [[], ["test:base-unit"], ["test:unit"]],
     );
+  });
+});
+
+// On disk, with a Yarn stand-in that, like an install over modules Yarn
+// takes as current, does nothing where its integrity file is found.
+describe("CLI local test runner's install", () => {
+  let top, procedure, build;
+  beforeEach(() => {
+    top = fsExtra.mkdtempSync(path.join(os.tmpdir(), "blossm-runner-"));
+    procedure = path.join(top, "procedure");
+    build = path.join(top, "build");
+    // What the source layer copies in: modules an earlier run left, beside
+    // a lock that now asks for 2.0.0.
+    fsExtra.outputFileSync(
+      path.join(build, "node_modules/pkg/version"),
+      "1.0.0",
+    );
+    fsExtra.outputFileSync(
+      path.join(build, "node_modules/.yarn-integrity"),
+      "{}",
+    );
+    fsExtra.outputFileSync(
+      path.join(build, "yarn.lock"),
+      'pkg@^1.0.0:\n  version "2.0.0"\n',
+    );
+  });
+  afterEach(() => fsExtra.removeSync(top));
+
+  const run = async () => {
+    fsExtra.mkdirSync(procedure);
+    const test = await load("utils/test_cli_template/index.js", {
+      roboSay: (value) => value,
+      chalk: { red: { bold: (value) => value } },
+      process: { stdin: {}, stdout: {}, stderr: {}, cwd: () => procedure },
+      console: { error: () => {} },
+      path,
+      fs: fsExtra,
+      deps: {
+        execFileSync: (command, args, { cwd }) => {
+          const modules = path.join(cwd, "node_modules");
+          if (
+            args.length ||
+            fsExtra.existsSync(path.join(modules, ".yarn-integrity"))
+          )
+            return;
+          const lock = fsExtra.readFileSync(
+            path.join(cwd, "yarn.lock"),
+            "utf8",
+          );
+          fsExtra.outputFileSync(
+            path.join(modules, "pkg/version"),
+            lock.match(/version "(.+)"/)[1],
+          );
+          fsExtra.outputFileSync(path.join(modules, ".yarn-integrity"), "{}");
+        },
+      },
+    });
+    await test({ workingDir: build, input: { path: "." } });
+  };
+
+  it("installs what the lock names, not modules it was given", async () => {
+    await run();
+    assert.strictEqual(
+      fsExtra.readFileSync(
+        path.join(build, "node_modules/pkg/version"),
+        "utf8",
+      ),
+      "2.0.0",
+    );
+  });
+
+  it("leaves no modules in the procedure", async () => {
+    await run();
+    assert(!fsExtra.existsSync(path.join(procedure, "node_modules")));
   });
 });
