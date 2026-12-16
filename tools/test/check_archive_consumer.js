@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import yaml from "yaml";
 import { P } from "../../packages/cli/blossm/test/project_check_stand_in.js";
 import {
@@ -22,8 +22,12 @@ import {
   expectedMatrix,
   failures,
   inspectBuild,
+  classify,
   judgeProjectRun,
+  kinds,
   provenance,
+  resolvedOnly,
+  transport,
 } from "../check_archive_consumer.js";
 
 // A generated build in small: an entrypoint importing a template file, a
@@ -36,6 +40,7 @@ const fixture = JSON.parse(
     "utf8",
   ),
 );
+const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const write = (top, file, contents) => {
   mkdirSync(dirname(join(top, file)), { recursive: true });
   writeFileSync(join(top, file), contents);
@@ -793,6 +798,26 @@ const registryLock = (entries) =>
         `"${name}@*":\n  version "1.0.0"\n  resolved "${resolved ?? `https://registry.yarnpkg.com/${name}/-/${name.split("/")[1]}-1.0.0.tgz#a1`}"\n  integrity ${integrity}\n`,
     )
     .join("\n");
+// Candidate mode's world: every @blossm package a build can need, each
+// published at 1.0.0 with sha512-x, except @blossm/redis, which is not
+// published and is in the release plan, and @blossm/connection-token, whose
+// workspace archive differs from what was published.
+const candidatePackages = [
+  "@blossm/cli",
+  "@blossm/node-external-token",
+  "@blossm/connection-token",
+  "@blossm/redis",
+  "@blossm/permissions-lookup",
+  ...Object.entries(expectedBackends).flatMap(([key, parts]) =>
+    parts.map((part) => `@blossm/${key.split(" ")[1]}-${part}`),
+  ),
+].filter((name, at, all) => all.indexOf(name) == at);
+const archiveIntegrity = (name) =>
+  ({
+    "@blossm/redis": "sha512-candidate",
+    "@blossm/connection-token": "sha512-workspace",
+  })[name] ?? "sha512-x";
+const plan = ["@blossm/redis@1.0.0"];
 const upward = (dir) =>
   existsSync(join(dir, "config.yaml")) ? dir : upward(dirname(dir));
 const standIns = (broken = {}) => ({
@@ -822,19 +847,53 @@ const standIns = (broken = {}) => ({
 export const gateways = ${JSON.stringify(oracle.gateways)};
 `,
     );
+    // The release every kind's build keeps: here, no entries.
+    write(
+      installed,
+      "src/build_release/release.json",
+      JSON.stringify({
+        locks: Object.fromEntries(
+          [...kinds, "event-store", "view-store"].map((kind) => [
+            kind,
+            "locks/all.yarn.lock",
+          ]),
+        ),
+      }),
+    );
+    write(installed, "src/build_release/locks/all.yarn.lock", "");
     write(
       consumer,
       "yarn.lock",
       registryLock([
-        {
-          name: "@blossm/cli",
-          resolved: broken.cliFrom,
-          integrity: PUBLISHED,
-        },
+        broken.mode == "candidate"
+          ? {
+              name: "@blossm/cli",
+              resolved: `file:${join(box.at.archives, "@blossm/cli.tgz")}`,
+              integrity: archiveIntegrity("@blossm/cli"),
+            }
+          : {
+              name: "@blossm/cli",
+              resolved: broken.cliFrom,
+              integrity: PUBLISHED,
+            },
       ]),
     );
     return { installed, bin: "blossm" };
   },
+  packCandidates: (box) =>
+    candidatePackages.map((name) => {
+      const file = join(box.at.archives, `${name}.tgz`);
+      write(box.at.archives, `${name}.tgz`, name);
+      return {
+        name,
+        version: "1.0.0",
+        file,
+        files: 1,
+        integrity: archiveIntegrity(name),
+      };
+    }),
+  registryIntegrity: async (name) =>
+    name == "@blossm/redis" ? null : "sha512-x",
   blossm: (box, bin, cwd, args, extra = {}) => {
     const done = (stdout = "") => ({ status: 0, stdout, stderr: "" });
     if (args[0] == "init") {
@@ -917,10 +976,41 @@ export default {};
       );
       write(top, `node_modules/${name}/index.js`, "export default 1;\n");
     }
+    if (broken.mode == "candidate") {
+      write(
+        top,
+        "yarn.lock",
+        registryLock(
+          packages.map((name) => ({
+            name,
+            integrity:
+              name == "@blossm/redis" ? "sha512-candidate" : "sha512-x",
+          })),
+        ),
+      );
+      write(
+        top,
+        "http_dependency/yarn.lock",
+        registryLock([
+          {
+            name: "express",
+            integrity: broken.badHttp ? "sha512-bad" : "sha512-x",
+          },
+        ]),
+      );
+      write(top, "http_dependency/package.json", "{}");
+      write(
+        top,
+        "http_dependency/Dockerfile",
+        "FROM node\nRUN yarn install --production --frozen-lockfile --non-interactive\n",
+      );
+    }
     write(
       top,
       "build.yaml",
-      "steps:\n  - entrypoint: yarn\n    args: [install]\n",
+      broken.mode == "candidate"
+        ? "steps:\n  - entrypoint: yarn\n    args: [install, --frozen-lockfile, --non-interactive]\n"
+        : "steps:\n  - entrypoint: yarn\n    args: [install]\n",
     );
     write(
       top,
@@ -929,19 +1019,65 @@ export default {};
     );
     return done();
   },
-  yarn: (box, args, cwd) =>
+  yarn: (box, args, cwd) => {
+    // The HTTP stand-in: Yarn checks each archive's integrity.
+    if (basename(cwd) == "http_dependency") {
+      broken.standIns?.push({
+        args,
+        lock: readFileSync(join(cwd, "yarn.lock"), "utf8"),
+      });
+      if (readFileSync(join(cwd, "yarn.lock"), "utf8").includes("sha512-bad"))
+        throw new Error("yarn install failed: Integrity check failed");
+      return;
+    }
+    const installed = readdirSync(join(cwd, "node_modules/@blossm")).map(
+      (name) => `@blossm/${name}`,
+    );
+    if (broken.mode != "candidate")
+      return write(
+        cwd,
+        "yarn.lock",
+        registryLock(installed.map((name) => ({ name }))),
+      );
+    // Frozen: Yarn leaves the lock as it is, unless it is broken.
+    if (args.includes("--frozen-lockfile")) {
+      broken.installs?.push({
+        args,
+        lock: readFileSync(join(cwd, "yarn.lock"), "utf8"),
+      });
+      if (broken.mutate)
+        writeFileSync(
+          join(cwd, "yarn.lock"),
+          `\n${registryLock([{ name: "extra" }])}`,
+          { flag: "a" },
+        );
+      return;
+    }
+    // Over the archives the manifest's resolutions name.
+    broken.overlays?.push(readJson(join(cwd, "package.json")).resolutions);
+    if (broken.touchCanonical)
+      write(join(box.top, "capture", basename(cwd)), "yarn.lock", "touched\n");
     write(
       cwd,
       "yarn.lock",
       registryLock(
-        readdirSync(join(cwd, "node_modules/@blossm")).map((name) => ({
-          name: `@blossm/${name}`,
+        installed.map((name) => ({
+          name,
+          resolved: `file:${join(box.at.archives, `${name}.tgz`)}`,
+          integrity: archiveIntegrity(name),
         })),
       ),
-    ),
+    );
+  },
 });
 const gate = (broken) =>
   check("registry", { version: "0.0.0-test" }, standIns(broken));
+const candidateGate = (broken = {}) =>
+  check(
+    "candidate",
+    { version: "0.0.0-test", plan },
+    standIns({ ...broken, mode: "candidate" }),
+  );
 
 test("the whole gate passes a sound release, built as the oracle says", async () => {
   const report = await gate();
@@ -1153,4 +1289,173 @@ test("a lock entry must name the archive it resolved to", () => {
       "command: @blossm/redis is locked to the archive of @blossm/mongodb-database",
     ],
   );
+});
+
+test("the frozen lane takes published versions from the registry and only the release plan's from archives", async () => {
+  const installs = [];
+  const report = await candidateGate({ installs });
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.consumer.source, "candidate");
+  for (const [label, build] of Object.entries(report.kinds)) {
+    // The manifest is untouched, the build's own frozen command is run and
+    // the lock it installs from is left as it was.
+    assert.equal(build.lock.presentBeforeInstall, true, label);
+    assert.equal(build.lock.frozenInstall, true, label);
+    assert.equal(build.lock.manifestUnchanged, true, label);
+    assert.equal(build.lock.unchanged, true, label);
+    assert.equal(build.lock.resolvedOnly, true, label);
+    assert.equal(build.lock.releaseEntriesPreserved, true, label);
+    assert.equal(build.canonicalUnchanged, true, label);
+    // @blossm/connection-token's workspace archive differs: the build takes
+    // the published one.
+    for (const { name, from } of build.locked)
+      assert.equal(
+        from,
+        name == "@blossm/redis" ? "archive" : "registry",
+        `${label} ${name}`,
+      );
+  }
+  // Only @blossm/redis's resolved line points at its archive.
+  for (const { args, lock } of installs) {
+    assert.deepEqual(args, [
+      "install",
+      "--frozen-lockfile",
+      "--non-interactive",
+    ]);
+    const local = lock.split("\n").filter((line) => line.includes("file:"));
+    assert.equal(local.length, lock.includes('"@blossm/redis@*"') ? 1 : 0);
+    for (const line of local)
+      assert.match(line, /^ {2}resolved "file:.*@blossm\/redis\.tgz"$/);
+  }
+  assert(installs.some(({ lock }) => lock.includes("redis.tgz")));
+});
+
+test("the frozen lane fails a lock Yarn changes, and every source it cannot account for", async () => {
+  const { failures: found } = await candidateGate({ mutate: true });
+  assert(
+    found.some((line) => line.endsWith(": lock unchanged is false")),
+    found.join("\n"),
+  );
+  const unplanned = await check(
+    "candidate",
+    { version: "0.0.0-test", plan: [] },
+    standIns({ mode: "candidate" }),
+  );
+  assert(
+    unplanned.failures.some((line) =>
+      line.endsWith(
+        "@blossm/redis@1.0.0 is neither published nor in the release plan",
+      ),
+    ),
+    unplanned.failures.join("\n"),
+  );
+});
+
+test("each locked @blossm entry is one source, or fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "classify-"));
+  try {
+    const lockfile = join(dir, "yarn.lock");
+    const entry = (name, integrity) =>
+      registryLock([{ name: `@blossm/${name}`, integrity }]);
+    writeFileSync(
+      lockfile,
+      [
+        entry("same", "sha512-a"),
+        entry("retried", "sha512-a"),
+        entry("collides", "sha512-b"),
+        entry("differs", "sha512-b"),
+        entry("candidate", "sha512-c"),
+        entry("unplanned", "sha512-c"),
+        entry("repacked", "sha512-c"),
+        entry("missing", "sha512-c"),
+        registryLock([{ name: "express" }]),
+      ].join("\n"),
+    );
+    const published = ["same", "retried", "collides", "differs"];
+    const { found, sources } = await classify("build", lockfile, {
+      plan: ["retried", "collides", "candidate", "repacked", "missing"].map(
+        (name) => `@blossm/${name}@1.0.0`,
+      ),
+      archives: ["candidate", "repacked", "retried"].map((name) => ({
+        name: `@blossm/${name}`,
+        version: "1.0.0",
+        file: `/archives/${name}.tgz`,
+        integrity: name == "repacked" ? "sha512-other" : "sha512-c",
+      })),
+      published: async (name) =>
+        published.includes(name.split("/")[1]) ? "sha512-a" : null,
+    });
+    assert.deepEqual(Object.fromEntries(sources), {
+      "@blossm/same@1.0.0": { from: "registry" },
+      "@blossm/retried@1.0.0": { from: "registry" },
+      "@blossm/candidate@1.0.0": {
+        from: "archive",
+        file: "/archives/candidate.tgz",
+      },
+    });
+    assert.deepEqual(found, [
+      "build: @blossm/collides@1.0.0 is in the release plan but already published with sha512-a, not the locked sha512-b",
+      "build: @blossm/differs@1.0.0 is locked with sha512-b, not the published sha512-a",
+      "build: @blossm/unplanned@1.0.0 is neither published nor in the release plan",
+      "build: @blossm/repacked@1.0.0 is locked with sha512-c, not its archive's sha512-other",
+      "build: @blossm/missing@1.0.0 has no archive in this run",
+    ]);
+    // The execution copy changes the candidate's resolved line alone.
+    const execution = transport(lockfile, sources);
+    const canonical = readFileSync(lockfile, "utf8");
+    assert(resolvedOnly(canonical, execution, 1));
+    assert(!resolvedOnly(canonical, execution, 0));
+    assert(!resolvedOnly(canonical, `${execution}x`, 1));
+    assert.match(execution, /resolved "file:\/archives\/candidate\.tgz"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the overlay installs every build over the workspace's archives and leaves the generated build as it was", async () => {
+  const overlays = [];
+  const report = await candidateGate({ overlays });
+  assert.deepEqual(report.failures, []);
+  assert.equal(
+    Object.keys(report.overlay.kinds).length,
+    Object.keys(report.kinds).length,
+  );
+  assert.match(report.overlay.proves, /not the committed locks/);
+  for (const [label, build] of Object.entries(report.overlay.kinds)) {
+    assert.equal(build.canonicalUnchanged, true, label);
+    for (const { name, from } of build.locked)
+      assert.equal(from, "archive", `${label} ${name}`);
+  }
+  assert(overlays.every((given) => given["**/@blossm/redis"]));
+  // A lane that changed the generated build fails.
+  const touched = await candidateGate({ touchCanonical: true });
+  assert(
+    touched.failures.some((line) =>
+      /^overlay .*: the generated build was changed$/.test(line),
+    ),
+    touched.failures.join("\n"),
+  );
+});
+
+test("each build's HTTP stand-in is installed from its lock as its image does, in both lanes", async () => {
+  const standIns = [];
+  const report = await candidateGate({ standIns });
+  assert.deepEqual(report.failures, []);
+  for (const build of Object.values(report.kinds))
+    assert.deepEqual(build.httpDependencyLock, {
+      frozenInstall: true,
+      resolvedOnly: true,
+      unchanged: true,
+    });
+  const builds = Object.keys(report.kinds).length;
+  assert.equal(standIns.length, 2 * builds);
+  assert.deepEqual(
+    [...new Set(standIns.map(({ args }) => args.join(" ")))].sort(),
+    [
+      "install --production --frozen-lockfile --non-interactive",
+      "install --production --non-interactive",
+    ],
+  );
+  // A lock Yarn cannot install from fails the gate.
+  await assert.rejects(candidateGate({ badHttp: true }), /Integrity check/);
 });
