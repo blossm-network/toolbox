@@ -160,14 +160,8 @@ unresolved literal imports under `unusedUnresolved`. Internal dependencies are w
 pass proves the closure installs today, not that a later rebuild resolves
 the same versions.
 
-Order: candidate mode runs as the `archive-consumer` CI step and from the
-root `version` script, after Lerna rewrites the versions and before it
-commits and tags. Registry mode runs after `lerna-publish`, and after the
-final upload of the manual fallback below; a release is not usable, and no
-procedure is built from it, until registry mode passes. A temporary registry 404 right after publication means rerun
-`yarn check:archives:registry`, not publish again. A metadata lookup alone
-is not enough. If either mode finds a missing file or dependency, fix it in
-its own package PR; publishing the fix needs release authorization.
+When each mode runs in a release, and what its failure means, is the
+release order under [Versions and publishing](#versions-and-publishing).
 
 ## Versions and publishing
 
@@ -185,6 +179,23 @@ Root version hooks run tests, update the changelog and push. These commands can
 modify versions, tags and remote Git state; they are not verification commands.
 `lerna-publish` invokes `lerna publish -y from-package`, publishing versions not
 yet on the registry. It does not bump versions or provide test filtering.
+
+Release order:
+
+1. Before publication, candidate mode (`yarn check:archives:candidate`) runs
+   as the `archive-consumer` CI step and from the root `version` script,
+   after Lerna rewrites the versions and before it commits and tags.
+2. After publication, registry mode (`yarn check:archives:registry`) runs:
+   `lerna-publish` chains it, and after the final upload of the manual
+   fallback below it is run by hand. A release is not usable, and no
+   procedure is built from it, until registry mode passes. A metadata lookup
+   alone is not enough.
+3. Registry processing can be delayed. A registry 404 right after
+   publication means rerun `yarn check:archives:registry`, never publish
+   again.
+
+If either mode finds a missing file or dependency, fix it in its own package
+PR; publishing the fix needs release authorization.
 
 Only publish with release authorization after reviewing exactly which package
 names, versions and packed files are selected. Use a clean checkout containing
@@ -209,7 +220,6 @@ fallback for the exact Lerna-selected, packed archives:
 npm publish /path/to/approved-package.tgz --scope=@blossm --access public --registry=https://registry.npmjs.org/
 ```
 
-After the final fallback upload, run `yarn check:archives:registry`.
 Keep `--scope=@blossm` on fallback uploads and choose scope-wide authorization
 when npm offers it. A scoped publication approval allowed subsequent uploads in
 the verified workflow; follow actual challenges if that authorization expires.
@@ -218,6 +228,5 @@ Record accepted uploads so processing delays cannot trigger duplicate uploads.
 Authentication retries do not require another version bump.
 
 After publication, verify the exact version, `latest` tag and downloaded tarball
-integrity/content against tested source. Registry processing can be delayed; a
-temporary 404 is not a reason to publish a second time. CI verification must not
-silently serve as release authorization.
+integrity/content against tested source, with registry mode as the release
+order says. CI verification must not silently serve as release authorization.
