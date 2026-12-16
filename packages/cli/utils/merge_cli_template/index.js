@@ -9,17 +9,14 @@ import yaml from "yaml";
 import path from "path";
 import fs from "fs-extra";
 import chalk from "chalk";
-import { fileURLToPath } from "url";
-import { dirname } from "path";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 const { red } = chalk;
 
 const access = promisify(fs.access);
 
 import writeCompose from "./src/write_compose/index.js";
+import layers from "./src/layers.js";
+import scripts from "./src/package_scripts.js";
 import writeBuild from "./src/write_build/index.js";
 import realOverStandIn from "./src/real_over_stand_in.js";
 import checkTesting from "./src/testing_contract.js";
@@ -244,8 +241,7 @@ const configTimeout = ({ config, blossmConfig }) => {
   );
 };
 
-const copyScript = async (scriptDir, workingDir) => {
-  const scripts = path.resolve(scriptDir, "src");
+const copyScript = async (scripts, workingDir) => {
   try {
     await access(scripts, fs.constants.R_OK);
   } catch (err) {
@@ -261,8 +257,7 @@ const copyScript = async (scriptDir, workingDir) => {
   await fs.copy(scripts, workingDir);
 };
 
-const copyTemplate = async (templateDir, workingDir) => {
-  const template = path.resolve(templateDir, "template");
+const copyTemplate = async (template, workingDir) => {
   try {
     await access(template, fs.constants.R_OK);
   } catch (err) {
@@ -655,14 +650,7 @@ const writePackage = ({ config, baseConfig, workingDir }) => {
   const packageJson = {
     type: "module",
     main: "index.js",
-    scripts: {
-      start: "node index.js",
-      "test:unit": "mocha --recursive test/unit",
-      "test:base-unit": "mocha --recursive base_test/unit",
-      "test:base-integration":
-        "mocha --recursive base_test/integration --timeout 40000",
-      "test:integration": "mocha --recursive test/integration --timeout 40000",
-    },
+    scripts,
     dependencies,
     devDependencies,
   };
@@ -916,18 +904,21 @@ export default async ({
   dry,
   configFn,
 }) => {
-  await copyTemplate(__dirname, workingDir);
-  await copyScript(scriptDir, workingDir);
-  // A selected store may replace parts of the default entrypoint. Its files
-  // live beside the default at `<procedure>/<store>/deploy/src`. Each kind
+  const copy = {
+    template: copyTemplate,
+    script: copyScript,
+    overlay: (dir) => fs.copy(dir, workingDir),
+    source: copySource,
+  };
+  // A selected store may replace parts of the default entrypoint. Each kind
   // of store is selected on its own, and no other procedure has one.
-  const kind = storeKind(
-    rootDir.config(),
-    path.basename(path.resolve(scriptDir, "..")).replaceAll("_", "-"),
-  );
-  const overlay = kind && path.resolve(scriptDir, "..", kind, "deploy/src");
-  if (overlay && fs.existsSync(overlay)) await fs.copy(overlay, workingDir);
-  await copySource(sourcePath, workingDir);
+  const store = () =>
+    storeKind(
+      rootDir.config(),
+      path.basename(path.resolve(scriptDir, "..")).replaceAll("_", "-"),
+    );
+  for (const [layer, dir] of layers({ scriptDir, store, source: sourcePath }))
+    await copy[layer](dir, workingDir);
   // A domain's role file sits beside its gateways' folders. A gateway's
   // build uploads it, see write_build/steps/upload_roles.js.
   const roles = path.resolve(process.cwd(), sourcePath, "..", "roles.yaml");
