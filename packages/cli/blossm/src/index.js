@@ -4,6 +4,7 @@ import fs from "fs";
 import yaml from "yaml";
 import path from "path";
 import chalk from "chalk";
+import deployFlags from "@blossm/deploy-cli-template/flags.js";
 
 import init from "./init/index.js";
 import secret from "./secret/index.js";
@@ -41,54 +42,54 @@ const domains = [
   "view-composite",
 ];
 
-const tryShortcuts = (input) => {
-  const inputPath =
-    input.positionalArgs.length >
-    input.args.filter((a) => a.startsWith("-")).length
-      ? input.positionalArgs[0]
-      : ".";
+// `blossm deploy` and `blossm test` run the deploy of the procedure at the
+// path they are given. Their flags are the deploy's own, read strictly
+// before any path is: a flag they do not have is refused by its name, and
+// what was typed after it is never read as a path. What to run is returned,
+// to be run once the shortcut is known.
+const tryShortcuts = async (input) => {
+  const args = [
+    ...(input.domain == "test" ? ["deploy", "--unit-test"] : [input.domain]),
+    ...input.args,
+  ];
+  const { path: inputPath } = await normalize({
+    entrypointType: "path",
+    entrypointDefault: ".",
+    args: args.slice(1),
+    flags: deployFlags(),
+  });
   const configPath = path.resolve(process.cwd(), inputPath, "blossm.yaml");
   const config = yaml.parse(fs.readFileSync(configPath, "utf8"));
 
   if (!config.procedure) throw "Procedure not set.";
 
-  const args = [];
-
-  if (input.domain == "test") {
-    args.push("deploy");
-    args.push("--unit-test");
-  } else {
-    args.push(input.domain);
-  }
-  args.push(...input.args);
-
   switch (config.procedure) {
     case "command":
-      return command(args);
+      return () => command(args);
     case "projection":
-      return projection(args);
+      return () => projection(args);
     case "event-store":
-      return eventStore(args);
+      return () => eventStore(args);
     case "view-store":
-      return viewStore(args);
+      return () => viewStore(args);
     case "command-gateway":
-      return commandGateway(args);
+      return () => commandGateway(args);
     case "view-gateway":
-      return viewGateway(args);
+      return () => viewGateway(args);
     case "fact-gateway":
-      return factGateway(args);
+      return () => factGateway(args);
     case "roles":
-      return roles(args);
+      return () => roles(args);
     case "job":
-      return job(args);
+      return () => job(args);
     case "fact":
-      return fact(args);
+      return () => fact(args);
     case "view-composite":
-      return viewComposite(args);
+      return () => viewComposite(args);
   }
 };
 
-const forward = (input) => {
+const forward = async (input) => {
   switch (input.domain) {
     case "init":
       return init(input.args);
@@ -121,8 +122,9 @@ const forward = (input) => {
     case "view-composite":
       return viewComposite(input.args);
     default: {
+      let run;
       try {
-        return tryShortcuts(input);
+        run = await tryShortcuts(input);
       } catch (e) {
         console.error(
           roboSay(
@@ -134,6 +136,7 @@ const forward = (input) => {
         );
         throw e;
       }
+      return run?.();
     }
   }
 };

@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { load } from "./load.js";
 import processDeps from "../../utils/deploy_cli_template/deps.js";
+import flags from "../../utils/deploy_cli_template/flags.js";
 
 const identity = (value) => value;
 const chalk = { green: { bold: identity }, red: { bold: identity } };
@@ -19,6 +20,7 @@ export const deployment = async ({
   const logs = [];
   const deploy = await load("utils/deploy_cli_template/index.js", {
     normalize: async () => ({ env: "development", path: ".", ...input }),
+    flags,
     roboSay: identity,
     mergeCliTemplate: async () => {},
     testCliTemplate,

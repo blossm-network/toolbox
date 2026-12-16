@@ -29,6 +29,7 @@ const fixture = async (domain, operation, { configFailure } = {}) => {
     {
       ...deps,
       chalk: { red: { bold: (value) => value } },
+      deployFlags: () => [],
       normalize: async () => ({ domain, args: [], positionalArgs: [] }),
       fs: {
         readFileSync: () => {
@@ -172,4 +173,34 @@ describe("CLI asynchronous dispatch", () => {
       }
     });
   }
+
+  for (const shortcut of ["deploy", "test"])
+    it(`refuses an unknown flag to ${shortcut} by name before reading any path`, () => {
+      const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), "blossm-shortcut-"),
+      );
+      try {
+        const secret = "s3cr3t-token-value";
+        const result = spawnSync(
+          process.execPath,
+          [
+            path.join(cliDir, "blossm/bin/blossm"),
+            shortcut,
+            "--typo",
+            secret,
+            ".",
+          ],
+          { cwd: directory, encoding: "utf8", env: { PATH: "" } },
+        );
+        assert.strictEqual(result.status, 1, result.stderr);
+        assert.strictEqual(
+          result.stderr,
+          "🌸 unknown or unexpected option: --typo error\n",
+        );
+        assert(!result.stdout.includes(secret));
+        assert.deepStrictEqual(fs.readdirSync(directory), []);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
 });
