@@ -3,7 +3,11 @@
 // Yarn lock a build of each starts from; the HTTP stand-in's lock; and
 // release.json naming them. Without arguments it checks the committed release
 // offline. With --write it synchronizes the base manifests, resolves every
-// lock against the registry with Yarn and writes them.
+// lock against the registry with Yarn and writes them. With --release, run
+// by the root `version` script once Lerna has written a release's versions,
+// it first packs every package Lerna versioned into the release bundle,
+// then resolves the locks through the bundle, as the registry will serve it
+// once published.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -13,11 +17,12 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import layers from "../packages/cli/utils/merge_cli_template/src/layers.js";
 import {
@@ -29,6 +34,9 @@ import {
   storeKey,
 } from "../packages/cli/utils/merge_cli_template/src/deployment_config.js";
 import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
+import { archiveManifest, sri, start } from "./registry_stand_in.js";
+import { versionDist } from "./registry.js";
+import { npmCli } from "./npm.js";
 import {
   registry,
   resolveLock,
@@ -44,7 +52,9 @@ const httpManifest = join(
   "packages/cli/utils/merge_cli_template/template/http_dependency/package.json",
 );
 const packageManager = "yarn@1.22.22";
-
+// Where a release's archives are kept from `version` until they are
+// published: never committed.
+export const bundleDir = join(root, ".release-bundle");
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const writeJson = (file, value) =>
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -172,20 +182,184 @@ export const check = () => {
   return [...new Set(found)];
 };
 
-// Resolves a manifest's lock from nothing, in a directory of its own so no
-// workspace is read.
-const lockOf = (manifest, lockfile, cache) => {
+// Resolves a manifest's lock from nothing through the registry `from`, in
+// a directory of its own so no workspace is read, as the lock the
+// canonical registry will serve.
+const lockOf = (manifest, from, cache) => {
   const dir = mkdtempSync(join(tmpdir(), "blossm-release-lock-"));
   try {
     writeJson(join(dir, "package.json"), manifest);
-    resolveLock({ dir, packageManager, cache });
-    copyFileSync(join(dir, "yarn.lock"), lockfile);
+    resolveLock({ dir, packageManager, cache, from });
+    return readFileSync(join(dir, "yarn.lock"), "utf8").replaceAll(
+      `${from}/`,
+      `${registry}/`,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
 
-export const write = () => {
+// The integrity the npm registry publishes for a version, or null where it
+// answers it has none. Any other answer throws.
+const published = async (name, version) =>
+  (await versionDist("https://registry.npmjs.org", name, version))?.integrity ??
+  null;
+
+// The release plan: every published-to package whose version differs from
+// the last commit's, which is what `lerna version` has just written, none
+// of them on the registry yet.
+export const plan = async () => {
+  const found = [];
+  for (const file of execFileSync(
+    "git",
+    ["-C", root, "ls-files", "-z", "packages"],
+    { encoding: "utf8" },
+  )
+    .split("\0")
+    .filter((file) => file.endsWith("/package.json"))) {
+    const manifest = readJson(join(root, file));
+    if (manifest.private) continue;
+    let before;
+    try {
+      before = JSON.parse(
+        execFileSync("git", ["-C", root, "show", `HEAD:${file}`], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }),
+      ).version;
+    } catch {
+      before = null;
+    }
+    if (before == manifest.version) continue;
+    const live = await published(manifest.name, manifest.version);
+    assert.equal(
+      live,
+      null,
+      `${manifest.name}@${manifest.version} is already published`,
+    );
+    found.push({ name: manifest.name, dir: join(root, dirname(file)) });
+  }
+  return found;
+};
+
+// Packs the plan into the release bundle with npm: each archive's bytes,
+// as published, and bundle.json recording its name, version and integrity.
+// A bundle already there is kept only if it is the same archives.
+// Packs `packages` into `into`, each archive proven to be its package and
+// version and packed without gitHead. Says each one's record.
+const packInto = (packages, into) =>
+  packages.length
+    ? JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            npmCli(),
+            "pack",
+            ...packages.map(({ dir }) => dir),
+            "--json",
+            "--pack-destination",
+            into,
+          ],
+          { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+        ),
+      ).map(({ name, version, filename }) => {
+        const bytes = readFileSync(join(into, filename));
+        const manifest = archiveManifest(bytes);
+        assert.deepEqual([manifest.name, manifest.version], [name, version]);
+        assert(!("gitHead" in manifest), `${name}: packed with gitHead`);
+        return { name, version, file: filename, integrity: sri(bytes) };
+      })
+    : [];
+
+// Keeps the archives packed into `from` as the bundle in `dir`, or proves
+// the bundle already there holds exactly them.
+const keep = (records, from, dir = bundleDir) => {
+  const file = join(dir, "bundle.json");
+  if (existsSync(file)) {
+    assert.deepEqual(
+      readJson(file).records,
+      records,
+      `${relative(root, dir)} holds another release's archives; remove it only if that release is abandoned`,
+    );
+    return records;
+  }
+  mkdirSync(dir, { recursive: true });
+  for (const { file: name } of records)
+    copyFileSync(join(from, name), join(dir, name));
+  writeJson(file, { records });
+  return records;
+};
+
+export const pack = (packages, dir = bundleDir) => {
+  const packed = mkdtempSync(join(tmpdir(), "blossm-release-bundle-"));
+  try {
+    return keep(packInto(packages, packed), packed, dir);
+  } finally {
+    rmSync(packed, { recursive: true, force: true });
+  }
+};
+
+// Packs the release and writes its locks through it. A package that holds
+// what `write` writes, as the CLI holds the locks, is packed once they are
+// written; the locks never name it. Says the files written.
+const packRelease = async (packages) => {
+  const written = writes().map((file) => realpathSync(file));
+  const holds = ({ dir }) =>
+    written.some((file) => file.startsWith(`${realpathSync(dir)}/`));
+  const packed = mkdtempSync(join(tmpdir(), "blossm-release-bundle-"));
+  try {
+    const first = packInto(
+      packages.filter((p) => !holds(p)),
+      packed,
+    );
+    await write(
+      first.map((record) => ({ ...record, file: join(packed, record.file) })),
+    );
+    keep([...first, ...packInto(packages.filter(holds), packed)], packed);
+    return written;
+  } finally {
+    rmSync(packed, { recursive: true, force: true });
+  }
+};
+
+// Every lock of the release, by file, resolved through `from`.
+const locks = (expected, from) => {
+  const cache = mkdtempSync(join(tmpdir(), "blossm-release-cache-"));
+  try {
+    return Object.fromEntries([
+      ...variants().map(({ baseConfig, lock }) => [
+        lock,
+        lockOf(
+          packageManifest({
+            config: {},
+            baseConfig: readJson(baseConfig),
+            release: expected,
+          }),
+          from,
+          cache,
+        ),
+      ]),
+      [
+        expected.httpDependency.lockfile,
+        lockOf(readJson(httpManifest), from, cache),
+      ],
+    ]);
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
+};
+
+// What `write` writes: the base manifests and the release directory.
+const writes = () => [
+  ...new Set(variants().map(({ baseConfig }) => baseConfig)),
+  releaseDir,
+];
+
+// Synchronizes the base manifests, then resolves every lock twice, each
+// time from nothing, and writes them only if both are the same. With
+// archives' records, each `file` a path, those archives are resolved as
+// the registry will serve them once published. Says what it wrote.
+export const write = async (records) => {
   // Before anything is written.
   assert.equal(
     execFileSync("yarn", ["--version"], { encoding: "utf8" }).trim(),
@@ -212,35 +386,41 @@ export const write = () => {
       devDependencies: sorted(baseConfig.devDependencies),
     });
   }
-  mkdirSync(join(releaseDir, "locks"), { recursive: true });
-  const cache = mkdtempSync(join(tmpdir(), "blossm-release-cache-"));
+  const stand = records
+    ? await start({
+        records,
+      })
+    : null;
+  let resolved;
   try {
-    for (const { baseConfig, lock } of variants())
-      lockOf(
-        packageManifest({
-          config: {},
-          baseConfig: readJson(baseConfig),
-          release: expected,
-        }),
-        join(releaseDir, lock),
-        cache,
-      );
-    lockOf(
-      readJson(httpManifest),
-      join(releaseDir, expected.httpDependency.lockfile),
-      cache,
+    const [first, second] = [0, 1].map(() =>
+      locks(expected, stand?.url ?? registry),
     );
+    assert.deepEqual(second, first, "Two resolutions of the release differ.");
+    resolved = first;
   } finally {
-    rmSync(cache, { recursive: true, force: true });
+    await stand?.close();
   }
+  mkdirSync(join(releaseDir, "locks"), { recursive: true });
+  for (const [lock, text] of Object.entries(resolved))
+    writeFileSync(join(releaseDir, lock), text);
   writeJson(join(releaseDir, "release.json"), expected);
+  return writes();
 };
 
 if (
   process.argv[1] &&
   resolve(process.argv[1]) == fileURLToPath(import.meta.url)
 ) {
-  if (process.argv.includes("--write")) write();
+  if (process.argv.includes("--release")) {
+    // What it wrote goes into the version commit.
+    execFileSync("git", [
+      "-C",
+      root,
+      "add",
+      ...(await packRelease(await plan())),
+    ]);
+  } else if (process.argv.includes("--write")) await write();
   const found = check();
   if (found.length) {
     process.stderr.write(

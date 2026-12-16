@@ -99,7 +99,41 @@ without `--write`, it reads the committed release offline and fails on a
 version that is not exact, an `@blossm` version that is not the workspace's, a
 lock missing a direct package, an entry not from the registry or without
 integrity, or a `release.json` that does not match. `yarn test:tooling` runs
-that check.
+that check. `--write` resolves every lock twice, each from nothing, and
+writes them only if both are the same.
+
+A release writes them with `--release` instead, which the root `version`
+script runs once `lerna version` has written the new versions, before it
+commits:
+
+1. The release plan is every published package whose version differs from
+   the last commit's, each of which the npm registry must answer it does
+   not have.
+2. `npm pack` packs them into `.release-bundle/`, never committed: each
+   archive, and `bundle.json` recording its name, version, file and
+   integrity. No `gitHead` and no copied `LICENSE` are added. A bundle
+   already there is kept only if it holds the same archives.
+3. The base manifests take the new versions, and every lock is resolved
+   through a local registry stand-in (`tools/registry_stand_in.js`) that
+   serves the bundle's archives and passes everything else through to the
+   npm registry. Each lock is committed with the canonical
+   `registry.yarnpkg.com` URL and the bundle archive's integrity: what the
+   registry serves once those archives are published.
+4. `release.json` takes the CLI's new version, and what was written is
+   staged for the version commit.
+5. A package holding what steps 3 and 4 write, as the CLI holds the locks
+   and `release.json`, is packed into the bundle only after they are
+   written, so its archive carries them. No lock names such a package.
+
+The candidate gate then runs on the bundle (`--bundle .release-bundle`),
+and only that bundle is published. Every bundled archive is gated: one the
+CLI or a generated build installs is a candidate this checkout must pack to
+byte for byte; any other is installed from its bundled archive alone,
+beside this run's archives, and the import graph of a module importing it
+is judged as a build's is. It is not run: such a package can be a program
+that needs its own environment to load, as the HTTP stand-in does. A
+record no gate covers fails the run. `blossm lock` never resolves through a
+bundle: it reads the registry alone.
 
 ## Archive-consumer gate
 
@@ -126,11 +160,11 @@ as it was:
   manifest. Every `@blossm` entry of its lock, and of the HTTP stand-in's,
   is one source. A version the registry publishes must be locked with the
   integrity the registry publishes, and installs from the registry. A
-  version the registry answers it does not have must be named, as
-  `name@version`, in the release plan (`--release-plan <file>`, a JSON
-  list, empty unless given), and its archive must have the integrity the
-  lock names. Only that entry's `resolved` URL is pointed at the archive,
-  in the copy installed. A planned version already published with the same
+  version the registry answers it does not have must be in the release
+  bundle (`--bundle <dir>`, none unless given), and the bundle's archive,
+  which this checkout must pack to again byte for byte, must have the
+  integrity the lock names. Only that entry's `resolved` URL is pointed at the archive,
+  in the copy installed. A bundled version already published with the same
   integrity is a published one; with another, it fails. Anything else, or
   a registry lookup that fails, fails the run. The copy installed must
   differ from the committed lock only in those URLs, the install must leave
@@ -206,8 +240,8 @@ it. Nothing reaches a cloud provider. Each mode then:
 It prints a report of versions, file counts, dependency results and
 integrity comparisons; `--report <file>` keeps it. A build file that
 nothing the build runs reaches is not judged: the report lists its
-unresolved literal imports under `unusedUnresolved`. Until a release plan
-names the versions a release publishes, the frozen lane installs every
+unresolved literal imports under `unusedUnresolved`. Without a bundle, as
+in CI, the frozen lane installs every
 `@blossm` package from the registry at its committed integrity: it proves
 the committed locks, and the overlay proves the workspace's changes.
 

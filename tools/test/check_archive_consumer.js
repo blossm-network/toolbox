@@ -817,7 +817,18 @@ const archiveIntegrity = (name) =>
     "@blossm/redis": "sha512-candidate",
     "@blossm/connection-token": "sha512-workspace",
   })[name] ?? "sha512-x";
-const plan = ["@blossm/redis@1.0.0"];
+// The release bundle: @blossm/redis's archive.
+const bundle = {
+  dir: "/bundle",
+  records: [
+    {
+      name: "@blossm/redis",
+      version: "1.0.0",
+      file: "@blossm/redis.tgz",
+      integrity: "sha512-candidate",
+    },
+  ],
+};
 const upward = (dir) =>
   existsSync(join(dir, "config.yaml")) ? dir : upward(dirname(dir));
 const standIns = (broken = {}) => ({
@@ -1020,6 +1031,32 @@ export default {};
     return done();
   },
   yarn: (box, args, cwd) => {
+    // A bundled package outside the candidates, from its archive alone.
+    if (basename(dirname(cwd)) == "bundled") {
+      const { dependencies } = readJson(join(cwd, "package.json"));
+      const [name] = Object.keys(dependencies);
+      const at = join(cwd, "node_modules", name);
+      write(
+        at,
+        "package.json",
+        JSON.stringify({
+          name,
+          version: "1.0.0",
+          main: "index.js",
+          type: "module",
+        }),
+      );
+      write(
+        at,
+        "index.js",
+        broken.brokenArchive
+          ? 'import "./lost.js";\n'
+          : broken.program
+            ? "JSON.parse(process.env.MOCKS);\n"
+            : "export default 1;\n",
+      );
+      return;
+    }
     // The HTTP stand-in: Yarn checks each archive's integrity.
     if (basename(cwd) == "http_dependency") {
       broken.standIns?.push({
@@ -1054,7 +1091,8 @@ export default {};
       return;
     }
     // Over the archives the manifest's resolutions name.
-    broken.overlays?.push(readJson(join(cwd, "package.json")).resolutions);
+    const { resolutions } = readJson(join(cwd, "package.json"));
+    broken.overlays?.push(resolutions);
     if (broken.touchCanonical)
       write(join(box.top, "capture", basename(cwd)), "yarn.lock", "touched\n");
     write(
@@ -1063,7 +1101,7 @@ export default {};
       registryLock(
         installed.map((name) => ({
           name,
-          resolved: `file:${join(box.at.archives, `${name}.tgz`)}`,
+          resolved: resolutions[`**/${name}`],
           integrity: archiveIntegrity(name),
         })),
       ),
@@ -1075,7 +1113,7 @@ const gate = (broken) =>
 const candidateGate = (broken = {}) =>
   check(
     "candidate",
-    { version: "0.0.0-test", plan },
+    { version: "0.0.0-test", bundle },
     standIns({ ...broken, mode: "candidate" }),
   );
 
@@ -1325,7 +1363,7 @@ test("the frozen lane takes published versions from the registry and only the re
     const local = lock.split("\n").filter((line) => line.includes("file:"));
     assert.equal(local.length, lock.includes('"@blossm/redis@*"') ? 1 : 0);
     for (const line of local)
-      assert.match(line, /^ {2}resolved "file:.*@blossm\/redis\.tgz"$/);
+      assert.equal(line, '  resolved "file:/bundle/@blossm/redis.tgz"');
   }
   assert(installs.some(({ lock }) => lock.includes("redis.tgz")));
 });
@@ -1338,7 +1376,7 @@ test("the frozen lane fails a lock Yarn changes, and every source it cannot acco
   );
   const unplanned = await check(
     "candidate",
-    { version: "0.0.0-test", plan: [] },
+    { version: "0.0.0-test" },
     standIns({ mode: "candidate" }),
   );
   assert(
@@ -1458,4 +1496,64 @@ test("each build's HTTP stand-in is installed from its lock as its image does, i
   );
   // A lock Yarn cannot install from fails the gate.
   await assert.rejects(candidateGate({ badHttp: true }), /Integrity check/);
+});
+
+test("a bundle whose archive this checkout does not pack again is refused", () =>
+  assert.rejects(
+    check(
+      "candidate",
+      {
+        version: "0.0.0-test",
+        bundle: {
+          ...bundle,
+          records: [{ ...bundle.records[0], integrity: "sha512-other" }],
+        },
+      },
+      standIns({ mode: "candidate" }),
+    ),
+    /@blossm\/redis@1\.0\.0: the bundle's archive is not what this checkout packs/,
+  ));
+
+test("a bundled package outside the candidates is gated on its own archive", async () => {
+  const outside = {
+    name: "@blossm/outside",
+    version: "1.0.0",
+    file: "@blossm/outside.tgz",
+    integrity: "sha512-outside",
+  };
+  const gated = (broken) =>
+    check(
+      "candidate",
+      {
+        version: "0.0.0-test",
+        bundle: { ...bundle, records: [...bundle.records, outside] },
+      },
+      standIns({ ...broken, mode: "candidate" }),
+    );
+  const sound = await gated({});
+  assert.deepEqual(sound.failures, [], sound.failures.join("\n"));
+  assert.deepEqual(sound.bundled["@blossm/outside@1.0.0"].reached, {
+    "@blossm/outside": "1.0.0",
+  });
+  // A program that needs its own environment to load is judged, not run.
+  assert.deepEqual((await gated({ program: true })).failures, []);
+  const lost = await gated({ brokenArchive: true });
+  assert(
+    lost.failures.some((line) =>
+      line.startsWith("bundled @blossm/outside@1.0.0: unresolved "),
+    ),
+    lost.failures.join("\n"),
+  );
+});
+
+test("a bundle record no gate covers fails", () => {
+  assert.deepEqual(
+    failures({
+      bundle: ["@blossm/redis@1.0.0", "@blossm/lost@1.0.0"],
+      archives: [{ name: "@blossm/redis", version: "1.0.0" }],
+      bundled: {},
+      kinds: {},
+    }),
+    ["bundle: no gate covers @blossm/lost@1.0.0"],
+  );
 });

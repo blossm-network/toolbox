@@ -151,14 +151,20 @@ export const unlocked = (manifest, lockfile) => {
 // Resolves the lock of the package.json in `dir` with Yarn against the
 // registry, from the yarn.lock there if there is one: the release's Yarn,
 // no lifecycle script, and a home of its own so no local setting is read.
-export const resolveLock = ({ dir, packageManager, cache }) => {
+// Only a release, before it is published, names another registry `from`.
+export const resolveLock = ({
+  dir,
+  packageManager,
+  cache,
+  from = registry,
+}) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-yarn-home-"));
   const env = {
     PATH: process.env.PATH,
     HOME: home,
     YARN_CACHE_FOLDER: cache ?? path.join(home, "cache"),
-    YARN_REGISTRY: registry,
-    npm_config_registry: registry,
+    YARN_REGISTRY: from,
+    npm_config_registry: from,
   };
   try {
     const version = execFileSync("yarn", ["--version"], {
