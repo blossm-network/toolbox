@@ -1,5 +1,5 @@
-// The flags of `blossm <procedure> deploy`, and so of the `blossm deploy`
-// and `blossm test` shortcuts, which read them before choosing a procedure.
+// The flags of `blossm <procedure> deploy`, and so of the `blossm deploy`,
+// `blossm test` and `blossm lock` shortcuts, which read them before choosing a procedure.
 export default (blossmConfig) => [
   {
     name: "unit-test",
@@ -20,6 +20,10 @@ export default (blossmConfig) => [
     short: "d",
     default: false,
   },
+  // `blossm lock`: resolves the procedure's yarn.lock instead of deploying,
+  // and with `--check` only says whether it is current.
+  { name: "lock", type: Boolean, default: false },
+  { name: "check", type: Boolean, default: false },
   // The account every gcloud of the deployment is run as: as
   // `blossm project check --account`.
   { name: "account", short: "a", type: String },

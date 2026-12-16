@@ -17,7 +17,7 @@ const access = promisify(fs.access);
 import writeCompose from "./src/write_compose/index.js";
 import layers from "./src/layers.js";
 import writePackage from "./src/package_manifest.js";
-import { readRelease, writeLocks } from "./src/build_release.js";
+import { lockProcedure, readRelease, writeLocks } from "./src/build_release.js";
 import writeConfig from "./src/write_config.js";
 import writeBuild from "./src/write_build/index.js";
 import checkTesting from "./src/testing_contract.js";
@@ -331,8 +331,8 @@ const configure = async (
       store: storeKind(blossmConfig, kind),
       workingDir,
       source: path.resolve(process.cwd(), sourcePath),
+      manifest: writePackage({ config, baseConfig, release, workingDir }),
     });
-    writePackage({ config, baseConfig, release, workingDir });
     delete config.dependencies;
     delete config.devDependencies;
 
@@ -553,6 +553,34 @@ const assemble = async ({ scriptDir, workingDir, sourcePath }) => {
   for (const [layer, dir] of layers({ scriptDir, store, source: sourcePath }))
     await copy[layer](dir, workingDir);
   return kind;
+};
+
+// `blossm lock`: the procedure's manifest, as its builds have it, resolved
+// into its lock. See lockProcedure.
+export const lock = async ({
+  scriptDir,
+  workingDir,
+  path: sourcePath,
+  check,
+}) => {
+  const kind = await assemble({ scriptDir, workingDir, sourcePath });
+  const release = readRelease(scriptDir);
+  writePackage({
+    config: yaml.parse(
+      fs.readFileSync(path.resolve(workingDir, "blossm.yaml"), "utf8"),
+    ),
+    baseConfig: fs.readJsonSync(path.resolve(workingDir, "base_config.json")),
+    release,
+    workingDir,
+  });
+  return lockProcedure({
+    release,
+    kind,
+    store: storeKind(rootDir.config(), kind),
+    workingDir,
+    source: path.resolve(process.cwd(), sourcePath),
+    check,
+  });
 };
 
 export default async ({

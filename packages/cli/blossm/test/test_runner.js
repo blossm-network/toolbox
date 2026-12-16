@@ -39,7 +39,7 @@ describe("CLI local test runner", () => {
     await assert.rejects(test.run(), /subprocess failed/);
     assert.deepStrictEqual(
       test.calls.map(({ args }) => args),
-      [[]],
+      [["install", "--frozen-lockfile", "--non-interactive"]],
     );
   });
   it("fails when either inherited-stdio unit-test subprocess fails", async () => {
@@ -68,13 +68,17 @@ describe("CLI local test runner", () => {
     assert.deepStrictEqual(deploy.removed, ["/fixture/build"]);
   });
   // Modules an earlier run left may not be what blossm.yaml, the manifest
-  // or the lock now name, so every run installs first.
+  // or the lock now name, so every run installs first, from the lock alone.
   it("installs and runs both suites when their subprocesses succeed", async () => {
     const test = await fixture();
     await test.run();
     assert.deepStrictEqual(
       test.calls.map(({ args }) => args),
-      [[], ["test:base-unit"], ["test:unit"]],
+      [
+        ["install", "--frozen-lockfile", "--non-interactive"],
+        ["test:base-unit"],
+        ["test:unit"],
+      ],
     );
   });
 });
@@ -117,7 +121,7 @@ describe("CLI local test runner's install", () => {
         execFileSync: (command, args, { cwd }) => {
           const modules = path.join(cwd, "node_modules");
           if (
-            args.length ||
+            args[0]?.startsWith("test:") ||
             fsExtra.existsSync(path.join(modules, ".yarn-integrity"))
           )
             return;
@@ -147,8 +151,8 @@ describe("CLI local test runner's install", () => {
     );
   });
 
-  it("leaves no modules in the procedure", async () => {
+  it("leaves no modules and no lock in the procedure", async () => {
     await run();
-    assert(!fsExtra.existsSync(path.join(procedure, "node_modules")));
+    assert.deepStrictEqual(fsExtra.readdirSync(procedure), []);
   });
 });

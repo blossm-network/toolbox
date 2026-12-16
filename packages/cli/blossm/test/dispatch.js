@@ -49,7 +49,14 @@ const fixture = async (domain, operation, { configFailure } = {}) => {
 
 describe("CLI asynchronous dispatch", () => {
   it("returns completion for direct commands and shortcuts", async () => {
-    for (const domain of ["command", "secret", "queue", "deploy", "test"]) {
+    for (const domain of [
+      "command",
+      "secret",
+      "queue",
+      "deploy",
+      "test",
+      "lock",
+    ]) {
       let resolve;
       const pending = new Promise((done) => {
         resolve = done;
@@ -67,7 +74,7 @@ describe("CLI asynchronous dispatch", () => {
     }
   });
   it("propagates asynchronous failure from direct commands and shortcuts", async () => {
-    for (const domain of ["command", "deploy", "test"]) {
+    for (const domain of ["command", "deploy", "test", "lock"]) {
       const failure = new Error("operation failed");
       const cli = await fixture(domain, async () => {
         throw failure;
@@ -76,6 +83,19 @@ describe("CLI asynchronous dispatch", () => {
         cli(["node", "blossm", domain]),
         (err) => err === failure,
       );
+    }
+  });
+  it("runs lock and test as the procedure's deploy with their flag", async () => {
+    for (const [domain, flag] of [
+      ["lock", "--lock"],
+      ["test", "--unit-test"],
+    ]) {
+      let received;
+      const cli = await fixture(domain, (args) => {
+        received = args;
+      });
+      await cli(["node", "blossm", domain]);
+      assert.deepStrictEqual(received, ["deploy", flag]);
     }
   });
   it("propagates synchronous shortcut configuration failures", async () => {
@@ -174,7 +194,7 @@ describe("CLI asynchronous dispatch", () => {
     });
   }
 
-  for (const shortcut of ["deploy", "test"])
+  for (const shortcut of ["deploy", "test", "lock"])
     it(`refuses an unknown flag to ${shortcut} by name before reading any path`, () => {
       const directory = fs.mkdtempSync(
         path.join(os.tmpdir(), "blossm-shortcut-"),

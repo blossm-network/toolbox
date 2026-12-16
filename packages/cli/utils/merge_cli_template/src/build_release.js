@@ -1,4 +1,4 @@
-import { execFileSync as run } from "child_process";
+import { execFileSync } from "child_process";
 import fs from "fs-extra";
 import os from "os";
 import path from "path";
@@ -16,18 +16,19 @@ export const readRelease = (scriptDir) => {
   };
 };
 
-// Every release entry a procedure's own lock must keep: all its selectors
-// on one entry of that lock, which may add selectors of its own as Yarn
-// does, with every field after the selector line as the release wrote it.
-export const keepsRelease = (own, releaseLock) => {
+const relock = `Run "$(yarn --silent bin blossm)" lock in the procedure's folder.`;
+
+// Every release entry a lock must keep: all its selectors on one entry of
+// that lock, which may add selectors of its own as Yarn does, with every
+// field after the selector line as the release wrote it. Says the first it
+// does not keep, if any.
+export const releaseGap = (own, releaseLock) => {
   // A later entry wins in Yarn, so no selector is on two.
   const holders = new Map();
   for (const entry of lockEntries(own))
     for (const selector of entry.selectors) {
       if (holders.has(selector))
-        throw new Error(
-          `${own} names ${selector} on more than one entry. Remove it to build from the release's lock.`,
-        );
+        return `names ${selector} on more than one entry`;
       holders.set(selector, entry);
     }
   const fields = ({ block }) => block.slice(block.indexOf("\n"));
@@ -37,30 +38,100 @@ export const keepsRelease = (own, releaseLock) => {
       !held.every((kept) => kept && kept == held[0]) ||
       fields(held[0]) != fields(entry)
     )
-      throw new Error(
-        `${own} does not keep the CLI release's ${entry.selectors.join(", ")} at ${entry.version}. Remove it to build from the release's lock.`,
-      );
+      return `does not keep the CLI release's ${entry.selectors.join(", ")} at ${entry.version}`;
   }
 };
 
-// A build installs from the lock of its kind and store, and its HTTP
-// stand-in from its own. A procedure's own lock, already copied with its
-// source, replaces the release's only if it keeps every release entry.
-export const writeLocks = ({ release, kind, store, workingDir, source }) => {
+const releaseLockOf = ({ release, kind, store }) => {
   const selected = release.locks[kind];
   const lock = typeof selected == "string" ? selected : selected?.[store];
   if (!lock)
     throw new Error(
       `The CLI release has no lock for ${kind}${store ? ` on ${store}` : ""}. Reach out to bugs@blossm.network please.`,
     );
-  const releaseLock = path.join(release.dir, lock);
+  return path.join(release.dir, lock);
+};
+
+// A build installs from the lock of its kind and store, and its HTTP
+// stand-in from its own. A procedure's own lock, already copied with its
+// source, replaces the release's only if it keeps every release entry.
+// Either must name every direct dependency of the manifest: a build never
+// resolves one.
+export const writeLocks = ({
+  release,
+  kind,
+  store,
+  workingDir,
+  source,
+  manifest,
+}) => {
+  const releaseLock = releaseLockOf({ release, kind, store });
   const own = path.join(source, "yarn.lock");
-  if (fs.existsSync(own)) keepsRelease(own, releaseLock);
-  else fs.copyFileSync(releaseLock, path.join(workingDir, "yarn.lock"));
+  const lock = fs.existsSync(own) ? own : releaseLock;
+  if (lock == own) {
+    const gap = releaseGap(own, releaseLock);
+    if (gap) throw new Error(`${own} ${gap}. ${relock}`);
+  } else fs.copyFileSync(releaseLock, path.join(workingDir, "yarn.lock"));
+  const missing = unlocked(manifest, lock);
+  if (missing.length)
+    throw new Error(
+      `The procedure's lock has no entry for ${missing.join(", ")}. ${relock}`,
+    );
   fs.copyFileSync(
     path.join(release.dir, release.httpDependency.lockfile),
     path.join(workingDir, "http_dependency/yarn.lock"),
   );
+};
+
+// `blossm lock`: resolves the lock of the manifest in `workingDir` from the
+// procedure's own lock while it keeps the release's, else from the
+// release's, and makes it the procedure's yarn.lock where it differs from
+// the lock its builds use now, its own or else the release's. With `check`
+// nothing is written and a difference is refused. Says which lock builds
+// use: "written", "current" or "release".
+export const lockProcedure = ({
+  release,
+  kind,
+  store,
+  workingDir,
+  source,
+  check,
+}) => {
+  const releaseLock = releaseLockOf({ release, kind, store });
+  const own = path.join(source, "yarn.lock");
+  const current = fs.existsSync(own) ? own : releaseLock;
+  let start = releaseLock;
+  try {
+    if (current == own && !releaseGap(own, releaseLock)) start = own;
+  } catch {
+    // ponytail: an unreadable lock is resolved again from the release's.
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-lock-"));
+  try {
+    fs.copyFileSync(
+      path.join(workingDir, "package.json"),
+      path.join(dir, "package.json"),
+    );
+    fs.copyFileSync(start, path.join(dir, "yarn.lock"));
+    resolveLock({ dir, packageManager: release.packageManager });
+    const resolved = path.join(dir, "yarn.lock");
+    const gap = releaseGap(resolved, releaseLock);
+    if (gap)
+      throw new Error(`Yarn's resolution ${gap}, so no lock was written.`);
+    if (fs.readFileSync(resolved).equals(fs.readFileSync(current)))
+      return current == own ? "current" : "release";
+    if (check)
+      throw new Error(
+        `The procedure's lock is not what blossm.yaml resolves to. ${relock}`,
+      );
+    // Beside it first, so the procedure's lock is only ever whole.
+    const next = `${own}.${process.pid}`;
+    fs.copyFileSync(resolved, next);
+    fs.renameSync(next, own);
+    return "written";
+  } finally {
+    fs.removeSync(dir);
+  }
 };
 
 // Every direct dependency of a manifest its lock has no entry for, as
@@ -80,12 +151,7 @@ export const unlocked = (manifest, lockfile) => {
 // Resolves the lock of the package.json in `dir` with Yarn against the
 // registry, from the yarn.lock there if there is one: the release's Yarn,
 // no lifecycle script, and a home of its own so no local setting is read.
-export const resolveLock = ({
-  dir,
-  packageManager,
-  cache,
-  execFileSync = run,
-}) => {
+export const resolveLock = ({ dir, packageManager, cache }) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-yarn-home-"));
   const env = {
     PATH: process.env.PATH,

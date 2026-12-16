@@ -38,18 +38,15 @@ const domains = [
   "view-composite",
 ];
 
-// `blossm deploy` and `blossm test` run the deploy of the procedure at the
-// path they are given. Their flags are the deploy's own, read strictly
+// `blossm deploy`, `blossm test` and `blossm lock` run the deploy of the
+// procedure at the path they are given. Their flags are the deploy's own, read strictly
 // before any path is: a flag they do not have is refused by its name, and
 // what was typed after it is never read as a path. What to run is returned,
 // to be run once the shortcut is known.
-const shortcuts = ["deploy", "test"];
+const shortcuts = { deploy: [], test: ["--unit-test"], lock: ["--lock"] };
 
 const tryShortcuts = async (input) => {
-  const args = [
-    ...(input.domain == "test" ? ["deploy", "--unit-test"] : [input.domain]),
-    ...input.args,
-  ];
+  const args = ["deploy", ...shortcuts[input.domain], ...input.args];
   const { path: inputPath } = await normalize({
     entrypointType: "path",
     entrypointDefault: ".",
@@ -119,7 +116,7 @@ const forward = async (input) => {
       return fact(input.args);
     case "view-composite":
       return viewComposite(input.args);
-    // Only `deploy` and `test` reach here: the domain is one of the choices.
+    // Only `deploy`, `test` and `lock` reach here: the domain is one of the choices.
     default:
       return (await tryShortcuts(input))?.();
   }
@@ -133,7 +130,7 @@ export const cli = async (rawArgs) => {
   const input = await normalize({
     entrypointType: "domain",
     permissive: true,
-    choices: [...domains, ...shortcuts],
+    choices: [...domains, ...Object.keys(shortcuts)],
     args: rawArgs.slice(2),
   });
 
