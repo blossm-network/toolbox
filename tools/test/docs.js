@@ -65,28 +65,91 @@ test("a missing file or heading is reported where it is linked", () => {
   );
 });
 
-test("owner-excerpt markers are unique and stand before a fenced block", () => {
+test("reference links and Setext headings are checked like the others", () => {
   assert.deepEqual(
     fixture({
       "README.md": [
-        "<!-- owner-excerpt: init-core -->",
-        "```sh",
-        "blossm init",
-        "```",
-        "<!-- owner-excerpt: init-core -->",
-        "```sh",
-        "```",
-        "<!-- owner-excerpt: loose -->",
+        "Setext title",
+        "============",
         "",
-        "```sh",
-        "```",
-        "<!-- owner-excerpt: Bad Id -->",
+        "Second part",
+        "-----------",
+        "",
+        "- a list item",
+        "---",
+        "",
+        "[a][one] [b][two] [c][three] [d][four] [e][five]",
+        "",
+        "[one]: #setext-title",
+        "[two]: other.md#second-part",
+        "[three]: missing.md",
+        "  [four]: <#a-list-item>",
+        "[five]: other.md#not-setext",
       ].join("\n"),
+      "other.md": "Second part\n---\n\nNot setext\n\n---\n",
     }),
     [
-      "README.md:5: owner-excerpt init-core repeated",
-      "README.md:8: owner-excerpt loose is not followed by a fenced block",
-      "README.md:12: malformed owner-excerpt marker",
+      "README.md:14: missing.md does not exist",
+      "README.md:15: #a-list-item names no heading",
+      "README.md:16: other.md#not-setext names no heading",
+    ],
+  );
+});
+
+const region = (id, ...body) => [
+  `<!-- owner-excerpt:start ${id} -->`,
+  ...body,
+  `<!-- owner-excerpt:end ${id} -->`,
+];
+
+test("owner-excerpt regions hold a fence, prose or both", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": [
+        ...region("init-core", "```sh", "blossm init", "```"),
+        "   " + region("indented", "text")[0],
+        "   text",
+        "   " + region("indented")[1],
+        ...region("prose", "A table:", "", "| a |", "| - |"),
+        "Mentioned as `<!-- owner-excerpt:start x -->` in code.",
+      ].join("\n"),
+      "other.md": region("elsewhere", "text").join("\n"),
+    }),
+    [],
+  );
+});
+
+test("owner-excerpt markers are whole lines, paired, unnested and unique", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": [
+        "<!-- owner-excerpt: old-form -->",
+        "<!--owner-excerpt:start lookalike-->",
+        "<!-- owner-excerpt:start Bad-Id -->",
+        "Text <!-- owner-excerpt:start embedded -->",
+        "<!-- owner-excerpt:start a --><!-- owner-excerpt:start a -->",
+        ...region("outer", ...region("inner", "text")),
+        "<!-- owner-excerpt:end stray -->",
+        "```",
+        "<!-- owner-excerpt:start fenced -->",
+        "```",
+        ...region("shared", "text"),
+        "<!-- owner-excerpt:start unclosed -->",
+      ].join("\n"),
+      "other.md": region("shared", "text").join("\n"),
+    }),
+    [
+      "README.md:1: malformed owner-excerpt marker",
+      "README.md:2: malformed owner-excerpt marker",
+      "README.md:3: malformed owner-excerpt marker",
+      "README.md:4: malformed owner-excerpt marker",
+      "README.md:5: malformed owner-excerpt marker",
+      "README.md:7: owner-excerpt inner is inside outer",
+      "README.md:10: owner-excerpt outer closes nothing open",
+      "README.md:11: owner-excerpt stray closes nothing open",
+      "README.md:13: owner-excerpt fenced is inside a fenced block",
+      "README.md:18: owner-excerpt unclosed is not closed",
+      "other.md:1: owner-excerpt shared is also at README.md:15",
     ],
   );
 });
