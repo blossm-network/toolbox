@@ -863,10 +863,9 @@ value, so none is sent.
 
 ### Known limits
 
-- An existing event subscription whose topic and push endpoint match is
-  reused as it is. Later changes to its acknowledgement deadline, retry,
-  dead-letter policy, expiry, push identity or labels are not applied on
-  redeploy: delete the subscription and redeploy, or update it by hand.
+- What a redeploy sets again on an event subscription that is already
+  there, and what it leaves, is in the root README's
+  [Event subscriptions](../../../../README.md#event-subscriptions).
 - `calls` does not check how many calls were made. A call past the end of the
   list gets the mock's own `code` and `response`.
 - A `response` of `null` is read as none stated, and `{}` is sent, not JSON
