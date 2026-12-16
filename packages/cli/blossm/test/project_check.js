@@ -1102,7 +1102,7 @@ describe("blossm project check", () => {
       assert.equal(by["organization policy"].status, "EXTERNAL");
     });
 
-    it("checks a command's declared key against what a deployment's own step would make", async () => {
+    it("checks a command's declared key against the shape the contract gives its kind", async () => {
       const line = ACCESS;
       const name = `${jwt}/cryptoKeys/access`;
       const key = (found) =>
@@ -1113,8 +1113,11 @@ describe("blossm project check", () => {
             ...(found && { [line]: { name, ...found } }),
           },
         }).then(({ by }) => by["key jwt/access"]);
-      // The very flags a deployment's own steps make each kind of key
-      // with, and what a key made with them is described as.
+      // Ordinary builds only grant use of a declared key and make none.
+      // `project setup` makes signing keys, only an event store's build makes
+      // its internal block keys, with the steps below, and an application's
+      // encrypt and decrypt keys are the operator's. Each kind's flags, and
+      // what a key made with them is described as.
       assert.deepEqual(keyShapes.sign, {
         purpose: "ASYMMETRIC_SIGN",
         algorithm: "PQ_SIGN_ML_DSA_65",
