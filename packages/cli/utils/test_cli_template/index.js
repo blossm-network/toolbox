@@ -6,31 +6,22 @@ import chalk from "chalk";
 
 const { red } = chalk;
 
-// Every run installs: modules an earlier run copied back may not be what
-// blossm.yaml, the manifest or the lock now name.
+// Every run installs afresh, into the build alone. Modules copied in with
+// the source may not be what blossm.yaml, the manifest or the lock now name,
+// and Yarn's integrity file can make an install over them do nothing.
 const installDependencies = async (workingDir, input) => {
   const lockFile = "yarn.lock";
 
+  fs.removeSync(path.resolve(workingDir, "node_modules"));
   deps.execFileSync("yarn", [], {
     stdio: [process.stdin, process.stdout, process.stderr],
     cwd: workingDir,
   });
 
-  const srcDir = path.resolve(process.cwd(), input.path);
-
   fs.copyFileSync(
     path.resolve(workingDir, lockFile),
-    path.resolve(srcDir, lockFile),
+    path.resolve(process.cwd(), input.path, lockFile),
   );
-
-  const modules = "node_modules";
-  path.resolve(srcDir, lockFile);
-  const modulesPath = path.resolve(srcDir, modules);
-
-  fs.removeSync(modulesPath);
-  fs.mkdirSync(modulesPath);
-
-  await fs.copy(path.resolve(workingDir, modules), modulesPath);
 };
 
 export default async ({ workingDir, input }) => {
