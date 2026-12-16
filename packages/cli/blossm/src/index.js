@@ -1,9 +1,7 @@
 import normalize from "@blossm/normalize-cli";
-import roboSay from "@blossm/robo-say";
 import fs from "fs";
 import yaml from "yaml";
 import path from "path";
-import chalk from "chalk";
 import deployFlags from "@blossm/deploy-cli-template/flags.js";
 
 import init from "./init/index.js";
@@ -21,8 +19,6 @@ import roles from "./roles/index.js";
 import job from "./job/index.js";
 import fact from "./fact/index.js";
 import viewComposite from "./view_composite/index.js";
-
-const { red } = chalk;
 
 const domains = [
   "init",
@@ -47,6 +43,8 @@ const domains = [
 // before any path is: a flag they do not have is refused by its name, and
 // what was typed after it is never read as a path. What to run is returned,
 // to be run once the shortcut is known.
+const shortcuts = ["deploy", "test"];
+
 const tryShortcuts = async (input) => {
   const args = [
     ...(input.domain == "test" ? ["deploy", "--unit-test"] : [input.domain]),
@@ -121,30 +119,21 @@ const forward = async (input) => {
       return fact(input.args);
     case "view-composite":
       return viewComposite(input.args);
-    default: {
-      let run;
-      try {
-        run = await tryShortcuts(input);
-      } catch (e) {
-        console.error(
-          roboSay(
-            `This domain isn't recognized. Choose from one of these [${domains.join(
-              ", ",
-            )}], or from one of these shortcuts [deploy, test]`,
-          ),
-          red.bold("error"),
-        );
-        throw e;
-      }
-      return run?.();
-    }
+    // Only `deploy` and `test` reach here: the domain is one of the choices.
+    default:
+      return (await tryShortcuts(input))?.();
   }
 };
 
 export const cli = async (rawArgs) => {
+  // The top level reads nothing itself: a word that is not a domain or a
+  // shortcut is refused before anything is read. What reaches the
+  // filesystem is only a shortcut's path, once its flags are read strictly,
+  // or what a command declares.
   const input = await normalize({
     entrypointType: "domain",
     permissive: true,
+    choices: [...domains, ...shortcuts],
     args: rawArgs.slice(2),
   });
 
