@@ -153,3 +153,49 @@ test("owner-excerpt markers are whole lines, paired, unnested and unique", () =>
     ],
   );
 });
+
+test("a fence closes only on a run of its own character at least as long", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": [
+        "````md",
+        "```",
+        "<!-- owner-excerpt:start in-long-fence -->",
+        "```",
+        "~~~",
+        "<!-- owner-excerpt:end in-long-fence -->",
+        "````",
+        "~~~~",
+        "````",
+        "[a](#hidden)",
+        "~~~~",
+        "[b](#gone)",
+      ].join("\n"),
+    }),
+    [
+      "README.md:3: owner-excerpt in-long-fence is inside a fenced block",
+      "README.md:6: owner-excerpt in-long-fence is inside a fenced block",
+      "README.md:12: #gone names no heading",
+    ],
+  );
+});
+
+test("multiline Setext headings and reference definitions are read whole", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": [
+        "A heading that runs",
+        "over two lines",
+        "---",
+        "",
+        "[a][ok] [b][broken]",
+        "",
+        "[ok]:",
+        "  #a-heading-that-runs-over-two-lines",
+        "[broken]:",
+        "  #over-two-lines",
+      ].join("\n"),
+    }),
+    ["README.md:9: #over-two-lines names no heading"],
+  );
+});

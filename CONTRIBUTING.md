@@ -26,7 +26,9 @@ heading anchors (`node tools/docs.js`). The same check holds the regions
 another guide quotes by id: each opens with a whole line
 `<!-- owner-excerpt:start <id> -->` and closes with
 `<!-- owner-excerpt:end <id> -->`, outside fenced code, with no region inside
-another and each id once in the repository.
+another and each id once in the repository. A further check proves that
+`yarn blossm`, the README's way to run the CLI, fails rather than run a global
+`blossm` when the project has none installed.
 
 Ordinary tests include loopback HTTP listeners. View-store MongoDB cases are
 skipped unless `BLOSSM_TEST_MONGODB_URI` is set; event-store database cases
