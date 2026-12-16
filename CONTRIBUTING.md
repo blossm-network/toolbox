@@ -23,12 +23,19 @@ Root tooling checks prove that Lerna propagates a package failure even when
 `--no-bail` allows other packages to finish. They also check every tracked
 Markdown file's local links, inline or by reference, that every reference
 use names a defined label, and its ATX and Setext heading anchors
-(`node tools/docs.js`). The same check holds the regions
+(`node tools/docs.js`). It is a line reader, not a CommonMark parser, and
+reads these forms only: fenced code opened by three or more backticks or
+tildes at any indentation, so a run of backticks in four-space indented
+code is read as a fence; inline code spans within one line; reference
+definitions with their destination on the label's line or the next; and
+`[text][label]` or `[label][]` uses. Shortcut references and indented code
+blocks are not read. The same check holds the regions
 another guide quotes by id: each opens with a whole line
 `<!-- owner-excerpt:start <id> -->` and closes with
 `<!-- owner-excerpt:end <id> -->`, outside fenced code, with no region inside
-another and each id once in the repository. A further check runs the CLI the way the README
-types it, `"$(yarn --silent bin blossm)"`: in the folder it is typed in, and
+another and each id once in the repository. A further check runs the CLI the way the README's
+own excerpts type it, `"$(yarn --silent bin blossm)"`: in the folder it is
+typed in, at the project, the network and a folder inside it, and
 failing rather than running a global `blossm` or a package script when the
 project has none installed.
 

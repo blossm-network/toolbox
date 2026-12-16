@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -19,11 +20,29 @@ import { fileURLToPath } from "node:url";
 // it fails, even where a global `blossm` is on PATH and in npm's global
 // prefix and the project has a script named `blossm`. `npx --no-install`
 // would run the global one, and `yarn blossm` runs the CLI from the
-// project's root rather than the folder it is typed in.
+// project's root rather than the folder it is typed in. The commands run
+// here are read from the README's own owner excerpts, so the README is what
+// this checks.
 const cli = fileURLToPath(
   new URL("../../packages/cli/blossm/bin/blossm", import.meta.url),
 );
-const runner = '"$(yarn --silent bin blossm)"';
+const readme = readFileSync(
+  fileURLToPath(new URL("../../README.md", import.meta.url)),
+  "utf8",
+).split("\n");
+const excerpt = (id) => {
+  const start = readme.indexOf(`<!-- owner-excerpt:start ${id} -->`);
+  const end = readme.indexOf(`<!-- owner-excerpt:end ${id} -->`);
+  assert(start >= 0 && end > start, id);
+  return readme.slice(start + 2, end - 1);
+};
+const [initCore] = excerpt("init-core");
+const runner = initCore.slice(0, initCore.indexOf(" init "));
+const [enter] = excerpt("enter-network");
+const network = enter.replace(/^cd /, "");
+const commandInit = excerpt("procedure-init").find((line) =>
+  line.endsWith(" command init"),
+);
 
 test("the README's runner uses the project's own CLI in the folder it is typed in", () => {
   const dir = mkdtempSync(join(tmpdir(), "blossm-runner-"));
@@ -42,8 +61,8 @@ test("the README's runner uses the project's own CLI in the folder it is typed i
         scripts: { blossm: "blossm" },
       }),
     );
-    const run = (cwd, args) =>
-      spawnSync("sh", ["-c", `${runner} ${args}`], {
+    const run = (cwd, command) =>
+      spawnSync("sh", ["-c", command], {
         cwd,
         input: "",
         encoding: "utf8",
@@ -54,23 +73,25 @@ test("the README's runner uses the project's own CLI in the folder it is typed i
         },
       });
 
-    const missing = run(project, "init");
+    const missing = run(project, `${runner} init`);
     assert.notEqual(missing.status, 0);
     assert.doesNotMatch(missing.stdout, /global/);
     assert.match(missing.stderr, /Couldn't find a binary named "blossm"/);
 
     mkdirSync(join(project, "node_modules", ".bin"), { recursive: true });
     symlinkSync(cli, join(project, "node_modules", ".bin", "blossm"));
-    const init = run(
-      project,
-      "init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.",
-    );
+    const init = run(project, initCore);
     assert.equal(init.status, 0, init.stderr);
-    assert(existsSync(join(project, "my-network", "config.yaml")));
+    assert(existsSync(join(project, network, "config.yaml")));
 
-    const folder = join(project, "my-network", "services", "fish");
+    const root = join(project, network);
+    const atRoot = run(root, commandInit);
+    assert.equal(atRoot.status, 0, atRoot.stderr);
+    assert(existsSync(join(root, "command", "blossm.yaml")));
+
+    const folder = join(root, "services", "fish");
     mkdirSync(folder, { recursive: true });
-    const nested = run(folder, "command init");
+    const nested = run(folder, commandInit);
     assert.equal(nested.status, 0, nested.stderr);
     assert(existsSync(join(folder, "command", "blossm.yaml")));
     assert(!existsSync(join(project, "command")));

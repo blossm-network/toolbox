@@ -26,6 +26,10 @@ const setext = /^ {0,3}(=+|-+)\s*$/;
 // A line a Setext underline cannot make a heading of.
 const block = /^\s*($|[#>|<]|[-*+]\s|\d+[.)]\s)/;
 
+// A line without its inline code spans, each opened and closed by a run of
+// backticks of the same length.
+const uncoded = (line) => line.replace(/(`+)(?:(?!\1)[\s\S])*?\1(?!`)/g, "");
+
 // Each line with whether it is inside fenced code, a fence line counting as
 // inside.
 const lined = (text) => {
@@ -93,7 +97,7 @@ export const checkDocs = (root, files) => {
     for (const { line, number, code } of lined(text)) {
       const mark = marker.exec(line.trim());
       if (!mark) {
-        if (!code && /<!--\s*owner-excerpt/.test(line.replace(/`[^`]*`/g, "")))
+        if (!code && /<!--\s*owner-excerpt/.test(uncoded(line)))
           at(number, "malformed owner-excerpt marker");
         continue;
       }
@@ -114,7 +118,7 @@ export const checkDocs = (root, files) => {
     const all = lined(text);
     const links = all.flatMap(({ line, number, code }, index) => {
       if (code) return [];
-      const stripped = line.replace(/`[^`]*`/g, "");
+      const stripped = uncoded(line);
       // A reference definition's target may be on the line after its label.
       const label = /^ {0,3}\[[^\]]+\]:\s*$/.test(stripped) && all[index + 1];
       const definition = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/.exec(
@@ -125,20 +129,25 @@ export const checkDocs = (root, files) => {
         ...(definition ? [definition] : []),
       ].map(([, target]) => ({ target, number }));
     });
+    // A definition counts only where it gives a destination.
+    const definitions = all.flatMap(({ line, code }, index) => {
+      if (code) return [];
+      const stripped = uncoded(line);
+      const label = /^ {0,3}\[[^\]]+\]:\s*$/.test(stripped) && all[index + 1];
+      const found = /^ {0,3}\[([^\]]+)\]:\s*<?[^\s>]+/.exec(
+        label && !label.code ? `${stripped} ${label.line.trim()}` : stripped,
+      );
+      return found ? [found[1]] : [];
+    });
     // Every reference use, `[text][label]` or `[label][]`, names a label
     // this file defines.
     const key = (label) => label.trim().replace(/\s+/g, " ").toLowerCase();
     const prose = all.filter(({ code }) => !code);
-    const defined = new Set(
-      prose.flatMap(({ line }) => {
-        const found = /^ {0,3}\[([^\]]+)\]:/.exec(line.replace(/`[^`]*`/g, ""));
-        return found ? [key(found[1])] : [];
-      }),
-    );
+    const defined = new Set(definitions.map(key));
     for (const { line, number } of prose)
-      for (const [, text, label] of line
-        .replace(/`[^`]*`/g, "")
-        .matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g))
+      for (const [, text, label] of uncoded(line).matchAll(
+        /\[([^\]]+)\]\[([^\]]*)\]/g,
+      ))
         if (!defined.has(key(label || text)))
           at(number, `[${label || text}] is not defined`);
 

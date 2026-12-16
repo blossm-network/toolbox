@@ -50,7 +50,7 @@ Blossm uses 10 kinds of procedures, all of which run as services on GCP Cloud Ru
 On the write side:
 
 * `event-store` 
-  Deployed to log events with a shared schema. Events that share a `root` refer to the same entity, and can be aggregated to determine the state of that entity at any point in time. A workspace `blossm init` writes keeps events in PostgreSQL.
+  Deployed to log events with a shared schema. Events that share a `root` refer to the same entity, and can be aggregated to determine the state of that entity at any point in time. In a workspace made by `blossm init`, event stores keep their events in PostgreSQL.
 
 
 * `command`
@@ -76,7 +76,7 @@ On the write side:
 On the read side:
 
 * `view-store` 
-  Deployed to store denormalized data that is intended to be queried. A workspace `blossm init` writes keeps views in PostgreSQL.
+  Deployed to store denormalized data that is intended to be queried. In a workspace made by `blossm init`, view stores keep their views in PostgreSQL.
   
 
 * `projection`
@@ -518,7 +518,7 @@ printf 'Billing account id: '; read -r BILLING_ACCOUNT
 
 That is a plan, which is what you get unless you ask for more. It reads the project, prints a row for the project, its parent, its billing, its billing account, its APIs, its registry, each identity, bucket and the key ring, what the build identity and you hold on each, and what you hold to run setup, in the statuses of the check, and then lists each change it would make with the `gcloud` command it would run. No address is printed: the commands show `<selected-account>` in place of yours, and `<build-identity>` and `<push-identity>` in place of the two service accounts', so a command is not one to paste as it is. The parent and the billing account are not printed either, are in none of those commands and are never written to **config.yaml**. Nothing is changed.
 
-To make the changes, name the project once more:
+To make the changes, in the same shell, name the project once more:
 
 <!-- owner-excerpt:start project-setup-apply -->
 ```sh
@@ -848,15 +848,20 @@ A satellite whose every other row is `READY` is reported as `PROJECT READY; EXTE
 
 <!-- owner-excerpt:start satellite-setup-plan -->
 ```sh
-"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
+SATELLITE_PROJECT=example-satellite-development
+CORE_PROJECT=example-core-development
+OPERATOR=you@example.com
+printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
+printf 'Billing account id: '; read -r BILLING_ACCOUNT
+"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
 ```
 <!-- owner-excerpt:end satellite-setup-plan -->
 
-To apply, the core's project is named a third time: by **config.yaml**'s core registry, by `--core-project` and by `--adopt-core`:
+To apply, in the same shell, the core's project is named a third time: by **config.yaml**'s core registry, by `--core-project` and by `--adopt-core`:
 
 <!-- owner-excerpt:start satellite-setup-apply -->
 ```sh
-"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
+"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
 ```
 <!-- owner-excerpt:end satellite-setup-apply -->
 
@@ -927,7 +932,12 @@ The subnet's range is yours to choose, and is given only on the run that makes t
 
 <!-- owner-excerpt:start service-subnet-apply -->
 ```sh
-"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
+PROJECT=example-network-development
+OPERATOR=you@example.com
+printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
+printf 'Billing account id: '; read -r BILLING_ACCOUNT
+printf 'Service subnet range (a private /26 or larger): '; read -r RANGE
+"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
 ```
 <!-- owner-excerpt:end service-subnet-apply -->
 
