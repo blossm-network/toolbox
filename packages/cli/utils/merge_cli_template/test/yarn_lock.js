@@ -22,6 +22,9 @@ describe("Yarn lockfile entries", () => {
   integrity sha512-command
   dependencies:
     "@blossm/rpc" "*"
+    moment "^2.31.0"
+  optionalDependencies:
+    fsevents "~2.3.2"
 
 acorn@^8.0.0:
   version "8.15.0"
@@ -40,6 +43,8 @@ acorn@^8.0.0:
           version: "0.0.2",
           resolved: `file:${join(dir, "archives/command-0.0.2.tgz")}#abc`,
           integrity: "sha512-command",
+          dependencies: { "@blossm/rpc": "*", moment: "^2.31.0" },
+          optionalDependencies: { fsevents: "~2.3.2" },
         },
         {
           selectors: ["acorn@^8.0.0"],
@@ -47,6 +52,8 @@ acorn@^8.0.0:
           version: "8.15.0",
           resolved: "https://registry.yarnpkg.com/acorn/-/acorn-8.15.0.tgz#def",
           integrity: null,
+          dependencies: {},
+          optionalDependencies: {},
         },
         // Quoted where Yarn quotes: the selector line, the resolution and an
         // integrity of several hashes.
@@ -57,6 +64,8 @@ acorn@^8.0.0:
           resolved:
             "https://registry.yarnpkg.com/old-hashes/-/old-hashes-1.0.0.tgz",
           integrity: "sha1-first sha512-second",
+          dependencies: {},
+          optionalDependencies: {},
         },
       ]);
     } finally {
