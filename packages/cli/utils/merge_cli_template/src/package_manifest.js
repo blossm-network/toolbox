@@ -3,9 +3,10 @@ import path from "path";
 import scripts from "./package_scripts.js";
 
 // An exact registry version, such as 1.2.3 or 1.2.3-rc.1: no range, tag,
-// URL or path.
-export const exactVersion = (spec) =>
-  /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(spec);
+// URL or path. The pattern is the one the SemVer 2.0 specification gives.
+const semver =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+export const exactVersion = (spec) => semver.test(spec);
 
 const sorted = (object) =>
   Object.fromEntries(

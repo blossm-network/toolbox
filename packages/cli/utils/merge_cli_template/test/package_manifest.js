@@ -3,7 +3,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import writePackage, { packageManifest } from "../src/package_manifest.js";
+import writePackage, {
+  exactVersion,
+  packageManifest,
+} from "../src/package_manifest.js";
 import scripts from "../src/package_scripts.js";
 
 const release = {
@@ -73,6 +76,40 @@ describe("A build's package manifest", () => {
           message: `blossm.yaml devDependencies.extra is ${spec}, not an exact version such as 1.2.3.`,
         },
       ));
+
+  // SemVer 2.0 exactly: what one release is called, nothing else.
+  it("takes only a SemVer version", () => {
+    for (const spec of [
+      "0.0.0",
+      "1.2.3",
+      "10.20.30",
+      "1.2.3-rc.1",
+      "1.0.0-alpha.beta",
+      "1.0.0-0.3.7",
+      "1.0.0-x-y-z.--",
+      "1.0.0+20130313144700",
+      "1.0.0-beta+exp.sha.5114f85",
+    ])
+      assert.ok(exactVersion(spec), spec);
+    for (const spec of [
+      "01.2.3",
+      "1.02.3",
+      "1.2.03",
+      "1.2.3-01",
+      "1.2.3-rc.01",
+      "1.2.3-",
+      "1.2.3-rc..1",
+      "1.2.3+",
+      "1.2.3+a..b",
+      "1.2.3-rc_1",
+      "v1.2.3",
+      "1.2",
+      "=1.2.3",
+      "1.2.3 ",
+      "npm:other@1.2.3",
+    ])
+      assert.ok(!exactVersion(spec), spec);
+  });
 
   it("refuses a version of a package the generator already names", () =>
     assert.throws(
