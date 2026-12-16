@@ -179,6 +179,24 @@ describe("blossm init", () => {
         );
       });
 
+      it("writes the same config.yaml from the README's own command", () => {
+        const readme = fs.readFileSync(
+          path.join(cliDir, "../../README.md"),
+          "utf8",
+        );
+        const [, command] = readme.match(
+          new RegExp(
+            `<!-- owner-excerpt:start init-${kind} -->\\n\`\`\`sh\\n"\\$\\(yarn --silent bin blossm\\)" init my-network (.*)\\n\`\`\`\\n<!-- owner-excerpt:end init-${kind} -->`,
+          ),
+        );
+        const result = init(command.split(" "));
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(
+          fs.readFileSync(path.join(result.dir, "config.yaml"), "utf8"),
+          fs.readFileSync(path.join(fixtures, kind, "config.yaml"), "utf8"),
+        );
+      });
+
       it("writes each procedure as its template, with a runtime identity of its own", () => {
         assert.deepEqual(procedureDirs(dir), Object.keys(identities).sort());
         for (const [at, name] of Object.entries(identities))

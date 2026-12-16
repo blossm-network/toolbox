@@ -189,7 +189,7 @@ Here's a visual metaphor:
 
 `fact-gateways` are addressed by `f.<domain>.<service>.<network>`
 
-Non-`production` gateways are addressed with a network prefix of `.dev | .stg | .snd`.
+In each environment, `<network>` in these addresses is preceded by that environment's prefix, as `c.<domain>.<service>.development.<network>` for the prefix `development.`. [Setup CLI](#setup-cli) says how the prefix is chosen.
 
 
 #### Read-side organization
@@ -232,7 +232,7 @@ In the example diagram above, the `home-feed` and `search-feed` stores are acces
 * `v.account.youtube.com/history`
 * `v.account.youtube.com/profile`
 
-Again, non-`production` gateways are addressed with a network prefix of `.dev | .stg | .snd`.
+Here too, `<network>` is preceded by the environment's prefix, as `v(.<context>)?.development.<network>`.
 
 ---
 
@@ -294,7 +294,7 @@ A network built around another network's core is a `satellite`, and names that c
 
 <!-- owner-excerpt:start init-satellite -->
 ```sh
-"$(yarn --silent bin blossm)" init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
+"$(yarn --silent bin blossm)" init my-network --network satellite.test --kind satellite --project example-network-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
 ```
 <!-- owner-excerpt:end init-satellite -->
 
@@ -850,7 +850,7 @@ A satellite whose every other row is `READY` is reported as `PROJECT READY; EXTE
 
 <!-- owner-excerpt:start satellite-setup-plan -->
 ```sh
-SATELLITE_PROJECT=example-satellite-development
+SATELLITE_PROJECT=example-network-development
 CORE_PROJECT=example-core-development
 OPERATOR=you@example.com
 printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
@@ -1215,7 +1215,7 @@ A projection's and a command's subscriptions are delivered the same way. A proje
 | Retention | 7 days. |
 | Expiry | Never. |
 
-A redeploy sets all of these again on a subscription that is already there, so one made by an earlier version is brought up to date. It never moves a subscription to another topic or address: the build stops instead.
+A redeploy sets the acknowledgement deadline, retry, dead letters, retention and expiry again on a subscription that is already there, so one made by an earlier version is brought up to date. The push identity, the audience of its token and the subscription's labels are set only when it is made, and a redeploy leaves them as they are. It never moves a subscription to another topic or address: the build stops instead.
 
 A command's events must come from PostgreSQL event stores in the same workspace.
 
