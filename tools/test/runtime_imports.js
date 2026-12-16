@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { importOnly } from "../import_only.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const packages = [
@@ -41,29 +42,6 @@ const dependencyRoot = (require, name) => {
     directory = parent;
   }
 };
-
-const importOnly = `
-import assert from "node:assert/strict";
-import net from "node:net";
-import dgram from "node:dgram";
-import http from "node:http";
-import https from "node:https";
-import { syncBuiltinESMExports } from "node:module";
-let connections = 0;
-const denyNetwork = () => {
-  connections++;
-  throw new Error("Runtime import fixtures must not access the network.");
-};
-net.Socket.prototype.connect = denyNetwork;
-dgram.Socket.prototype.send = denyNetwork;
-http.request = https.request = denyNetwork;
-globalThis.fetch = denyNetwork;
-syncBuiltinESMExports();
-const entry = await import(process.argv[1]);
-await new Promise(setImmediate);
-assert(Object.keys(entry).length > 0, "The actual package entrypoint must export its API.");
-assert.equal(connections, 0, "Importing the package must not initiate network activity.");
-`;
 
 for (const packagePath of packages) {
   test(`${packagePath} imports with only declared runtime dependencies`, () => {
