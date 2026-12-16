@@ -21,6 +21,7 @@ import load, { Refusal } from "../src/project/load.js";
 import { code, slice } from "../src/project/setup/plan.js";
 import mutator, { spawned } from "../src/project/setup/gcloud.js";
 import { flags, setup, writeNumber } from "../src/project/setup/index.js";
+import { UnknownFlag } from "@blossm/normalize-cli/unknown_flag.js";
 import { cliDir } from "./load.js";
 import { PARENT, denied, failure } from "./project_check_stand_in.js";
 import {
@@ -356,13 +357,42 @@ describe("blossm project setup", () => {
       });
     });
 
-    it("refuses a flag it does not have, a word that is no flag and a flag with nothing after it", () => {
+    it("refuses a flag it does not have by its name alone, as every command does", () => {
+      for (const [args, flag] of [
+        [["--force"], "--force"],
+        [["--yes"], "--yes"],
+        [["-y"], "-y"],
+        [["--quiet"], "--quiet"],
+        [["--compatibility"], "--compatibility"],
+        [[`--account=${OPERATOR}`, `--typo=${OPERATOR}`], "--typo"],
+        [["--typo", OPERATOR], "--typo"],
+        [["--toString"], "--toString"],
+      ])
+        assert.throws(
+          () => flags(args),
+          (error) =>
+            error instanceof UnknownFlag &&
+            error.message == `unknown or unexpected option: ${flag}`,
+          args.join(" "),
+        );
+      const result = spawnSync(
+        process.execPath,
+        [
+          path.join(cliDir, "blossm/bin/blossm"),
+          ...["project", "setup", "-e", "development", `--typo=${OPERATOR}`],
+        ],
+        { cwd: os.tmpdir(), encoding: "utf8", env: { PATH: "" } },
+      );
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /unknown or unexpected option: --typo error\n$/,
+      );
+      assert(!result.stderr.includes(OPERATOR));
+    });
+
+    it("refuses a word that is no flag and a flag with nothing after it", () => {
       for (const args of [
-        ["--force"],
-        ["--yes"],
-        ["-y"],
-        ["--quiet"],
-        ["--compatibility"],
         ["--adopt"],
         ["--core-project"],
         ["--adopt-core"],
@@ -3463,11 +3493,7 @@ vendors:
           /^Refused: --adopt is given with --apply only\.\n$/,
         ],
         [
-          [...named, "--apply", "--adopt", P, "--force"],
-          /^Refused: blossm project setup takes: /,
-        ],
-        [
-          [...named, "--apply", "--adopt", P, "--yes"],
+          [...named, "--apply", "--adopt", P, "stray"],
           /^Refused: blossm project setup takes: /,
         ],
         [
