@@ -254,4 +254,31 @@ describe("CLI asynchronous dispatch", () => {
           fs.rmSync(directory, { recursive: true, force: true });
         }
       });
+
+  // Only deploy and test read a path at the top level: any other word there
+  // is refused before anything is read, and nothing after it is said back.
+  for (const words of [
+    ["typo", "s3cr3t-token-value"],
+    ["--", "typo", "s3cr3t-token-value"],
+    ["typo", "--", "s3cr3t-token-value"],
+  ])
+    it(`refuses blossm ${words.join(" ")} before reading anything`, () => {
+      const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), "blossm-domain-"),
+      );
+      try {
+        const result = spawnSync(
+          process.execPath,
+          [path.join(cliDir, "blossm/bin/blossm"), ...words],
+          { cwd: directory, encoding: "utf8", env: { PATH: "" } },
+        );
+        assert.strictEqual(result.status, 1, result.stderr);
+        assert.match(result.stderr, /^🌸 This domain isn't recognized\. /);
+        assert(!`${result.stdout}${result.stderr}`.includes("s3cr3t"));
+        assert(!result.stderr.includes("ENOENT"));
+        assert.deepStrictEqual(fs.readdirSync(directory), []);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
 });
