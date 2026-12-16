@@ -78,7 +78,8 @@ the CLI, every package a generated base manifest names, and their workspace
 dependencies, found from the filesystem. It fails if packing changes the
 checkout, and if any `@blossm` package in the consumer's or a build's lock
 comes from anywhere but this run's archives. Registry mode installs the
-published `@blossm/cli` through Yarn's registry path, by default the
+published `@blossm/cli` through Yarn's registry path, and fails if the lock
+resolved it anywhere else, by default the
 version `packages/cli/blossm/package.json` names (`--version <v>` for
 another), compares the archive npm fetches and the Yarn lock with the
 registry's integrity, and lets Yarn fetch every other package from the
@@ -95,26 +96,34 @@ it. Nothing reaches a cloud provider. Each mode then:
 - initializes a core and a satellite and compares config.yaml with the
   installed CLI's own init fixtures;
 - runs `blossm project check` and `blossm project setup --plan` for both,
-  which must read without changing the stand-in project;
+  in the sandbox; each must give its rows and verdict, read the stand-in
+  project and leave it unchanged;
 - generates every kind by `deploy --dry-run` from its `blossm <kind> init`
-  scaffold, and from each starter `blossm init` writes;
+  scaffold, every procedure the satellite's `blossm init` writes, and both
+  stores again on MongoDB;
 - installs each build with the build's own Yarn step, in a directory with no
   `node_modules` above it, and resolves every import of what the build runs;
+- reads each module with a JavaScript parser, so a comment is never an
+  import; a module that does not parse fails;
 - judges both targets of an import that chooses between two literal paths,
   as a store chooses its local or cloud clients, and a procedure's optional
   file, named by a literal `new URL(..., import.meta.url)`, wherever it is
-  present; it fails any other import whose target no literal names;
+  present; the shared optional loader is trusted only where every caller
+  hands it such a URL; it fails any other import whose target no literal
+  names;
 - fails an unresolved import, an installed package that imports what its
   manifest does not declare, or a `@blossm` package from outside the
   build's own `node_modules`. The generated manifest's own declarations are
   the generator's tests' to prove;
-- imports each entrypoint with every outbound connection refused, failing
-  on any error other than a refusal, and unless a start reaches for the
-  network exactly as often as recorded for its kind;
-- requires ten kinds, sixteen builds, six Redis consumers and three
-  gateways;
-- proves the six Redis-consuming kinds, read from
-  `@blossm/gcp-project-contract`, reach the node token, connection token and
+- imports each entrypoint, then both targets of a choosing import, with
+  every outbound connection and name lookup refused, failing on any error
+  other than a refusal (an aggregate only when every member is one), and
+  unless a start reaches for the network exactly as often as recorded for
+  its kind;
+- requires the exact sets of scaffolds, starters, MongoDB stores, Redis
+  consumers and gateways the gate records;
+- proves the six Redis-consuming kinds, read from the installed
+  `@blossm/gcp-project-contract` in the sandbox, reach the node token, connection token and
   Redis packages, and the three gateways the permissions package.
 
 It prints a report of versions, file counts, dependency results and
