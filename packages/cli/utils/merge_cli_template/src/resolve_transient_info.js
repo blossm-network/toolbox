@@ -144,8 +144,7 @@ export const examplePayloads = (
       .filter(([, payload]) => payload),
   );
 
-export default (dependencies) => {
+export default (dependencies, dir) => {
   if (!dependencies) return;
-  const dir = rootDir.path();
   return findDependenciesAndEvents(dependencies, dir, dependencies, []);
 };

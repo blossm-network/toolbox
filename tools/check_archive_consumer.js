@@ -47,6 +47,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as acorn from "acorn";
 import yaml from "yaml";
 import { denyNetwork } from "./import_only.js";
+import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const self = fileURLToPath(import.meta.url);
@@ -937,22 +938,7 @@ const resolutions = (archives) =>
 
 // Every @blossm entry of a Yarn lockfile, with what it resolved to.
 export const lockedBlossm = (lockfile) =>
-  readFileSync(lockfile, "utf8")
-    .split(/\n\n/)
-    .filter((block) => /^"?@blossm\//m.test(block))
-    .map((block) => {
-      const resolved = block.match(/^\s+resolved "([^"]+)"/m)?.[1];
-      // Yarn writes a local archive relative to the lockfile.
-      const local = resolved?.match(/^file:([^#]+)(#.*)?$/);
-      return {
-        name: packageOf(block.match(/^"?(@blossm\/[^@"\s]+)/m)[1]),
-        version: block.match(/^\s+version "([^"]+)"/m)?.[1],
-        resolved: local
-          ? `file:${resolve(dirname(lockfile), local[1])}${local[2] ?? ""}`
-          : resolved,
-        integrity: block.match(/^\s+integrity (\S+)/m)?.[1] ?? null,
-      };
-    });
+  lockEntries(lockfile).filter(({ name }) => name.startsWith("@blossm/"));
 
 // The consumer an operator would have: the CLI installed outside any
 // workspace with install scripts off, from its archive or, in registry
