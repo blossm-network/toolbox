@@ -5,6 +5,7 @@ import testCliTemplate from "@blossm/test-cli-template";
 import fs from "fs-extra";
 import deps from "./deps.js";
 import ensureRuntimeIdentity from "./ensure_runtime_identity.js";
+import flags from "./flags.js";
 import rootDir from "@blossm/cli-root-dir";
 import path from "path";
 import chalk from "chalk";
@@ -73,30 +74,7 @@ export default ({ domain, dir, preflight }) =>
       entrypointType: "path",
       entrypointDefault: ".",
       args,
-      flags: [
-        {
-          name: "unit-test",
-          short: "t",
-          type: Boolean,
-          default: false,
-        },
-        {
-          name: "env",
-          type: String,
-          short: "e",
-          choices: ["production", "sandbox", "staging", "development", "all"],
-          default: blossmConfig.defaultEnv || "development",
-        },
-        {
-          name: "dry-run",
-          type: Boolean,
-          short: "d",
-          default: false,
-        },
-        // The account every gcloud of the deployment is run as: as
-        // `blossm project check --account`.
-        { name: "account", short: "a", type: String },
-      ],
+      flags: flags(blossmConfig),
     });
 
     await Promise.all(
