@@ -938,7 +938,14 @@ const resolutions = (archives) =>
 
 // Every @blossm entry of a Yarn lockfile, with what it resolved to.
 export const lockedBlossm = (lockfile) =>
-  lockEntries(lockfile).filter(({ name }) => name.startsWith("@blossm/"));
+  lockEntries(lockfile)
+    .filter(({ name }) => name.startsWith("@blossm/"))
+    .map(({ name, version, resolved, integrity }) => ({
+      name,
+      version,
+      resolved,
+      integrity,
+    }));
 
 // The consumer an operator would have: the CLI installed outside any
 // workspace with install scripts off, from its archive or, in registry
