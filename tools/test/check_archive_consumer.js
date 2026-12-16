@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  existsSync,
   mkdirSync,
+  readdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -11,8 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import yaml from "yaml";
+import { P } from "../../packages/cli/blossm/test/project_check_stand_in.js";
 import {
+  check,
   contractSays,
+  expectedBackends,
   expectedMatrix,
   failures,
   inspectBuild,
@@ -238,16 +244,38 @@ test("candidate provenance takes only this run's archives", () => {
   );
 });
 
-test("registry provenance takes only the release's versions", () => {
+test("registry provenance takes only the registry and the release's versions", () => {
   const run = { mode: "registry", versions: { "@blossm/redis": "1.0.1" } };
+  const from =
+    "https://registry.yarnpkg.com/@blossm/redis/-/redis-1.0.1.tgz#a1";
+  const entry = (name, version, resolved = from) => ({
+    name,
+    version,
+    resolved,
+  });
   assert.deepEqual(
-    provenance("command", { name: "@blossm/redis", version: "1.0.0" }, run),
+    provenance("command", entry("@blossm/redis", "1.0.1"), run),
+    [],
+  );
+  assert.deepEqual(
+    provenance("command", entry("@blossm/redis", "1.0.0"), run),
     ["command: @blossm/redis 1.0.0 is not the release's 1.0.1"],
   );
-  assert.deepEqual(
-    provenance("command", { name: "@blossm/lost", version: "1.0.0" }, run),
-    ["command: @blossm/lost has no workspace source"],
-  );
+  assert.deepEqual(provenance("command", entry("@blossm/lost", "1.0.0"), run), [
+    "command: @blossm/lost has no workspace source",
+  ]);
+  // The right name and version, from a file or a foreign tarball.
+  for (const resolved of [
+    "file:/elsewhere/blossm-redis-1.0.1.tgz",
+    "https://example.test/blossm-redis-1.0.1.tgz",
+  ])
+    assert.deepEqual(
+      provenance("command", entry("@blossm/redis", "1.0.1", resolved), {
+        mode: "registry",
+        versions: null,
+      }),
+      [`command: @blossm/redis is not from the registry but ${resolved}`],
+    );
 });
 
 test("the matrix must be exactly the expected sets", () => {
@@ -279,8 +307,12 @@ test("the matrix must be exactly the expected sets", () => {
   );
   // Init loses one of the satellite's forwarding gateways.
   assert.equal(
-    matrix((m) => m.starters.splice(m.starters.indexOf("command-gateway"), 1))
-      .length,
+    matrix((m) =>
+      m.starters.splice(
+        m.starters.findIndex((line) => line.includes("/challenge/")),
+        1,
+      ),
+    ).length,
     1,
   );
   assert.equal(matrix((m) => (m.mongodb = ["event-store"])).length, 1);
@@ -426,8 +458,69 @@ test("the optional loader is trusted only with a literal URL", () => {
     );
   });
   assert.deepEqual(found, [
-    "fixture: unjudged index.js: optionalImport(new URL(name, import.meta.url))",
+    "fixture: unjudged index.js: optionalImport used indirectly at line 3",
   ]);
+});
+
+test("the optional loader and a test's filename are trusted only when used directly", () => {
+  const loader = "export default async (url) => (await import(url)).default;\n";
+  const unjudged = (files) =>
+    judged((top) => {
+      write(top, "optional_import.js", loader);
+      write(top, "hook.js", "export default 1;\n");
+      for (const [file, source] of Object.entries(files))
+        write(top, file, source);
+    }).filter((line) => !line.startsWith("fixture: import fail"));
+  // The direct form passes.
+  assert.deepEqual(
+    unjudged({
+      "index.js":
+        'import optionalImport from "./optional_import.js";\nexport default { hook: await optionalImport(new URL("./hook.js", import.meta.url)) };\n',
+    }),
+    [],
+  );
+  for (const [source, line] of [
+    // An alias, called with a computed URL.
+    [
+      'import optionalImport from "./optional_import.js";\nconst load = optionalImport;\nconst name = "./route.js";\nexport default await load(new URL(name, import.meta.url));\n',
+      "fixture: unjudged index.js: optionalImport used indirectly at line 2",
+    ],
+    // A re-export.
+    [
+      'export { default } from "./optional_import.js";\n',
+      'fixture: unjudged index.js: export { default } from "./optional_import.js";',
+    ],
+    // A namespace import.
+    [
+      'import * as loader from "./optional_import.js";\nexport default loader;\n',
+      'fixture: unjudged index.js: import * as loader from "./optional_import.js";',
+    ],
+    // A filename that is not the one const URL.
+    [
+      'let filename = new URL("./hook.js", import.meta.url);\nfilename = new URL("./route.js", import.meta.url);\nexport default await import(filename.href);\n',
+      "fixture: unjudged index.js: import(filename.href)",
+    ],
+    // A const URL, shadowed where it is imported.
+    [
+      'const filename = new URL("./hook.js", import.meta.url);\nconst load = async (filename) => import(filename.href);\nexport default await load(new URL("./route.js", import.meta.url));\n',
+      "fixture: unjudged index.js: filename used indirectly at line 2",
+    ],
+  ])
+    assert(
+      unjudged({ "index.js": source }).includes(line),
+      `${source}\n${unjudged({ "index.js": source }).join("\n")}`,
+    );
+  // The loader's own url, reassigned.
+  assert(
+    unjudged({
+      "index.js":
+        'import optionalImport from "./optional_import.js";\nexport default { hook: await optionalImport(new URL("./hook.js", import.meta.url)) };\n',
+      "optional_import.js":
+        'export default async (url) => { url = "./route.js"; return (await import(url)).default; };\n',
+    }).includes(
+      "fixture: unjudged optional_import.js: url used indirectly at line 1",
+    ),
+  );
 });
 
 test("the cloud branch must parse and load", () => {
@@ -447,6 +540,22 @@ test("the cloud branch must parse and load", () => {
   );
   assert.equal(failing.length, 1, failing.join("\n"));
   assert.match(failing[0], /^fixture: import fail: .*cloud start failed/);
+});
+
+test("a failing cloud branch fails behind a refused entrypoint", () => {
+  const behind = (cloud) => (top) => {
+    connecting(
+      1,
+      'export const clients = await import(process.env.NODE_ENV == "local" ? "./local.js" : "./cloud.js");\nthrow new Error("refused", { cause: (() => { try { new net.Socket().connect(1, "db.test"); } catch (e) { return e; } })() });',
+    )(top);
+    write(top, "cloud.js", cloud);
+  };
+  assert.deepEqual(judged(behind("export default 1;\n"), { fixture: 2 }), []);
+  const found = judged(behind('throw new Error("cloud start failed");\n'), {
+    fixture: 2,
+  });
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /^fixture: import fail: .*cloud start failed/);
 });
 
 test("an aggregate passes only when every member is a refusal", () => {
@@ -469,9 +578,12 @@ test("a name lookup is refused and counted like a connection", () => {
       top,
       "index.js",
       `import dns from "node:dns";
-import { promises, Resolver } from "node:dns";
+import { lookup, promises, Resolver } from "node:dns";
+import { lookup as promisedLookup } from "node:dns/promises";
 for (const look of [
   () => dns.lookup("db.test", () => {}),
+  () => lookup("db.test", () => {}),
+  () => promisedLookup("db.test"),
   () => promises.lookup("db.test"),
   () => new Resolver().resolve4("db.test", () => {}),
   () => new promises.Resolver().resolve4("db.test"),
@@ -482,9 +594,9 @@ for (const look of [
 export default {};
 `,
     );
-  assert.deepEqual(judged(lookups, { fixture: 4 }), []);
+  assert.deepEqual(judged(lookups, { fixture: 6 }), []);
   assert.deepEqual(judged(lookups), [
-    "fixture: its start reached for the network 4 times, not the 0 recorded",
+    "fixture: its start reached for the network 6 times, not the 0 recorded",
   ]);
 });
 
@@ -558,5 +670,278 @@ test("project check and setup must show they read the project", () => {
   assert.deepEqual(
     failures({ kinds: {}, project: ["core: project check gave no verdict"] }),
     ["project: core: project check gave no verdict"],
+  );
+});
+
+// The whole gate, `check()` as it runs, with stand-ins for what it does to
+// the world: no registry, no Yarn, and a `blossm` that writes what init and
+// deploy would. The sets it is held to are written here, apart from the
+// gate's own.
+const oracle = {
+  core: [
+    "services/animals/domains/bird/command_gateway command-gateway",
+    "services/animals/domains/bird/commands/chirp command",
+    "services/animals/domains/bird/event_store event-store",
+    "views/stores/dashboard/view_store view-store",
+    "views/view_gateway view-gateway",
+  ],
+  satellite: [
+    "services/animals/domains/bird/command_gateway command-gateway",
+    "services/animals/domains/bird/commands/chirp command",
+    "services/animals/domains/bird/event_store event-store",
+    "services/base/domains/challenge/command_gateway command-gateway",
+    "services/base/domains/session/command_gateway command-gateway",
+    "views/stores/dashboard/projection projection",
+    "views/stores/dashboard/view_store view-store",
+    "views/view_gateway view-gateway",
+  ],
+  consumers: [
+    "command",
+    "command-gateway",
+    "fact",
+    "fact-gateway",
+    "projection",
+    "view-gateway",
+  ],
+  gateways: ["command-gateway", "fact-gateway", "view-gateway"],
+};
+const PUBLISHED = "sha512-published";
+const config = `vendors:
+  eventStore:
+    postgres: {}
+  viewStore:
+    postgres: {}
+  network:
+    gcp:
+      computeUrlIds:
+        development:
+      dns:
+        root:
+defaults:
+  eventStore: postgres
+  viewStore: postgres
+`;
+const registryLock = (entries) =>
+  entries
+    .map(
+      ({ name, resolved, integrity = "sha512-x" }) =>
+        `"${name}@*":\n  version "1.0.0"\n  resolved "${resolved ?? `https://registry.yarnpkg.com/${name}/-/x-1.0.0.tgz#a1`}"\n  integrity ${integrity}\n`,
+    )
+    .join("\n");
+const upward = (dir) =>
+  existsSync(join(dir, "config.yaml")) ? dir : upward(dirname(dir));
+const standIns = (broken = {}) => ({
+  tools: () => "1.22.22",
+  packPublished: (box, version) => ({
+    name: "@blossm/cli",
+    version,
+    files: 1,
+    integrity: PUBLISHED,
+    published: PUBLISHED,
+  }),
+  installConsumer: (box) => {
+    const consumer = box.at.consumer;
+    const installed = join(consumer, "node_modules/@blossm/cli");
+    write(
+      installed,
+      "package.json",
+      '{"name":"@blossm/cli","version":"1.0.0"}',
+    );
+    for (const role of ["core", "satellite"])
+      write(installed, `test/fixtures/init/${role}/config.yaml`, config);
+    const consumers = broken.consumers ?? oracle.consumers;
+    write(
+      consumer,
+      "node_modules/@blossm/gcp-project-contract/index.js",
+      `export const serviceNetwork = { redis: { consumers: ${JSON.stringify(consumers)} } };
+export const gateways = ${JSON.stringify(oracle.gateways)};
+`,
+    );
+    write(
+      consumer,
+      "yarn.lock",
+      registryLock([
+        {
+          name: "@blossm/cli",
+          resolved: broken.cliFrom,
+          integrity: PUBLISHED,
+        },
+      ]),
+    );
+    return { installed, bin: "blossm" };
+  },
+  blossm: (box, bin, cwd, args, extra = {}) => {
+    const done = (stdout = "") => ({ status: 0, stdout, stderr: "" });
+    if (args[0] == "init") {
+      const role = args[1];
+      write(join(cwd, role), "config.yaml", config);
+      for (const line of oracle[role]) {
+        const [at, kind] = line.split(" ");
+        if (role == "satellite" && at == broken.lose) continue;
+        write(
+          join(cwd, role, at),
+          "blossm.yaml",
+          `procedure: ${kind}\nruntimeServiceAccounts:\n  development: a-b@example-network-development.iam.gserviceaccount.com\n`,
+        );
+      }
+      return done();
+    }
+    if (args[0] == "project") {
+      if (broken.crash) return { status: 1, stdout: "", stderr: "Failed" };
+      writeFileSync(
+        box.env.STAND_IN_ASKED,
+        `projects describe ${P} --project=${P}\n`,
+        { flag: "a" },
+      );
+      return {
+        status: 1,
+        stdout: `MISSING  the project  absent\n\n${args[1] == "check" ? "NOT READY" : "Nothing is changed while these are not READY: the project."}\n`,
+        stderr: "",
+      };
+    }
+    const [kind, verb] = args;
+    if (verb == "init") {
+      write(join(cwd, args[2]), "blossm.yaml", `procedure: ${kind}\n`);
+      return done();
+    }
+    assert.equal(verb, "deploy");
+    // A build as deploy assembles it: the packages its kind needs, the
+    // store's backend as config.yaml chooses it, and the start's
+    // connections.
+    const { defaults } = yaml.parse(
+      readFileSync(join(upward(cwd), "config.yaml"), "utf8"),
+    );
+    const backend = {
+      "event-store": defaults.eventStore,
+      "view-store": defaults.viewStore,
+    }[kind];
+    const packages = [
+      "@blossm/node-external-token",
+      "@blossm/connection-token",
+      "@blossm/redis",
+      "@blossm/permissions-lookup",
+      ...(expectedBackends[`${kind} ${backend}`] ?? []).map(
+        (part) => `@blossm/${backend}-${part}`,
+      ),
+    ];
+    const times =
+      { "command-gateway": 3, "event-store": 1, "view-store": 1 }[kind] ?? 0;
+    const top = extra.BUILD_CAPTURE;
+    write(
+      top,
+      "package.json",
+      '{"main":"index.js","type":"module","scripts":{}}',
+    );
+    write(
+      top,
+      "index.js",
+      `import net from "node:net";
+${packages.map((name, i) => `import p${i} from "${name}";`).join("\n")}
+for (let i = 0; i < ${times}; i++)
+  try {
+    new net.Socket().connect(5432, "db.test");
+  } catch {}
+export default {};
+`,
+    );
+    for (const name of packages) {
+      write(
+        top,
+        `node_modules/${name}/package.json`,
+        `{"name":"${name}","version":"1.0.0","type":"module","main":"index.js"}`,
+      );
+      write(top, `node_modules/${name}/index.js`, "export default 1;\n");
+    }
+    write(
+      top,
+      "build.yaml",
+      "steps:\n  - entrypoint: yarn\n    args: [install]\n",
+    );
+    write(
+      top,
+      "docker-compose.yaml",
+      "services:\n  main:\n    environment: {}\n",
+    );
+    return done();
+  },
+  yarn: (box, args, cwd) =>
+    write(
+      cwd,
+      "yarn.lock",
+      registryLock(
+        readdirSync(join(cwd, "node_modules/@blossm")).map((name) => ({
+          name: `@blossm/${name}`,
+        })),
+      ),
+    ),
+});
+const gate = (broken) =>
+  check("registry", { version: "0.0.0-test" }, standIns(broken));
+
+test("the whole gate passes a sound release, built as the oracle says", async () => {
+  const report = await gate();
+  assert.deepEqual(report.failures, []);
+  assert.deepEqual(
+    report.matrix.starters,
+    ["core", "satellite"]
+      .flatMap((role) => oracle[role].map((line) => `${role}/${line}`))
+      .sort(),
+  );
+  assert.deepEqual(report.matrix.consumers, oracle.consumers);
+  // Both stores were built on MongoDB as asked, and on PostgreSQL.
+  for (const store of ["event-store", "view-store"]) {
+    assert(report.kinds[`${store} mongodb`].blossm[`@blossm/mongodb-${store}`]);
+    assert(
+      report.kinds[`${store} scaffold`].blossm[`@blossm/postgres-${store}`],
+    );
+  }
+});
+
+test("the whole gate fails each broken part of a release", async () => {
+  const { failures: found } = await gate({
+    crash: true,
+    consumers: oracle.consumers.slice(1),
+    lose: "services/base/domains/challenge/command_gateway",
+    cliFrom: "file:/elsewhere/blossm-cli-1.0.0.tgz",
+  });
+  for (const expected of [
+    "project: core: project check gave no verdict",
+    "project: satellite: project setup --plan read nothing of the project",
+    "consumer: @blossm/cli is not from the registry but file:/elsewhere/blossm-cli-1.0.0.tgz",
+  ])
+    assert(found.includes(expected), `${expected}\n${found.join("\n")}`);
+  for (const what of ["starters", "consumers"])
+    assert(
+      found.some((line) => line.startsWith(`matrix: ${what} are `)),
+      found.join("\n"),
+    );
+});
+
+test("a store build must reach exactly its backend's packages", () => {
+  const reaching = (backend, store) =>
+    Object.fromEntries(
+      expectedBackends[`${store} ${backend}`].map((part) => [
+        `@blossm/${backend}-${part}`,
+        "1.0.0",
+      ]),
+    );
+  const judge = (label, reached) =>
+    failures({ kinds: { [label]: { ...empty, reached } } }, { [label]: 0 });
+  assert.deepEqual(
+    judge("view-store mongodb", reaching("mongodb", "view-store")),
+    [],
+  );
+  assert.deepEqual(
+    judge("view-store scaffold", reaching("postgres", "view-store")),
+    [],
+  );
+  // MongoDB asked for, PostgreSQL built.
+  assert.deepEqual(
+    judge("event-store mongodb", reaching("postgres", "event-store")).length,
+    1,
+  );
+  assert.equal(
+    judge("command scaffold", reaching("mongodb", "view-store")).length,
+    1,
   );
 });

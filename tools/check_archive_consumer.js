@@ -53,8 +53,8 @@ const sha512 = (file) =>
   `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
 
 // The ten kinds as the CLI names them. Each is generated from the template
-// `blossm <kind> init` scaffolds; every procedure the satellite's
-// `blossm init` writes is generated from its own starter template; and both
+// `blossm <kind> init` scaffolds; every procedure the core's and the
+// satellite's `blossm init` writes is generated from its own starter; and both
 // stores are generated on MongoDB as well as PostgreSQL.
 export const kinds = [
   "command",
@@ -73,15 +73,21 @@ export const kinds = [
 // consumers and gateways are still read from the installed contract.
 export const expectedMatrix = {
   scaffolds: [...kinds].sort(),
+  // By role and path: each procedure `blossm init` writes, with its kind.
   starters: [
-    "command",
-    "command-gateway",
-    "command-gateway",
-    "command-gateway",
-    "event-store",
-    "projection",
-    "view-gateway",
-    "view-store",
+    "core/services/animals/domains/bird/command_gateway command-gateway",
+    "core/services/animals/domains/bird/commands/chirp command",
+    "core/services/animals/domains/bird/event_store event-store",
+    "core/views/stores/dashboard/view_store view-store",
+    "core/views/view_gateway view-gateway",
+    "satellite/services/animals/domains/bird/command_gateway command-gateway",
+    "satellite/services/animals/domains/bird/commands/chirp command",
+    "satellite/services/animals/domains/bird/event_store event-store",
+    "satellite/services/base/domains/challenge/command_gateway command-gateway",
+    "satellite/services/base/domains/session/command_gateway command-gateway",
+    "satellite/views/stores/dashboard/projection projection",
+    "satellite/views/stores/dashboard/view_store view-store",
+    "satellite/views/view_gateway view-gateway",
   ],
   mongodb: ["event-store", "view-store"],
   consumers: [
@@ -109,6 +115,37 @@ export const expectedRefusals = {
   "event-store mongodb": 1,
   "view-store mongodb": 1,
 };
+
+// The backend packages each store build must reach, and no build any
+// other: a store left on PostgreSQL where MongoDB was asked for fails.
+const eventStoreParts = [
+  "database",
+  "event-store",
+  ...[
+    "count",
+    "create-transaction",
+    "event-stream",
+    "find-events",
+    "find-one-snapshot",
+    "find-snapshots",
+    "idempotency-conflict-check",
+    "latest-block",
+    "publish-pending",
+    "reserve-root-counts",
+    "root-stream",
+    "save-block",
+    "save-events",
+    "save-snapshot",
+  ].map((part) => `event-store-${part}`),
+];
+export const expectedBackends = {
+  "event-store postgres": [...eventStoreParts, "event-store-storage"],
+  "event-store mongodb": eventStoreParts,
+  "view-store postgres": ["database", "view-store"],
+  "view-store mongodb": ["database", "view-store"],
+};
+export const backendOf = (label) =>
+  label.split(" ")[1] == "mongodb" ? "mongodb" : "postgres";
 
 // A build's label is its kind and how it was made, then for a starter
 // where init wrote it; the count is recorded by the first two.
@@ -163,9 +200,12 @@ const urlLiteral = (node) =>
 // the procedure does not use. Any other import whose target no literal
 // names is `computed`, and fails the gate. Two load an optional file and
 // are judged through its literal URL instead: the shared `optional_import.js`
-// loader, whose every caller must hand it such a URL, and a test that
-// imports `filename.href` where `filename` is one. `syntax` is the error a
-// module that does not parse gives.
+// loader, imported by default and only ever called directly with such a
+// URL, and a test that imports `filename.href` where `filename` is the
+// module's one `const` of that name and holds one. Any other use of the
+// loader, of its `url` or of `filename` (an alias, a re-export, a
+// reassignment, a shadowing binding) is `computed` too. `syntax` is the
+// error a module that does not parse gives.
 export const analyze = (source, file = "") => {
   let tree;
   try {
@@ -173,6 +213,7 @@ export const analyze = (source, file = "") => {
       ecmaVersion: "latest",
       sourceType: "module",
       allowHashBang: true,
+      locations: true,
     });
   } catch (error) {
     return {
@@ -189,23 +230,98 @@ export const analyze = (source, file = "") => {
   const branches = new Set();
   const optional = new Set();
   const computed = [];
-  const loaders = new Set(
-    all
-      .filter(
-        (node) =>
-          node.type == "ImportDeclaration" &&
-          /(^|\/)optional_import\.js$/.test(node.source.value),
+  // Identifiers that name nothing: a property read by name, an object key.
+  const names = new Set(
+    all.flatMap(
+      (node) =>
+        (node.type == "MemberExpression" &&
+          !node.computed && [node.property]) ||
+        (node.type == "Property" &&
+          !node.computed &&
+          !node.shorthand && [node.key]) ||
+        [],
+    ),
+  );
+  const allowed = new Set();
+  // Every reference to `name` must be one `allowed` holds.
+  const guarded = (name) => {
+    for (const node of all)
+      if (
+        node.type == "Identifier" &&
+        node.name == name &&
+        !names.has(node) &&
+        !allowed.has(node)
       )
-      .flatMap((node) => node.specifiers)
-      .filter(({ type }) => type == "ImportDefaultSpecifier")
-      .map(({ local }) => local.name),
-  );
-  const filenameIsUrl = all.some(
+        computed.push(`${name} used indirectly at line ${node.loc.start.line}`);
+  };
+  const loaderSource = (value) =>
+    typeof value == "string" && /(^|\/)optional_import\.js$/.test(value);
+  const loaders = new Set();
+  for (const node of all)
+    if (
+      [
+        "ImportDeclaration",
+        "ExportAllDeclaration",
+        "ExportNamedDeclaration",
+      ].includes(node.type) &&
+      loaderSource(node.source?.value)
+    ) {
+      const [only, ...more] = node.specifiers ?? [];
+      if (
+        node.type == "ImportDeclaration" &&
+        only?.type == "ImportDefaultSpecifier" &&
+        !more.length
+      ) {
+        loaders.add(only.local.name);
+        allowed.add(only.local);
+      } else computed.push(text(node));
+    } else if (
+      node.type == "CallExpression" &&
+      node.callee.type == "Identifier" &&
+      urlLiteral(node.arguments[0]) != null &&
+      node.arguments.length == 1
+    )
+      allowed.add(node.callee);
+  // In the loader itself, `url` is its one parameter, checked for and
+  // imported.
+  const loaderFile = basename(file) == "optional_import.js";
+  if (loaderFile)
+    for (const node of all)
+      if (node.type == "ExportDefaultDeclaration") {
+        const [param, ...more] = node.declaration.params ?? [];
+        if (param?.name == "url" && !more.length) allowed.add(param);
+      } else if (
+        node.type == "CallExpression" &&
+        node.callee.name == "access" &&
+        node.arguments[0]?.name == "url"
+      )
+        allowed.add(node.arguments[0]);
+  const filenames = all.filter(
     (node) =>
-      node.type == "VariableDeclarator" &&
-      node.id.name == "filename" &&
-      urlLiteral(node.init) != null,
+      node.type == "VariableDeclaration" &&
+      node.declarations.some(({ id }) => id.name == "filename"),
   );
+  const filenameIsUrl =
+    filenames.length == 1 &&
+    filenames[0].kind == "const" &&
+    urlLiteral(
+      filenames[0].declarations.find(({ id }) => id.name == "filename").init,
+    ) != null;
+  if (filenameIsUrl) {
+    allowed.add(
+      filenames[0].declarations.find(({ id }) => id.name == "filename").id,
+    );
+    // Checked for by `existsSync(filename)`, as the scaffold tests do.
+    for (const node of all)
+      if (
+        node.type == "CallExpression" &&
+        (node.callee.name == "existsSync" ||
+          node.callee.property?.name == "existsSync") &&
+        node.arguments.length == 1 &&
+        node.arguments[0].name == "filename"
+      )
+        allowed.add(node.arguments[0]);
+  }
   for (const node of all) {
     if (
       ["ImportDeclaration", "ExportAllDeclaration"].includes(node.type) ||
@@ -226,15 +342,11 @@ export const analyze = (source, file = "") => {
           specifiers.add(branch);
           branches.add(branch);
         }
-      else if (
-        !(
-          basename(file) == "optional_import.js" &&
-          node.source.type == "Identifier" &&
-          node.source.name == "url"
-        ) &&
-        !(filenameIsUrl && text(node.source) == "filename.href")
-      )
-        computed.push(text(node));
+      else if (loaderFile && node.source.name == "url")
+        allowed.add(node.source);
+      else if (filenameIsUrl && text(node.source) == "filename.href")
+        allowed.add(node.source.object);
+      else computed.push(text(node));
     } else if (
       node.type == "CallExpression" &&
       node.callee.type == "Identifier" &&
@@ -243,15 +355,12 @@ export const analyze = (source, file = "") => {
       const target = literal(node.arguments[0]);
       if (target != null) specifiers.add(target);
       else computed.push(text(node));
-    } else if (
-      node.type == "CallExpression" &&
-      node.callee.type == "Identifier" &&
-      loaders.has(node.callee.name) &&
-      urlLiteral(node.arguments[0]) == null
-    )
-      computed.push(text(node));
-    else if (urlLiteral(node)?.endsWith(".js")) optional.add(urlLiteral(node));
+    } else if (urlLiteral(node)?.endsWith(".js"))
+      optional.add(urlLiteral(node));
   }
+  for (const name of loaders) guarded(name);
+  if (loaderFile) guarded("url");
+  if (filenameIsUrl) guarded("filename");
   return {
     specifiers: [...specifiers],
     branches: [...branches],
@@ -436,8 +545,8 @@ export const judgeGraph = (top, { edges }) => {
 // refused connection fails it, as does an aggregate holding anything else.
 // A start left waiting on a refused connection ends with its top-level
 // await unsettled, which is no failure of the graph. Each branch a choosing
-// import could take is imported after the entrypoint, whichever the run
-// took.
+// import could take is imported beside the entrypoint, all at once, so
+// neither a refusal nor a wait in one keeps another from being judged.
 const importBuild = `${denyNetwork}
 const isRefusal = (error) =>
   refusals.has(error) ||
@@ -458,13 +567,14 @@ process.on("exit", (code) => {
   console.log(JSON.stringify({ refused: connections }));
   process.exitCode = 0;
 });
-try {
-  const entry = await import(process.argv[1]);
-  assert(Object.keys(entry).length > 0, "The entrypoint exports nothing.");
-  for (const branch of process.argv.slice(2)) await import(branch);
-} catch (error) {
-  refused(error);
-}
+await Promise.all([
+  import(process.argv[1]).then(
+    (entry) =>
+      assert(Object.keys(entry).length > 0, "The entrypoint exports nothing."),
+    refused,
+  ),
+  ...process.argv.slice(2).map((branch) => import(branch).catch(refused)),
+]);
 await new Promise(setImmediate);
 console.log(JSON.stringify({ refused: connections }));
 process.exit(0);
@@ -769,7 +879,7 @@ const installConsumer = (box, cli, overrides) => {
 const blossm = (box, bin, cwd, args, extra = {}) =>
   run(node, [bin, ...args], { cwd, env: { ...box.env, ...extra } });
 
-const initProfiles = async (box, consumer) => {
+const initProfiles = async (box, consumer, io) => {
   const stand = {
     ...(await import(new URL("project_check_stand_in.js", standInUrl).href)),
     ...(await import(standInUrl.href)),
@@ -787,7 +897,7 @@ const initProfiles = async (box, consumer) => {
   };
   const results = {};
   for (const [kind, flags] of Object.entries(profiles)) {
-    const result = blossm(box, consumer.bin, box.at.workspaces, [
+    const result = io.blossm(box, consumer.bin, box.at.workspaces, [
       ...["init", kind, ...flags],
       ...["--project", stand.P, "--region", stand.R],
       ...["--environment-prefix", "development."],
@@ -841,7 +951,7 @@ export const judgeProjectRun = (what, result, { project, asked, wrong }) => {
 
 // Project check and setup --plan for each profile, against the stand-in
 // project as its owner hands it over; neither may change it.
-const checkAndPlan = (box, consumer, stand, results) => {
+const checkAndPlan = (box, consumer, stand, results, io) => {
   writeFileSync(
     box.env.STAND_IN_STATE,
     JSON.stringify(stand.attachable(stand.made())),
@@ -874,7 +984,7 @@ const checkAndPlan = (box, consumer, stand, results) => {
     ]) {
       const asked = lines(box.env.STAND_IN_ASKED).length;
       const wrong = lines(box.env.STAND_IN_WRONG).length;
-      const result = blossm(box, consumer.bin, cwd, args);
+      const result = io.blossm(box, consumer.bin, cwd, args);
       found.push(
         ...judgeProjectRun(what, result, {
           project: stand.P,
@@ -893,39 +1003,9 @@ const checkAndPlan = (box, consumer, stand, results) => {
   return found;
 };
 
-// Fills in what init leaves for the operator in the satellite, and gives
-// the builds to generate: every procedure init wrote there; every kind
-// scaffolded into a workspace of its own under the same config.yaml, since
-// beside the starters two event stores would answer for one domain; and
-// both stores scaffolded again under a config.yaml that keeps them on
-// MongoDB.
-const prepareBuilds = (box, consumer, stand) => {
-  const dir = join(box.at.workspaces, "satellite");
-  const file = join(dir, "config.yaml");
-  const filled = readFileSync(file, "utf8")
-    .replace(/(\n {6}computeUrlIds:\n {8}development:)\n/, `$1 ${stand.N}\n`)
-    .replace(/(\n {8}root:)\n/, "$1 some-root\n");
-  assert.equal(
-    filled.length - readFileSync(file, "utf8").length,
-    ` ${stand.N} some-root`.length,
-    "The satellite's two placeholders were not filled.",
-  );
-  writeFileSync(file, filled);
-  const builds = readdirSync(dir, { recursive: true })
-    .filter((at) => basename(at) == "blossm.yaml")
-    .map((at) => dirname(at))
-    .sort()
-    .map((at) => {
-      const { procedure } = yaml.parse(
-        readFileSync(join(dir, at, "blossm.yaml"), "utf8"),
-      );
-      return {
-        label: `${procedure} starter ${at}`,
-        kind: procedure,
-        at: join(dir, at),
-      };
-    });
-  const mongodb = yaml.parse(filled);
+// A config.yaml with both stores on MongoDB.
+const onMongodb = (config) => {
+  const mongodb = yaml.parse(config);
   mongodb.defaults = {
     ...mongodb.defaults,
     eventStore: "mongodb",
@@ -939,14 +1019,51 @@ const prepareBuilds = (box, consumer, stand) => {
         protocol: "mongodb+srv",
       },
     };
+  return yaml.stringify(mongodb);
+};
+
+// Fills in what init leaves for the operator in the satellite, and gives
+// the builds to generate: every procedure init wrote for either role,
+// keyed by role and path; every kind
+// scaffolded into a workspace of its own under the same config.yaml, since
+// beside the starters two event stores would answer for one domain; and
+// both stores scaffolded again under a config.yaml that keeps them on
+// MongoDB.
+const prepareBuilds = (box, consumer, stand, io) => {
+  const dir = join(box.at.workspaces, "satellite");
+  const file = join(dir, "config.yaml");
+  const filled = readFileSync(file, "utf8")
+    .replace(/(\n {6}computeUrlIds:\n {8}development:)\n/, `$1 ${stand.N}\n`)
+    .replace(/(\n {8}root:)\n/, "$1 some-root\n");
+  assert.equal(
+    filled.length - readFileSync(file, "utf8").length,
+    ` ${stand.N} some-root`.length,
+    "The satellite's two placeholders were not filled.",
+  );
+  writeFileSync(file, filled);
+  const builds = ["core", "satellite"].flatMap((role) => {
+    const workspace = join(box.at.workspaces, role);
+    return readdirSync(workspace, { recursive: true })
+      .filter((at) => basename(at) == "blossm.yaml")
+      .map((at) => dirname(at))
+      .sort()
+      .map((at) => {
+        const { procedure } = yaml.parse(
+          readFileSync(join(workspace, at, "blossm.yaml"), "utf8"),
+        );
+        return {
+          label: `${procedure} starter ${role}/${at}`,
+          kind: procedure,
+          how: "starter",
+          where: `${role}/${at}`,
+          at: join(workspace, at),
+        };
+      });
+  });
+  const mongodb = onMongodb(filled);
   for (const [workspace, config, scaffolded, suffix] of [
     ["scaffolds", filled, kinds, "scaffold"],
-    [
-      "mongodb",
-      yaml.stringify(mongodb),
-      ["event-store", "view-store"],
-      "mongodb",
-    ],
+    ["mongodb", mongodb, ["event-store", "view-store"], "mongodb"],
   ]) {
     const gate = join(box.at.workspaces, workspace, "services/gate");
     mkdirSync(gate, { recursive: true });
@@ -954,10 +1071,15 @@ const prepareBuilds = (box, consumer, stand) => {
     for (const kind of scaffolded) {
       const name = kind.replace("-", "_");
       ok(
-        blossm(box, consumer.bin, gate, [kind, "init", name]),
+        io.blossm(box, consumer.bin, gate, [kind, "init", name]),
         `blossm ${kind} init`,
       );
-      builds.push({ label: `${kind} ${suffix}`, kind, at: join(gate, name) });
+      builds.push({
+        label: `${kind} ${suffix}`,
+        kind,
+        how: suffix,
+        at: join(gate, name),
+      });
     }
   }
   return builds;
@@ -990,13 +1112,13 @@ console.log(JSON.stringify({ consumers: serviceNetwork.redis.consumers, gateways
   return JSON.parse(said.stdout);
 };
 
-const generate = (box, consumer, builds, overrides) => {
+const generate = (box, consumer, builds, overrides, io) => {
   const { consumers, gateways } = contractSays(box);
   const results = {};
   for (const { label, kind, at } of builds) {
     const name = label.replaceAll(/[ /]/g, "-");
     const capture = join(box.top, "capture", name);
-    const result = blossm(
+    const result = io.blossm(
       box,
       consumer.bin,
       at,
@@ -1032,7 +1154,7 @@ const generate = (box, consumer, builds, overrides) => {
       .steps.filter(({ entrypoint }) => entrypoint == "yarn");
     assert.equal(install?.args[0], "install", `${label}: no Yarn install`);
     const { args } = install;
-    yarn(box, args, top);
+    io.yarn(box, args, top);
     // The environment the build's own compose file runs it with.
     const local = yaml.parse(
       readFileSync(join(top, "docker-compose.yaml"), "utf8"),
@@ -1058,10 +1180,10 @@ const generate = (box, consumer, builds, overrides) => {
       ),
     };
   }
-  const of = (suffix) =>
+  const of = (how) =>
     builds
-      .filter(({ label }) => label.split(" ")[1] == suffix)
-      .map(({ kind }) => kind)
+      .filter((build) => build.how == how)
+      .map(({ kind, where }) => (where ? `${where} ${kind}` : kind))
       .sort();
   const matrix = {
     scaffolds: of("scaffold"),
@@ -1075,7 +1197,9 @@ const generate = (box, consumer, builds, overrides) => {
 
 // Where a locked @blossm package came from, against what the run allows:
 // in candidate mode, only the archives this run packed; in registry mode,
-// only the version the release's workspace manifest names.
+// only the registry, and the version the release's workspace manifest
+// names.
+const registryOrigin = /^https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\//;
 export const provenance = (label, { name, version, resolved }, run) => {
   if (run.mode == "candidate") {
     const file = resolved?.startsWith("file:")
@@ -1085,7 +1209,12 @@ export const provenance = (label, { name, version, resolved }, run) => {
       return [
         `${label}: ${name} is not from this run's archives but from ${file ? "another source" : "the registry"}`,
       ];
-  } else if (run.versions) {
+  } else {
+    if (!registryOrigin.test(resolved ?? ""))
+      return [
+        `${label}: ${name} is not from the registry but ${resolved ?? "nowhere"}`,
+      ];
+    if (!run.versions) return [];
     if (!run.versions[name])
       return [`${label}: ${name} has no workspace source`];
     if (run.versions[name] != version)
@@ -1107,17 +1236,15 @@ export const failures = (report, expected = expectedRefusals) => {
         `${name}: archive integrity ${integrity}, not the published ${published}`,
       );
   // In registry mode the CLI the consumer installed is the published
-  // archive: fetched from the registry, with the integrity it publishes.
+  // archive, with the integrity it publishes; its origin is held with
+  // every other lock's.
   if (report.mode == "registry") {
     const { published } = report;
     const cli = report.consumer?.locked.find(
       ({ name }) => name == "@blossm/cli",
     );
-    if (!/^https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\//.test(cli?.resolved))
-      found.push(
-        `consumer: @blossm/cli is not from the registry but ${cli?.resolved ?? "missing"}`,
-      );
-    if (cli && cli.integrity != published)
+    if (!cli) found.push("consumer: @blossm/cli is not locked");
+    else if (cli.integrity != published)
       found.push(
         `consumer: @blossm/cli locked with ${cli.integrity}, not the published ${published}`,
       );
@@ -1149,6 +1276,17 @@ export const failures = (report, expected = expectedRefusals) => {
       found.push(
         `${label}: its start reached for the network ${build.refused} times, not the ${expected[recorded(label)] ?? 0} recorded`,
       );
+    const backend = backendOf(label);
+    const wanted = (expectedBackends[`${label.split(" ")[0]} ${backend}`] ?? [])
+      .map((part) => `@blossm/${backend}-${part}`)
+      .sort();
+    const had = Object.keys(build.reached ?? {})
+      .filter((name) => /^@blossm\/(mongodb|postgres)-/.test(name))
+      .sort();
+    if (JSON.stringify(had) != JSON.stringify(wanted))
+      found.push(
+        `${label}: reaches backend packages ${had.join(", ") || "none"}, not ${wanted.join(", ") || "none"}`,
+      );
     for (const [name, version] of Object.entries(build.needs))
       if (version == "MISSING") found.push(`${label}: ${name} not reached`);
     for (const entry of build.locked)
@@ -1169,37 +1307,56 @@ export const failures = (report, expected = expectedRefusals) => {
   return found;
 };
 
-const check = async (mode, { version, report: reportFile }) => {
+// The published CLI's archive, as npm fetches it, beside the integrity
+// the registry publishes for it.
+const packPublished = (box, version) => {
+  const [cliPack] = JSON.parse(
+    npm(box, ["pack", `@blossm/cli@${version}`, "--json"], box.at.archives)
+      .stdout,
+  );
+  assert.equal(cliPack.version, version);
+  const published = JSON.parse(
+    npm(
+      box,
+      ["view", `@blossm/cli@${version}`, "dist", "--json"],
+      box.at.archives,
+    ).stdout,
+  ).integrity;
+  return {
+    name: cliPack.name,
+    version: cliPack.version,
+    files: cliPack.entryCount,
+    integrity: sha512(join(box.at.archives, cliPack.filename)),
+    published,
+  };
+};
+
+// What a run does to the world, each replaced by a stand-in in the gate's
+// own tests; everything between them is the gate as it runs.
+const io = {
+  tools,
+  packCandidates,
+  packPublished,
+  installConsumer,
+  blossm,
+  yarn,
+};
+
+// One run of the gate, as its report: what it found and every way it
+// failed, under `failures`.
+export const check = async (mode, { version }, given = io) => {
   const started = Date.now();
   const box = sandbox();
   try {
-    const yarnVersion = tools(box);
+    const yarnVersion = given.tools(box);
     const workspace = workspacePackages();
     let cliSpec, overrides, archives, packed, versions, published;
     if (mode == "registry") {
       // npm fetches the archive to compare with the registry's integrity;
       // the consumer then gets the CLI through Yarn's own registry path.
-      const [cliPack] = JSON.parse(
-        npm(box, ["pack", `@blossm/cli@${version}`, "--json"], box.at.archives)
-          .stdout,
-      );
-      assert.equal(cliPack.version, version);
-      published = JSON.parse(
-        npm(
-          box,
-          ["view", `@blossm/cli@${version}`, "dist", "--json"],
-          box.at.archives,
-        ).stdout,
-      ).integrity;
-      archives = [
-        {
-          name: cliPack.name,
-          version: cliPack.version,
-          files: cliPack.entryCount,
-          integrity: sha512(join(box.at.archives, cliPack.filename)),
-          published,
-        },
-      ];
+      const archive = given.packPublished(box, version);
+      published = archive.published;
+      archives = [archive];
       cliSpec = version;
       // The release is the workspace as versioned: every locked @blossm
       // package must be the version its manifest names. Another version
@@ -1214,7 +1371,7 @@ const check = async (mode, { version, report: reportFile }) => {
             )
           : null;
     } else {
-      const candidates = packCandidates(box);
+      const candidates = given.packCandidates(box);
       cliSpec = `file:${candidates.find(({ name }) => name == "@blossm/cli").file}`;
       overrides = resolutions(candidates);
       packed = candidates.map(({ file }) => file);
@@ -1225,17 +1382,18 @@ const check = async (mode, { version, report: reportFile }) => {
         integrity,
       }));
     }
-    const consumer = installConsumer(box, cliSpec, overrides);
+    const consumer = given.installConsumer(box, cliSpec, overrides);
     const consumerLocked = lockedBlossm(join(box.at.consumer, "yarn.lock"));
     const cli = readJson(join(consumer.installed, "package.json"));
-    const { stand, profiles } = await initProfiles(box, consumer);
-    const project = checkAndPlan(box, consumer, stand, profiles);
-    const builds = prepareBuilds(box, consumer, stand);
+    const { stand, profiles } = await initProfiles(box, consumer, given);
+    const project = checkAndPlan(box, consumer, stand, profiles, given);
+    const builds = prepareBuilds(box, consumer, stand, given);
     const { results: kindsReport, matrix } = await generate(
       box,
       consumer,
       builds,
       overrides,
+      given,
     );
     const asked = readFileSync(box.env.STAND_IN_ASKED, "utf8")
       .trim()
@@ -1284,7 +1442,7 @@ const check = async (mode, { version, report: reportFile }) => {
         ]),
       ),
     };
-    const found = failures({
+    report.failures = failures({
       mode,
       archives,
       published,
@@ -1295,7 +1453,6 @@ const check = async (mode, { version, report: reportFile }) => {
       consumer: { locked: consumerLocked },
       kinds: kindsReport,
     });
-    report.failures = found;
     // Known limit: a file of the build that nothing the build runs
     // reaches is not judged; its unresolved literal imports are listed.
     report.unusedUnresolved = Object.fromEntries(
@@ -1304,15 +1461,7 @@ const check = async (mode, { version, report: reportFile }) => {
         .map(([kind, build]) => [kind, build.unused]),
     );
     report.seconds = Math.round((Date.now() - started) / 1000);
-    const text = `${JSON.stringify(report, null, 2)}\n`;
-    if (reportFile) writeFileSync(resolve(reportFile), text);
-    process.stdout.write(text);
-    if (found.length) {
-      process.stderr.write(
-        `The archives failed the consumer gate:\n${found.join("\n")}\n`,
-      );
-      process.exitCode = 1;
-    }
+    return report;
   } finally {
     rmSync(box.top, { recursive: true, force: true });
   }
@@ -1326,13 +1475,21 @@ if (process.argv[1] && resolve(process.argv[1]) == self) {
   };
   if (mode == "resolve")
     process.stdout.write(JSON.stringify(resolveGraph(rest[0])));
-  else if (mode == "registry" || mode == "candidate")
-    await check(mode, {
+  else if (mode == "registry" || mode == "candidate") {
+    const report = await check(mode, {
       version:
         option("version") ?? readJson(join(cliDir, "package.json")).version,
-      report: option("report"),
     });
-  else {
+    const text = `${JSON.stringify(report, null, 2)}\n`;
+    if (option("report")) writeFileSync(resolve(option("report")), text);
+    process.stdout.write(text);
+    if (report.failures.length) {
+      process.stderr.write(
+        `The archives failed the consumer gate:\n${report.failures.join("\n")}\n`,
+      );
+      process.exitCode = 1;
+    }
+  } else {
     process.stderr.write(
       "Usage: check_archive_consumer.js registry [--version <v>] [--report <file>] | candidate [--report <file>]\n",
     );

@@ -78,8 +78,9 @@ the CLI, every package a generated base manifest names, and their workspace
 dependencies, found from the filesystem. It fails if packing changes the
 checkout, and if any `@blossm` package in the consumer's or a build's lock
 comes from anywhere but this run's archives. Registry mode installs the
-published `@blossm/cli` through Yarn's registry path, and fails if the lock
-resolved it anywhere else, by default the
+published `@blossm/cli` through Yarn's registry path, fails if any
+`@blossm` lock entry, the consumer's or a build's, resolved anywhere but the
+registry, by default the
 version `packages/cli/blossm/package.json` names (`--version <v>` for
 another), compares the archive npm fetches and the Yarn lock with the
 registry's integrity, and lets Yarn fetch every other package from the
@@ -99,8 +100,9 @@ it. Nothing reaches a cloud provider. Each mode then:
   in the sandbox; each must give its rows and verdict, read the stand-in
   project and leave it unchanged;
 - generates every kind by `deploy --dry-run` from its `blossm <kind> init`
-  scaffold, every procedure the satellite's `blossm init` writes, and both
-  stores again on MongoDB;
+  scaffold, every procedure the core's and the satellite's `blossm init`
+  writes, and both stores again on MongoDB; each store build must reach
+  exactly its backend's packages;
 - installs each build with the build's own Yarn step, in a directory with no
   `node_modules` above it, and resolves every import of what the build runs;
 - reads each module with a JavaScript parser, so a comment is never an
@@ -108,14 +110,15 @@ it. Nothing reaches a cloud provider. Each mode then:
 - judges both targets of an import that chooses between two literal paths,
   as a store chooses its local or cloud clients, and a procedure's optional
   file, named by a literal `new URL(..., import.meta.url)`, wherever it is
-  present; the shared optional loader is trusted only where every caller
-  hands it such a URL; it fails any other import whose target no literal
-  names;
+  present; the shared optional loader is trusted only where it is imported
+  by default and called directly with such a URL, and a test's `filename`
+  only as the module's one `const` URL; it fails any other import whose
+  target no literal names, and any alias, re-export or rebinding of those;
 - fails an unresolved import, an installed package that imports what its
   manifest does not declare, or a `@blossm` package from outside the
   build's own `node_modules`. The generated manifest's own declarations are
   the generator's tests' to prove;
-- imports each entrypoint, then both targets of a choosing import, with
+- imports each entrypoint and, beside it, both targets of a choosing import, with
   every outbound connection and name lookup refused, failing on any error
   other than a refusal (an aggregate only when every member is one), and
   unless a start reaches for the network exactly as often as recorded for
