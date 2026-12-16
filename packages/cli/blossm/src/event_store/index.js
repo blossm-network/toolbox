@@ -22,6 +22,7 @@ export { configFn };
 export default async (args) => {
   const input = await normalize({
     entrypointType: "action",
+    permissive: true,
     choices: ["deploy", "init"],
     args,
   });

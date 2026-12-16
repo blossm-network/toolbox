@@ -8,11 +8,15 @@ import init from "./init/index.js";
 const configFn = (config) => {
   return {
     name: config.name,
-    operationName: operationShortName([config.name, config.context, config.procedure]),
+    operationName: operationShortName([
+      config.name,
+      config.context,
+      config.procedure,
+    ]),
     operationHash: hash(
       config.name,
       ...(config.context ? [config.context] : []),
-      config.procedure
+      config.procedure,
     ),
   };
 };
@@ -20,6 +24,7 @@ const configFn = (config) => {
 export default async (args) => {
   const input = await normalize({
     entrypointType: "action",
+    permissive: true,
     choices: ["deploy", "init"],
     args,
   });

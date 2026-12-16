@@ -12,17 +12,21 @@ const configFn = (config) => {
       config.name,
       config.domain,
       config.service,
-      config.procedure
+      config.procedure,
     ),
-    operationName: operationShortName(
-      [config.name, config.domain, config.service, config.procedure]
-    ),
+    operationName: operationShortName([
+      config.name,
+      config.domain,
+      config.service,
+      config.procedure,
+    ]),
   };
 };
 
 export default async (args) => {
   const input = await normalize({
     entrypointType: "action",
+    permissive: true,
     choices: ["deploy", "init"],
     args,
   });
