@@ -29,6 +29,11 @@ import {
   storeKey,
 } from "../packages/cli/utils/merge_cli_template/src/deployment_config.js";
 import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
+import {
+  registry,
+  resolveLock,
+  unlocked,
+} from "../packages/cli/utils/merge_cli_template/src/build_release.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = join(root, "packages/cli/blossm");
@@ -39,7 +44,6 @@ const httpManifest = join(
   "packages/cli/utils/merge_cli_template/template/http_dependency/package.json",
 );
 const packageManager = "yarn@1.22.22";
-const registry = "https://registry.yarnpkg.com";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const writeJson = (file, value) =>
@@ -105,15 +109,9 @@ const release = (version) => {
 // version of its workspace source.
 const lockFindings = (label, lockfile, manifest, versions) => {
   const found = [];
-  const entries = lockEntries(lockfile);
-  const selectors = new Set(entries.flatMap(({ selectors }) => selectors));
-  for (const [name, version] of Object.entries({
-    ...manifest.dependencies,
-    ...manifest.devDependencies,
-  }))
-    if (!selectors.has(`${name}@${version}`))
-      found.push(`${label}: no entry for ${name}@${version}`);
-  for (const { name, version, resolved, integrity } of entries) {
+  for (const selector of unlocked(manifest, lockfile))
+    found.push(`${label}: no entry for ${selector}`);
+  for (const { name, version, resolved, integrity } of lockEntries(lockfile)) {
     if (!resolved?.startsWith(`${registry}/`))
       found.push(`${label}: ${name}@${version} resolved from ${resolved}`);
     if (!integrity) found.push(`${label}: ${name}@${version} has no integrity`);
@@ -174,36 +172,21 @@ export const check = () => {
   return [...new Set(found)];
 };
 
-// Resolves a manifest's lock with Yarn against the registry, in a directory
-// and home of its own so no local setting or workspace is read.
-const resolveLock = (manifest, lockfile, cache) => {
+// Resolves a manifest's lock from nothing, in a directory of its own so no
+// workspace is read.
+const lockOf = (manifest, lockfile, cache) => {
   const dir = mkdtempSync(join(tmpdir(), "blossm-release-lock-"));
   try {
-    mkdirSync(join(dir, "home"));
-    mkdirSync(join(dir, "build"));
-    writeJson(join(dir, "build/package.json"), manifest);
-    execFileSync(
-      "yarn",
-      ["install", "--ignore-scripts", "--non-interactive", "--no-progress"],
-      {
-        cwd: join(dir, "build"),
-        stdio: ["ignore", "ignore", "inherit"],
-        env: {
-          PATH: process.env.PATH,
-          HOME: join(dir, "home"),
-          YARN_CACHE_FOLDER: cache,
-          YARN_REGISTRY: registry,
-          npm_config_registry: registry,
-        },
-      },
-    );
-    copyFileSync(join(dir, "build/yarn.lock"), lockfile);
+    writeJson(join(dir, "package.json"), manifest);
+    resolveLock({ dir, packageManager, cache });
+    copyFileSync(join(dir, "yarn.lock"), lockfile);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
 
 export const write = () => {
+  // Before anything is written.
   assert.equal(
     execFileSync("yarn", ["--version"], { encoding: "utf8" }).trim(),
     packageManager.split("@")[1],
@@ -233,7 +216,7 @@ export const write = () => {
   const cache = mkdtempSync(join(tmpdir(), "blossm-release-cache-"));
   try {
     for (const { baseConfig, lock } of variants())
-      resolveLock(
+      lockOf(
         packageManifest({
           config: {},
           baseConfig: readJson(baseConfig),
@@ -242,7 +225,7 @@ export const write = () => {
         join(releaseDir, lock),
         cache,
       );
-    resolveLock(
+    lockOf(
       readJson(httpManifest),
       join(releaseDir, expected.httpDependency.lockfile),
       cache,
