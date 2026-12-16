@@ -6,12 +6,10 @@ import chalk from "chalk";
 
 const { red } = chalk;
 
-const installDependenciesIfNeeded = async (workingDir, input) => {
+// Every run installs: modules an earlier run copied back may not be what
+// blossm.yaml, the manifest or the lock now name.
+const installDependencies = async (workingDir, input) => {
   const lockFile = "yarn.lock";
-
-  // Every build carries a lock, so what says it is installed is its
-  // modules, copied in with a source a previous run installed.
-  if (fs.existsSync(path.resolve(workingDir, "node_modules"))) return;
 
   deps.execFileSync("yarn", [], {
     stdio: [process.stdin, process.stdout, process.stderr],
@@ -37,7 +35,7 @@ const installDependenciesIfNeeded = async (workingDir, input) => {
 
 export default async ({ workingDir, input }) => {
   try {
-    await installDependenciesIfNeeded(workingDir, input);
+    await installDependencies(workingDir, input);
   } catch (err) {
     console.error(err);
 
