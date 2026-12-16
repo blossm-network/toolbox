@@ -21,14 +21,16 @@ package scripts through Lerna, with two packages running concurrently. Test
 results are not cached. A successful placeholder script is not test coverage.
 Root tooling checks prove that Lerna propagates a package failure even when
 `--no-bail` allows other packages to finish. They also check every tracked
-Markdown file's local links, inline or by reference, and its ATX and Setext
-heading anchors (`node tools/docs.js`). The same check holds the regions
+Markdown file's local links, inline or by reference, that every reference
+use names a defined label, and its ATX and Setext heading anchors
+(`node tools/docs.js`). The same check holds the regions
 another guide quotes by id: each opens with a whole line
 `<!-- owner-excerpt:start <id> -->` and closes with
 `<!-- owner-excerpt:end <id> -->`, outside fenced code, with no region inside
-another and each id once in the repository. A further check proves that
-`yarn blossm`, the README's way to run the CLI, fails rather than run a global
-`blossm` when the project has none installed.
+another and each id once in the repository. A further check runs the CLI the way the README
+types it, `"$(yarn --silent bin blossm)"`: in the folder it is typed in, and
+failing rather than running a global `blossm` or a package script when the
+project has none installed.
 
 Ordinary tests include loopback HTTP listeners. View-store MongoDB cases are
 skipped unless `BLOSSM_TEST_MONGODB_URI` is set; event-store database cases
