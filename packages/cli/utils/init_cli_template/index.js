@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { promisify } from "util";
 import yaml from "yaml";
 
+import destination from "./destination.js";
 import runtimeIdentity from "./runtime_identity.js";
 
 const { green, red } = chalk;
@@ -49,7 +50,7 @@ export default ({ domain, dir, customActionSuggestions }) =>
       );
       process.exit(1);
     }
-    if (!fs.existsSync(targetDirectory)) fs.mkdirSync(targetDirectory);
+    destination(targetDirectory, input.path);
     const templateDirectory = path.resolve(dir, "template");
 
     try {
