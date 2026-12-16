@@ -12,9 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  contractSays,
+  expectedMatrix,
   failures,
   inspectBuild,
-  kinds,
+  judgeProjectRun,
   provenance,
 } from "../check_archive_consumer.js";
 
@@ -43,7 +45,8 @@ const judged = (change = () => {}, expected = {}) => {
     const build = inspectBuild(top, { PATH: dirname(process.execPath) }, {});
     return failures(
       {
-        mode: "registry",
+        mode: "candidate",
+        packed: [],
         kinds: { fixture: { ...build, locked: [], needs: {} } },
       },
       expected,
@@ -120,7 +123,7 @@ test("an import whose target no literal names fails as unjudged", () => {
       'const name = "./route.js";\nexport default await import(name);\n',
     ),
   );
-  assert.deepEqual(found, ["fixture: unjudged index.js: import(name);"]);
+  assert.deepEqual(found, ["fixture: unjudged index.js: import(name)"]);
 });
 
 test("a refused start passes; any other error after a refusal fails", () => {
@@ -185,6 +188,7 @@ const empty = {
   undeclared: [],
   outside: [],
   unjudged: [],
+  unparsed: [],
   imported: "pass",
   refused: 0,
 };
@@ -246,34 +250,95 @@ test("registry provenance takes only the release's versions", () => {
   );
 });
 
-test("a matrix that shrinks fails", () => {
-  const whole = {
-    kinds: 10,
-    builds: 16,
-    consumers: kinds.slice(0, 6),
-    gateways: kinds.slice(5, 8),
+test("the matrix must be exactly the expected sets", () => {
+  const matrix = (change) => {
+    const whole = structuredClone(expectedMatrix);
+    change(whole);
+    return failures({ kinds: {}, matrix: whole });
   };
-  assert.deepEqual(failures({ kinds: {}, matrix: whole }), []);
   assert.deepEqual(
-    failures({
-      kinds: {},
-      matrix: { ...whole, kinds: 9, builds: 15, gateways: kinds.slice(5, 7) },
+    matrix(() => {}),
+    [],
+  );
+  // Six valid names, one of them six times.
+  assert.equal(
+    matrix((m) => (m.consumers = Array(6).fill("command"))).length,
+    1,
+  );
+  assert.deepEqual(
+    matrix((m) => m.consumers.pop()),
+    [
+      `matrix: consumers are ${expectedMatrix.consumers.slice(0, -1).join(", ")}, not ${expectedMatrix.consumers.join(", ")}`,
+    ],
+  );
+  // A gateway replaced by another kind keeps the count.
+  assert.equal(
+    matrix((m) => (m.gateways = ["command", "fact-gateway", "view-gateway"]))
+      .length,
+    1,
+  );
+  // Init loses one of the satellite's forwarding gateways.
+  assert.equal(
+    matrix((m) => m.starters.splice(m.starters.indexOf("command-gateway"), 1))
+      .length,
+    1,
+  );
+  assert.equal(matrix((m) => (m.mongodb = ["event-store"])).length, 1);
+});
+
+const published = "sha512-published";
+const registryCli = {
+  name: "@blossm/cli",
+  version: "1.0.0",
+  resolved: "https://registry.yarnpkg.com/@blossm/cli/-/cli-1.0.0.tgz#a1",
+  integrity: published,
+};
+const registryRun = (archive, cli) =>
+  failures({
+    mode: "registry",
+    published,
+    archives: [{ name: "@blossm/cli", integrity: archive, published }],
+    consumer: { locked: [cli] },
+    kinds: {},
+  });
+
+test("registry mode takes the published CLI, by origin and integrity", () => {
+  assert.deepEqual(registryRun(published, registryCli), []);
+  assert.deepEqual(registryRun("sha512-other", registryCli), [
+    `@blossm/cli: archive integrity sha512-other, not the published ${published}`,
+  ]);
+  assert.deepEqual(
+    registryRun(published, { ...registryCli, integrity: "sha512-other" }),
+    [
+      `consumer: @blossm/cli locked with sha512-other, not the published ${published}`,
+    ],
+  );
+  // A packed file of the expected version and integrity is still not the
+  // registry's.
+  assert.deepEqual(
+    registryRun(published, {
+      ...registryCli,
+      resolved: "file:/run/archives/blossm-cli-1.0.0.tgz",
     }),
     [
-      "matrix: 9 kinds, not 10",
-      "matrix: 15 builds, not 16",
-      "matrix: 2 gateways, not 3",
+      "consumer: @blossm/cli is not from the registry but file:/run/archives/blossm-cli-1.0.0.tgz",
     ],
   );
 });
 
-test("a registry integrity mismatch fails", () => {
+test("a candidate consumer lock from outside the run fails", () => {
   assert.deepEqual(
     failures({
+      mode: "candidate",
+      packed: ["/run/archives/blossm-cli-1.0.0.tgz"],
+      consumer: {
+        locked: [{ ...registryCli, resolved: "file:/checkout/packages/cli" }],
+      },
       kinds: {},
-      archives: [{ name: "@blossm/cli", integrity: "MISMATCH" }],
     }),
-    ["@blossm/cli: archive integrity MISMATCH"],
+    [
+      "consumer: @blossm/cli is not from this run's archives but from another source",
+    ],
   );
 });
 
@@ -306,5 +371,192 @@ test("a procedure's optional file is judged where present", () => {
       line.startsWith("fixture: unresolved hook.js: @blossm/gamma"),
     ),
     found.join("\n"),
+  );
+});
+
+test("an import is judged only where it is code", () => {
+  assert.deepEqual(
+    judged((top) =>
+      write(
+        top,
+        "route.js",
+        '// import gone from "@blossm/gone";\n/* await import("./gone.js") */\nexport default "import(\\"./gone.js\\")";\n',
+      ),
+    ),
+    [],
+  );
+});
+
+test("every import whose target no literal names fails", () => {
+  for (const [source, call] of [
+    [
+      'export default await import("./ro" + "ute.js");\n',
+      'import("./ro" + "ute.js")',
+    ],
+    [
+      'const at = "ro";\nexport default await import(`./${at}ute.js`);\n',
+      "import(`./${at}ute.js`)",
+    ],
+    [
+      'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\nconst name = "./x.cjs";\nexport default require(name);\n',
+      "require(name)",
+    ],
+  ])
+    assert.deepEqual(
+      judged((top) => {
+        write(top, "index.js", source);
+        write(top, "x.cjs", "module.exports = 1;\n");
+      }),
+      [`fixture: unjudged index.js: ${call}`],
+      source,
+    );
+});
+
+test("the optional loader is trusted only with a literal URL", () => {
+  const found = judged((top) => {
+    write(
+      top,
+      "optional_import.js",
+      "export default async (url) => (await import(url)).default;\n",
+    );
+    write(
+      top,
+      "index.js",
+      'import optionalImport from "./optional_import.js";\nconst name = "./route.js";\nexport default { hook: await optionalImport(new URL(name, import.meta.url)) };\n',
+    );
+  });
+  assert.deepEqual(found, [
+    "fixture: unjudged index.js: optionalImport(new URL(name, import.meta.url))",
+  ]);
+});
+
+test("the cloud branch must parse and load", () => {
+  const unparsed = judged((top) =>
+    write(top, "cloud.js", "export default {\n"),
+  );
+  assert(
+    unparsed.some((line) => line.startsWith("fixture: unparsed cloud.js: ")),
+    unparsed.join("\n"),
+  );
+  const failing = judged((top) =>
+    write(
+      top,
+      "cloud.js",
+      'import beta from "@blossm/beta";\nthrow new Error("cloud start failed");\nexport default beta;\n',
+    ),
+  );
+  assert.equal(failing.length, 1, failing.join("\n"));
+  assert.match(failing[0], /^fixture: import fail: .*cloud start failed/);
+});
+
+test("an aggregate passes only when every member is a refusal", () => {
+  const aggregate = (other) =>
+    connecting(
+      0,
+      `const refusal = (() => { try { new net.Socket().connect(1, "a.test"); } catch (e) { return e; } })();
+const second = (() => { try { new net.Socket().connect(1, "b.test"); } catch (e) { return e; } })();
+throw new AggregateError([refusal, ${other}]);`,
+    );
+  assert.deepEqual(judged(aggregate("second"), { fixture: 2 }), []);
+  const found = judged(aggregate('new Error("unrelated")'), { fixture: 2 });
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /^fixture: import fail: /);
+});
+
+test("a name lookup is refused and counted like a connection", () => {
+  const lookups = (top) =>
+    write(
+      top,
+      "index.js",
+      `import dns from "node:dns";
+import { promises, Resolver } from "node:dns";
+for (const look of [
+  () => dns.lookup("db.test", () => {}),
+  () => promises.lookup("db.test"),
+  () => new Resolver().resolve4("db.test", () => {}),
+  () => new promises.Resolver().resolve4("db.test"),
+])
+  try {
+    look();
+  } catch {}
+export default {};
+`,
+    );
+  assert.deepEqual(judged(lookups, { fixture: 4 }), []);
+  assert.deepEqual(judged(lookups), [
+    "fixture: its start reached for the network 4 times, not the 0 recorded",
+  ]);
+});
+
+test("the installed contract is read in the sandbox, with the network denied", () => {
+  const top = mkdtempSync(join(realpathSync(tmpdir()), "blossm-contract-"));
+  const box = {
+    at: { consumer: top },
+    env: { PATH: dirname(process.execPath), HOME: join(top, "home") },
+  };
+  const contract = (body) =>
+    write(
+      top,
+      "node_modules/@blossm/gcp-project-contract/index.js",
+      `${body}
+export const serviceNetwork = { redis: { consumers: [process.env.HOME, String(process.env.BLOSSM_AMBIENT)] } };
+export const gateways = [];
+`,
+    );
+  try {
+    process.env.BLOSSM_AMBIENT = "leaked";
+    contract("");
+    assert.deepEqual(contractSays(box), {
+      consumers: [box.env.HOME, "undefined"],
+      gateways: [],
+    });
+    contract(
+      'import dns from "node:dns";\ntry { dns.lookup("x.test", () => {}); } catch {}',
+    );
+    assert.throws(
+      () => contractSays(box),
+      /reading the installed project contract/,
+    );
+  } finally {
+    delete process.env.BLOSSM_AMBIENT;
+    rmSync(top, { recursive: true, force: true });
+  }
+});
+
+test("project check and setup must show they read the project", () => {
+  const read = {
+    project: "p-test",
+    asked: ["projects describe p-test --project=p-test"],
+    wrong: [],
+  };
+  const rows = "MISSING  the project  not attached\n\n";
+  assert.deepEqual(
+    judgeProjectRun("check", { status: 1, stdout: `${rows}NOT READY\n` }, read),
+    [],
+  );
+  assert.deepEqual(
+    judgeProjectRun(
+      "setup --plan",
+      {
+        status: 1,
+        stdout: `${rows}Nothing is changed while these are not READY: the project.\n`,
+      },
+      read,
+    ),
+    [],
+  );
+  // A crash before the project is read: status 1 and nothing else.
+  assert.deepEqual(
+    judgeProjectRun("check", { status: 1, stdout: "" }, { ...read, asked: [] }),
+    [
+      "project check gave no verdict",
+      "project check gave no rows",
+      "project check read nothing of the project",
+    ],
+  );
+  // And what it finds fails the run.
+  assert.deepEqual(
+    failures({ kinds: {}, project: ["core: project check gave no verdict"] }),
+    ["project: core: project check gave no verdict"],
   );
 });

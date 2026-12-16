@@ -1,11 +1,12 @@
 // The start of a module, run with `node --input-type=module -e`, that
-// refuses every outbound network call and counts each attempt. Each refusal
-// is an error of its own, kept in `refusals`, so an error can be told apart
-// from it.
+// refuses every outbound network call, name lookups included, and counts
+// each attempt. Each refusal is an error of its own, kept in `refusals`, so
+// an error can be told apart from it.
 export const denyNetwork = `
 import assert from "node:assert/strict";
 import net from "node:net";
 import dgram from "node:dgram";
+import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
@@ -18,6 +19,16 @@ const denyNetwork = () => {
   throw refusal;
 };
 net.Socket.prototype.connect = denyNetwork;
+// Name lookups too, by callback, promise or a resolver of their own.
+for (const api of [
+  dns,
+  dns.promises,
+  dns.Resolver.prototype,
+  dns.promises.Resolver.prototype,
+])
+  for (const name of Object.getOwnPropertyNames(api))
+    if (/^(lookup|resolve|reverse)/.test(name) && typeof api[name] == "function")
+      api[name] = denyNetwork;
 dgram.Socket.prototype.send = denyNetwork;
 http.request = https.request = denyNetwork;
 globalThis.fetch = denyNetwork;

@@ -36,6 +36,7 @@ import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import * as acorn from "acorn";
 import yaml from "yaml";
 import { denyNetwork } from "./import_only.js";
 
@@ -52,9 +53,9 @@ const sha512 = (file) =>
   `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
 
 // The ten kinds as the CLI names them. Each is generated from the template
-// `blossm <kind> init` scaffolds, under services/gate/. The starters
-// `blossm init` writes come from templates of their own, and are generated
-// too: these are where the satellite's are.
+// `blossm <kind> init` scaffolds; every procedure the satellite's
+// `blossm init` writes is generated from its own starter template; and both
+// stores are generated on MongoDB as well as PostgreSQL.
 export const kinds = [
   "command",
   "fact",
@@ -67,13 +68,31 @@ export const kinds = [
   "event-store",
   "view-store",
 ];
-const starters = {
-  command: "services/animals/domains/bird/commands/chirp",
-  projection: "views/stores/dashboard/projection",
-  "command-gateway": "services/animals/domains/bird/command_gateway",
-  "view-gateway": "views/view_gateway",
-  "event-store": "services/animals/domains/bird/event_store",
-  "view-store": "views/stores/dashboard/view_store",
+// The whole matrix, as exact sets: a contract or init that loses or swaps a
+// member fails here, and the gate is changed with it on purpose. The Redis
+// consumers and gateways are still read from the installed contract.
+export const expectedMatrix = {
+  scaffolds: [...kinds].sort(),
+  starters: [
+    "command",
+    "command-gateway",
+    "command-gateway",
+    "command-gateway",
+    "event-store",
+    "projection",
+    "view-gateway",
+    "view-store",
+  ],
+  mongodb: ["event-store", "view-store"],
+  consumers: [
+    "command",
+    "command-gateway",
+    "fact",
+    "fact-gateway",
+    "projection",
+    "view-gateway",
+  ],
+  gateways: ["command-gateway", "fact-gateway", "view-gateway"],
 };
 
 // How many outbound connections a build's start attempts as it is
@@ -87,7 +106,13 @@ export const expectedRefusals = {
   "event-store starter": 1,
   "view-store scaffold": 1,
   "view-store starter": 1,
+  "event-store mongodb": 1,
+  "view-store mongodb": 1,
 };
+
+// A build's label is its kind and how it was made, then for a starter
+// where init wrote it; the count is recorded by the first two.
+const recorded = (label) => label.split(" ").slice(0, 2).join(" ");
 
 // The package a bare specifier names.
 export const packageOf = (specifier) =>
@@ -101,63 +126,139 @@ const builtin = (specifier) =>
 const bare = (specifier) =>
   !/^(\.|\/|#|[a-z]+:)/.test(specifier) && !builtin(specifier);
 
-// The specifiers a module names: each literal, and both targets of an
-// import that chooses between two literals, as a store chooses its local or
-// cloud clients. Both are judged, whichever one a run would load.
-// ponytail: regular expressions, not a parser; an import inside a comment
-// is caught as named. A parser if that ever hides a missing file.
-const ternary =
-  /\bimport\s*\(\s*[^?,()]*\?\s*["']([^"'\n]+)["']\s*:\s*["']([^"'\n]+)["']\s*\)/g;
-const specifierPatterns = [
-  /\bimport\s*(?:[\w*${}\s,]+?\s*from\s*)?["']([^"'\n]+)["']/g,
-  /\bexport\s*(?:\*(?:\s*as\s+\w+)?|\{[^}]*\})\s*from\s*["']([^"'\n]+)["']/g,
-  /\bimport\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
-  ternary,
-  /\brequire\s*\(\s*["']([^"'\n]+)["']\s*\)/g,
-];
-export const specifiers = (source) => [
-  ...new Set(
-    specifierPatterns.flatMap((pattern) =>
-      [...source.matchAll(pattern)].flatMap((match) =>
-        match.slice(1).filter(Boolean),
-      ),
-    ),
-  ),
-];
-// A procedure's optional files, each named by a literal
-// `new URL("./<file>", import.meta.url)`: judged where present, since an
-// absent one is a hook the procedure does not use.
-export const optionalFiles = (source) => [
-  ...new Set(
-    [
-      ...source.matchAll(
-        /\bnew URL\(\s*["']([^"'\n]+\.js)["']\s*,\s*import\.meta\.url\s*\)/g,
-      ),
-    ].map(([, file]) => file),
-  ),
-];
+// Every node of a syntax tree, depth first.
+function* nodes(node) {
+  if (!node || typeof node.type != "string") return;
+  yield node;
+  for (const value of Object.values(node))
+    for (const child of Array.isArray(value) ? value : [value])
+      if (child && typeof child.type == "string") yield* nodes(child);
+}
+const literal = (node) =>
+  node?.type == "Literal" && typeof node.value == "string"
+    ? node.value
+    : node?.type == "TemplateLiteral" && node.expressions.length == 0
+      ? node.quasis[0].value.cooked
+      : null;
+// `new URL("<literal>", import.meta.url)`, by its literal.
+const metaUrl = (node) =>
+  node?.type == "MemberExpression" &&
+  node.object.type == "MetaProperty" &&
+  node.object.meta.name == "import" &&
+  node.property.name == "url";
+const urlLiteral = (node) =>
+  node?.type == "NewExpression" &&
+  node.callee.type == "Identifier" &&
+  node.callee.name == "URL" &&
+  metaUrl(node.arguments[1])
+    ? literal(node.arguments[0])
+    : null;
 
-// The imports whose target no literal names, which nothing here can judge:
-// each fails the gate until it is written as one of the forms above. The
-// two that load an optional file are judged through the literal URL that
-// names it: the shared loader, given it by every caller, and a test that
-// names its own.
-const optionalLoader = (file, source, argument) =>
-  (basename(file) == "optional_import.js" && argument == "url") ||
-  (argument == "filename.href" &&
-    /\bconst filename = new URL\(\s*["'][^"'\n]+["']\s*,\s*import\.meta\.url\s*\)/.test(
-      source,
-    ));
-export const computed = (source, file = "") => {
-  const chosen = new Set(
-    [...source.matchAll(ternary)].map(({ index }) => index),
+// What a module imports, read from its syntax: comments are not imports.
+// `specifiers` are its literal targets; `branches` both targets of an
+// import that chooses between two literals, as a store chooses its local or
+// cloud clients, each judged and imported whichever a run would load;
+// `optional` the files it names as `new URL("./<file>.js",
+// import.meta.url)`, judged where present, since an absent one is a hook
+// the procedure does not use. Any other import whose target no literal
+// names is `computed`, and fails the gate. Two load an optional file and
+// are judged through its literal URL instead: the shared `optional_import.js`
+// loader, whose every caller must hand it such a URL, and a test that
+// imports `filename.href` where `filename` is one. `syntax` is the error a
+// module that does not parse gives.
+export const analyze = (source, file = "") => {
+  let tree;
+  try {
+    tree = acorn.parse(source, {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      allowHashBang: true,
+    });
+  } catch (error) {
+    return {
+      specifiers: [],
+      branches: [],
+      optional: [],
+      computed: [],
+      syntax: error.message,
+    };
+  }
+  const all = [...nodes(tree)];
+  const text = (node) => source.slice(node.start, node.end);
+  const specifiers = new Set();
+  const branches = new Set();
+  const optional = new Set();
+  const computed = [];
+  const loaders = new Set(
+    all
+      .filter(
+        (node) =>
+          node.type == "ImportDeclaration" &&
+          /(^|\/)optional_import\.js$/.test(node.source.value),
+      )
+      .flatMap((node) => node.specifiers)
+      .filter(({ type }) => type == "ImportDefaultSpecifier")
+      .map(({ local }) => local.name),
   );
-  return [...source.matchAll(/\bimport\s*\(\s*(?!["'])([^)]*)\)/g)]
-    .filter(({ index }) => !chosen.has(index))
-    .filter(([, argument]) => !optionalLoader(file, source, argument.trim()))
-    .map(({ index }) =>
-      source.slice(index, source.indexOf("\n", index)).trim(),
-    );
+  const filenameIsUrl = all.some(
+    (node) =>
+      node.type == "VariableDeclarator" &&
+      node.id.name == "filename" &&
+      urlLiteral(node.init) != null,
+  );
+  for (const node of all) {
+    if (
+      ["ImportDeclaration", "ExportAllDeclaration"].includes(node.type) ||
+      (node.type == "ExportNamedDeclaration" && node.source)
+    )
+      specifiers.add(node.source.value);
+    else if (node.type == "ImportExpression") {
+      const target = literal(node.source);
+      const { test, consequent, alternate } = node.source;
+      if (target != null) specifiers.add(target);
+      else if (
+        node.source.type == "ConditionalExpression" &&
+        test &&
+        literal(consequent) != null &&
+        literal(alternate) != null
+      )
+        for (const branch of [literal(consequent), literal(alternate)]) {
+          specifiers.add(branch);
+          branches.add(branch);
+        }
+      else if (
+        !(
+          basename(file) == "optional_import.js" &&
+          node.source.type == "Identifier" &&
+          node.source.name == "url"
+        ) &&
+        !(filenameIsUrl && text(node.source) == "filename.href")
+      )
+        computed.push(text(node));
+    } else if (
+      node.type == "CallExpression" &&
+      node.callee.type == "Identifier" &&
+      node.callee.name == "require"
+    ) {
+      const target = literal(node.arguments[0]);
+      if (target != null) specifiers.add(target);
+      else computed.push(text(node));
+    } else if (
+      node.type == "CallExpression" &&
+      node.callee.type == "Identifier" &&
+      loaders.has(node.callee.name) &&
+      urlLiteral(node.arguments[0]) == null
+    )
+      computed.push(text(node));
+    else if (urlLiteral(node)?.endsWith(".js")) optional.add(urlLiteral(node));
+  }
+  return {
+    specifiers: [...specifiers],
+    branches: [...branches],
+    optional: [...optional],
+    computed,
+    syntax: null,
+  };
 };
 
 // The manifest that owns a file: the nearest one with a name, or the build
@@ -198,12 +299,16 @@ const resolveGraph = (top) => {
   const queue = [...generated];
   const seen = new Set(queue);
   const edges = [];
+  const branches = new Set();
   while (queue.length) {
     const file = queue.shift();
-    const source = readFileSync(file, "utf8");
-    for (const call of computed(source, file))
-      edges.push({ file, computed: call });
-    for (const optional of optionalFiles(source)) {
+    const found = analyze(readFileSync(file, "utf8"), file);
+    if (found.syntax) edges.push({ file, syntax: found.syntax });
+    for (const call of found.computed) edges.push({ file, computed: call });
+    for (const branch of found.branches)
+      if (!file.includes(`${sep}node_modules${sep}`))
+        branches.add(fileURLToPath(new URL(branch, pathToFileURL(file))));
+    for (const optional of found.optional) {
       const resolved = fileURLToPath(new URL(optional, pathToFileURL(file)));
       if (!existsSync(resolved)) continue;
       edges.push({ file, specifier: optional, resolved, error: null });
@@ -212,7 +317,7 @@ const resolveGraph = (top) => {
         queue.push(resolved);
       }
     }
-    for (const specifier of specifiers(source)) {
+    for (const specifier of found.specifiers) {
       if (builtin(specifier)) continue;
       let resolved = null;
       let error = null;
@@ -249,8 +354,8 @@ const resolveGraph = (top) => {
     .map((file) => join(top, file))
     .filter((file) => !seen.has(file))
     .flatMap((file) =>
-      specifiers(readFileSync(file, "utf8"))
-        .filter((specifier) => !builtin(specifier))
+      analyze(readFileSync(file, "utf8"), file)
+        .specifiers.filter((specifier) => !builtin(specifier))
         .filter((specifier) => {
           try {
             return !existsSync(
@@ -264,7 +369,12 @@ const resolveGraph = (top) => {
         })
         .map((specifier) => `${relative(top, file)}: ${specifier}`),
     );
-  return { roots: generated.length, edges, unused };
+  return {
+    roots: generated.length,
+    edges,
+    unused,
+    branches: [...branches].filter(existsSync),
+  };
 };
 
 // What is wrong with a build, from its resolved graph: what does not
@@ -278,8 +388,13 @@ export const judgeGraph = (top, { edges }) => {
   const outside = [];
   const unjudged = [];
   const reached = new Map();
-  for (const { file, specifier, resolved, error, computed } of edges) {
+  const unparsed = [];
+  for (const { file, specifier, resolved, error, computed, syntax } of edges) {
     const at = relative(top, file);
+    if (syntax) {
+      unparsed.push(`${at}: ${syntax}`);
+      continue;
+    }
     if (computed) {
       unjudged.push(`${at}: ${computed}`);
       continue;
@@ -310,6 +425,7 @@ export const judgeGraph = (top, { edges }) => {
     undeclared: [...new Set(undeclared)].sort(),
     outside: [...new Set(outside)].sort(),
     unjudged: [...new Set(unjudged)].sort(),
+    unparsed: [...new Set(unparsed)].sort(),
     reached: Object.fromEntries([...reached].sort()),
   };
 };
@@ -317,14 +433,18 @@ export const judgeGraph = (top, { edges }) => {
 // A generated service starts as it is imported, and a start may reach for
 // its database or the metadata server: each attempt is refused and counted.
 // The import proves its whole module graph loads; an error that is not a
-// refused connection fails it. A start left waiting on a refused connection
-// ends with its top-level await unsettled, which is no failure of the
-// graph.
+// refused connection fails it, as does an aggregate holding anything else.
+// A start left waiting on a refused connection ends with its top-level
+// await unsettled, which is no failure of the graph. Each branch a choosing
+// import could take is imported after the entrypoint, whichever the run
+// took.
 const importBuild = `${denyNetwork}
 const isRefusal = (error) =>
   refusals.has(error) ||
-  refusals.has(error?.cause) ||
-  (error?.errors ?? []).some((each) => refusals.has(each));
+  (error?.cause !== undefined && isRefusal(error.cause)) ||
+  (Array.isArray(error?.errors) &&
+    error.errors.length > 0 &&
+    error.errors.every(isRefusal));
 const refused = (error) => {
   if (!isRefusal(error)) {
     console.error(error);
@@ -341,6 +461,7 @@ process.on("exit", (code) => {
 try {
   const entry = await import(process.argv[1]);
   assert(Object.keys(entry).length > 0, "The entrypoint exports nothing.");
+  for (const branch of process.argv.slice(2)) await import(branch);
 } catch (error) {
   refused(error);
 }
@@ -367,6 +488,7 @@ export const inspectBuild = (given, env, local) => {
       "-e",
       importBuild,
       pathToFileURL(join(top, readJson(join(top, "package.json")).main)).href,
+      ...graph.branches.map((branch) => pathToFileURL(branch).href),
     ],
     {
       cwd: top,
@@ -695,6 +817,28 @@ const initProfiles = async (box, consumer) => {
   return { stand, profiles: results };
 };
 
+// What a project check or setup --plan against a project as its owner
+// hands it over must show: it is not ready, says so with its verdict below
+// its rows, and read the project, asking the stand-in nothing it does not
+// know. A command that crashes before reading shows none of that.
+const verdicts = {
+  check: /^NOT READY$/m,
+  "setup --plan": /^Nothing is changed while these are not READY: /m,
+};
+export const judgeProjectRun = (what, result, { project, asked, wrong }) => {
+  const found = [];
+  if (result.status != 1) found.push(`project ${what} exited ${result.status}`);
+  if (!verdicts[what].test(result.stdout))
+    found.push(`project ${what} gave no verdict`);
+  if (!/^(READY|MISSING|DRIFT|UNKNOWN|EXTERNAL) {2}\S/m.test(result.stdout))
+    found.push(`project ${what} gave no rows`);
+  if (!asked.some((line) => line.includes(`--project=${project}`)))
+    found.push(`project ${what} read nothing of the project`);
+  if (wrong.length)
+    found.push(`project ${what} asked the stand-in what it does not know`);
+  return found;
+};
+
 // Project check and setup --plan for each profile, against the stand-in
 // project as its owner hands it over; neither may change it.
 const checkAndPlan = (box, consumer, stand, results) => {
@@ -706,51 +850,56 @@ const checkAndPlan = (box, consumer, stand, results) => {
     ...["-e", "development", "--account", stand.OPERATOR],
     ...["--parent", stand.PARENT, "--billing-account", stand.BILLING],
   ];
+  const lines = (file) =>
+    readFileSync(file, "utf8").split("\n").filter(Boolean);
+  const found = [];
   for (const kind of Object.keys(results)) {
     const cwd = join(box.at.workspaces, kind);
-    const target = ["--for", starters["event-store"]];
+    const target = ["--for", "services/animals/domains/bird/event_store"];
     const before = readFileSync(box.env.STAND_IN_STATE, "utf8");
-    const check = blossm(box, consumer.bin, cwd, [
-      "project",
-      "check",
-      ...target,
-      ...named,
-    ]);
-    const plan = blossm(box, consumer.bin, cwd, [
-      ...["project", "setup", ...target, ...named],
-      ...["--project", stand.P, "--plan"],
-    ]);
-    for (const [what, result] of [
-      ["check", check],
-      ["setup --plan", plan],
+    for (const [what, args] of [
+      ["check", ["project", "check", ...target, ...named]],
+      [
+        "setup --plan",
+        [
+          "project",
+          "setup",
+          ...target,
+          ...named,
+          "--project",
+          stand.P,
+          "--plan",
+        ],
+      ],
     ]) {
-      // A project as its owner hands it over is not ready, and says so.
-      assert.equal(
-        result.status,
-        1,
-        `${kind}: project ${what} exited ${result.status}:\n${result.stdout}\n${result.stderr}`,
+      const asked = lines(box.env.STAND_IN_ASKED).length;
+      const wrong = lines(box.env.STAND_IN_WRONG).length;
+      const result = blossm(box, consumer.bin, cwd, args);
+      found.push(
+        ...judgeProjectRun(what, result, {
+          project: stand.P,
+          asked: lines(box.env.STAND_IN_ASKED).slice(asked),
+          wrong: lines(box.env.STAND_IN_WRONG).slice(wrong),
+        }).map((line) => `${kind}: ${line}`),
       );
-      assert.equal(
-        readFileSync(box.env.STAND_IN_WRONG, "utf8"),
-        "",
-        `${kind}: project ${what} asked the stand-in what it does not know`,
-      );
+      results[kind][what] = {
+        status: result.status,
+        said: result.stdout.trim().split("\n").at(-1),
+      };
     }
-    assert.equal(
-      readFileSync(box.env.STAND_IN_STATE, "utf8"),
-      before,
-      `${kind}: a read changed the project`,
-    );
-    Object.assign(results[kind], {
-      check: check.status,
-      plan: plan.status,
-    });
+    if (readFileSync(box.env.STAND_IN_STATE, "utf8") != before)
+      found.push(`${kind}: a read changed the project`);
   }
+  return found;
 };
 
-// Fills in what init leaves for the operator in the satellite, and
-// scaffolds every kind: the builds to generate.
-const prepareSatellite = (box, consumer, stand) => {
+// Fills in what init leaves for the operator in the satellite, and gives
+// the builds to generate: every procedure init wrote there; every kind
+// scaffolded into a workspace of its own under the same config.yaml, since
+// beside the starters two event stores would answer for one domain; and
+// both stores scaffolded again under a config.yaml that keeps them on
+// MongoDB.
+const prepareBuilds = (box, consumer, stand) => {
   const dir = join(box.at.workspaces, "satellite");
   const file = join(dir, "config.yaml");
   const filled = readFileSync(file, "utf8")
@@ -762,108 +911,166 @@ const prepareSatellite = (box, consumer, stand) => {
     "The satellite's two placeholders were not filled.",
   );
   writeFileSync(file, filled);
-  // The scaffolds in a workspace of their own, under the same config.yaml:
-  // beside the starters, two event stores would answer for one domain.
-  const gate = join(box.at.workspaces, "scaffolds/services/gate");
-  mkdirSync(gate, { recursive: true });
-  cpSync(file, join(box.at.workspaces, "scaffolds/config.yaml"));
-  const builds = [];
-  for (const kind of kinds) {
-    const name = kind.replace("-", "_");
-    ok(
-      blossm(box, consumer.bin, gate, [kind, "init", name]),
-      `blossm ${kind} init`,
-    );
-    builds.push({ label: `${kind} scaffold`, kind, at: join(gate, name) });
+  const builds = readdirSync(dir, { recursive: true })
+    .filter((at) => basename(at) == "blossm.yaml")
+    .map((at) => dirname(at))
+    .sort()
+    .map((at) => {
+      const { procedure } = yaml.parse(
+        readFileSync(join(dir, at, "blossm.yaml"), "utf8"),
+      );
+      return {
+        label: `${procedure} starter ${at}`,
+        kind: procedure,
+        at: join(dir, at),
+      };
+    });
+  const mongodb = yaml.parse(filled);
+  mongodb.defaults = {
+    ...mongodb.defaults,
+    eventStore: "mongodb",
+    viewStore: "mongodb",
+  };
+  for (const store of ["eventStore", "viewStore"])
+    mongodb.vendors[store] = {
+      mongodb: {
+        users: { development: "blossm" },
+        hosts: { development: "mongo.example.test" },
+        protocol: "mongodb+srv",
+      },
+    };
+  for (const [workspace, config, scaffolded, suffix] of [
+    ["scaffolds", filled, kinds, "scaffold"],
+    [
+      "mongodb",
+      yaml.stringify(mongodb),
+      ["event-store", "view-store"],
+      "mongodb",
+    ],
+  ]) {
+    const gate = join(box.at.workspaces, workspace, "services/gate");
+    mkdirSync(gate, { recursive: true });
+    writeFileSync(join(box.at.workspaces, workspace, "config.yaml"), config);
+    for (const kind of scaffolded) {
+      const name = kind.replace("-", "_");
+      ok(
+        blossm(box, consumer.bin, gate, [kind, "init", name]),
+        `blossm ${kind} init`,
+      );
+      builds.push({ label: `${kind} ${suffix}`, kind, at: join(gate, name) });
+    }
   }
-  for (const [kind, at] of Object.entries(starters))
-    builds.push({ label: `${kind} starter`, kind, at: join(dir, at) });
   return builds;
 };
 
 // Generates each kind through the deploy dry run, installs it as its build
 // does and inspects it.
+// What the installed contract says, read in the sandbox with the network
+// denied, as every installed module is run.
+export const contractSays = (box) => {
+  const contract = pathToFileURL(
+    join(box.at.consumer, "node_modules/@blossm/gcp-project-contract/index.js"),
+  ).href;
+  const said = ok(
+    run(
+      node,
+      [
+        "--input-type=module",
+        "-e",
+        `${denyNetwork}
+const { serviceNetwork, gateways } = await import(process.argv[1]);
+assert.equal(connections, 0);
+console.log(JSON.stringify({ consumers: serviceNetwork.redis.consumers, gateways }));`,
+        contract,
+      ],
+      { cwd: box.at.consumer, env: box.env },
+    ),
+    "reading the installed project contract",
+  );
+  return JSON.parse(said.stdout);
+};
+
 const generate = (box, consumer, builds, overrides) => {
-  const contract = join(
-    box.at.consumer,
-    "node_modules/@blossm/gcp-project-contract/index.js",
-  );
-  return import(pathToFileURL(contract).href).then(
-    ({ serviceNetwork, gateways }) => {
-      const results = {};
-      for (const { label, kind, at } of builds) {
-        const capture = join(box.top, "capture", label);
-        const result = blossm(
-          box,
-          consumer.bin,
-          at,
-          [kind, "deploy", "--dry-run"],
-          { BUILD_CAPTURE: capture },
-        );
-        ok(result, `blossm ${kind} deploy --dry-run (${label})`);
-        assert(existsSync(join(capture, "build.yaml")), `${label}: no build`);
-        const files = readdirSync(capture, { recursive: true }).filter((file) =>
-          statSync(join(capture, file)).isFile(),
-        ).length;
-        // In a directory with no node_modules above it, as a build has.
-        const top = join(box.at.builds, label.replace(" ", "-"));
-        cpSync(capture, top, { recursive: true });
-        for (let dir = dirname(top); dir != dirname(dir); dir = dirname(dir))
-          assert(
-            !existsSync(join(dir, "node_modules")),
-            `${dir} holds node_modules`,
-          );
-        if (overrides) {
-          const manifest = join(top, "package.json");
-          writeFileSync(
-            manifest,
-            JSON.stringify({
-              ...readJson(manifest),
-              resolutions: overrides,
-            }),
-          );
-        }
-        // The build's own first step: Yarn, with exactly its arguments.
-        const [install] = yaml
-          .parse(readFileSync(join(top, "build.yaml"), "utf8"))
-          .steps.filter(({ entrypoint }) => entrypoint == "yarn");
-        assert.equal(install?.args[0], "install", `${label}: no Yarn install`);
-        const { args } = install;
-        yarn(box, args, top);
-        // The environment the build's own compose file runs it with.
-        const local = yaml.parse(
-          readFileSync(join(top, "docker-compose.yaml"), "utf8"),
-        ).services.main.environment;
-        const report = inspectBuild(top, box.env, local);
-        const locked = lockedBlossm(join(top, "yarn.lock"));
-        const needs = [
-          ...(serviceNetwork.redis.consumers.includes(kind)
-            ? [
-                "@blossm/node-external-token",
-                "@blossm/connection-token",
-                "@blossm/redis",
-              ]
-            : []),
-          ...(gateways.includes(kind) ? ["@blossm/permissions-lookup"] : []),
-        ];
-        results[label] = {
-          files,
-          ...report,
-          locked,
-          needs: Object.fromEntries(
-            needs.map((name) => [name, report.reached[name] ?? "MISSING"]),
-          ),
-        };
-      }
-      const matrix = {
-        kinds: new Set(builds.map(({ kind }) => kind)).size,
-        builds: builds.length,
-        consumers: serviceNetwork.redis.consumers,
-        gateways,
-      };
-      return { results, matrix };
-    },
-  );
+  const { consumers, gateways } = contractSays(box);
+  const results = {};
+  for (const { label, kind, at } of builds) {
+    const name = label.replaceAll(/[ /]/g, "-");
+    const capture = join(box.top, "capture", name);
+    const result = blossm(
+      box,
+      consumer.bin,
+      at,
+      [kind, "deploy", "--dry-run"],
+      { BUILD_CAPTURE: capture },
+    );
+    ok(result, `blossm ${kind} deploy --dry-run (${label})`);
+    assert(existsSync(join(capture, "build.yaml")), `${label}: no build`);
+    const files = readdirSync(capture, { recursive: true }).filter((file) =>
+      statSync(join(capture, file)).isFile(),
+    ).length;
+    // In a directory with no node_modules above it, as a build has.
+    const top = join(box.at.builds, name);
+    cpSync(capture, top, { recursive: true });
+    for (let dir = dirname(top); dir != dirname(dir); dir = dirname(dir))
+      assert(
+        !existsSync(join(dir, "node_modules")),
+        `${dir} holds node_modules`,
+      );
+    if (overrides) {
+      const manifest = join(top, "package.json");
+      writeFileSync(
+        manifest,
+        JSON.stringify({
+          ...readJson(manifest),
+          resolutions: overrides,
+        }),
+      );
+    }
+    // The build's own first step: Yarn, with exactly its arguments.
+    const [install] = yaml
+      .parse(readFileSync(join(top, "build.yaml"), "utf8"))
+      .steps.filter(({ entrypoint }) => entrypoint == "yarn");
+    assert.equal(install?.args[0], "install", `${label}: no Yarn install`);
+    const { args } = install;
+    yarn(box, args, top);
+    // The environment the build's own compose file runs it with.
+    const local = yaml.parse(
+      readFileSync(join(top, "docker-compose.yaml"), "utf8"),
+    ).services.main.environment;
+    const report = inspectBuild(top, box.env, local);
+    const locked = lockedBlossm(join(top, "yarn.lock"));
+    const needs = [
+      ...(consumers.includes(kind)
+        ? [
+            "@blossm/node-external-token",
+            "@blossm/connection-token",
+            "@blossm/redis",
+          ]
+        : []),
+      ...(gateways.includes(kind) ? ["@blossm/permissions-lookup"] : []),
+    ];
+    results[label] = {
+      files,
+      ...report,
+      locked,
+      needs: Object.fromEntries(
+        needs.map((name) => [name, report.reached[name] ?? "MISSING"]),
+      ),
+    };
+  }
+  const of = (suffix) =>
+    builds
+      .filter(({ label }) => label.split(" ")[1] == suffix)
+      .map(({ kind }) => kind)
+      .sort();
+  const matrix = {
+    scaffolds: of("scaffold"),
+    starters: of("starter"),
+    mongodb: of("mongodb"),
+    consumers: [...consumers].sort(),
+    gateways: [...gateways].sort(),
+  };
+  return { results, matrix };
 };
 
 // Where a locked @blossm package came from, against what the run allows:
@@ -894,32 +1101,53 @@ export const provenance = (label, { name, version, resolved }, run) => {
 // provenance is held to and the size of the matrix.
 export const failures = (report, expected = expectedRefusals) => {
   const found = [];
-  for (const { name, integrity } of report.archives ?? [])
-    if (integrity != "match")
-      found.push(`${name}: archive integrity ${integrity}`);
-  if (report.matrix) {
-    const { matrix } = report;
-    for (const [what, size, wanted] of [
-      ["kinds", matrix.kinds, 10],
-      ["builds", matrix.builds, 16],
-      ["Redis consumers", matrix.consumers.length, 6],
-      ["gateways", matrix.gateways.length, 3],
-    ])
-      if (size != wanted) found.push(`matrix: ${size} ${what}, not ${wanted}`);
-    for (const kind of [...matrix.consumers, ...matrix.gateways])
-      if (!kinds.includes(kind))
-        found.push(`matrix: ${kind} is not a kind generated`);
+  for (const { name, integrity, published } of report.archives ?? [])
+    if (published !== undefined && integrity != published)
+      found.push(
+        `${name}: archive integrity ${integrity}, not the published ${published}`,
+      );
+  // In registry mode the CLI the consumer installed is the published
+  // archive: fetched from the registry, with the integrity it publishes.
+  if (report.mode == "registry") {
+    const { published } = report;
+    const cli = report.consumer?.locked.find(
+      ({ name }) => name == "@blossm/cli",
+    );
+    if (!/^https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\//.test(cli?.resolved))
+      found.push(
+        `consumer: @blossm/cli is not from the registry but ${cli?.resolved ?? "missing"}`,
+      );
+    if (cli && cli.integrity != published)
+      found.push(
+        `consumer: @blossm/cli locked with ${cli.integrity}, not the published ${published}`,
+      );
   }
+  if (report.matrix) {
+    for (const [what, wanted] of Object.entries(expectedMatrix)) {
+      const had = report.matrix[what] ?? [];
+      if (JSON.stringify(had) != JSON.stringify(wanted))
+        found.push(
+          `matrix: ${what} are ${had.join(", ") || "none"}, not ${wanted.join(", ")}`,
+        );
+    }
+  }
+  for (const line of report.project ?? []) found.push(`project: ${line}`);
   for (const entry of report.consumer?.locked ?? [])
     found.push(...provenance("consumer", entry, report));
   for (const [label, build] of Object.entries(report.kinds)) {
-    for (const key of ["unresolved", "undeclared", "outside", "unjudged"])
+    for (const key of [
+      "unresolved",
+      "undeclared",
+      "outside",
+      "unjudged",
+      "unparsed",
+    ])
       for (const item of build[key]) found.push(`${label}: ${key} ${item}`);
     if (build.imported != "pass")
       found.push(`${label}: import ${build.imported}`);
-    else if (build.refused != (expected[label] ?? 0))
+    else if (build.refused != (expected[recorded(label)] ?? 0))
       found.push(
-        `${label}: its start reached for the network ${build.refused} times, not the ${expected[label] ?? 0} recorded`,
+        `${label}: its start reached for the network ${build.refused} times, not the ${expected[recorded(label)] ?? 0} recorded`,
       );
     for (const [name, version] of Object.entries(build.needs))
       if (version == "MISSING") found.push(`${label}: ${name} not reached`);
@@ -968,10 +1196,8 @@ const check = async (mode, { version, report: reportFile }) => {
           name: cliPack.name,
           version: cliPack.version,
           files: cliPack.entryCount,
-          integrity:
-            sha512(join(box.at.archives, cliPack.filename)) == published
-              ? "match"
-              : "MISMATCH",
+          integrity: sha512(join(box.at.archives, cliPack.filename)),
+          published,
         },
       ];
       cliSpec = version;
@@ -992,25 +1218,19 @@ const check = async (mode, { version, report: reportFile }) => {
       cliSpec = `file:${candidates.find(({ name }) => name == "@blossm/cli").file}`;
       overrides = resolutions(candidates);
       packed = candidates.map(({ file }) => file);
-      archives = candidates.map(({ name, version, files }) => ({
+      archives = candidates.map(({ name, version, files, integrity }) => ({
         name,
         version,
         files,
-        integrity: "match",
+        integrity,
       }));
     }
     const consumer = installConsumer(box, cliSpec, overrides);
     const consumerLocked = lockedBlossm(join(box.at.consumer, "yarn.lock"));
-    if (mode == "registry") {
-      const cliLocked = consumerLocked.find(
-        ({ name }) => name == "@blossm/cli",
-      );
-      if (cliLocked?.integrity != published) archives[0].integrity = "MISMATCH";
-    }
     const cli = readJson(join(consumer.installed, "package.json"));
     const { stand, profiles } = await initProfiles(box, consumer);
-    checkAndPlan(box, consumer, stand, profiles);
-    const builds = prepareSatellite(box, consumer, stand);
+    const project = checkAndPlan(box, consumer, stand, profiles);
+    const builds = prepareBuilds(box, consumer, stand);
     const { results: kindsReport, matrix } = await generate(
       box,
       consumer,
@@ -1052,6 +1272,7 @@ const check = async (mode, { version, report: reportFile }) => {
             undeclared: build.undeclared,
             outside: build.outside,
             unjudged: build.unjudged,
+            unparsed: build.unparsed,
             imported: build.imported,
             refused: build.refused,
             locked: build.locked.map(({ name, version, resolved }) => ({
@@ -1066,6 +1287,8 @@ const check = async (mode, { version, report: reportFile }) => {
     const found = failures({
       mode,
       archives,
+      published,
+      project,
       matrix,
       packed,
       versions,
