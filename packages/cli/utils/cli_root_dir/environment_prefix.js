@@ -1,15 +1,19 @@
-// Owns the hostname prefix of each environment. A workspace may replace the
-// historical abbreviations with `environmentPrefixes` in config.yaml.
-const defaults = { sandbox: "snd.", staging: "stg.", development: "dev." };
-
+// Owns the hostname prefix of each environment: what comes before the
+// network in its hostnames, as config.yaml's `environmentPrefixes` says.
+// An environment it gives none is refused; "" is a prefix of none.
 export default (env, config) => {
-  const prefix = config?.environmentPrefixes?.[env] ?? defaults[env] ?? "";
+  const prefixes = config?.environmentPrefixes;
+  if (!prefixes || !Object.hasOwn(prefixes, env))
+    throw new Error(
+      `config.yaml gives ${env} no environmentPrefixes.${env}: write what comes before the network in its hostnames, such as "${env}.", or "" for none.`,
+    );
+  const prefix = prefixes[env];
   if (
     typeof prefix != "string" ||
     !/^(([a-z0-9]([a-z0-9-]*[a-z0-9])?)\.)*$/.test(prefix)
   )
     throw new Error(
-      `environmentPrefixes.${env} must be empty or DNS labels ending with a dot.`
+      `environmentPrefixes.${env} must be empty or DNS labels ending with a dot.`,
     );
   return prefix;
 };

@@ -61,15 +61,24 @@ describe("Cross-network names", () => {
       environmentPrefixes: { development: "development." },
       prefix: "development.",
     },
-    { title: "the default prefix", env: "development", prefix: "dev." },
-    { title: "the default sandbox prefix", env: "sandbox", prefix: "snd." },
-    { title: "production", env: "production", prefix: "" },
+    {
+      title: "a configured sandbox prefix",
+      env: "sandbox",
+      environmentPrefixes: { sandbox: "sandbox." },
+      prefix: "sandbox.",
+    },
+    {
+      title: "production's empty prefix",
+      env: "production",
+      environmentPrefixes: { production: "" },
+      prefix: "",
+    },
   ])
     it(`names the same environment of another network with ${title}`, () => {
       const config = {
         network: "some.network",
         core: { network: "core.network" },
-        ...(environmentPrefixes && { environmentPrefixes }),
+        environmentPrefixes,
         dependencies: {
           "core.network": keys(env),
           "other.network": keys(env),

@@ -19,7 +19,6 @@ import environmentPrefix from "../../utils/cli_root_dir/environment_prefix.js";
 
 const mongoProfile = () => {
   const config = profile({ defaults: { eventStore: "mongodb" } });
-  delete config.environmentPrefixes;
   // What a deployment may leave out. The registry, the build identity and
   // the connector choice stay: no store does without them.
   for (const key of ["ingress", "maxInstances", "minInstances", "cpu"])
@@ -404,7 +403,7 @@ describe("PostgreSQL event-store deployment", function () {
     ])
       assert(args.includes(expected), expected);
     assert(!args.some((arg) => arg.startsWith("--vpc-connector")));
-    assert.equal(variables.NETWORK, "dev.blossm.network");
+    assert.equal(variables.NETWORK, "development.blossm.network");
     assert.equal(variables.MONGODB_DATABASE, "core_session");
     assert.equal(variables.MONGODB_HOST, "mongo.example.test");
     assert(!Object.keys(variables).some((key) => key.startsWith("PG_")));
@@ -825,20 +824,19 @@ describe("Task queue region", () => {
 });
 
 describe("Environment hostname prefixes", () => {
-  it("keeps the historical prefixes by default", () => {
-    for (const [env, prefix] of [
-      ["production", ""],
-      ["sandbox", "snd."],
-      ["staging", "stg."],
-      ["development", "dev."],
-    ]) {
-      assert.equal(environmentPrefix(env), prefix);
-      assert.equal(environmentPrefix(env, {}), prefix);
-      assert.equal(
-        environmentPrefix(env, { environmentPrefixes: { other: "x." } }),
-        prefix,
-      );
-    }
+  it("refuses an environment config.yaml gives no prefix", () => {
+    for (const env of ["production", "sandbox", "staging", "development"])
+      for (const config of [
+        undefined,
+        {},
+        { environmentPrefixes: { other: "x." } },
+      ])
+        assert.throws(
+          () => environmentPrefix(env, config),
+          new RegExp(
+            `^Error: config\\.yaml gives ${env} no environmentPrefixes\\.${env}: write what comes before the network in its hostnames, such as "${env}\\.", or "" for none\\.$`,
+          ),
+        );
   });
   it("uses configured prefixes, including an explicitly empty one", () => {
     const config = {
@@ -851,7 +849,6 @@ describe("Environment hostname prefixes", () => {
     assert.equal(environmentPrefix("development", config), "development.");
     assert.equal(environmentPrefix("staging", config), "");
     assert.equal(environmentPrefix("production", config), "");
-    assert.equal(environmentPrefix("sandbox", config), "snd.");
   });
   it("rejects a prefix that cannot form a hostname", () => {
     for (const prefix of ["development", "dev..", ".dev.", "Dev.", "a/b.", 1])
