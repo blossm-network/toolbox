@@ -3,14 +3,15 @@
 // and every generated build get from them.
 //
 //   node tools/check_archive_consumer.js registry [--version <v>] [--report <file>]
-//   node tools/check_archive_consumer.js candidate [--release-plan <file>] [--report <file>]
+//   node tools/check_archive_consumer.js candidate [--bundle <dir>] [--report <file>]
 //
 // Registry mode fetches the published @blossm/cli (by default the version
 // this checkout's manifest names) and lets Yarn fetch everything else from
 // the registry. Candidate mode packs this checkout's closure with npm and
 // installs the CLI from those archives, then installs every build twice:
 // frozen from its committed lock, each @blossm entry from the registry or,
-// for an unpublished version the release plan names, from its archive; and
+// for an unpublished version of the release bundle, from the bundle's own
+// archive; and
 // over the archives of the whole workspace, which proves the workspace's
 // unversioned changes work together but not the committed locks.
 //
@@ -982,6 +983,36 @@ export const lockedBlossm = (lockfile) =>
 // The consumer an operator would have: the CLI installed outside any
 // workspace with install scripts off, from its archive or, in registry
 // mode, through Yarn's own registry path by its exact version.
+// A bundled package outside the candidates, as its bundled archive alone
+// installs it beside this run's archives (`overrides`): the import graph of
+// a module that imports it is judged as a build's is. Nothing in it is run:
+// such a package can be a program, as the HTTP stand-in is, that needs its
+// own environment to load.
+const inspectArchive = (box, { name, version, file }, overrides, io) => {
+  const top = join(box.top, "bundled", `${name}@${version}`.replace("/", "-"));
+  mkdirSync(top, { recursive: true });
+  writeFileSync(
+    join(top, "package.json"),
+    JSON.stringify({
+      private: true,
+      type: "module",
+      main: "index.js",
+      scripts: {},
+      dependencies: { [name]: `file:${file}` },
+      resolutions: overrides,
+    }),
+  );
+  writeFileSync(join(top, "index.js"), `import ${JSON.stringify(name)};\n`);
+  io.yarn(box, ["install", "--ignore-scripts", "--non-interactive"], top);
+  const installed = join(top, "node_modules", name, "package.json");
+  const inspected = judgeGraph(realpathSync(top), graphOf(top, box.env));
+  return {
+    version: existsSync(installed) ? readJson(installed).version : null,
+    reached: inspected.reached,
+    ...Object.fromEntries(judged.map((key) => [key, inspected[key]])),
+  };
+};
+
 const installConsumer = (box, cli, overrides) => {
   const consumer = box.at.consumer;
   writeFileSync(
@@ -1635,6 +1666,26 @@ export const failures = (report, expected = expectedRefusals) => {
     }
   }
   for (const line of report.project ?? []) found.push(`project: ${line}`);
+  // Every bundle record is gated: as a candidate this checkout packs to its
+  // bytes again, or installed from its own archive and inspected.
+  for (const key of report.bundle ?? [])
+    if (
+      !(report.archives ?? []).some(
+        ({ name, version }) => `${name}@${version}` == key,
+      ) &&
+      !report.bundled?.[key]
+    )
+      found.push(`bundle: no gate covers ${key}`);
+  for (const [key, inspected] of Object.entries(report.bundled ?? {})) {
+    const name = key.slice(0, key.lastIndexOf("@"));
+    if (inspected.version != key.slice(name.length + 1))
+      found.push(`bundled ${key}: installed ${inspected.version}`);
+    if (!inspected.reached?.[name])
+      found.push(`bundled ${key}: ${name} not reached`);
+    for (const what of judged)
+      for (const item of inspected[what] ?? [])
+        found.push(`bundled ${key}: ${what} ${item}`);
+  }
   for (const entry of report.consumer?.locked ?? [])
     found.push(...provenance("consumer", entry, report));
   for (const [lane, builds] of [
@@ -1752,13 +1803,19 @@ const io = {
 
 // One run of the gate, as its report: what it found and every way it
 // failed, under `failures`.
-export const check = async (mode, { version, plan = [] }, given = io) => {
+// `bundle` is a release bundle's directory and records: its versions are
+// the release plan, and its archives those packages' candidates.
+export const check = async (mode, { version, bundle }, given = io) => {
+  const plan = (bundle?.records ?? []).map(
+    ({ name, version }) => `${name}@${version}`,
+  );
   const started = Date.now();
   const box = sandbox();
   try {
     const yarnVersion = given.tools(box);
     const workspace = workspacePackages();
     let cliSpec, overrides, archives, packed, versions, published, candidates;
+    const bundled = {};
     if (mode == "registry") {
       // npm fetches the archive to compare with the registry's integrity;
       // the consumer then gets the CLI through Yarn's own registry path.
@@ -1780,8 +1837,41 @@ export const check = async (mode, { version, plan = [] }, given = io) => {
           : null;
     } else {
       candidates = given.packCandidates(box);
+      // A bundled package is installed from the bundle's bytes, which this
+      // checkout must pack to again.
+      for (const record of bundle?.records ?? []) {
+        const candidate = candidates.find(
+          ({ name, version }) =>
+            name == record.name && version == record.version,
+        );
+        if (!candidate) continue;
+        assert.equal(
+          candidate.integrity,
+          record.integrity,
+          `${record.name}@${record.version}: the bundle's archive is not what this checkout packs`,
+        );
+        candidate.file = join(bundle.dir, record.file);
+      }
       cliSpec = `file:${candidates.find(({ name }) => name == "@blossm/cli").file}`;
       overrides = resolutions(candidates);
+      // Every other bundled package is gated on its own bundled archive.
+      const outside = (bundle?.records ?? [])
+        .filter(
+          (record) =>
+            !candidates.some(
+              ({ name, version }) =>
+                name == record.name && version == record.version,
+            ),
+        )
+        .map((record) => ({ ...record, file: join(bundle.dir, record.file) }));
+      const all = resolutions([...candidates, ...outside]);
+      for (const record of outside)
+        bundled[`${record.name}@${record.version}`] = inspectArchive(
+          box,
+          record,
+          all,
+          given,
+        );
       packed = candidates.map(({ name, file }) => ({ name, file }));
       archives = candidates.map(({ name, version, files, integrity }) => ({
         name,
@@ -1875,6 +1965,7 @@ export const check = async (mode, { version, plan = [] }, given = io) => {
         submitted: asked.filter((line) => line.startsWith("beta builds submit"))
           .length,
       },
+      ...(Object.keys(bundled).length && { bundled }),
       kinds: shown(results.kinds),
       ...(results.overlay && {
         overlay: {
@@ -1886,6 +1977,8 @@ export const check = async (mode, { version, plan = [] }, given = io) => {
     };
     report.failures = failures({
       mode,
+      bundle: plan,
+      bundled,
       archives,
       published,
       project,
@@ -1922,9 +2015,11 @@ if (process.argv[1] && resolve(process.argv[1]) == self) {
     const report = await check(mode, {
       version:
         option("version") ?? readJson(join(cliDir, "package.json")).version,
-      // The exact name@version of each package the release publishes,
-      // from a JSON list; none unless given.
-      plan: option("release-plan") ? readJson(option("release-plan")) : [],
+      // The release bundle the version hook packed; none unless given.
+      bundle: option("bundle") && {
+        dir: resolve(option("bundle")),
+        ...readJson(join(resolve(option("bundle")), "bundle.json")),
+      },
     });
     const text = `${JSON.stringify(report, null, 2)}\n`;
     if (option("report")) writeFileSync(resolve(option("report")), text);
@@ -1937,7 +2032,7 @@ if (process.argv[1] && resolve(process.argv[1]) == self) {
     }
   } else {
     process.stderr.write(
-      "Usage: check_archive_consumer.js registry [--version <v>] [--report <file>] | candidate [--release-plan <file>] [--report <file>]\n",
+      "Usage: check_archive_consumer.js registry [--version <v>] [--report <file>] | candidate [--bundle <dir>] [--report <file>]\n",
     );
     process.exitCode = 64;
   }

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -11,7 +12,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, releaseDir, variants } from "../generated_build_release.js";
+import {
+  check,
+  pack,
+  releaseDir,
+  variants,
+} from "../generated_build_release.js";
+import { sri } from "../registry_stand_in.js";
 
 test("every kind and store has a build variant", () =>
   assert.deepEqual(
@@ -74,5 +81,48 @@ test("--write with another Yarn refuses before writing anything", () => {
     assert.equal(written(), before);
   } finally {
     rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("a release bundle holds each archive's bytes, named, versioned and without gitHead, and is never replaced", () => {
+  const top = mkdtempSync(join(tmpdir(), "release-bundle-"));
+  try {
+    const at = (version) => {
+      const dir = join(top, `pkg-${version}`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "@blossm/bundle-test", version }),
+      );
+      return [{ name: "@blossm/bundle-test", dir }];
+    };
+    const bundle = join(top, "bundle");
+    const records = pack(at("1.0.0"), bundle);
+    assert.deepEqual(
+      records.map(({ name, version, file }) => [name, version, file]),
+      [["@blossm/bundle-test", "1.0.0", "blossm-bundle-test-1.0.0.tgz"]],
+    );
+    assert.equal(
+      records[0].integrity,
+      sri(readFileSync(join(bundle, records[0].file))),
+    );
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(bundle, "bundle.json"), "utf8")).records,
+      records,
+    );
+    // The same archives again keep it; others are refused.
+    assert.deepEqual(
+      pack(
+        at("1.0.0").map((p) => p),
+        bundle,
+      ),
+      records,
+    );
+    assert.throws(
+      () => pack(at("2.0.0"), bundle),
+      /another release's archives/,
+    );
+  } finally {
+    rmSync(top, { recursive: true, force: true });
   }
 });

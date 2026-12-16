@@ -5,3 +5,4 @@ lerna-debug.log
 .nx/
 
 .DS_Store
+.release-bundle/

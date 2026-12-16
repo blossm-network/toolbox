@@ -21,7 +21,7 @@
   },
   "scripts": {
     "preversion": "yarn test",
-    "version": "yarn check:archives:candidate && auto-changelog && git add CHANGELOG.md",
+    "version": "node tools/generated_build_release.js --release && node tools/check_archive_consumer.js candidate --bundle .release-bundle && auto-changelog && git add CHANGELOG.md",
     "postversion": "git push",
     "bootstrap": "yarn install --frozen-lockfile",
     "test": "yarn test:tooling && lerna run test --concurrency 2",
