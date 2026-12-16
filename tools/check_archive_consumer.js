@@ -34,7 +34,15 @@ import {
 } from "node:fs";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  extname,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as acorn from "acorn";
 import yaml from "yaml";
@@ -348,15 +356,16 @@ export const analyze = (source, file = "") => {
         allowed.add(node.source.object);
       else computed.push(text(node));
     } else if (
-      node.type == "CallExpression" &&
-      node.callee.type == "Identifier" &&
-      node.callee.name == "require"
-    ) {
-      const target = literal(node.arguments[0]);
-      if (target != null) specifiers.add(target);
-      else computed.push(text(node));
-    } else if (urlLiteral(node)?.endsWith(".js"))
-      optional.add(urlLiteral(node));
+      (node.type == "CallExpression" &&
+        node.callee.type == "Identifier" &&
+        node.callee.name == "require") ||
+      (node.type == "Identifier" && node.name == "createRequire")
+    )
+      // ponytail: no generated or @blossm module loads with CommonJS, so
+      // none may; resolve require edges with CommonJS conditions if one
+      // ever must.
+      computed.push(text(node));
+    else if (urlLiteral(node)?.endsWith(".js")) optional.add(urlLiteral(node));
   }
   for (const name of loaders) guarded(name);
   if (loaderFile) guarded("url");
@@ -449,12 +458,20 @@ const resolveGraph = (top) => {
         error = "ERR_MODULE_NOT_FOUND";
         resolved = null;
       }
-      edges.push({ file, specifier, resolved, error });
       const inPackage = resolved?.split(`${sep}node_modules${sep}`).at(-1);
-      const walked =
+      const ours =
         resolved &&
-        /\.(m|c)?js$/.test(resolved) &&
         (inPackage == resolved || inPackage.startsWith(`@blossm${sep}`));
+      // ponytail: no generated or @blossm module is extensionless, so none
+      // may be; walk such a module if one ever must be.
+      edges.push({
+        file,
+        specifier,
+        resolved,
+        error,
+        extensionless: ours && !extname(resolved),
+      });
+      const walked = ours && /\.(m|c)?js$/.test(resolved);
       if (walked && !seen.has(resolved)) {
         seen.add(resolved);
         queue.push(resolved);
@@ -506,7 +523,17 @@ export const judgeGraph = (top, { edges }) => {
   const unjudged = [];
   const reached = new Map();
   const unparsed = [];
-  for (const { file, specifier, resolved, error, computed, syntax } of edges) {
+  const unwalkable = [];
+  const misnamed = [];
+  for (const {
+    file,
+    specifier,
+    resolved,
+    error,
+    computed,
+    syntax,
+    extensionless,
+  } of edges) {
     const at = relative(top, file);
     if (syntax) {
       unparsed.push(`${at}: ${syntax}`);
@@ -520,9 +547,19 @@ export const judgeGraph = (top, { edges }) => {
       unresolved.push(`${at}: ${specifier} (${error})`);
       continue;
     }
-    if (!bare(specifier)) continue;
-    const name = packageOf(specifier);
+    if (extensionless) {
+      unwalkable.push(`${at}: ${specifier}`);
+      continue;
+    }
+    // Judged by the package the target belongs to, however the specifier
+    // is spelled: a bare name, a relative path into another package or a
+    // `#` alias.
     const owner = ownerOf(file, top);
+    const target = ownerOf(resolved, top);
+    if (target.dir == owner.dir) continue;
+    const name = target.manifest.name;
+    if (bare(specifier) && packageOf(specifier) != name)
+      misnamed.push(`${at}: ${specifier} is ${name ?? "the build"}`);
     // The generated manifest's declarations are the generator's to prove,
     // by its own tests; here only installed packages are held to theirs.
     if (
@@ -531,11 +568,13 @@ export const judgeGraph = (top, { edges }) => {
       !(name in declared(owner.manifest))
     )
       undeclared.push(`${relative(top, owner.dir)}: ${name}`);
-    if (!name.startsWith("@blossm/")) continue;
-    const dir = ownerOf(resolved, top).dir;
+    if (!name?.startsWith("@blossm/")) continue;
     if (!resolved.startsWith(modules) || realpathSync(resolved) != resolved)
       outside.push(`${name} from ${at}`);
-    else reached.set(name, readJson(join(dir, "package.json")).version);
+    // An installed package is the package its path names.
+    else if (relative(modules, target.dir).split(sep).join("/") != name)
+      misnamed.push(`${relative(top, target.dir)} holds ${name}`);
+    else reached.set(name, target.manifest.version);
   }
   return {
     unresolved: [...new Set(unresolved)].sort(),
@@ -543,6 +582,8 @@ export const judgeGraph = (top, { edges }) => {
     outside: [...new Set(outside)].sort(),
     unjudged: [...new Set(unjudged)].sort(),
     unparsed: [...new Set(unparsed)].sort(),
+    unwalkable: [...new Set(unwalkable)].sort(),
+    misnamed: [...new Set(misnamed)].sort(),
     reached: Object.fromEntries([...reached].sort()),
   };
 };
@@ -551,11 +592,11 @@ export const judgeGraph = (top, { edges }) => {
 // its database or the metadata server: each attempt is refused and counted.
 // The import proves its whole module graph loads; an error that is not a
 // refused connection fails it, as does an aggregate holding anything else.
-// A start left waiting on a refused connection ends with its top-level
-// await unsettled, which is no failure of the graph; a branch left so
-// fails. Each branch a choosing
-// import could take is imported beside the entrypoint, all at once, so
-// neither a refusal nor a wait in one keeps another from being judged.
+// The entrypoint is imported in a process of its own, where a start left
+// waiting on a refused connection ends with its top-level await unsettled,
+// which is no failure of the graph. Each branch a choosing import could take
+// is imported in another, all at once, where every one must settle, loaded
+// or refused: there no refusal excuses a wait.
 const importBuild = `${denyNetwork}
 const isRefusal = (error) =>
   refusals.has(error) ||
@@ -571,38 +612,79 @@ const refused = (error) => {
 };
 process.on("uncaughtException", refused);
 process.on("unhandledRejection", refused);
-// Each branch must settle, loaded or refused: only the entrypoint may be
-// left waiting on a refused connection.
-const unsettled = new Set(process.argv.slice(2));
+const [role, ...targets] = process.argv.slice(1);
+const unsettled = new Set(targets);
 process.on("exit", (code) => {
   if (code != 13) return;
-  if (unsettled.size) {
-    console.error(\`Never settled: \${[...unsettled].join(", ")}\`);
-    process.exitCode = 1;
-  } else if (connections) {
+  if (role == "entry" && connections) {
     console.log(JSON.stringify({ refused: connections }));
     process.exitCode = 0;
+  } else {
+    console.error(\`Never settled: \${[...unsettled].join(", ")}\`);
+    process.exitCode = 1;
   }
 });
-await Promise.all([
-  import(process.argv[1]).then(
-    (entry) =>
-      assert(Object.keys(entry).length > 0, "The entrypoint exports nothing."),
-    refused,
+await Promise.all(
+  targets.map((target) =>
+    import(target)
+      .then((module) => {
+        if (role == "entry")
+          assert(Object.keys(module).length > 0, "The entrypoint exports nothing.");
+      }, refused)
+      .finally(() => unsettled.delete(target)),
   ),
-  ...[...unsettled].map((branch) =>
-    import(branch)
-      .catch(refused)
-      .finally(() => unsettled.delete(branch)),
-  ),
-]);
+);
 await new Promise(setImmediate);
 console.log(JSON.stringify({ refused: connections }));
 process.exit(0);
 `;
 
-// The whole of a build's inspection in its own process: resolution needs
-// the flag, and the import needs a process that can be left listening.
+// The build's own unit-test steps, each a Yarn script build.yaml runs, run
+// as the build runs them, with the network denied.
+const unitTests = (top, env) => {
+  const file = join(top, "build.yaml");
+  if (!existsSync(file)) return {};
+  const deny = mkdtempSync(join(realpathSync(tmpdir()), "blossm-deny-"));
+  try {
+    writeFileSync(join(deny, "deny.mjs"), denyNetwork);
+    return Object.fromEntries(
+      yaml
+        .parse(readFileSync(file, "utf8"))
+        .steps.filter(
+          ({ entrypoint, args }) =>
+            entrypoint == "yarn" && /^test:(base-)?unit$/.test(args?.[0]),
+        )
+        .map(({ args }) => {
+          const result = spawnSync("yarn", args, {
+            cwd: top,
+            env: {
+              ...env,
+              NODE_OPTIONS: `--import ${pathToFileURL(join(deny, "deny.mjs")).href}`,
+            },
+            encoding: "utf8",
+            maxBuffer: 1 << 28,
+            timeout: 120000,
+          });
+          return [
+            args.join(" "),
+            result.status === 0
+              ? "pass"
+              : `fail (${result.status ?? result.error?.code}): ${`${result.stdout}\n${result.stderr}`
+                  .split("\n")
+                  .filter((line) => /Error|failing|✗|\d+\)/.test(line))
+                  .slice(0, 3)
+                  .join(" ")
+                  .trim()}`,
+          ];
+        }),
+    );
+  } finally {
+    rmSync(deny, { recursive: true, force: true });
+  }
+};
+
+// The whole of a build's inspection in processes of its own: resolution
+// needs the flag, and an import needs a process that can be left listening.
 export const inspectBuild = (given, env, local) => {
   const top = realpathSync(given);
   const resolved = spawnSync(
@@ -612,34 +694,40 @@ export const inspectBuild = (given, env, local) => {
   );
   assert.equal(resolved.status, 0, resolved.stderr);
   const graph = JSON.parse(resolved.stdout);
-  const imported = spawnSync(
-    node,
-    [
-      "--input-type=module",
-      "-e",
-      importBuild,
-      pathToFileURL(join(top, readJson(join(top, "package.json")).main)).href,
-      ...graph.branches.map((branch) => pathToFileURL(branch).href),
-    ],
-    {
-      cwd: top,
-      env: { ...env, ...local, NODE_ENV: "local", PORT: "0" },
-      encoding: "utf8",
-      timeout: 60000,
-    },
-  );
+  const importing = (role, targets) =>
+    spawnSync(
+      node,
+      [
+        "--input-type=module",
+        "-e",
+        importBuild,
+        role,
+        ...targets.map((target) => pathToFileURL(target).href),
+      ],
+      {
+        cwd: top,
+        env: { ...env, ...local, NODE_ENV: "local", PORT: "0" },
+        encoding: "utf8",
+        timeout: 60000,
+      },
+    );
+  const entry = importing("entry", [
+    join(top, readJson(join(top, "package.json")).main),
+  ]);
+  const branches = importing("branches", graph.branches);
+  const failed = [entry, branches].find(({ status }) => status !== 0);
   return {
     roots: graph.roots,
     unused: graph.unused,
     ...judgeGraph(top, graph),
-    imported:
-      imported.status === 0
-        ? "pass"
-        : `fail: ${imported.stderr.trim().split("\n").slice(0, 3).join(" ")}`,
-    refused:
-      imported.status === 0
-        ? JSON.parse(imported.stdout.trim().split("\n").at(-1)).refused
-        : null,
+    imported: failed
+      ? `fail: ${failed.stderr.trim().split("\n").slice(0, 3).join(" ")}`
+      : "pass",
+    // What the start reached for; a branch's own refusals are allowed.
+    refused: failed
+      ? null
+      : JSON.parse(entry.stdout.trim().split("\n").at(-1)).refused,
+    tests: unitTests(top, env),
   };
 };
 
@@ -1226,15 +1314,25 @@ export const provenance = (label, { name, version, resolved }, run) => {
     const file = resolved?.startsWith("file:")
       ? resolved.slice("file:".length).replace(/#.*$/, "")
       : null;
-    if (!run.packed.includes(file))
+    const archive = run.packed.find((packed) => packed.file == file);
+    if (!archive)
       return [
         `${label}: ${name} is not from this run's archives but from ${file ? "another source" : "the registry"}`,
       ];
+    if (archive.name != name)
+      return [`${label}: ${name} is locked to the archive of ${archive.name}`];
   } else {
     if (!registryOrigin.test(resolved ?? ""))
       return [
         `${label}: ${name} is not from the registry but ${resolved ?? "nowhere"}`,
       ];
+    // The registry's own archive of this package at this version.
+    if (
+      !new URL(resolved).pathname.endsWith(
+        `/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
+      )
+    )
+      return [`${label}: ${name} ${version} is locked to ${resolved}`];
     if (!run.versions) return [];
     if (!run.versions[name])
       return [`${label}: ${name} has no workspace source`];
@@ -1289,8 +1387,12 @@ export const failures = (report, expected = expectedRefusals) => {
       "outside",
       "unjudged",
       "unparsed",
+      "unwalkable",
+      "misnamed",
     ])
       for (const item of build[key]) found.push(`${label}: ${key} ${item}`);
+    for (const [step, result] of Object.entries(build.tests ?? {}))
+      if (result != "pass") found.push(`${label}: yarn ${step} ${result}`);
     if (build.imported != "pass")
       found.push(`${label}: import ${build.imported}`);
     else if (build.refused != (expected[recorded(label)] ?? 0))
@@ -1395,7 +1497,7 @@ export const check = async (mode, { version }, given = io) => {
       const candidates = given.packCandidates(box);
       cliSpec = `file:${candidates.find(({ name }) => name == "@blossm/cli").file}`;
       overrides = resolutions(candidates);
-      packed = candidates.map(({ file }) => file);
+      packed = candidates.map(({ name, file }) => ({ name, file }));
       archives = candidates.map(({ name, version, files, integrity }) => ({
         name,
         version,
@@ -1452,8 +1554,11 @@ export const check = async (mode, { version }, given = io) => {
             outside: build.outside,
             unjudged: build.unjudged,
             unparsed: build.unparsed,
+            unwalkable: build.unwalkable,
+            misnamed: build.misnamed,
             imported: build.imported,
             refused: build.refused,
+            tests: build.tests,
             locked: build.locked.map(({ name, version, resolved }) => ({
               name,
               version,

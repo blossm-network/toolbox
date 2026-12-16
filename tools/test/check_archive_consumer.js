@@ -40,6 +40,14 @@ const write = (top, file, contents) => {
   mkdirSync(dirname(join(top, file)), { recursive: true });
   writeFileSync(join(top, file), contents);
 };
+// A `yarn` that runs a package script with sh, as Yarn runs one.
+const bin = mkdtempSync(join(realpathSync(tmpdir()), "blossm-yarn-"));
+writeFileSync(
+  join(bin, "yarn"),
+  `#!/bin/sh\nexec /bin/sh -c "$(node -p "JSON.parse(require('fs').readFileSync('package.json')).scripts['$1']")"\n`,
+  { mode: 0o755 },
+);
+process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
 const judged = (change = () => {}, expected = {}) => {
   const top = mkdtempSync(
     join(realpathSync(tmpdir()), "blossm-archive-fixture-"),
@@ -48,7 +56,11 @@ const judged = (change = () => {}, expected = {}) => {
     for (const [file, contents] of Object.entries(fixture))
       write(top, file, contents);
     change(top);
-    const build = inspectBuild(top, { PATH: dirname(process.execPath) }, {});
+    const build = inspectBuild(
+      top,
+      { PATH: `${bin}:${dirname(process.execPath)}` },
+      {},
+    );
     return failures(
       {
         mode: "candidate",
@@ -195,6 +207,8 @@ const empty = {
   outside: [],
   unjudged: [],
   unparsed: [],
+  unwalkable: [],
+  misnamed: [],
   imported: "pass",
   refused: 0,
 };
@@ -211,7 +225,9 @@ test("a package the contract requires and the build never reaches fails", () => 
 test("candidate provenance takes only this run's archives", () => {
   const run = {
     mode: "candidate",
-    packed: ["/run/archives/blossm-redis-1.0.0.tgz"],
+    packed: [
+      { name: "@blossm/redis", file: "/run/archives/blossm-redis-1.0.0.tgz" },
+    ],
   };
   const entry = (resolved) => ({
     name: "@blossm/redis",
@@ -246,9 +262,11 @@ test("candidate provenance takes only this run's archives", () => {
 
 test("registry provenance takes only the registry and the release's versions", () => {
   const run = { mode: "registry", versions: { "@blossm/redis": "1.0.1" } };
-  const from =
-    "https://registry.yarnpkg.com/@blossm/redis/-/redis-1.0.1.tgz#a1";
-  const entry = (name, version, resolved = from) => ({
+  const entry = (
+    name,
+    version,
+    resolved = `https://registry.yarnpkg.com/${name}/-/${name.split("/")[1]}-${version}.tgz#a1`,
+  ) => ({
     name,
     version,
     resolved,
@@ -362,7 +380,9 @@ test("a candidate consumer lock from outside the run fails", () => {
   assert.deepEqual(
     failures({
       mode: "candidate",
-      packed: ["/run/archives/blossm-cli-1.0.0.tgz"],
+      packed: [
+        { name: "@blossm/cli", file: "/run/archives/blossm-cli-1.0.0.tgz" },
+      ],
       consumer: {
         locked: [{ ...registryCli, resolved: "file:/checkout/packages/cli" }],
       },
@@ -430,15 +450,17 @@ test("every import whose target no literal names fails", () => {
       "import(`./${at}ute.js`)",
     ],
     [
-      'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\nconst name = "./x.cjs";\nexport default require(name);\n',
+      'const name = "./x.cjs";\nexport default require(name);\n',
       "require(name)",
     ],
+    // CommonJS at all, literal or not.
+    ['export default require("./x.cjs");\n', 'require("./x.cjs")'],
   ])
     assert.deepEqual(
       judged((top) => {
         write(top, "index.js", source);
         write(top, "x.cjs", "module.exports = 1;\n");
-      }),
+      }).filter((line) => !line.startsWith("fixture: import fail")),
       [`fixture: unjudged index.js: ${call}`],
       source,
     );
@@ -768,7 +790,7 @@ const registryLock = (entries) =>
   entries
     .map(
       ({ name, resolved, integrity = "sha512-x" }) =>
-        `"${name}@*":\n  version "1.0.0"\n  resolved "${resolved ?? `https://registry.yarnpkg.com/${name}/-/x-1.0.0.tgz#a1`}"\n  integrity ${integrity}\n`,
+        `"${name}@*":\n  version "1.0.0"\n  resolved "${resolved ?? `https://registry.yarnpkg.com/${name}/-/${name.split("/")[1]}-1.0.0.tgz#a1`}"\n  integrity ${integrity}\n`,
     )
     .join("\n");
 const upward = (dir) =>
@@ -986,5 +1008,149 @@ test("a store build must reach exactly its backend's packages", () => {
   assert.equal(
     judge("command scaffold", reaching("mongodb", "view-store")).length,
     1,
+  );
+});
+
+test("a hung entrypoint fails, though a branch was refused", () => {
+  const found = judged(
+    (top) => {
+      write(
+        top,
+        "index.js",
+        'export const clients = await import(process.env.NODE_ENV == "local" ? "./local.js" : "./cloud.js");\nawait new Promise(() => {});\nexport default {};\n',
+      );
+      write(
+        top,
+        "cloud.js",
+        'import net from "node:net";\ntry { new net.Socket().connect(1, "db.test"); } catch {}\nexport default 1;\n',
+      );
+    },
+    { fixture: 0 },
+  );
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /^fixture: import fail: /);
+});
+
+// The fixture with a unit-test step that runs `test`.
+const testing = (test) => (top) => {
+  write(
+    top,
+    "package.json",
+    JSON.stringify({
+      ...JSON.parse(fixture["package.json"]),
+      scripts: { "test:unit": "node test/unit/route.js" },
+    }),
+  );
+  write(
+    top,
+    "build.yaml",
+    "steps:\n  - entrypoint: yarn\n    args: [test:unit]\n",
+  );
+  write(top, "test/unit/route.js", test);
+};
+
+test("the build's own unit-test step must pass, with the network denied", () => {
+  assert.deepEqual(judged(testing(fixture["test/unit/route.js"])), []);
+  for (const test of [
+    'throw new Error("a broken generated test");\n',
+    'import net from "node:net";\nnew net.Socket().connect(1, "db.test");\n',
+  ]) {
+    const found = judged(testing(test));
+    assert.equal(found.length, 1, found.join("\n"));
+    assert.match(found[0], /^fixture: yarn test:unit fail \(1\)/);
+  }
+});
+
+test("an extensionless module in the build or a @blossm package fails", () => {
+  const found = judged((top) => {
+    const at = "node_modules/@blossm/beta";
+    write(
+      top,
+      `${at}/package.json`,
+      fixture[`${at}/package.json`].replace('"index.js"', '"index"'),
+    );
+    write(top, `${at}/index`, fixture[`${at}/index.js`]);
+  });
+  assert(
+    found.includes(
+      "fixture: unwalkable node_modules/@blossm/alpha/index.js: @blossm/beta",
+    ),
+    found.join("\n"),
+  );
+});
+
+test("a package reached by relative path or alias is judged by its owner", () => {
+  const undeclared = (spelled, imports) =>
+    judged((top) => {
+      const at = "node_modules/@blossm/alpha";
+      write(
+        top,
+        `${at}/package.json`,
+        JSON.stringify({
+          name: "@blossm/alpha",
+          version: "1.0.0",
+          type: "module",
+          main: "index.js",
+          ...(imports && { imports }),
+        }),
+      );
+      write(
+        top,
+        `${at}/index.js`,
+        `import beta from "${spelled}";\nexport default beta;\n`,
+      );
+    });
+  for (const [spelled, imports] of [
+    ["../beta/index.js"],
+    ["#beta", { "#beta": "@blossm/beta" }],
+  ])
+    assert.deepEqual(undeclared(spelled, imports), [
+      "fixture: undeclared node_modules/@blossm/alpha: @blossm/beta",
+    ]);
+});
+
+test("an installed package must be the package its path names", () => {
+  const found = judged((top) =>
+    write(
+      top,
+      "node_modules/@blossm/beta/package.json",
+      fixture["node_modules/@blossm/beta/package.json"].replace(
+        '"@blossm/beta"',
+        '"@blossm/gamma"',
+      ),
+    ),
+  );
+  assert(
+    found.includes(
+      "fixture: misnamed node_modules/@blossm/beta holds @blossm/gamma",
+    ),
+    found.join("\n"),
+  );
+});
+
+test("a lock entry must name the archive it resolved to", () => {
+  const entry = {
+    name: "@blossm/redis",
+    version: "1.0.0",
+    resolved:
+      "https://registry.yarnpkg.com/@blossm/mongodb-database/-/mongodb-database-1.0.0.tgz#a1",
+  };
+  assert.deepEqual(provenance("command", entry, { mode: "registry" }), [
+    `command: @blossm/redis 1.0.0 is locked to ${entry.resolved}`,
+  ]);
+  assert.deepEqual(
+    provenance(
+      "command",
+      { ...entry, resolved: "file:/run/archives/other.tgz#a1" },
+      {
+        mode: "candidate",
+        packed: [
+          { name: "@blossm/mongodb-database", file: "/run/archives/other.tgz" },
+        ],
+      },
+    ),
+    [
+      "command: @blossm/redis is locked to the archive of @blossm/mongodb-database",
+    ],
   );
 });

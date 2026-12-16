@@ -77,15 +77,15 @@ Candidate mode packs the closure a release would publish with `npm pack`:
 the CLI, every package a generated base manifest names, and their workspace
 dependencies, found from the filesystem. It fails if packing changes the
 checkout, and if any `@blossm` package in the consumer's or a build's lock
-comes from anywhere but this run's archives. Registry mode installs the
-published `@blossm/cli` through Yarn's registry path, fails if any
-`@blossm` lock entry, the consumer's or a build's, resolved anywhere but the
-registry, by default the
-version `packages/cli/blossm/package.json` names (`--version <v>` for
-another), compares the archive npm fetches and the Yarn lock with the
-registry's integrity, and lets Yarn fetch every other package from the
-registry. At the workspace's own CLI version, every locked `@blossm` package
-must be the version its workspace manifest names.
+comes from anywhere but this run's archive of that package. Registry mode
+installs the published `@blossm/cli` through Yarn's registry path, by
+default the version `packages/cli/blossm/package.json` names
+(`--version <v>` for another), compares the archive npm fetches and the Yarn lock with
+the registry's integrity, and lets Yarn fetch every other package from the
+registry. It fails if any `@blossm` lock entry, the consumer's or a
+build's, resolved anywhere but the registry's own archive of that package
+and version. At the workspace's own CLI version, every locked `@blossm`
+package must be the version its workspace manifest names.
 
 Both install the CLI into a consumer outside the workspace, in a fresh
 temporary directory with an empty home, their own npm and Yarn caches, and
@@ -106,7 +106,9 @@ it. Nothing reaches a cloud provider. Each mode then:
 - installs each build with the build's own Yarn step, in a directory with no
   `node_modules` above it, and resolves every import of what the build runs;
 - reads each module with a JavaScript parser, so a comment is never an
-  import; a module that does not parse fails;
+  import; a module that does not parse fails, as does any `require()` or
+  `createRequire` and any extensionless module in the build or a `@blossm`
+  package, since none is generated today;
 - judges both targets of an import that chooses between two literal paths,
   as a store chooses its local or cloud clients, and a procedure's optional
   file, named by a literal `new URL(..., import.meta.url)`, wherever it is
@@ -115,14 +117,19 @@ it. Nothing reaches a cloud provider. Each mode then:
   only as the module's one `const` URL; it fails any other import whose
   target no literal names, and any alias, re-export or rebinding of those;
 - fails an unresolved import, an installed package that imports what its
-  manifest does not declare, or a `@blossm` package from outside the
-  build's own `node_modules`. The generated manifest's own declarations are
+  manifest does not declare (judged by the package the target belongs to,
+  whether named, reached by relative path or by a `#` alias), a `@blossm`
+  package from outside the build's own `node_modules`, or one whose
+  manifest names another package than its path. The generated manifest's own declarations are
   the generator's tests' to prove;
-- imports each entrypoint and, beside it, both targets of a choosing import, with
-  every outbound connection and name lookup refused, failing on any error
-  other than a refusal (an aggregate only when every member is one), and
-  unless a start reaches for the network exactly as often as recorded for
-  its kind;
+- runs the build's own unit-test steps from `build.yaml` with the network
+  denied, failing on any that fails;
+- imports each entrypoint, and in a separate process every target of a
+  choosing import, with every outbound connection and name lookup refused,
+  failing on any error other than a refusal (an aggregate only when every
+  member is one), on a choosing-import target that never settles, on an
+  entrypoint left waiting without a refusal of its own, and unless a start
+  reaches for the network exactly as often as recorded for its kind;
 - requires the exact sets of scaffolds, starters, MongoDB stores, Redis
   consumers and gateways the gate records;
 - proves the six Redis-consuming kinds, read from the installed
