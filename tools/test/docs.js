@@ -238,3 +238,21 @@ test("every reference use names a defined label", () => {
     ],
   );
 });
+
+test("inline code of any backtick length is not read as links", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": "``[a][undefined] uses a ` inside`` and ```[b](#nowhere)```",
+    }),
+    [],
+  );
+});
+
+test("a definition with no destination defines nothing", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": ["[a][empty]", "", "[empty]:", ""].join("\n"),
+    }),
+    ["README.md:1: [empty] is not defined"],
+  );
+});
