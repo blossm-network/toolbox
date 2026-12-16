@@ -199,4 +199,55 @@ describe("A build's release locks", () => {
         message: `${join(source, "yarn.lock")} does not keep the CLI release's ${releaseDebug} at 4.4.3. Remove it to build from the release's lock.`,
       });
     });
+
+  // A later key wins in Yarn, so no selector may be on two entries, the
+  // release's or any other, however the header writes it.
+  const merged = () =>
+    lock(
+      debug("debug@4, debug@4.4.3, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3"),
+      ms,
+    );
+  const other = (selectors) => `${selectors}:\n  version "9.9.9"\n`;
+  for (const [what, text, selector] of [
+    [
+      "names a release selector again without a space",
+      `${merged()}\n${other("other@1,debug@4")}`,
+      "debug@4",
+    ],
+    [
+      "names a release selector again quoted",
+      `${merged()}\n${other('"other@1","debug@^4.3.4"')}`,
+      "debug@^4.3.4",
+    ],
+    [
+      "names a release selector again with no blank line before",
+      `${merged()}${other("debug@^4.3.5")}`,
+      "debug@^4.3.5",
+    ],
+    [
+      "names a selector of its own twice",
+      `${merged()}\n${other("zod@3.0.0")}\n${other("zod@3.0.0, zod@^3.0.0")}`,
+      "zod@3.0.0",
+    ],
+  ])
+    it(`refuses a procedure's lock that ${what}`, () => {
+      withDebug();
+      own(text);
+      assert.throws(() => write("command"), {
+        message: `${join(source, "yarn.lock")} names ${selector} on more than one entry. Remove it to build from the release's lock.`,
+      });
+    });
+
+  // Line endings are not part of an entry.
+  it("reads a lock written with CRLF as with LF", () => {
+    withDebug();
+    own(merged().replaceAll("\n", "\r\n"));
+    write("command");
+    own(
+      merged().replace('ms "^2.1.3"', 'ms "^2.1.0"').replaceAll("\n", "\r\n"),
+    );
+    assert.throws(() => write("command"), {
+      message: `${join(source, "yarn.lock")} does not keep the CLI release's debug@4, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3 at 4.4.3. Remove it to build from the release's lock.`,
+    });
+  });
 });

@@ -16,18 +16,22 @@ export const readRelease = (scriptDir) => {
 // on one entry of that lock, which may add selectors of its own as Yarn
 // does, with every field after the selector line as the release wrote it.
 const keepsRelease = (own, releaseLock) => {
+  // A later entry wins in Yarn, so no selector is on two.
   const holders = new Map();
   for (const entry of lockEntries(own))
-    for (const selector of entry.selectors)
-      holders.set(selector, [...(holders.get(selector) ?? []), entry]);
+    for (const selector of entry.selectors) {
+      if (holders.has(selector))
+        throw new Error(
+          `${own} names ${selector} on more than one entry. Remove it to build from the release's lock.`,
+        );
+      holders.set(selector, entry);
+    }
   const fields = ({ block }) => block.slice(block.indexOf("\n"));
   for (const entry of lockEntries(releaseLock)) {
     const held = entry.selectors.map((selector) => holders.get(selector));
     if (
-      !held.every(
-        (entries) => entries?.length == 1 && entries[0] == held[0][0],
-      ) ||
-      fields(held[0][0]) != fields(entry)
+      !held.every((kept) => kept && kept == held[0]) ||
+      fields(held[0]) != fields(entry)
     )
       throw new Error(
         `${own} does not keep the CLI release's ${entry.selectors.join(", ")} at ${entry.version}. Remove it to build from the release's lock.`,
