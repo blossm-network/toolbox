@@ -577,6 +577,10 @@ describe("What each row of fixed outbound holds an answer to", () => {
     for (const rules of [
       "text",
       [null],
+      // A rule that sends from no pool.
+      [{ ruleNumber: 1, match: "true" }],
+      [{ ruleNumber: 1, match: "true", action: {} }],
+      [{ ruleNumber: 1, match: "true", action: { sourceNatActiveIps: [] } }],
       [{ match: "true" }],
       [{ ruleNumber: 1, unknown: true }],
       [{ ruleNumber: 1, action: { sourceNatSomething: [egress] } }],

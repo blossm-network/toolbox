@@ -4444,27 +4444,27 @@ const theirNats = (routers, facts) => {
     whole_(rule.ruleNumber) &&
     (rule.match === undefined || text(rule.match)) &&
     (rule.description === undefined || text(rule.description)) &&
-    (rule.action === undefined ||
-      (record(rule.action) &&
-        Object.keys(rule.action).every((key) =>
-          [
-            "sourceNatActiveIps",
-            "sourceNatDrainIps",
-            "sourceNatActiveRanges",
-            "sourceNatDrainRanges",
-          ].includes(key),
-        ) &&
-        [rule.action.sourceNatActiveIps, rule.action.sourceNatDrainIps].every(
-          addressLinks,
-        ) &&
-        [
-          rule.action.sourceNatActiveRanges,
-          rule.action.sourceNatDrainRanges,
-        ].every(
-          (ranges) =>
-            ranges === undefined ||
-            (Array.isArray(ranges) && ranges.every(subnetLink)),
-        )));
+    // A rule sends from some pool: one that says none is not understood.
+    record(rule.action) &&
+    Object.values(rule.action).some(
+      (pool) => Array.isArray(pool) && pool.length > 0,
+    ) &&
+    Object.keys(rule.action).every((key) =>
+      [
+        "sourceNatActiveIps",
+        "sourceNatDrainIps",
+        "sourceNatActiveRanges",
+        "sourceNatDrainRanges",
+      ].includes(key),
+    ) &&
+    [rule.action.sourceNatActiveIps, rule.action.sourceNatDrainIps].every(
+      addressLinks,
+    ) &&
+    [rule.action.sourceNatActiveRanges, rule.action.sourceNatDrainRanges].every(
+      (ranges) =>
+        ranges === undefined ||
+        (Array.isArray(ranges) && ranges.every(subnetLink)),
+    );
   const natFormed = (nat) =>
     record(nat) &&
     text(nat.name) &&
