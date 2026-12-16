@@ -414,9 +414,17 @@ const resolveGraph = (top) => {
     const found = analyze(readFileSync(file, "utf8"), file);
     if (found.syntax) edges.push({ file, syntax: found.syntax });
     for (const call of found.computed) edges.push({ file, computed: call });
+    // Every branch the walk reaches, in the build or an installed @blossm
+    // package, is imported and must settle; one that does not resolve is
+    // already an unresolved edge.
     for (const branch of found.branches)
-      if (!file.includes(`${sep}node_modules${sep}`))
-        branches.add(fileURLToPath(new URL(branch, pathToFileURL(file))));
+      try {
+        branches.add(
+          fileURLToPath(import.meta.resolve(branch, pathToFileURL(file).href)),
+        );
+      } catch {
+        // Reported as an unresolved edge below.
+      }
     for (const optional of found.optional) {
       const resolved = fileURLToPath(new URL(optional, pathToFileURL(file)));
       if (!existsSync(resolved)) continue;
