@@ -94,6 +94,11 @@ describe("What each row of the service network holds an answer to", () => {
         "DRIFT",
         setting,
       );
+    // A network said without its project is not this project's.
+    assert.equal(
+      status(decide({ ...subnet, network: "global/networks/blossm-services" })),
+      "UNKNOWN",
+    );
     for (const setting of ["network", "purpose", "privateIpGoogleAccess"]) {
       const { [setting]: _, ...without } = subnet;
       assert.equal(status(decide(without)), "UNKNOWN", setting);
@@ -214,6 +219,15 @@ describe("What each row of the service network holds an answer to", () => {
       assert.equal(status(decide({ ...good, allowed })), "DRIFT");
     assert.equal(
       status(decide({ ...good, denied: [{ IPProtocol: "all" }] })),
+      "DRIFT",
+    );
+    // A firewall rule may give its network without its project.
+    assert.equal(
+      status(decide({ ...good, network: "global/networks/blossm-services" })),
+      "READY",
+    );
+    assert.equal(
+      status(decide({ ...good, network: "global/networks/another" })),
       "DRIFT",
     );
   });
@@ -436,7 +450,7 @@ describe("What each row of fixed outbound holds an answer to", () => {
       nats: [{ name: "their-nat", ...nat }],
     });
     // Every form Compute Engine gives a link in: in full with or without
-    // a version, from the project on, and from what follows the project.
+    // a version, and from the project on.
     for (const form of [
       (path) =>
         `https://www.googleapis.com/compute/v1/projects/${project}/${path}`,
@@ -445,7 +459,6 @@ describe("What each row of fixed outbound holds an answer to", () => {
       (path) =>
         `https://www.googleapis.com/compute/beta/projects/${project}/${path}`,
       (path) => `projects/${project}/${path}`,
-      (path) => path,
     ]) {
       const formed = {
         name: "blossm-egress",
@@ -480,6 +493,89 @@ describe("What each row of fixed outbound holds an answer to", () => {
         formed.network,
       );
     }
+    // What follows the project alone says no project: it is a firewall
+    // rule's network's form, and no router's, subnet's or address's.
+    const implicit = {
+      name: "blossm-egress",
+      selfLink: `regions/${region}/routers/blossm-egress`,
+      network: "global/networks/blossm-services",
+    };
+    assert.equal(status(decide([implicit])), "UNKNOWN");
+    assert.equal(
+      status(decide([{ ...ours, selfLink: implicit.selfLink }])),
+      "UNKNOWN",
+    );
+    for (const nat of [
+      {
+        sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+        subnetworks: [
+          { name: `regions/${region}/subnetworks/blossm-services` },
+        ],
+      },
+      {
+        sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+        natIps: [`regions/${region}/addresses/blossm-egress`],
+      },
+    ])
+      assert.equal(status(decide([ours, theirs(nat)])), "UNKNOWN");
+    // A NAT that has the address through a rule of its own.
+    const listed = {
+      sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+      subnetworks: [{ name: link(`regions/${region}/subnetworks/another`) }],
+    };
+    for (const action of [
+      { sourceNatActiveIps: [egress] },
+      { sourceNatDrainIps: [egress] },
+    ])
+      assert.equal(
+        status(
+          decide([
+            ours,
+            theirs({
+              ...listed,
+              rules: [{ ruleNumber: 1, match: "true", action }],
+            }),
+          ]),
+        ),
+        "DRIFT",
+        JSON.stringify(action),
+      );
+    assert.equal(
+      status(
+        decide([
+          ours,
+          theirs({
+            ...listed,
+            rules: [
+              {
+                ruleNumber: 1,
+                match: "true",
+                action: {
+                  sourceNatActiveIps: [
+                    link(`regions/${region}/addresses/theirs`),
+                  ],
+                },
+              },
+            ],
+          }),
+        ]),
+      ),
+      "READY",
+    );
+    for (const rules of [
+      "text",
+      [null],
+      [{ match: "true" }],
+      [{ ruleNumber: 1, unknown: true }],
+      [{ ruleNumber: 1, action: { sourceNatSomething: [egress] } }],
+      [{ ruleNumber: 1, action: { sourceNatActiveIps: ["blossm-egress"] } }],
+      [{ ruleNumber: 1, action: { sourceNatActiveIps: "text" } }],
+    ])
+      assert.equal(
+        status(decide([ours, theirs({ ...listed, rules })])),
+        "UNKNOWN",
+        JSON.stringify(rules),
+      );
     // Nor of another project, in any form.
     for (const network of [
       "https://www.googleapis.com/compute/v1/projects/another/global/networks/blossm-services",
@@ -702,6 +798,16 @@ describe("What each row of fixed outbound holds an answer to", () => {
     ])
       assert.equal(status(decide(wrong)), "DRIFT", JSON.stringify(wrong));
     assert.equal(status(decide({ ...used, users: "text" })), "UNKNOWN");
+    // A link that says no project is not one of this project's.
+    for (const wrong of [
+      { ...address, selfLink: `regions/${region}/addresses/blossm-egress` },
+      {
+        ...address,
+        status: "IN_USE",
+        users: [`regions/${region}/routers/blossm-egress`],
+      },
+    ])
+      assert.equal(status(decide(wrong)), "UNKNOWN", JSON.stringify(wrong));
     for (const setting of ["users", "ipVersion"])
       assert.equal(
         status(decide({ ...address, [setting]: null })),
@@ -789,6 +895,22 @@ describe("What each row of fixed outbound holds an answer to", () => {
       ),
       "DRIFT",
     );
+    for (const wrong of [
+      { natIps: [`regions/${region}/addresses/blossm-egress`] },
+      {
+        subnetworks: [
+          {
+            name: `regions/${region}/subnetworks/blossm-services`,
+            sourceIpRangesToNat: ["ALL_IP_RANGES"],
+          },
+        ],
+      },
+    ])
+      assert.equal(
+        status(decide({ ...nat, ...wrong })),
+        "UNKNOWN",
+        JSON.stringify(wrong),
+      );
     // An empty list of endpoints is Google's default: VMs.
     assert.equal(status(decide({ ...nat, endpointTypes: [] })), "READY");
     // Ports left out are 64, or 32 where they are given as asked for.

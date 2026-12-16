@@ -3289,21 +3289,30 @@ const sameSet = (expected) => (value) =>
   value.length == expected.length &&
   expected.every((item) => value.includes(item));
 // A link as Compute Engine gives it, and nothing else that ends the same
-// way: in full, under its API with or without a version, from `projects/`
-// on, or, as a firewall rule may give its network, from what follows the
-// project on, which is then this project. `path` and `project` are
-// patterns.
-const linkOf = (path, project = "[a-z][-a-z0-9.:]*[a-z0-9]") =>
+// way: in full, under its API with or without a version, or from
+// `projects/` on. `implicit` also takes what follows the project alone,
+// which is then this project: Google gives that form only for a firewall
+// rule's network. `path` and `project` are patterns.
+const linkOf = (
+  path,
+  project = "[a-z][-a-z0-9.:]*[a-z0-9]",
+  implicit = false,
+) =>
   new RegExp(
-    `^((https://www\\.googleapis\\.com/compute/(v1/|beta/)?)?projects/${project}/)?${path}$`,
+    `^((https://www\\.googleapis\\.com/compute/(v1/|beta/)?)?projects/${project}/)${implicit ? "?" : ""}${path}$`,
   );
 const literally = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Whether a link Compute Engine gives names a thing of this project.
 const linked =
-  ({ project }, path) =>
+  ({ project }, path, implicit) =>
   (value) =>
-    text(value) && linkOf(literally(path), literally(`${project}`)).test(value);
+    text(value) &&
+    linkOf(literally(path), literally(`${project}`), implicit).test(value);
 const name_ = "[a-z]([-a-z0-9]*[a-z0-9])?";
+// Whether an answer is a link at all, of some project: one that is not is
+// not in the form expected, where one of another thing is wrong.
+const link_ = (value) => text(value) && linkOf(".+").test(value);
+const links_ = (value) => Array.isArray(value) && value.every(link_);
 
 // What a project holds for the network its services may share, for the
 // switches config.yaml sets, as the rows `blossm project check` and
@@ -3573,7 +3582,7 @@ const ruled = (found, facts, { name, priority, ranges, allowed, denied }) =>
       "network",
       found?.network,
       text,
-      linked(facts, `global/networks/${net.network}`),
+      linked(facts, `global/networks/${net.network}`, true),
       `not of the network ${net.network}`,
     ],
     ["direction", found?.direction, text, is("EGRESS"), "not an egress rule"],
@@ -3691,7 +3700,7 @@ const sharedNetwork = (switches) => {
           [
             "self link",
             found?.selfLink,
-            text,
+            link_,
             linked(facts, `global/networks/${net.network}`),
             "not this project's network",
           ],
@@ -3726,7 +3735,7 @@ const sharedNetwork = (switches) => {
           [
             "network",
             found.network,
-            text,
+            link_,
             linked(facts, `global/networks/${net.network}`),
             `not of the network ${net.network}`,
           ],
@@ -3910,7 +3919,7 @@ const redisPart = (switches) => {
           [
             "network",
             found.network,
-            text,
+            link_,
             linked(facts, `global/networks/${net.network}`),
             `not of the network ${net.network}`,
           ],
@@ -4416,13 +4425,53 @@ const theirNats = (routers, facts) => {
     "PRIMARY_IP_RANGE",
     "LIST_OF_SECONDARY_IP_RANGES",
   ];
+  const addressLinks = (ips) =>
+    ips === undefined ||
+    (Array.isArray(ips) &&
+      ips.every(
+        (ip) =>
+          text(ip) &&
+          linkOf(`regions/[a-z][-a-z0-9]*/addresses/${name_}`).test(ip),
+      ));
+  // A rule of a NAT: which traffic it matches, and the addresses or, for
+  // a Private NAT, the ranges it sends that traffic from. Anything else
+  // in it is not known, and so not passed over.
+  const ruleFormed = (rule) =>
+    record(rule) &&
+    Object.keys(rule).every((key) =>
+      ["ruleNumber", "description", "match", "action"].includes(key),
+    ) &&
+    whole_(rule.ruleNumber) &&
+    (rule.match === undefined || text(rule.match)) &&
+    (rule.description === undefined || text(rule.description)) &&
+    (rule.action === undefined ||
+      (record(rule.action) &&
+        Object.keys(rule.action).every((key) =>
+          [
+            "sourceNatActiveIps",
+            "sourceNatDrainIps",
+            "sourceNatActiveRanges",
+            "sourceNatDrainRanges",
+          ].includes(key),
+        ) &&
+        [rule.action.sourceNatActiveIps, rule.action.sourceNatDrainIps].every(
+          addressLinks,
+        ) &&
+        [
+          rule.action.sourceNatActiveRanges,
+          rule.action.sourceNatDrainRanges,
+        ].every(
+          (ranges) =>
+            ranges === undefined ||
+            (Array.isArray(ranges) && ranges.every(subnetLink)),
+        )));
   const natFormed = (nat) =>
     record(nat) &&
     text(nat.name) &&
     (nat.type === undefined || ["PUBLIC", "PRIVATE"].includes(nat.type)) &&
-    [nat.natIps, nat.drainNatIps].every(
-      (ips) => ips === undefined || texts(ips),
-    ) &&
+    [nat.natIps, nat.drainNatIps].every(addressLinks) &&
+    (nat.rules === undefined ||
+      (Array.isArray(nat.rules) && nat.rules.every(ruleFormed))) &&
     selectors.includes(nat.sourceSubnetworkIpRangesToNat) &&
     (nat.sourceSubnetworkIpRangesToNat == "LIST_OF_SUBNETWORKS"
       ? Array.isArray(nat.subnetworks)
@@ -4479,7 +4528,14 @@ const theirNats = (routers, facts) => {
           (nat.subnetworks ?? []).some(({ name }) => ours(name))),
     ),
     sharing: others(routers, (nat) =>
-      [...(nat.natIps ?? []), ...(nat.drainNatIps ?? [])].some(address),
+      [
+        ...(nat.natIps ?? []),
+        ...(nat.drainNatIps ?? []),
+        ...(nat.rules ?? []).flatMap(({ action }) => [
+          ...(action?.sourceNatActiveIps ?? []),
+          ...(action?.sourceNatDrainIps ?? []),
+        ]),
+      ].some(address),
     ),
   };
 };
@@ -4616,14 +4672,14 @@ const egressPart = (switches) => {
               [
                 "self link",
                 found?.selfLink,
-                text,
+                link_,
                 linked(facts, routerLink(facts)),
                 "not this project's router in this region",
               ],
               [
                 "network",
                 found?.network,
-                text,
+                link_,
                 network(facts),
                 `not of the network ${net.network}`,
               ],
@@ -4644,7 +4700,7 @@ const egressPart = (switches) => {
           [
             "self link",
             found?.selfLink,
-            text,
+            link_,
             linked(
               facts,
               `regions/${facts.region}/addresses/${egress.address}`,
@@ -4689,7 +4745,7 @@ const egressPart = (switches) => {
           [
             "users",
             leftOut(found?.users, []),
-            texts,
+            links_,
             (users) =>
               users.every(linked(facts, routerLink(facts))) &&
               (found?.status == "IN_USE") == !!users.length,
@@ -4732,7 +4788,7 @@ const egressPart = (switches) => {
           [
             "addresses",
             found?.natIps,
-            texts,
+            links_,
             (value) =>
               value.length == 1 &&
               linked(
@@ -4744,7 +4800,7 @@ const egressPart = (switches) => {
           [
             "draining addresses",
             leftOut(found?.drainNatIps, []),
-            texts,
+            links_,
             (value) => !value.length,
             "it drains an address",
           ],
@@ -4763,7 +4819,7 @@ const egressPart = (switches) => {
               value.every(
                 (subnet) =>
                   record(subnet) &&
-                  text(subnet.name) &&
+                  link_(subnet.name) &&
                   texts(subnet.sourceIpRangesToNat),
               ),
             (value) =>
