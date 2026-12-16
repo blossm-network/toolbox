@@ -88,4 +88,47 @@ acorn@^8.0.0:
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // Keys as Yarn 1.22.22's lockfile parser reads them: commas with or
+  // without spaces, quoted or bare, and an entry wherever a line starts
+  // unindented, blank line before it or not.
+  it("reads a header and its entries as Yarn does", () => {
+    const dir = mkdtempSync(join(tmpdir(), "blossm-yarn-lock-"));
+    try {
+      const lockfile = join(dir, "yarn.lock");
+      writeFileSync(
+        lockfile,
+        '# yarn lockfile v1\r\n\r\na@1,b@^1 ,  "@s/c@2", "d@\\"3":\r\n  version "1.0.0"\r\ne@1:\r\n  version "2.0.0"\r\n',
+      );
+      assert.deepEqual(
+        lockEntries(lockfile).map(({ selectors, block }) => ({
+          selectors,
+          block,
+        })),
+        [
+          {
+            selectors: ["a@1", "b@^1", "@s/c@2", 'd@"3'],
+            block: 'a@1,b@^1 ,  "@s/c@2", "d@\\"3":\n  version "1.0.0"',
+          },
+          { selectors: ["e@1"], block: 'e@1:\n  version "2.0.0"' },
+        ],
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  for (const line of ["a@1 b@2:", "a@1:x", '"a@1', "@s/a@1:", 'a@1 "1"'])
+    it(`refuses ${line} as an entry's header`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "blossm-yarn-lock-"));
+      try {
+        const lockfile = join(dir, "yarn.lock");
+        writeFileSync(lockfile, `${line}\n  version "1.0.0"\n`);
+        assert.throws(() => lockEntries(lockfile), {
+          message: `${lockfile} line 1 is not a Yarn lock entry: ${line}`,
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
 });
