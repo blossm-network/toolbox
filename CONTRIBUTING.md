@@ -75,10 +75,15 @@ yarn check:archives:registry
 
 Candidate mode packs the closure a release would publish with `npm pack`:
 the CLI, every package a generated base manifest names, and their workspace
-dependencies. It fails if packing changes the checkout. Registry mode
-fetches the published `@blossm/cli`, by default the version
-`packages/cli/blossm/package.json` names (`--version <v>` for another), and
-lets Yarn fetch every other package from the registry.
+dependencies, found from the filesystem. It fails if packing changes the
+checkout, and if any `@blossm` package in the consumer's or a build's lock
+comes from anywhere but this run's archives. Registry mode installs the
+published `@blossm/cli` through Yarn's registry path, by default the
+version `packages/cli/blossm/package.json` names (`--version <v>` for
+another), compares the archive npm fetches and the Yarn lock with the
+registry's integrity, and lets Yarn fetch every other package from the
+registry. At the workspace's own CLI version, every locked `@blossm` package
+must be the version its workspace manifest names.
 
 Both install the CLI into a consumer outside the workspace, in a fresh
 temporary directory with an empty home, their own npm and Yarn caches, and
@@ -95,26 +100,35 @@ it. Nothing reaches a cloud provider. Each mode then:
   scaffold, and from each starter `blossm init` writes;
 - installs each build with the build's own Yarn step, in a directory with no
   `node_modules` above it, and resolves every import of what the build runs;
-- fails an unresolved import, a package that imports what its manifest does
-  not declare, or a `@blossm` package from outside the build's own
-  `node_modules`; in candidate mode, also any `@blossm` package not from the
-  packed archives;
+- judges both targets of an import that chooses between two literal paths,
+  as a store chooses its local or cloud clients, and a procedure's optional
+  file, named by a literal `new URL(..., import.meta.url)`, wherever it is
+  present; it fails any other import whose target no literal names;
+- fails an unresolved import, an installed package that imports what its
+  manifest does not declare, or a `@blossm` package from outside the
+  build's own `node_modules`. The generated manifest's own declarations are
+  the generator's tests' to prove;
 - imports each entrypoint with every outbound connection refused, failing
-  if a start reaches for the network more often than recorded for its kind;
+  on any error other than a refusal, and unless a start reaches for the
+  network exactly as often as recorded for its kind;
+- requires ten kinds, sixteen builds, six Redis consumers and three
+  gateways;
 - proves the six Redis-consuming kinds, read from
   `@blossm/gcp-project-contract`, reach the node token, connection token and
   Redis packages, and the three gateways the permissions package.
 
 It prints a report of versions, file counts, dependency results and
-integrity comparisons; `--report <file>` keeps it. Files a build holds but
-never runs are named, not judged. Internal dependencies are wildcards, so a
+integrity comparisons; `--report <file>` keeps it. A build file that
+nothing the build runs reaches is not judged: the report lists its
+unresolved literal imports under `unusedUnresolved`. Internal dependencies are wildcards, so a
 pass proves the closure installs today, not that a later rebuild resolves
 the same versions.
 
-Order: candidate mode blocks versioning (`preversion`) and runs as the
-`archive-consumer` CI step. Registry mode runs after `lerna-publish`; a
-release is not usable, and no procedure is built from it, until registry
-mode passes. A temporary registry 404 right after publication means rerun
+Order: candidate mode runs as the `archive-consumer` CI step and from the
+root `version` script, after Lerna rewrites the versions and before it
+commits and tags. Registry mode runs after `lerna-publish`, and after the
+final upload of the manual fallback below; a release is not usable, and no
+procedure is built from it, until registry mode passes. A temporary registry 404 right after publication means rerun
 `yarn check:archives:registry`, not publish again. A metadata lookup alone
 is not enough. If either mode finds a missing file or dependency, fix it in
 its own package PR; publishing the fix needs release authorization.
@@ -159,6 +173,7 @@ fallback for the exact Lerna-selected, packed archives:
 npm publish /path/to/approved-package.tgz --scope=@blossm --access public --registry=https://registry.npmjs.org/
 ```
 
+After the final fallback upload, run `yarn check:archives:registry`.
 Keep `--scope=@blossm` on fallback uploads and choose scope-wide authorization
 when npm offers it. A scoped publication approval allowed subsequent uploads in
 the verified workflow; follow actual challenges if that authorization expires.

@@ -20,8 +20,8 @@
     "node": ">= 24.22.1"
   },
   "scripts": {
-    "preversion": "yarn test && yarn check:archives:candidate",
-    "version": "auto-changelog && git add CHANGELOG.md",
+    "preversion": "yarn test",
+    "version": "yarn check:archives:candidate && auto-changelog && git add CHANGELOG.md",
     "postversion": "git push",
     "bootstrap": "yarn install --frozen-lockfile",
     "test": "yarn test:tooling && lerna run test --concurrency 2",

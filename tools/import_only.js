@@ -1,5 +1,7 @@
 // The start of a module, run with `node --input-type=module -e`, that
-// refuses every outbound network call and counts each attempt.
+// refuses every outbound network call and counts each attempt. Each refusal
+// is an error of its own, kept in `refusals`, so an error can be told apart
+// from it.
 export const denyNetwork = `
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -8,9 +10,12 @@ import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 let connections = 0;
+const refusals = new WeakSet();
 const denyNetwork = () => {
   connections++;
-  throw new Error("Runtime import fixtures must not access the network.");
+  const refusal = new Error("Runtime import fixtures must not access the network.");
+  refusals.add(refusal);
+  throw refusal;
 };
 net.Socket.prototype.connect = denyNetwork;
 dgram.Socket.prototype.send = denyNetwork;
