@@ -26,8 +26,10 @@ grant. They do not establish live Mongo, Docker or Cloud Build behavior.
 `@blossm/postgres-event-store` for every event-store procedure. The application
 still supplies only `blossm.yaml` and `handlers.js`. The generator copies the
 CLI's `event_store/postgres/deploy/src` files over the default entrypoint, so the service package
-depends on the PostgreSQL adapter instead of the Mongo one. Mongo remains the
-default. View stores are selected on their own, below.
+depends on the PostgreSQL adapter instead of the Mongo one. `blossm init`
+writes `postgres` for both stores. A `config.yaml` that leaves it out keeps
+the MongoDB adapter, which stays supported. View stores are selected on their
+own, below.
 
 `src/postgres_env.js` owns the runtime variables: `PG_HOST`, `PG_DATABASE`,
 `PG_USER`, `PG_MAX`, `PG_NAMESPACE` and `PG_PASSWORD`. The namespace is the
@@ -313,14 +315,8 @@ removes it, its absence is not `MISSING`, its presence is not `DRIFT`, and
 every other unlisted build role remains `DRIFT`.
 
 To make these grants it needs leave to change the access of those two
-buckets, given once per environment:
-
-```bash
-for BUCKET in <secrets bucket> <roles bucket>; do
-  gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
-    --member="serviceAccount:<build identity>" --role=roles/storage.admin
-done
-```
+buckets: `roles/storage.admin` on each, which `blossm project setup` gives
+it.
 
 Known risk: whoever can change a bucket's access can give themselves all of
 it, so the build identity can now read, replace and delete the objects of
@@ -458,11 +454,13 @@ grant, which is not evidence that each one is in effect yet or that the store
 can use it. A request made shortly after the first deploy can still be denied,
 and live verification of the store remains a separate operator step.
 
-### One-time operator bootstrap
+### What the build identity holds
 
-The build never grants itself authority. Before the first deploy an operator
-gives the build identity (`buildServiceAccounts.<env>`) these permissions in the deployment project,
-through predefined or custom roles of the operator's choice:
+The build never grants itself authority. Before the first deploy the build
+identity (`buildServiceAccounts.<env>`) holds these permissions in the
+deployment project. `blossm project setup` gives it the predefined project
+roles named below, and `blossm deploy` gives it `roles/iam.serviceAccountUser`
+on each runtime identity:
 
 | For                                                          | Permissions                                                                                    |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
@@ -490,9 +488,7 @@ agents must be able to mint the runtime identity's OIDC tokens.
 A task or a Scheduler job is delivered as the service that queued or owns it.
 No account is shared between services, so a service's invoker list names
 exactly the services that may reach it, whether they call it directly or
-through a queue. Earlier versions delivered every task as
-`executer@<project>`. That account is no longer used, and its bindings can be
-removed once every service has been redeployed.
+through a queue.
 
 The running service reads its own identity from the metadata server, so it
 can only name the account its revision really runs as.
@@ -507,9 +503,12 @@ that does not hold it yet. To make it the deployer needs
 build. Every service has an identity of its own to make it on: a procedure
 that names none is refused before anything is built.
 
-The build does not grant, and the operator provisions separately:
+The build does not grant:
 
-- The Cloud SQL instance and its database user.
+- The Cloud SQL instance, each store's database and its password secret,
+  which `blossm project setup` makes, and the database login, which the
+  operator makes in SQL. See
+  [A store kept in PostgreSQL](../../../../README.md#a-store-kept-in-postgresql).
 - For Mongo stores, the secret bucket and its KMS key.
 - `roles/cloudtasks.enqueuer` on the `event-store-<service>-<domain>` queue for
   the services that enqueue `add` on it. Those callers, not the store, hold
@@ -519,29 +518,11 @@ The build does not grant, and the operator provisions separately:
 
 Cloud SQL has no access policy per instance, so `roles/cloudsql.client` is
 bound on the project, and binding there takes
-`resourcemanager.projects.setIamPolicy`. Give the build identity that through
-`roles/resourcemanager.projectIamAdmin` with a condition that lets it grant
-this one role and no other, and let it set the policy of the one password
-secret. Both are one-time, per environment. The condition goes in a file
-because gcloud splits `--condition` on the comma in its expression:
-
-```bash
-cat > cloudsql-grant-condition.json <<'EOF'
-{
-  "title": "grant-cloudsql-client-only",
-  "expression": "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/cloudsql.client'])"
-}
-EOF
-
-gcloud projects add-iam-policy-binding "$PROJECT" \
-  --member="serviceAccount:$BUILD" \
-  --role=roles/resourcemanager.projectIamAdmin \
-  --condition-from-file=cloudsql-grant-condition.json
-
-gcloud secrets add-iam-policy-binding "$PASSWORD_SECRET" \
-  --member="serviceAccount:$BUILD" --role=roles/secretmanager.admin \
-  --condition=None --project="$PROJECT"
-```
+`resourcemanager.projects.setIamPolicy`. The build identity holds that through
+`roles/resourcemanager.projectIamAdmin` under the condition
+`grant-cloudsql-client-only`, which lets it grant this one role and no other,
+and holds `roles/secretmanager.admin` on each password secret. `blossm project
+setup` gives both, once per environment.
 
 Known risk: the build identity can now give any account in the project the
 Cloud SQL client role and access to the password secret, itself included. It
