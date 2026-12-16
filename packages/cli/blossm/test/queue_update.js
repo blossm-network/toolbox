@@ -1,4 +1,5 @@
 import { runtimeAccount } from "../../utils/merge_cli_template/src/deployment_config.js";
+import arg from "arg";
 import assert from "assert";
 import path from "path";
 import { load } from "./load.js";
@@ -128,10 +129,24 @@ describe("Generated build steps", () => {
       }
 
       // `blossm job execute`, with only what it reads and sends stood in.
+      // Its flags are read by normalize-cli itself.
+      const refused = [];
+      const normalize = await load("utils/normalize_cli/index.js", {
+        arg,
+        roboSay: (value) => value,
+        chalk: { red: { bold: (value) => value } },
+        inquirer: {},
+        process: {
+          exit: (status) => {
+            throw new Error(`exit ${status}`);
+          },
+        },
+        console: { error: (message) => refused.push(message) },
+      });
       let executed;
       const execute = await load("utils/execute_cli_template/index.js", {
         runtimeAccount,
-        normalize: async () => ({ env: "development", region: "us-east1" }),
+        normalize,
         roboSay: (value) => value,
         fs: {
           readFileSync: () =>
@@ -166,10 +181,18 @@ describe("Generated build steps", () => {
         jobQueueName,
         console: { log: () => {} },
       });
-      await execute({ domain: "job" })([], () => ({
-        operationName: "name",
-        operationHash: "hash",
-      }));
+      const run = (args) =>
+        execute({ domain: "job" })(args, () => ({
+          operationName: "name",
+          operationHash: "hash",
+        }));
+      // There is no flag to send it to another queue.
+      for (const flag of ["--queue", "-q"]) {
+        await assert.rejects(run([flag, "other"]), /exit 1/);
+        assert.equal(executed, undefined);
+        assert.equal(refused.pop(), `unknown or unexpected option: ${flag}`);
+      }
+      await run(["-e", "development", "-r", "us-east1"]);
 
       assert.strictEqual(addressed, deployed[0]);
       assert.strictEqual(executed, deployed[0]);

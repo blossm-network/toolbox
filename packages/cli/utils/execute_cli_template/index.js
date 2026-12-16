@@ -88,8 +88,7 @@ const execute = async (input, configFn) => {
 
     await gcpQueue.enqueue({
       serviceAccountEmail,
-      queue:
-        input.queue || queueName({ config: blossmConfig, data: input.data }),
+      queue: queueName({ config: blossmConfig, data: input.data }),
       // Queues live beside their service: the deployment creates them there.
       location: input.region,
       computeUrlId,
