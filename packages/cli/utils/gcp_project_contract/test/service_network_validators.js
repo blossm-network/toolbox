@@ -435,6 +435,100 @@ describe("What each row of fixed outbound holds an answer to", () => {
       network: on,
       nats: [{ name: "their-nat", ...nat }],
     });
+    // Every form Compute Engine gives a link in: in full with or without
+    // a version, from the project on, and from what follows the project.
+    for (const form of [
+      (path) =>
+        `https://www.googleapis.com/compute/v1/projects/${project}/${path}`,
+      (path) =>
+        `https://www.googleapis.com/compute/projects/${project}/${path}`,
+      (path) =>
+        `https://www.googleapis.com/compute/beta/projects/${project}/${path}`,
+      (path) => `projects/${project}/${path}`,
+      (path) => path,
+    ]) {
+      const formed = {
+        name: "blossm-egress",
+        selfLink: form(`regions/${region}/routers/blossm-egress`),
+        network: form("global/networks/blossm-services"),
+      };
+      assert.equal(status(decide([formed])), "READY", formed.network);
+      assert.equal(
+        status(
+          decide([
+            formed,
+            {
+              name: "theirs",
+              network: form("global/networks/blossm-services"),
+              nats: [
+                {
+                  name: "their-nat",
+                  sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+                  subnetworks: [
+                    {
+                      name: form(
+                        `regions/${region}/subnetworks/blossm-services`,
+                      ),
+                    },
+                  ],
+                },
+              ],
+            },
+          ]),
+        ),
+        "DRIFT",
+        formed.network,
+      );
+    }
+    // Nor of another project, in any form.
+    for (const network of [
+      "https://www.googleapis.com/compute/v1/projects/another/global/networks/blossm-services",
+      "projects/another/global/networks/blossm-services",
+    ])
+      assert.equal(status(decide([{ ...ours, network }])), "DRIFT", network);
+    // A NAT of any router that already has the address, as its own or one
+    // it drains, though it translates nothing of the subnet.
+    for (const ips of [{ natIps: [egress] }, { drainNatIps: [egress] }])
+      for (const on of [network, link("global/networks/another")])
+        assert.deepEqual(
+          decide([
+            ours,
+            theirs(
+              {
+                sourceSubnetworkIpRangesToNat: "LIST_OF_SUBNETWORKS",
+                subnetworks: [
+                  { name: link(`regions/${region}/subnetworks/another`) },
+                ],
+                ...ips,
+              },
+              on,
+            ),
+          ]),
+          [
+            "DRIFT",
+            "another NAT already has the address blossm-egress: theirs/their-nat",
+          ],
+        );
+    assert.equal(
+      status(
+        decide([
+          ours,
+          {
+            ...theirs({
+              sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+            }),
+            nats: [
+              {
+                name: "x",
+                sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES",
+                natIps: "text",
+              },
+            ],
+          },
+        ]),
+      ),
+      "UNKNOWN",
+    );
     for (const nat of [
       { sourceSubnetworkIpRangesToNat: "ALL_SUBNETWORKS_ALL_IP_RANGES" },
       {

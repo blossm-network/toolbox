@@ -3288,20 +3288,21 @@ const texts = (value) => Array.isArray(value) && value.every(text);
 const sameSet = (expected) => (value) =>
   value.length == expected.length &&
   expected.every((item) => value.includes(item));
-// A link as Compute Engine gives it, in full or from `projects/` on, and
-// nothing else that ends the same way. `path` is a pattern of what follows
-// the project.
-const compute = "https://www.googleapis.com/compute/v1/";
+// A link as Compute Engine gives it, and nothing else that ends the same
+// way: in full, under its API with or without a version, from `projects/`
+// on, or, as a firewall rule may give its network, from what follows the
+// project on, which is then this project. `path` and `project` are
+// patterns.
 const linkOf = (path, project = "[a-z][-a-z0-9.:]*[a-z0-9]") =>
   new RegExp(
-    `^(${compute.replaceAll(".", "\\.")})?projects/${project}/${path}$`,
+    `^((https://www\\.googleapis\\.com/compute/(v1/|beta/)?)?projects/${project}/)?${path}$`,
   );
+const literally = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Whether a link Compute Engine gives names a thing of this project.
 const linked =
   ({ project }, path) =>
   (value) =>
-    value === `projects/${project}/${path}` ||
-    value === `${compute}projects/${project}/${path}`;
+    text(value) && linkOf(literally(path), literally(`${project}`)).test(value);
 const name_ = "[a-z]([-a-z0-9]*[a-z0-9])?";
 
 // What a project holds for the network its services may share, for the
@@ -4390,11 +4391,13 @@ const redisPart = (switches) => {
 // left out, and is held to its form like any other.
 const leftOut = (value, otherwise) => (value === undefined ? otherwise : value);
 const routerLink = ({ region }) => `regions/${region}/routers/${egress.router}`;
-// The names of every Public NAT but fixed outbound's own, on any router of
-// the region on the services' network, that already translates some range
-// of its subnet: Google lets no two do so, and the NAT setup would make
-// could never be. Nothing is answered for a list or a NAT that is not in
-// the form expected.
+// The names of every NAT but fixed outbound's own that leaves no room for
+// it: `translating`, each Public NAT on a router of the region on the
+// services' network that already translates some range of its subnet, and
+// `sharing`, each on any router of the region that already has its address
+// among its own or those it drains. Google lets no two NATs do either, and
+// the NAT setup would make could never be. Nothing is answered for a list
+// or a NAT that is not in the form expected.
 const theirNats = (routers, facts) => {
   // The whole list is held to its form before any of it is passed over:
   // a router or NAT that cannot be told apart could be the one in the way.
@@ -4417,6 +4420,9 @@ const theirNats = (routers, facts) => {
     record(nat) &&
     text(nat.name) &&
     (nat.type === undefined || ["PUBLIC", "PRIVATE"].includes(nat.type)) &&
+    [nat.natIps, nat.drainNatIps].every(
+      (ips) => ips === undefined || texts(ips),
+    ) &&
     selectors.includes(nat.sourceSubnetworkIpRangesToNat) &&
     (nat.sourceSubnetworkIpRangesToNat == "LIST_OF_SUBNETWORKS"
       ? Array.isArray(nat.subnetworks)
@@ -4450,17 +4456,32 @@ const theirNats = (routers, facts) => {
     facts,
     `regions/${facts.region}/subnetworks/${net.subnet}`,
   );
-  return onNetwork.flatMap((router) =>
-    (router.nats ?? [])
-      .filter(
-        (nat) =>
-          !(router.name === egress.router && nat.name === egress.nat) &&
-          (nat.type ?? "PUBLIC") == "PUBLIC" &&
-          (nat.sourceSubnetworkIpRangesToNat != "LIST_OF_SUBNETWORKS" ||
-            (nat.subnetworks ?? []).some(({ name }) => ours(name))),
-      )
-      .map((nat) => `${router.name}/${nat.name}`),
+  const address = linked(
+    facts,
+    `regions/${facts.region}/addresses/${egress.address}`,
   );
+  const others = (routers, which) =>
+    routers.flatMap((router) =>
+      (router.nats ?? [])
+        .filter(
+          (nat) =>
+            !(router.name === egress.router && nat.name === egress.nat) &&
+            which(nat),
+        )
+        .map((nat) => `${router.name}/${nat.name}`),
+    );
+  return {
+    translating: others(
+      onNetwork,
+      (nat) =>
+        (nat.type ?? "PUBLIC") == "PUBLIC" &&
+        (nat.sourceSubnetworkIpRangesToNat != "LIST_OF_SUBNETWORKS" ||
+          (nat.subnetworks ?? []).some(({ name }) => ours(name))),
+    ),
+    sharing: others(routers, (nat) =>
+      [...(nat.natIps ?? []), ...(nat.drainNatIps ?? [])].some(address),
+    ),
+  };
 };
 const egressPart = (switches) => {
   if (!switches.fixedEgress)
@@ -4568,11 +4589,19 @@ const egressPart = (switches) => {
         if (routers === undefined) return ["MISSING", "not there", ids.router];
         const theirs = theirNats(routers, facts);
         if (!theirs) return unformed;
-        if (theirs.length)
-          return [
-            "DRIFT",
-            `another Public NAT already translates ${net.subnet}: ${theirs.join(", ")}`,
-          ];
+        const drift = [
+          ...(theirs.translating.length
+            ? [
+                `another Public NAT already translates ${net.subnet}: ${theirs.translating.join(", ")}`,
+              ]
+            : []),
+          ...(theirs.sharing.length
+            ? [
+                `another NAT already has the address ${egress.address}: ${theirs.sharing.join(", ")}`,
+              ]
+            : []),
+        ];
+        if (drift.length) return ["DRIFT", drift.join("; ")];
         const found = routers.find(({ name }) => name === egress.router);
         return found === undefined
           ? ["MISSING", "not there", ids.router]
