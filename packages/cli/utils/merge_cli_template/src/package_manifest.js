@@ -64,9 +64,10 @@ export const packageManifest = ({ config, baseConfig, release }) => {
 };
 
 export default ({ config, baseConfig, release, workingDir }) => {
-  const packagePath = path.resolve(workingDir, "package.json");
+  const manifest = packageManifest({ config, baseConfig, release });
   fs.writeFileSync(
-    packagePath,
-    `${JSON.stringify(packageManifest({ config, baseConfig, release }), null, 2)}\n`,
+    path.resolve(workingDir, "package.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
   );
+  return manifest;
 };

@@ -536,14 +536,8 @@ const configure = async (
   }
 };
 
-export default async ({
-  scriptDir,
-  workingDir,
-  path: sourcePath,
-  env,
-  dry,
-  configFn,
-}) => {
+// Copies a procedure's layers into `workingDir`, and says its kind.
+const assemble = async ({ scriptDir, workingDir, sourcePath }) => {
   const copy = {
     template: copyTemplate,
     script: copyScript,
@@ -558,6 +552,18 @@ export default async ({
   const store = () => storeKind(rootDir.config(), kind);
   for (const [layer, dir] of layers({ scriptDir, store, source: sourcePath }))
     await copy[layer](dir, workingDir);
+  return kind;
+};
+
+export default async ({
+  scriptDir,
+  workingDir,
+  path: sourcePath,
+  env,
+  dry,
+  configFn,
+}) => {
+  const kind = await assemble({ scriptDir, workingDir, sourcePath });
   // A domain's role file sits beside its gateways' folders. A gateway's
   // build uploads it, see write_build/steps/upload_roles.js.
   const roles = path.resolve(process.cwd(), sourcePath, "..", "roles.yaml");
