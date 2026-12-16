@@ -15,6 +15,7 @@ import { parse } from "yaml";
 import * as acorn from "acorn";
 import layers from "@blossm/merge-cli-template/src/layers.js";
 import scripts from "@blossm/merge-cli-template/src/package_scripts.js";
+import { packageManifest } from "@blossm/merge-cli-template/src/package_manifest.js";
 
 const json = (relative) =>
   JSON.parse(readFileSync(new URL(relative, import.meta.url), "utf8"));
@@ -75,13 +76,11 @@ describe("CLI and generated manifest contracts", () => {
     return files;
   };
   const gaps = (files, yaml = {}) => {
-    const base = JSON.parse(readFileSync(files["base_config.json"], "utf8"));
-    const runtime = { ...base.dependencies, ...yaml.dependencies };
-    const all = {
-      ...base.devDependencies,
-      ...yaml.devDependencies,
-      ...runtime,
-    };
+    const { dependencies: runtime, devDependencies } = packageManifest({
+      config: yaml,
+      baseConfig: JSON.parse(readFileSync(files["base_config.json"], "utf8")),
+    });
+    const all = { ...devDependencies, ...runtime };
     const ignored = files[".dockerignore"]
       ? readFileSync(files[".dockerignore"], "utf8").split("\n")
       : [];

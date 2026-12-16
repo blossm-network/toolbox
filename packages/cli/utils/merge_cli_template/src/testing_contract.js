@@ -192,7 +192,7 @@ const distinct = (config) => {
 };
 
 const GENERATOR = [
-  "utils/merge_cli_template/index.js",
+  "utils/merge_cli_template/src/write_config.js",
   "utils/merge_cli_template/src/stand_in.js",
   "utils/merge_cli_template/src/write_compose/service_key.js",
   "utils/merge_cli_template/src/write_compose/procedure_services.js",
