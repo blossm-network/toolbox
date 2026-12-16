@@ -199,3 +199,42 @@ test("multiline Setext headings and reference definitions are read whole", () =>
     ["README.md:9: #over-two-lines names no heading"],
   );
 });
+
+test("a fence nested under a list item is code", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": [
+        "1. A step:",
+        "",
+        "    ```sh",
+        "    <!-- owner-excerpt:start in-list-fence -->",
+        "    [a](#hidden)",
+        "    ```",
+        "",
+        "    [b](#gone)",
+      ].join("\n"),
+    }),
+    [
+      "README.md:4: owner-excerpt in-list-fence is inside a fenced block",
+      "README.md:8: #gone names no heading",
+    ],
+  );
+});
+
+test("every reference use names a defined label", () => {
+  assert.deepEqual(
+    fixture({
+      "README.md": [
+        "# Here",
+        "[a][Defined  Label] [defined label][] [b][missing] [gone][]",
+        "`[c][in-code]` and - [x] a checked item",
+        "",
+        "[defined label]: #here",
+      ].join("\n"),
+    }),
+    [
+      "README.md:2: [missing] is not defined",
+      "README.md:2: [gone] is not defined",
+    ],
+  );
+});

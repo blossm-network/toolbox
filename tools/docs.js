@@ -16,7 +16,8 @@ const slug = (heading) =>
 
 // A fence opens with three or more backticks or tildes and is closed only
 // by a run of the same character at least as long, with nothing after it.
-const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// It may be indented, as one nested under a list item is.
+const fence = /^\s*(`{3,}|~{3,})(.*)$/;
 // A marker is a whole line of its own: it opens or closes the region
 // another guide quotes by the id.
 const marker = /^<!-- owner-excerpt:(start|end) ([a-z0-9-]+) -->$/;
@@ -124,6 +125,23 @@ export const checkDocs = (root, files) => {
         ...(definition ? [definition] : []),
       ].map(([, target]) => ({ target, number }));
     });
+    // Every reference use, `[text][label]` or `[label][]`, names a label
+    // this file defines.
+    const key = (label) => label.trim().replace(/\s+/g, " ").toLowerCase();
+    const prose = all.filter(({ code }) => !code);
+    const defined = new Set(
+      prose.flatMap(({ line }) => {
+        const found = /^ {0,3}\[([^\]]+)\]:/.exec(line.replace(/`[^`]*`/g, ""));
+        return found ? [key(found[1])] : [];
+      }),
+    );
+    for (const { line, number } of prose)
+      for (const [, text, label] of line
+        .replace(/`[^`]*`/g, "")
+        .matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g))
+        if (!defined.has(key(label || text)))
+          at(number, `[${label || text}] is not defined`);
+
     for (const { target, number } of links) {
       if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
       const [path, anchor] = target.split("#");
