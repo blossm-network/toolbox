@@ -4589,7 +4589,7 @@ const egressPart = (switches) => {
           !Array.isArray(routes) ||
           !routes.every(
             (route) =>
-              record(route) && text(route.network) && text(route.destRange),
+              record(route) && link_(route.network) && text(route.destRange),
           )
         )
           return unformed;

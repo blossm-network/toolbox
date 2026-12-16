@@ -950,10 +950,10 @@ A procedure that names a network of its own under `vpcEgress` keeps it, with onl
 
 ### Turning it off
 
-As with the cache, every command below runs as one operator account, `<YOUR_ACCOUNT>`, in `<PROJECT_ID>`. It needs four roles for the length of this, `roles/run.viewer`, `roles/compute.viewer`, `roles/logging.viewer` and `roles/compute.networkAdmin`, granted first by the project's administrator, `<ADMIN_ACCOUNT>`:
+As with the cache, every command below runs as one operator account, `<YOUR_ACCOUNT>`, in `<PROJECT_ID>`. It needs two roles for the length of this, `roles/run.viewer` and `roles/compute.networkAdmin`, granted first by the project's administrator, `<ADMIN_ACCOUNT>`:
 
 ```
-for ROLE in roles/run.viewer roles/compute.viewer roles/logging.viewer roles/compute.networkAdmin; do
+for ROLE in roles/run.viewer roles/compute.networkAdmin; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
     --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None \
     --account=<ADMIN_ACCOUNT>
@@ -970,37 +970,23 @@ Then, in this order:
    gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
    ```
 
-4. Confirm that setup made the NAT and the address, and did not take them as it found them. Setup records neither. In the project's audit log, the address's `insert` and the router's `patch` that added the NAT are the account that ran setup's:
+4. Blossm cannot prove that setup made the NAT and the address rather than finding them there, or that nothing outside Blossm depends on them. Delete them only if you know both, because you made this network for Blossm and put nothing else on it. Otherwise keep them and keep the block, skip step 5, and check goes on reporting them as retained and billed.
 
-   ```
-   gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity" AND protoPayload.resourceName:("addresses/blossm-egress" OR "routers/blossm-egress")' --freshness=400d --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='table(timestamp,protoPayload.methodName,protoPayload.authenticationInfo.principalEmail)'
-   ```
-
-5. Confirm that nothing but Blossm's procedures uses the subnet: no instance is on it, and every Cloud Run service or job on `blossm-services` is a procedure of this workspace:
-
-   ```
-   gcloud compute instances list --filter='networkInterfaces.subnetwork~/subnetworks/blossm-services$' --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
-   gcloud run services list --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='table(metadata.name,spec.template.metadata.annotations."run.googleapis.com/network-interfaces")'
-   gcloud run jobs list --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='table(metadata.name,spec.template.metadata.annotations."run.googleapis.com/network-interfaces")'
-   ```
-
-   If either step cannot be confirmed, keep the NAT and the address and keep the block: skip step 6, and check goes on reporting them.
-
-6. Delete the NAT, then release the address. Stop there: the router `blossm-egress` is free, may hold what others have put on it, and stays.
+5. Delete the NAT, then release the address. Stop there: the router `blossm-egress` is free, may hold what others have put on it, and stays.
 
    ```
    gcloud compute routers nats delete blossm-egress --router=blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud compute addresses delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
 
-7. Run `blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
-8. Have the administrator take the four roles away again: the same loop with `remove-iam-policy-binding`, as `<ADMIN_ACCOUNT>`.
+6. Run `blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
+7. Have the administrator take the two roles away again: the same loop with `remove-iam-policy-binding`, as `<ADMIN_ACCOUNT>`.
 
 Turning either switch off leaves the other as it was: the network, subnet and anything the other switch made are untouched.
 
 ### What is assumed about gcloud here
 
-None of this has been run against a real project. Every command and every answer was held against a stand-in for gcloud. A first real run shows whether each read answers in the form taken here, whether the private services connection is ready when its command returns, whether the instance says its persistence is off, whether a service connects over TLS with what the secrets hold, whether the router, address and NAT read in the forms taken here, and whether a service's outbound traffic is seen from the address.
+None of this has been run against a real project. Every command and every answer was held against a stand-in for gcloud. A first real run shows whether each read answers in the form taken here, whether the private services connection is ready when its command returns, whether the instance says its persistence is off, whether a service connects over TLS with what the secrets hold, whether the router, address and NAT read in the forms taken here, and whether a service's outbound traffic is seen from the address. Setup records nothing of what it made, so whether it made the NAT and the address, or took ones it found, cannot be told afterwards; nor can it tell whether anything outside Blossm depends on them. Turning fixed outbound off leaves that to whoever knows the network.
 
 1. [Compute](#compute)
 2. [Databases](#databases)

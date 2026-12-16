@@ -415,6 +415,18 @@ describe("What each row of fixed outbound holds an answer to", () => {
       "text",
       [null],
       [{ ...route, network: 7 }],
+      // A route whose network is not a link cannot be passed over: it may
+      // be this network's, taken first.
+      [
+        route,
+        {
+          ...route,
+          network: "blossm-services",
+          nextHopGateway: undefined,
+          nextHopIp: "10.0.0.9",
+          priority: 1,
+        },
+      ],
       [{ ...route, destRange: undefined }],
       [{ ...route, priority: "1000" }],
       [{ ...route, tags: "some-tag" }],
