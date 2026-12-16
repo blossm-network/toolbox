@@ -14,7 +14,9 @@ const slug = (heading) =>
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
     .replace(/ /g, "-");
 
-const fence = /^\s*(```|~~~)/;
+// A fence opens with three or more backticks or tildes and is closed only
+// by a run of the same character at least as long, with nothing after it.
+const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 // A marker is a whole line of its own: it opens or closes the region
 // another guide quotes by the id.
 const marker = /^<!-- owner-excerpt:(start|end) ([a-z0-9-]+) -->$/;
@@ -26,11 +28,22 @@ const block = /^\s*($|[#>|<]|[-*+]\s|\d+[.)]\s)/;
 // Each line with whether it is inside fenced code, a fence line counting as
 // inside.
 const lined = (text) => {
-  let open = false;
+  let open;
   return text.split("\n").map((line, index) => {
-    const isFence = fence.test(line);
-    if (isFence) open = !open;
-    return { line, number: index + 1, code: open || isFence };
+    const found = fence.exec(line.trimEnd());
+    let code = !!open;
+    if (!open && found) {
+      open = found[1];
+      code = true;
+    } else if (
+      open &&
+      found &&
+      found[1][0] == open[0] &&
+      found[1].length >= open.length &&
+      !found[2].trim()
+    )
+      open = undefined;
+    return { line, number: index + 1, code };
   });
 };
 
@@ -40,12 +53,16 @@ const anchors = (text) => {
   const lines = lined(text);
   lines.forEach(({ line, code }, index) => {
     if (code) return;
-    const before = lines[index - 1];
+    // A Setext heading's text is the whole paragraph above its underline.
+    const paragraph = [];
+    for (let at = index - 1; at >= 0; at--) {
+      const { line: above, code: inCode } = lines[at];
+      if (inCode || block.test(above) || setext.test(above)) break;
+      paragraph.unshift(above.trim());
+    }
     const heading =
       atx.exec(line)?.[1] ??
-      (setext.test(line) && before && !before.code && !block.test(before.line)
-        ? before.line.trim()
-        : undefined);
+      (setext.test(line) && paragraph.length ? paragraph.join(" ") : undefined);
     if (heading === undefined) return;
     const base = slug(heading);
     const count = seen.get(base) || 0;
@@ -93,10 +110,15 @@ export const checkDocs = (root, files) => {
     }
     if (region) at(region.number, `owner-excerpt ${region.id} is not closed`);
 
-    const prose = lined(text).filter(({ code }) => !code);
-    const links = prose.flatMap(({ line, number }) => {
+    const all = lined(text);
+    const links = all.flatMap(({ line, number, code }, index) => {
+      if (code) return [];
       const stripped = line.replace(/`[^`]*`/g, "");
-      const definition = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/.exec(stripped);
+      // A reference definition's target may be on the line after its label.
+      const label = /^ {0,3}\[[^\]]+\]:\s*$/.test(stripped) && all[index + 1];
+      const definition = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/.exec(
+        label && !label.code ? `${stripped} ${label.line.trim()}` : stripped,
+      );
       return [
         ...[...stripped.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)],
         ...(definition ? [definition] : []),

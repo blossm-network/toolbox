@@ -276,7 +276,7 @@ yarn install --frozen-lockfile
 ```
 <!-- owner-excerpt:end cli-frozen-install -->
 
-Every `blossm` command is run through that install as `npx --no-install blossm`, from this directory or the network's inside it, so what runs is the locked release and never one found elsewhere on the machine.
+Every `blossm` command is run through that install as `yarn blossm`, from this directory or any folder inside it. Yarn runs only the `blossm` this directory installed: where it is not installed, `yarn blossm` fails with `Command "blossm" not found.` and never runs one installed elsewhere on the machine. (`npx` is not used, as it falls back to a global install.)
 
 `blossm deploy` and `blossm project` run `gcloud`, and `blossm deploy` submits builds with `gcloud beta builds submit`, so install the Google Cloud CLI and its beta commands (`gcloud components install beta`) on the machine that deploys.
 
@@ -284,7 +284,7 @@ Then initialize the network, in a folder of its own inside this directory. Say w
 
 <!-- owner-excerpt:start init-core -->
 ```sh
-npx --no-install blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
+yarn blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
 ```
 <!-- owner-excerpt:end init-core -->
 
@@ -292,15 +292,25 @@ A network built around another network's core is a `satellite`, and names that c
 
 <!-- owner-excerpt:start init-satellite -->
 ```sh
-npx --no-install blossm init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
+yarn blossm init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
 ```
 <!-- owner-excerpt:end init-satellite -->
+
+Init makes the network's folder and leaves you where you were. Go into it:
+
+<!-- owner-excerpt:start enter-network -->
+```sh
+cd my-network
+```
+<!-- owner-excerpt:end enter-network -->
+
+Every command after this is run inside the network's folder. `yarn blossm project check`, `yarn blossm project setup` and `yarn blossm secret create` are run from the network's folder itself, where **config.yaml** is, and the `--for` they are given is the procedure's path from there. `yarn blossm test`, `yarn blossm deploy` and `yarn blossm replay` are run from the folder of the procedure they are for, where its **blossm.yaml** is.
 
 `--environment-prefix` is always said, since it is in every address the network is reached at: `development.` puts the environment at `development.example.test`, and `""` puts it at `example.test` itself, as production usually is. A satellite uses the prefix its core does. `--env` picks the environment, and is `development` unless you say otherwise.
 
 Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet. Everything you give it is checked first, and so are the names it makes from them, such as the DNS zone. If anything is not a name Google Cloud or DNS would take, init says which, writes nothing and leaves a folder that is already there as it was.
 
-The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `npx --no-install blossm projection init` once those services are in your workspace.
+The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `yarn blossm projection init` once those services are in your workspace.
 
 The session gateway's routes ask of a caller what the core's do. `save` asks for a valid access token, so the build of that gateway tests it with a token made by the core's own session services. It pulls those from the core's registry, which is why your build identity is given leave to read it: by the core's owner, or by `blossm project setup` when you name the core's project, as [A network built around another's core](#a-network-built-around-anothers-core) says.
 
@@ -320,23 +330,23 @@ Three things init cannot know are left empty for you to fill in:
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
 
-Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them:
+Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them. Run one from the folder inside the network where the procedure is to go: it makes a folder named for its kind there, or at the path you give it after `init`, and is refused where no **config.yaml** is above that folder.
 
 <!-- owner-excerpt:start procedure-init -->
 ```sh
 # write side:
-npx --no-install blossm event-store init
-npx --no-install blossm command init
-npx --no-install blossm fact init
-npx --no-install blossm job init
-npx --no-install blossm command-gateway init
-npx --no-install blossm fact-gateway init
+yarn blossm event-store init
+yarn blossm command init
+yarn blossm fact init
+yarn blossm job init
+yarn blossm command-gateway init
+yarn blossm fact-gateway init
 
 # read side:
-npx --no-install blossm view-store init
-npx --no-install blossm projection init
-npx --no-install blossm view-composite init
-npx --no-install blossm view-gateway init
+yarn blossm view-store init
+yarn blossm projection init
+yarn blossm view-composite init
+yarn blossm view-gateway init
 ```
 <!-- owner-excerpt:end procedure-init -->
 
@@ -390,37 +400,37 @@ On the read side:
   * `blossm.yaml` - Specify what the `context` of this view-gateway fateway, list the view stores that it exposes, and define the conditions that must be met for a requester to query each store. 
 
 
-Once you're ready to run unit tests locally:
+Once you're ready to run unit tests locally, from the procedure's folder:
 
 <!-- owner-excerpt:start procedure-test -->
 ```sh
-npx --no-install blossm test
+yarn blossm test
 ```
 <!-- owner-excerpt:end procedure-test -->
 
-Once you're ready to run unit tests and integration tests remotely:
+Once you're ready to run unit tests and integration tests remotely, from the procedure's folder:
 
 <!-- owner-excerpt:start procedure-dry-run -->
 ```sh
-npx --no-install blossm deploy --dry-run
+yarn blossm deploy --dry-run
 ```
 <!-- owner-excerpt:end procedure-dry-run -->
 
 A dry run is test-only: it builds the service, runs the tests in Cloud Build and deploys nothing. If an integration suite fails, the build still prints the container logs and then finishes as failed, so the command exits with an error.
 
-And finally once you're ready to deploy after running unit and integration tests remotely:
+And finally once you're ready to deploy after running unit and integration tests remotely, from the procedure's folder:
 
 <!-- owner-excerpt:start procedure-deploy -->
 ```sh
-npx --no-install blossm deploy
+yarn blossm deploy
 ```
 <!-- owner-excerpt:end procedure-deploy -->
 
-You can always replay a projection with:
+You can always replay a projection, from its folder, with:
 
 <!-- owner-excerpt:start projection-replay -->
 ```sh
-npx --no-install blossm replay
+yarn blossm replay
 ```
 <!-- owner-excerpt:end projection-replay -->
 
@@ -432,11 +442,11 @@ Make sure you've setup your CLI (previous section) before taking this on.
 
 What a project has to hold for a workspace `blossm init` wrote is what the check below reports, row by row, and `blossm project setup` makes what it can of it.
 
-To see whether a project is ready for a procedure's first deployment, run this from your workspace:
+To see whether a project is ready for a procedure's first deployment, run this from the network's folder:
 
 <!-- owner-excerpt:start project-check -->
 ```sh
-npx --no-install blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
+yarn blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
 ```
 <!-- owner-excerpt:end project-check -->
 
@@ -446,7 +456,7 @@ To have it compare what the project is under and the account that pays for it as
 ```sh
 read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
 read "BILLING_ACCOUNT?Billing account id: "
-npx --no-install blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+yarn blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
 <!-- owner-excerpt:end project-check-parent-billing -->
 
@@ -496,13 +506,13 @@ You make the project and link its billing account yourself. Setup makes no proje
 * Hold these roles on the project yourself, each granted to your account directly and without a condition. For the APIs and the registry: `roles/browser`, `roles/serviceusage.serviceUsageAdmin` and `roles/artifactregistry.admin`. For the identities, the buckets, the key ring and the roles given on them: `roles/browser`, `roles/artifactregistry.admin`, `roles/iam.serviceAccountAdmin`, `roles/storage.admin`, `roles/cloudkms.admin` and `roles/resourcemanager.projectIamAdmin`. A role held through a group, or under a condition, is not counted. For a store kept in PostgreSQL: `roles/browser`, `roles/cloudsql.admin`, `roles/secretmanager.admin` and `roles/resourcemanager.projectIamAdmin`. For a zone and signing keys: `roles/browser`, with `roles/dns.admin` while the zone or its policy is to change and `roles/cloudkms.admin` while a key ring or a key is. Each set is asked for only while something of its part is to change, in the rows `setup authority`, `slice 4 setup authority`, `slice 5 setup authority` and `slice 6 setup authority`. Setup neither grants nor takes away any of them: they are the project's administrator's to grant and, once every part of setup is done, to take away again. An account that is the project's Owner or Editor holds setup back, as it is `DRIFT` in the check, and whoever makes a project is its Owner: grant the roles and remove that one first.
 * Leave `buildServiceAccounts.<env>`, `secretsBuckets.<env>` and `rolesBuckets.<env>` in **config.yaml** as `blossm init` wrote them. Setup makes `blossm-build`, `<project>-secrets` and `<project>-roles` and no others, and refuses a **config.yaml** that names another, without saying back what it names.
 
-From your workspace, see what it would do:
+From the network's folder, see what it would do:
 
 <!-- owner-excerpt:start project-setup-plan -->
 ```sh
 read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
 read "BILLING_ACCOUNT?Billing account id: "
-npx --no-install blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+yarn blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
 <!-- owner-excerpt:end project-setup-plan -->
 
@@ -512,7 +522,7 @@ To make the changes, name the project once more:
 
 <!-- owner-excerpt:start project-setup-apply -->
 ```sh
-npx --no-install blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
+yarn blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
 ```
 <!-- owner-excerpt:end project-setup-apply -->
 
@@ -838,7 +848,7 @@ A satellite whose every other row is `READY` is reported as `PROJECT READY; EXTE
 
 <!-- owner-excerpt:start satellite-setup-plan -->
 ```sh
-npx --no-install blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
+yarn blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
 ```
 <!-- owner-excerpt:end satellite-setup-plan -->
 
@@ -846,7 +856,7 @@ To apply, the core's project is named a third time: by **config.yaml**'s core re
 
 <!-- owner-excerpt:start satellite-setup-apply -->
 ```sh
-npx --no-install blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
+yarn blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
 ```
 <!-- owner-excerpt:end satellite-setup-apply -->
 
@@ -917,7 +927,7 @@ The subnet's range is yours to choose, and is given only on the run that makes t
 
 <!-- owner-excerpt:start service-subnet-apply -->
 ```sh
-npx --no-install blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
+yarn blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
 ```
 <!-- owner-excerpt:end service-subnet-apply -->
 
@@ -927,7 +937,7 @@ Setup never deletes, updates, forces or replaces anything, and never reads what 
 
 ### What a deployment does
 
-Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. With the switch on a deployment that names no account is refused: `npx --no-install blossm command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
+Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. With the switch on a deployment that names no account is refused: `yarn blossm command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
 
 Each of the six kinds is then deployed onto `blossm-services` with `--vpc-egress=private-ranges-only` and the tag `blossm-redis`, its runtime identity is given `roles/secretmanager.secretAccessor` on the two secrets alone, and the two are bound as `REDIS_CONNECTION` and `REDIS_PASSWORD`, each at version 1. A procedure that names a network of its own under `vpcEgress` in its **blossm.yaml** always keeps that network, and is never attached to the cache. No procedure may set `REDIS_CONNECTION`, `REDIS_PASSWORD`, `REDIS_HOST` or `REDIS_PORT` under `env` or `devEnv`.
 
@@ -968,7 +978,7 @@ A new grant can take a minute or two to work. Then, in this order:
    ```
    <!-- owner-excerpt:end redis-off-traffic -->
 
-4. Run `npx --no-install blossm project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
+4. Run `yarn blossm project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
 
    <!-- owner-excerpt:start redis-off-unbind -->
    ```sh
@@ -1065,7 +1075,7 @@ Then, in this order:
    ```
    <!-- owner-excerpt:end fixed-egress-off-delete -->
 
-6. Run `npx --no-install blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
+6. Run `yarn blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
 7. Have the administrator take the two roles away again: the same loop with `remove-iam-policy-binding`, as `<ADMIN_ACCOUNT>`.
 
 Turning either switch off leaves the other as it was: the network, subnet and anything the other switch made are untouched.
@@ -1076,7 +1086,7 @@ None of this has been run against a real project. Every command and every answer
 
 # Running a deployed network
 
-`blossm project setup` makes what a first deployment needs. What follows is what deployments then make and keep, and the parts an operator still makes or looks after by hand.
+`blossm project setup` makes what a first deployment needs of the project, with three exceptions that are not its to make: a key a procedure declares to `encrypt` or `decrypt`, which the operator makes; the key of each stored secret, which `yarn blossm secret create` makes with the secret; and the database logins, which are the operator's SQL, as [The logins are yours](#the-logins-are-yours) says. `yarn blossm project check` reports such a key as `MISSING` until it is there, and the logins as `EXTERNAL`. What follows is what deployments then make and keep, and the parts an operator still makes or looks after by hand.
 
 ## Gateway load balancer
 
@@ -1136,7 +1146,7 @@ Put your public gateways behind a load balancer with a rate limit. Without this 
     ```
     <!-- owner-excerpt:end load-balancer-config -->
 
-4. Let the build identity add gateways to the load balancer. It needs to create network endpoint groups and backend services, edit the url map, use the security policy (`compute.securityPolicies.use`, `compute.backendServices.setSecurityPolicy`), and create Certificate Manager certificates and map entries. **Compute Load Balancer Admin** (`roles/compute.loadBalancerAdmin`) and **Certificate Manager Editor** (`roles/certificatemanager.editor`) are expected to cover these; confirm what each holds with `gcloud iam roles describe` before granting. `blossm project setup` does not give them: with the load balancer named, it lets them stand, and `npx --no-install blossm project check` reports them in the row `build identity adds to the load balancer`, `READY` once both are held.
+4. Let the build identity add gateways to the load balancer. It needs to create network endpoint groups and backend services, edit the url map, use the security policy (`compute.securityPolicies.use`, `compute.backendServices.setSecurityPolicy`), and create Certificate Manager certificates and map entries. **Compute Load Balancer Admin** (`roles/compute.loadBalancerAdmin`) and **Certificate Manager Editor** (`roles/certificatemanager.editor`) are expected to cover these; confirm what each holds with `gcloud iam roles describe` before granting. `blossm project setup` does not give them: with the load balancer named, it lets them stand, and `yarn blossm project check` reports them in the row `build identity adds to the load balancer`, `READY` once both are held.
 
 5. Repeat steps 1 to 4 for each environment's project.
 
