@@ -15,37 +15,50 @@ const slug = (heading) =>
     .replace(/ /g, "-");
 
 const fence = /^\s*(```|~~~)/;
-const marker = /^<!-- owner-excerpt: ([a-z0-9-]+) -->$/;
+// A marker is a whole line of its own: it opens or closes the region
+// another guide quotes by the id.
+const marker = /^<!-- owner-excerpt:(start|end) ([a-z0-9-]+) -->$/;
+const atx = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const setext = /^ {0,3}(=+|-+)\s*$/;
+// A line a Setext underline cannot make a heading of.
+const block = /^\s*($|[#>|<]|[-*+]\s|\d+[.)]\s)/;
 
-// Lines outside fenced code, numbered from 1.
-const prose = (text) => {
+// Each line with whether it is inside fenced code, a fence line counting as
+// inside.
+const lined = (text) => {
   let open = false;
-  return text.split("\n").flatMap((line, index) => {
-    if (fence.test(line)) {
-      open = !open;
-      return [];
-    }
-    return open ? [] : [{ line, number: index + 1 }];
+  return text.split("\n").map((line, index) => {
+    const isFence = fence.test(line);
+    if (isFence) open = !open;
+    return { line, number: index + 1, code: open || isFence };
   });
 };
 
 const anchors = (text) => {
   const seen = new Map();
   const result = new Set();
-  for (const { line } of prose(text)) {
-    const heading = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
-    if (!heading) continue;
-    const base = slug(heading[1]);
+  const lines = lined(text);
+  lines.forEach(({ line, code }, index) => {
+    if (code) return;
+    const before = lines[index - 1];
+    const heading =
+      atx.exec(line)?.[1] ??
+      (setext.test(line) && before && !before.code && !block.test(before.line)
+        ? before.line.trim()
+        : undefined);
+    if (heading === undefined) return;
+    const base = slug(heading);
     const count = seen.get(base) || 0;
     seen.set(base, count + 1);
     result.add(count ? `${base}-${count}` : base);
-  }
+  });
   return result;
 };
 
-// Every local link and heading anchor in the tracked Markdown files resolves,
-// and every owner-excerpt marker is unique in its file and stands directly
-// before a fenced block, so another guide can quote that block by its id.
+// Every local link and heading anchor in the tracked Markdown files
+// resolves, inline or by reference, and every owner-excerpt region is
+// opened and closed by its own whole-line markers, outside fenced code,
+// with no region inside another and each id once in the repository.
 export const checkDocs = (root, files) => {
   const errors = [];
   const cache = new Map();
@@ -54,48 +67,59 @@ export const checkDocs = (root, files) => {
       cache.set(file, anchors(readFileSync(join(root, file), "utf8")));
     return cache.get(file);
   };
+  const ids = new Map();
   for (const file of files.filter((file) => file.endsWith(".md"))) {
     const text = readFileSync(join(root, file), "utf8");
-    const lines = text.split("\n");
-    const ids = new Set();
-    lines.forEach((line, index) => {
+    const at = (number, what) => errors.push(`${file}:${number}: ${what}`);
+    let region;
+    for (const { line, number, code } of lined(text)) {
       const mark = marker.exec(line.trim());
       if (!mark) {
-        if (line.trim().startsWith("<!-- owner-excerpt"))
-          errors.push(`${file}:${index + 1}: malformed owner-excerpt marker`);
-        return;
+        if (!code && /<!--\s*owner-excerpt/.test(line.replace(/`[^`]*`/g, "")))
+          at(number, "malformed owner-excerpt marker");
+        continue;
       }
-      if (ids.has(mark[1]))
-        errors.push(`${file}:${index + 1}: owner-excerpt ${mark[1]} repeated`);
-      ids.add(mark[1]);
-      if (!fence.test(lines[index + 1] || ""))
-        errors.push(
-          `${file}:${index + 1}: owner-excerpt ${mark[1]} is not followed by a fenced block`,
-        );
-    });
-    for (const { line, number } of prose(text)) {
+      const [, side, id] = mark;
+      if (code) at(number, `owner-excerpt ${id} is inside a fenced block`);
+      else if (side == "start") {
+        if (region) at(number, `owner-excerpt ${id} is inside ${region.id}`);
+        if (ids.has(id))
+          at(number, `owner-excerpt ${id} is also at ${ids.get(id)}`);
+        else ids.set(id, `${file}:${number}`);
+        region = { id, number };
+      } else if (region?.id != id)
+        at(number, `owner-excerpt ${id} closes nothing open`);
+      else region = undefined;
+    }
+    if (region) at(region.number, `owner-excerpt ${region.id} is not closed`);
+
+    const prose = lined(text).filter(({ code }) => !code);
+    const links = prose.flatMap(({ line, number }) => {
       const stripped = line.replace(/`[^`]*`/g, "");
-      for (const [, target] of stripped.matchAll(
-        /\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g,
-      )) {
-        if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
-        const [path, anchor] = target.split("#");
-        const linked = path
-          ? path.startsWith("/")
-            ? path.slice(1)
-            : join(dirname(file), decodeURIComponent(path))
-          : file;
-        if (path && !existsSync(join(root, linked))) {
-          errors.push(`${file}:${number}: ${target} does not exist`);
-          continue;
-        }
-        if (
-          anchor !== undefined &&
-          linked.endsWith(".md") &&
-          !anchorsOf(linked).has(decodeURIComponent(anchor))
-        )
-          errors.push(`${file}:${number}: ${target} names no heading`);
+      const definition = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/.exec(stripped);
+      return [
+        ...[...stripped.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)],
+        ...(definition ? [definition] : []),
+      ].map(([, target]) => ({ target, number }));
+    });
+    for (const { target, number } of links) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
+      const [path, anchor] = target.split("#");
+      const linked = path
+        ? path.startsWith("/")
+          ? path.slice(1)
+          : join(dirname(file), decodeURIComponent(path))
+        : file;
+      if (path && !existsSync(join(root, linked))) {
+        at(number, `${target} does not exist`);
+        continue;
       }
+      if (
+        anchor !== undefined &&
+        linked.endsWith(".md") &&
+        !anchorsOf(linked).has(decodeURIComponent(anchor))
+      )
+        at(number, `${target} names no heading`);
     }
   }
   return errors;

@@ -21,9 +21,12 @@ package scripts through Lerna, with two packages running concurrently. Test
 results are not cached. A successful placeholder script is not test coverage.
 Root tooling checks prove that Lerna propagates a package failure even when
 `--no-bail` allows other packages to finish. They also check every tracked
-Markdown file's local links and heading anchors, and that each
-`<!-- owner-excerpt: <id> -->` marker is unique and stands directly before the
-fenced block another guide may quote by that id (`node tools/docs.js`).
+Markdown file's local links, inline or by reference, and its ATX and Setext
+heading anchors (`node tools/docs.js`). The same check holds the regions
+another guide quotes by id: each opens with a whole line
+`<!-- owner-excerpt:start <id> -->` and closes with
+`<!-- owner-excerpt:end <id> -->`, outside fenced code, with no region inside
+another and each id once in the repository.
 
 Ordinary tests include loopback HTTP listeners. View-store MongoDB cases are
 skipped unless `BLOSSM_TEST_MONGODB_URI` is set; event-store database cases

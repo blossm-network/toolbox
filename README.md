@@ -16,7 +16,8 @@
 4. [Setup CLI](#setup-cli)
 5. [Setup deployment infrastructure](#setup-deployment-infrastructure)
 6. [Running a deployed network](#running-a-deployed-network)
-7. [TODOs](#todos)
+7. [Runtime policy](#runtime-policy)
+8. [TODOs](#todos)
 
 ---
 
@@ -257,34 +258,49 @@ It's worth nothing that Blossm core layers are set up just like any other Blossm
 
 Here's how to set up your Blossm workflow.
 
-If you already use Node, install the Blossm CLI tool, which makes it easy to spin up procedures, run tests, deploy to any environment, replay events over projections, and manage various other details of your application:
+The Blossm CLI makes it easy to spin up procedures, run tests, deploy to any environment, replay events over projections, and manage various other details of your application. It is a dependency of your project, pinned to one exact release in its `package.json` and `yarn.lock`, never a global install. With Node and Yarn Classic installed, make the directory you will commit and add the release you choose, written in place of `<version>`:
 
-<!-- owner-excerpt: cli-install -->
+<!-- owner-excerpt:start cli-install -->
 ```sh
-npm install -g @blossm/cli
+mkdir example-network && cd example-network
+yarn init --yes --private
+yarn add --exact @blossm/cli@<version>
 ```
+<!-- owner-excerpt:end cli-install -->
+
+Commit `package.json` and `yarn.lock`. Every other checkout installs exactly that release, without changing either file:
+
+<!-- owner-excerpt:start cli-frozen-install -->
+```sh
+yarn install --frozen-lockfile
+```
+<!-- owner-excerpt:end cli-frozen-install -->
+
+Every `blossm` command is run through that install as `npx --no-install blossm`, from this directory or the network's inside it, so what runs is the locked release and never one found elsewhere on the machine.
 
 `blossm deploy` and `blossm project` run `gcloud`, and `blossm deploy` submits builds with `gcloud beta builds submit`, so install the Google Cloud CLI and its beta commands (`gcloud components install beta`) on the machine that deploys.
 
-Then initialize a Blossm project. Say what the network is, whether it is its own core or is built around another's, the Google Cloud project and region of the environment you are starting with, and what comes before the network in that environment's hostnames:
+Then initialize the network, in a folder of its own inside this directory. Say what the network is, whether it is its own core or is built around another's, the Google Cloud project and region of the environment you are starting with, and what comes before the network in that environment's hostnames:
 
-<!-- owner-excerpt: init-core -->
+<!-- owner-excerpt:start init-core -->
 ```sh
-blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
+npx --no-install blossm init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
 ```
+<!-- owner-excerpt:end init-core -->
 
 A network built around another network's core is a `satellite`, and names that core and the Artifact Registry path its images are pulled from:
 
-<!-- owner-excerpt: init-satellite -->
+<!-- owner-excerpt:start init-satellite -->
 ```sh
-blossm init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
+npx --no-install blossm init my-network --network satellite.test --kind satellite --project example-satellite-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
 ```
+<!-- owner-excerpt:end init-satellite -->
 
 `--environment-prefix` is always said, since it is in every address the network is reached at: `development.` puts the environment at `development.example.test`, and `""` puts it at `example.test` itself, as production usually is. A satellite uses the prefix its core does. `--env` picks the environment, and is `development` unless you say otherwise.
 
 Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet. Everything you give it is checked first, and so are the names it makes from them, such as the DNS zone. If anything is not a name Google Cloud or DNS would take, init says which, writes nothing and leaves a folder that is already there as it was.
 
-The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `blossm projection init` once those services are in your workspace.
+The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `npx --no-install blossm projection init` once those services are in your workspace.
 
 The session gateway's routes ask of a caller what the core's do. `save` asks for a valid access token, so the build of that gateway tests it with a token made by the core's own session services. It pulls those from the core's registry, which is why your build identity is given leave to read it: by the core's owner, or by `blossm project setup` when you name the core's project, as [A network built around another's core](#a-network-built-around-anothers-core) says.
 
@@ -306,22 +322,23 @@ The first version of a new password secret is `1`, which is what each store's `p
 
 Once you're ready to write procedures and have made sense of how the files are organized, here's how to init each of them:
 
-<!-- owner-excerpt: procedure-init -->
+<!-- owner-excerpt:start procedure-init -->
 ```sh
 # write side:
-blossm event-store init
-blossm command init
-blossm fact init
-blossm job init
-blossm command-gateway init
-blossm fact-gateway init
+npx --no-install blossm event-store init
+npx --no-install blossm command init
+npx --no-install blossm fact init
+npx --no-install blossm job init
+npx --no-install blossm command-gateway init
+npx --no-install blossm fact-gateway init
 
 # read side:
-blossm view-store init
-blossm projection init
-blossm view-composite init
-blossm view-gateway init
+npx --no-install blossm view-store init
+npx --no-install blossm projection init
+npx --no-install blossm view-composite init
+npx --no-install blossm view-gateway init
 ```
+<!-- owner-excerpt:end procedure-init -->
 
 Each procedure is a small directory made up of a `blossm.yaml` file where it's configured, and a few other files where the necessary peices of functionality can be coded. Here's some info about the file contents of each type of procedure:
 
@@ -375,33 +392,37 @@ On the read side:
 
 Once you're ready to run unit tests locally:
 
-<!-- owner-excerpt: procedure-test -->
+<!-- owner-excerpt:start procedure-test -->
 ```sh
-blossm test
+npx --no-install blossm test
 ```
+<!-- owner-excerpt:end procedure-test -->
 
 Once you're ready to run unit tests and integration tests remotely:
 
-<!-- owner-excerpt: procedure-dry-run -->
+<!-- owner-excerpt:start procedure-dry-run -->
 ```sh
-blossm deploy --dry-run
+npx --no-install blossm deploy --dry-run
 ```
+<!-- owner-excerpt:end procedure-dry-run -->
 
 A dry run is test-only: it builds the service, runs the tests in Cloud Build and deploys nothing. If an integration suite fails, the build still prints the container logs and then finishes as failed, so the command exits with an error.
 
 And finally once you're ready to deploy after running unit and integration tests remotely:
 
-<!-- owner-excerpt: procedure-deploy -->
+<!-- owner-excerpt:start procedure-deploy -->
 ```sh
-blossm deploy
+npx --no-install blossm deploy
 ```
+<!-- owner-excerpt:end procedure-deploy -->
 
 You can always replay a projection with:
 
-<!-- owner-excerpt: projection-replay -->
+<!-- owner-excerpt:start projection-replay -->
 ```sh
-blossm replay
+npx --no-install blossm replay
 ```
+<!-- owner-excerpt:end projection-replay -->
 
 ---
 
@@ -413,19 +434,21 @@ What a project has to hold for a workspace `blossm init` wrote is what the check
 
 To see whether a project is ready for a procedure's first deployment, run this from your workspace:
 
-<!-- owner-excerpt: project-check -->
+<!-- owner-excerpt:start project-check -->
 ```sh
-blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
+npx --no-install blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com
 ```
+<!-- owner-excerpt:end project-check -->
 
 To have it compare what the project is under and the account that pays for it as well, give it either or both, from shell variables so that neither is typed into the command or kept in your history:
 
-<!-- owner-excerpt: project-check-parent-billing -->
+<!-- owner-excerpt:start project-check-parent-billing -->
 ```sh
 read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
 read "BILLING_ACCOUNT?Billing account id: "
-blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+npx --no-install blossm project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
+<!-- owner-excerpt:end project-check-parent-billing -->
 
 `--parent` is `organizations/<id>` or `folders/<id>`, and `--billing-account` is the account's id alone. Neither is read from **config.yaml**, from the environment or from any file, neither is handed to `gcloud`, and neither is printed.
 
@@ -475,21 +498,23 @@ You make the project and link its billing account yourself. Setup makes no proje
 
 From your workspace, see what it would do:
 
-<!-- owner-excerpt: project-setup-plan -->
+<!-- owner-excerpt:start project-setup-plan -->
 ```sh
 read "PROJECT_PARENT?Parent (organizations/<id> or folders/<id>): "
 read "BILLING_ACCOUNT?Billing account id: "
-blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+npx --no-install blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
+<!-- owner-excerpt:end project-setup-plan -->
 
 That is a plan, which is what you get unless you ask for more. It reads the project, prints a row for the project, its parent, its billing, its billing account, its APIs, its registry, each identity, bucket and the key ring, what the build identity and you hold on each, and what you hold to run setup, in the statuses of the check, and then lists each change it would make with the `gcloud` command it would run. No address is printed: the commands show `<selected-account>` in place of yours, and `<build-identity>` and `<push-identity>` in place of the two service accounts', so a command is not one to paste as it is. The parent and the billing account are not printed either, are in none of those commands and are never written to **config.yaml**. Nothing is changed.
 
 To make the changes, name the project once more:
 
-<!-- owner-excerpt: project-setup-apply -->
+<!-- owner-excerpt:start project-setup-apply -->
 ```sh
-blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
+npx --no-install blossm project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
 ```
+<!-- owner-excerpt:end project-setup-apply -->
 
 `--adopt` must be exactly the project `--project` and **config.yaml** name. There is no flag that skips it, and none that forces anything. Setup then runs, in this order and only for what is missing:
 
@@ -668,12 +693,13 @@ Setup makes nothing else for a key and gives nothing on one. These stay a deploy
 
 **A key ring and a key can never be deleted.** So before it asks anything of the project, on every plan and every apply, there already or not, setup prints each one it is asked for:
 
-<!-- owner-excerpt: project-setup-permanent-kms-output -->
+<!-- owner-excerpt:start project-setup-permanent-kms-output -->
 ```text
 Permanent KMS resources:
   ring projects/example-network-development/locations/global/keyRings/jwt
   key  projects/example-network-development/locations/global/keyRings/jwt/cryptoKeys/access purpose ASYMMETRIC_SIGN algorithm PQ_SIGN_ML_DSA_65
 ```
+<!-- owner-excerpt:end project-setup-permanent-kms-output -->
 
 Read it before you apply. A name that is misspelled in a **blossm.yaml** becomes a ring or a key that stays in the project for good.
 
@@ -810,26 +836,29 @@ A satellite whose every other row is `READY` is reported as `PROJECT READY; EXTE
 
 `blossm project setup` gives that one role, and only when you name the core's project. Without `--core-project` it reads and changes nothing outside the project it is run for, and has no row for the core. To plan:
 
-<!-- owner-excerpt: satellite-setup-plan -->
+<!-- owner-excerpt:start satellite-setup-plan -->
 ```sh
-blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
+npx --no-install blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
 ```
+<!-- owner-excerpt:end satellite-setup-plan -->
 
 To apply, the core's project is named a third time: by **config.yaml**'s core registry, by `--core-project` and by `--adopt-core`:
 
-<!-- owner-excerpt: satellite-setup-apply -->
+<!-- owner-excerpt:start satellite-setup-apply -->
 ```sh
-blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
+npx --no-install blossm project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
 ```
+<!-- owner-excerpt:end satellite-setup-apply -->
 
 Neither flag is read from **config.yaml**, an environment variable or a file, and neither is said back. These are refused with exit 64 and nothing read: either flag given twice or not a project id, `--adopt-core` with a plan or without `--core-project`, an apply with `--core-project` and no `--adopt-core` that matches it exactly, a `--core-project` that is not the project of `core.registries.<env>` or is the project setup is run for, a core registry setup could not read as one, and `--core-project` for a network that is its own core.
 
 The plan shows the one change with nothing of the core in it:
 
-<!-- owner-excerpt: satellite-setup-plan-change -->
+<!-- owner-excerpt:start satellite-setup-plan-change -->
 ```text
 gcloud artifacts repositories add-iam-policy-binding blossm --location=<core-location> --project=<core-project> --member=<satellite-build-member> --role=roles/artifactregistry.reader --condition=None --account=<selected-account> --format=none
 ```
+<!-- owner-excerpt:end satellite-setup-plan-change -->
 
 It is the last change setup makes, after everything of the satellite's own project, the build identity among it. Setup only adds: it sets no policy of the core's whole, removes nothing from one, and makes no repository there. After the command it reads everything again, and the role counts as given only when the policy then shows it, whatever the command answered. If it does not, setup stops and does not try again.
 
@@ -857,7 +886,7 @@ A first acceptance needs one real core and one real satellite: the role given by
 
 Six kinds of procedure keep a connection token or a principal's permissions in a cache: `command`, `fact`, `projection`, `command-gateway`, `fact-gateway` and `view-gateway`. With nothing said, each instance keeps its own in memory. To have them share one in Redis, say so in **config.yaml**, under the environment's `projectSetup`:
 
-<!-- owner-excerpt: service-networking-config -->
+<!-- owner-excerpt:start service-networking-config -->
 ```yaml
 vendors:
   cloud:
@@ -868,6 +897,7 @@ vendors:
             redis: true
             fixedEgress: false
 ```
+<!-- owner-excerpt:end service-networking-config -->
 
 The block holds exactly these two switches, each `true` or `false`, or is left out. Left out, nothing here exists: no row, no read, no role and no action, and `blossm init` writes none. Each switch works alone or with the other, turned on in either order; `fixedEgress` is described under [Fixed outbound](#fixed-outbound). With either on, setup makes the network `blossm-services` and its subnet once, and both share them.
 
@@ -885,10 +915,11 @@ With `redis: true`, `blossm project setup` plans every step at once and makes th
 
 The subnet's range is yours to choose, and is given only on the run that makes the subnet:
 
-<!-- owner-excerpt: service-subnet-apply -->
+<!-- owner-excerpt:start service-subnet-apply -->
 ```sh
-blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
+npx --no-install blossm project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
 ```
+<!-- owner-excerpt:end service-subnet-apply -->
 
 It must be a private range of `/26` or larger that nothing in the project uses: setup reads every subnet and reserved range first, and makes no subnet over one that overlaps. The same list is read every time after: a service subnet or a private services range that overlaps any other range in the project, primary, secondary or set apart for a service, is in `DRIFT`. The range is never printed or written anywhere. The instance is billed from the moment it is made, so setup shows what it would make and makes it only once you type `CREATE blossm-cache IN <project>` at a terminal.
 
@@ -896,7 +927,7 @@ Setup never deletes, updates, forces or replaces anything, and never reads what 
 
 ### What a deployment does
 
-Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. With the switch on a deployment that names no account is refused: `blossm command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
+Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run blossm project setup --apply`. With the switch on a deployment that names no account is refused: `npx --no-install blossm command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
 
 Each of the six kinds is then deployed onto `blossm-services` with `--vpc-egress=private-ranges-only` and the tag `blossm-redis`, its runtime identity is given `roles/secretmanager.secretAccessor` on the two secrets alone, and the two are bound as `REDIS_CONNECTION` and `REDIS_PASSWORD`, each at version 1. A procedure that names a network of its own under `vpcEgress` in its **blossm.yaml** always keeps that network, and is never attached to the cache. No procedure may set `REDIS_CONNECTION`, `REDIS_PASSWORD`, `REDIS_HOST` or `REDIS_PORT` under `env` or `devEnv`.
 
@@ -916,13 +947,14 @@ Setup removes nothing, and neither does a deployment beyond unbinding the two va
 
 That account already holds what `blossm project check` reads with: `roles/compute.networkViewer`, `roles/redis.viewer` and `roles/secretmanager.viewer`. The steps below need three roles more, which neither setup nor a deployment asks for and which nothing here grants: `roles/run.viewer` to read which revisions take traffic, `roles/secretmanager.admin` to take a role off a secret and to delete one, and `roles/redis.admin` to delete the instance. Without them the commands answer `PERMISSION_DENIED`. Have the project's administrator grant them for the length of this and take them away after:
 
-<!-- owner-excerpt: redis-off-roles -->
+<!-- owner-excerpt:start redis-off-roles -->
 ```sh
 for ROLE in roles/run.viewer roles/secretmanager.admin roles/redis.admin; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
     --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
 done
 ```
+<!-- owner-excerpt:end redis-off-roles -->
 
 A new grant can take a minute or two to work. Then, in this order:
 
@@ -930,28 +962,31 @@ A new grant can take a minute or two to work. Then, in this order:
 2. Deploy again each procedure that was attached, the six kinds, each with `--account <YOUR_ACCOUNT>`. `redis: false` changes new revisions only.
 3. See that no old revision of any of them still receives traffic. For each service, this shows only the newest revision, at 100 percent, with no tag on an older one:
 
-   <!-- owner-excerpt: redis-off-traffic -->
+   <!-- owner-excerpt:start redis-off-traffic -->
    ```sh
    gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
    ```
+   <!-- owner-excerpt:end redis-off-traffic -->
 
-4. Run `blossm project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
+4. Run `npx --no-install blossm project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
 
-   <!-- owner-excerpt: redis-off-unbind -->
+   <!-- owner-excerpt:start redis-off-unbind -->
    ```sh
    gcloud secrets remove-iam-policy-binding <secret> --member=serviceAccount:<runtime-identity> --role=roles/secretmanager.secretAccessor --condition=None --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
+   <!-- owner-excerpt:end redis-off-unbind -->
 
    A row that is `READY` with `no unconditional binding given by a deployment remains` has nothing of a deployment's left. A binding under a condition is not a deployment's, is not looked for and is left to whoever made it.
 
 5. Delete what may still be billed. With the block there and the switch off, `blossm project check` and `blossm project setup` read the instance and the two secrets, and say `RETAINED RESOURCES MAY STILL BILL` while any is there:
 
-   <!-- owner-excerpt: redis-off-delete -->
+   <!-- owner-excerpt:start redis-off-delete -->
    ```sh
    gcloud redis instances delete blossm-cache --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud secrets delete blossm-redis-connection --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud secrets delete blossm-redis-auth --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
+   <!-- owner-excerpt:end redis-off-delete -->
 
 6. Run `blossm project check` once more for every procedure. Only when it shows every access row and every retained row `READY`, and `fixedEgress` is off too, remove the block, if you want it gone. Removing the block opts out of all of the above: nothing of the cache is read, reported or unbound after that. It is the last step, never an earlier one.
 7. Have the three roles taken away again: the same loop with `remove-iam-policy-binding`.
@@ -960,12 +995,13 @@ A new grant can take a minute or two to work. Then, in this order:
 
 With `fixedEgress: true`, the eight kinds named under [What a deployment does](#what-a-deployment-does-1), where a procedure names no network of its own, leave for the internet from one regional address the project keeps, so another party can allow that one address.
 
-<!-- owner-excerpt: fixed-egress-config -->
+<!-- owner-excerpt:start fixed-egress-config -->
 ```yaml
           serviceNetworking:
             redis: false
             fixedEgress: true
 ```
+<!-- owner-excerpt:end fixed-egress-config -->
 
 ### What setup makes
 
@@ -978,10 +1014,11 @@ After the shared part and after anything of the cache's, in this order, reading 
 
 Setup also reads the network's default route to the internet, which comes with the network and is never made: none, or another default route taken before it, is `DRIFT`. Another Public NAT on the network that already translates the subnet, a router on another network, a NAT with another address, an address in the Standard tier or in use by anything but the router are `DRIFT` before the address is reserved. Logging on the NAT or more ports are yours and only `EXTERNAL`. Whether a service is seen leaving by the address stays `EXTERNAL`: only a deployed service shows it. Setup never prints the address. To learn it:
 
-<!-- owner-excerpt: fixed-egress-address -->
+<!-- owner-excerpt:start fixed-egress-address -->
 ```sh
 gcloud compute addresses describe blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(address)'
 ```
+<!-- owner-excerpt:end fixed-egress-address -->
 
 ### What a deployment does
 
@@ -995,7 +1032,7 @@ A procedure that names a network of its own under `vpcEgress` keeps it, with onl
 
 As with the cache, every command below runs as one operator account, `<YOUR_ACCOUNT>`, in `<PROJECT_ID>`. It needs two roles for the length of this, `roles/run.viewer` and `roles/compute.networkAdmin`, granted first by the project's administrator, `<ADMIN_ACCOUNT>`:
 
-<!-- owner-excerpt: fixed-egress-off-roles -->
+<!-- owner-excerpt:start fixed-egress-off-roles -->
 ```sh
 for ROLE in roles/run.viewer roles/compute.networkAdmin; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
@@ -1003,6 +1040,7 @@ for ROLE in roles/run.viewer roles/compute.networkAdmin; do
     --account=<ADMIN_ACCOUNT>
 done
 ```
+<!-- owner-excerpt:end fixed-egress-off-roles -->
 
 Then, in this order:
 
@@ -1010,22 +1048,24 @@ Then, in this order:
 2. Deploy again every procedure of the eight kinds, each with `--account <YOUR_ACCOUNT>`.
 3. See, as for the cache, that no old revision of any of them still receives traffic:
 
-   <!-- owner-excerpt: fixed-egress-off-traffic -->
+   <!-- owner-excerpt:start fixed-egress-off-traffic -->
    ```sh
    gcloud run services describe <service> --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT> --format='value(status.traffic)'
    ```
+   <!-- owner-excerpt:end fixed-egress-off-traffic -->
 
 4. Blossm cannot prove that setup made the NAT and the address rather than finding them there, or that nothing outside Blossm depends on them. Delete them only if you know both, because you made this network for Blossm and put nothing else on it. Otherwise keep them and keep the block, skip step 5, and check goes on reporting them as retained and billed.
 
 5. Delete the NAT, then release the address. Stop there: the router `blossm-egress` is free, may hold what others have put on it, and stays.
 
-   <!-- owner-excerpt: fixed-egress-off-delete -->
+   <!-- owner-excerpt:start fixed-egress-off-delete -->
    ```sh
    gcloud compute routers nats delete blossm-egress --router=blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    gcloud compute addresses delete blossm-egress --region=<region> --project=<PROJECT_ID> --account=<YOUR_ACCOUNT>
    ```
+   <!-- owner-excerpt:end fixed-egress-off-delete -->
 
-6. Run `blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
+6. Run `npx --no-install blossm project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
 7. Have the administrator take the two roles away again: the same loop with `remove-iam-policy-binding`, as `<ADMIN_ACCOUNT>`.
 
 Turning either switch off leaves the other as it was: the network, subnet and anything the other switch made are untouched.
@@ -1046,7 +1086,7 @@ Put your public gateways behind a load balancer with a rate limit. Without this 
 
 2. Create the shared parts. `gateways` is the name used throughout; replace `PROJECT` with the project id.
 
-    <!-- owner-excerpt: load-balancer-shared-parts -->
+    <!-- owner-excerpt:start load-balancer-shared-parts -->
     ```sh
     gcloud compute addresses create gateways --global --ip-version=IPV4 --project=PROJECT
 
@@ -1070,19 +1110,19 @@ Put your public gateways behind a load balancer with a rate limit. Without this 
     gcloud compute forwarding-rules create gateways --global --load-balancing-scheme=EXTERNAL_MANAGED \
       --address=gateways --target-https-proxy=gateways --ports=443 --project=PROJECT
     ```
+    <!-- owner-excerpt:end load-balancer-shared-parts -->
 
     The rule allows each client address 300 requests a minute to each gateway, counted separately per gateway, and answers 429 beyond that. Change the two threshold numbers to suit your traffic. `gateways-default` has no backends on purpose: it answers hostnames that no gateway owns.
 
-3. Let the build identity add gateways to the load balancer. It needs to create network endpoint groups and backend services, edit the url map, use the security policy (`compute.securityPolicies.use`, `compute.backendServices.setSecurityPolicy`), and create Certificate Manager certificates and map entries. **Compute Load Balancer Admin** (`roles/compute.loadBalancerAdmin`) and **Certificate Manager Editor** (`roles/certificatemanager.editor`) are expected to cover these; confirm what each holds with `gcloud iam roles describe` before granting. `blossm project setup` does not give them, and once **config.yaml** names a load balancer it lets them stand.
+3. Read the address, and name the load balancer in your **config.yaml**:
 
-4. Read the address, and name the load balancer in your **config.yaml**:
-
-    <!-- owner-excerpt: load-balancer-address -->
+    <!-- owner-excerpt:start load-balancer-address -->
     ```sh
     gcloud compute addresses describe gateways --global --project=PROJECT --format="value(address)"
     ```
+    <!-- owner-excerpt:end load-balancer-address -->
 
-    <!-- owner-excerpt: load-balancer-config -->
+    <!-- owner-excerpt:start load-balancer-config -->
     ```yaml
     vendors:
       cloud:
@@ -1094,6 +1134,9 @@ Put your public gateways behind a load balancer with a rate limit. Without this 
               securityPolicy: gateways
               address: <the address>
     ```
+    <!-- owner-excerpt:end load-balancer-config -->
+
+4. Let the build identity add gateways to the load balancer. It needs to create network endpoint groups and backend services, edit the url map, use the security policy (`compute.securityPolicies.use`, `compute.backendServices.setSecurityPolicy`), and create Certificate Manager certificates and map entries. **Compute Load Balancer Admin** (`roles/compute.loadBalancerAdmin`) and **Certificate Manager Editor** (`roles/certificatemanager.editor`) are expected to cover these; confirm what each holds with `gcloud iam roles describe` before granting. `blossm project setup` does not give them: with the load balancer named, it lets them stand, and `npx --no-install blossm project check` reports them in the row `build identity adds to the load balancer`, `READY` once both are held.
 
 5. Repeat steps 1 to 4 for each environment's project.
 
@@ -1124,7 +1167,7 @@ A queue made by hand with `blossm queue create` gets the same policy.
 
 An event store publishes a notice of each event it saves to the Pub/Sub topic `<action>.<domain>.<service>`. A procedure that declares `events` in its **blossm.yaml** gets one push subscription per action when it is deployed:
 
-<!-- owner-excerpt: event-subscription-config -->
+<!-- owner-excerpt:start event-subscription-config -->
 ```yaml
 events:
   - domain: challenge
@@ -1133,20 +1176,11 @@ events:
       - issue
       - answer
 ```
+<!-- owner-excerpt:end event-subscription-config -->
 
 A projection declares the events it projects this way. A command can declare the same block, unchanged, to also be run once for each such event that is saved; see the README of `@blossm/command-event` for how its **main.js** is written. Each deployment creates its own subscriptions and grants, so there is no command to run per procedure.
 
-Every subscription pushes as the push identity `cloud-run-pubsub-invoker`, which `blossm project setup` makes, and each deployment lets it invoke that one service. Once per project, before the first projection or command that runs on events is deployed, let Pub/Sub's own account make tokens for it:
-
-<!-- owner-excerpt: pubsub-push-token-grant -->
-```sh
-gcloud iam service-accounts add-iam-policy-binding \
-  cloud-run-pubsub-invoker@<PROJECT_ID>.iam.gserviceaccount.com \
-  --member=serviceAccount:service-<PROJECT_NUMBER>@gcp-sa-pubsub.iam.gserviceaccount.com \
-  --role=roles/iam.serviceAccountTokenCreator \
-  --condition=None \
-  --project=<PROJECT_ID>
-```
+Every subscription pushes as the push identity `cloud-run-pubsub-invoker`, which `blossm project setup` makes, and each deployment lets it invoke that one service.
 
 A projection's and a command's subscriptions are delivered the same way. A projection is pushed at its service's address, a command at a route of its own:
 
@@ -1169,35 +1203,38 @@ Each project has one topic named `event-dead-letters` and one pull subscription 
 
 The account you run these steps as needs two roles on the project, which an account that only deploys does not have: `roles/pubsub.subscriber` to pull and acknowledge a dead letter, and `roles/pubsub.publisher` to send its notice again. Without them the commands below answer `IAM_PERMISSION_DENIED`. Grant them for the length of the recovery and take them away after:
 
-<!-- owner-excerpt: dead-letter-roles -->
+<!-- owner-excerpt:start dead-letter-roles -->
 ```sh
 for ROLE in roles/pubsub.subscriber roles/pubsub.publisher; do
   gcloud projects add-iam-policy-binding <PROJECT_ID> \
     --member="user:<YOUR_ACCOUNT>" --role="$ROLE" --condition=None
 done
 ```
+<!-- owner-excerpt:end dead-letter-roles -->
 
 A new grant can take a minute or two to work. When you are done, run the same loop with `remove-iam-policy-binding`.
 
 To look at what is there, without removing anything:
 
-<!-- owner-excerpt: dead-letter-pull -->
+<!-- owner-excerpt:start dead-letter-pull -->
 ```sh
 gcloud pubsub subscriptions pull event-dead-letters \
   --project=<PROJECT_ID> --limit=10 --format=json > dead-letters.json
 ```
+<!-- owner-excerpt:end dead-letter-pull -->
 
 Each entry has an `ackId` and a `message`. `message.data` is the notice as it was first published, encoded in base64, and `message.attributes.CloudPubSubDeadLetterSourceSubscription` names the subscription of the command or projection that failed. To read the first notice:
 
-<!-- owner-excerpt: dead-letter-read -->
+<!-- owner-excerpt:start dead-letter-read -->
 ```sh
 jq -r '.[0].message.data' dead-letters.json | base64 --decode > notice.json
 cat notice.json
 ```
+<!-- owner-excerpt:end dead-letter-read -->
 
 Find the cause in that command's logs, where each failure is logged with the event's hash, and fix it. Then send the notice again and, only once that has succeeded, remove the dead letter. The first command publishes the same bytes to the topic they first went to, and `&&` runs the second only if the first succeeded:
 
-<!-- owner-excerpt: dead-letter-resend -->
+<!-- owner-excerpt:start dead-letter-resend -->
 ```sh
 gcloud pubsub topics publish \
   "$(jq -r '"\(.action).\(.domain).\(.service)"' notice.json)" \
@@ -1205,12 +1242,31 @@ gcloud pubsub topics publish \
 && gcloud pubsub subscriptions ack event-dead-letters \
   --project=<PROJECT_ID> --ack-ids="$(jq -r '.[0].ackId' dead-letters.json)"
 ```
+<!-- owner-excerpt:end dead-letter-resend -->
 
 Do the two in this order and never the other way round: a notice acknowledged before it is published again is gone if the publish fails. An `ackId` is good for 600 seconds after the pull; pull again if it has lapsed. The notice goes to every subscriber of that topic again, which is safe: a command that already finished the work answers without redoing it, and a projection rebuilds the same view. If the cause is not fixed, the notice comes back to the dead letters after about another 20 attempts.
 
 A projection's dead letter can also be put right without its notice: fix the cause, replay the projection, wait for its queues to empty, check the view, and then acknowledge the dead letter. A replay rebuilds the view. It does not send again what the projection pushed to connected clients.
 
 Email addresses, codes, tokens and other personal or secret values never go into a log line, a label, a notice or the event that records a command's completion. A command that needs such a value reads it from the stored event, encrypted there if it is secret, and refers to the event by its hash everywhere else.
+
+# Runtime policy
+
+Toolbox development and generated services use the supported Node LTS runtime
+pinned in [the runtime owner](packages/cli/utils/merge_cli_template/runtime.js).
+The same module owns immutable Node, MongoDB and Docker CLI image references;
+generated builds use the Docker Compose plugin instead of retired Compose v1.
+After reviewing a runtime/image update, run `yarn runtime:sync` to update the
+checked copies, then `yarn runtime:check` and `yarn test:runtime`. Update image
+digests deliberately after verifying their official registry manifests.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the Lerna test and explicit release
+workflow, frozen installs, scoped checks and npm publication verification.
+
+EVM helpers live under `packages/onchain/evm/`: HTTP clients, the trusted-forwarder
+ABI and Juicebox V6 addresses, and local ERC-2771 signing. Each package README
+documents its inputs and pinned provenance. Signing returns execute calldata for
+the caller to submit.
 
 ----
 
@@ -1229,7 +1285,6 @@ Email addresses, codes, tokens and other personal or secret values never go into
 - [ ] Pull out GCP functionality from the `cli` directory into an `adapters` directory to make it easy to implement Blossm on other prociders.
 - [ ] Pull out `//cli/src/projection/deploy/src/index` into `//procedures/projection` and write tests for it.
 - [ ] Resolve leftover `TODO`s in the codebase.
-- [ ] Write a script that automates the GCP deployment setup.
 - [ ] Create gRPC interfaces for each procedure.
 
 
@@ -1237,20 +1292,3 @@ Email addresses, codes, tokens and other personal or secret values never go into
 
 - [ ] Implement a landing page website for Blossm.
 - [ ] Implement a documentation website to accommodate rich implementation guidelines.
-## Runtime policy
-
-Toolbox development and generated services use the supported Node LTS runtime
-pinned in [the runtime owner](packages/cli/utils/merge_cli_template/runtime.js).
-The same module owns immutable Node, MongoDB and Docker CLI image references;
-generated builds use the Docker Compose plugin instead of retired Compose v1.
-After reviewing a runtime/image update, run `yarn runtime:sync` to update the
-checked copies, then `yarn runtime:check` and `yarn test:runtime`. Update image
-digests deliberately after verifying their official registry manifests.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the Lerna test and explicit release
-workflow, frozen installs, scoped checks and npm publication verification.
-
-EVM helpers live under `packages/onchain/evm/`: HTTP clients, the trusted-forwarder
-ABI and Juicebox V6 addresses, and local ERC-2771 signing. Each package README
-documents its inputs and pinned provenance. Signing returns execute calldata for
-the caller to submit.

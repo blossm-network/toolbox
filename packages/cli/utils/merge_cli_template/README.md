@@ -27,9 +27,8 @@ grant. They do not establish live Mongo, Docker or Cloud Build behavior.
 still supplies only `blossm.yaml` and `handlers.js`. The generator copies the
 CLI's `event_store/postgres/deploy/src` files over the default entrypoint, so the service package
 depends on the PostgreSQL adapter instead of the Mongo one. `blossm init`
-writes `postgres` for both stores. A `config.yaml` that leaves it out keeps
-the MongoDB adapter, which stays supported. View stores are selected on their
-own, below.
+writes `postgres` for both stores. View stores are selected on their own,
+below.
 
 `src/postgres_env.js` owns the runtime variables: `PG_HOST`, `PG_DATABASE`,
 `PG_USER`, `PG_MAX`, `PG_NAMESPACE` and `PG_PASSWORD`. The namespace is the
