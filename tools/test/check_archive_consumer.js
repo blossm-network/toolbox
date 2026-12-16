@@ -558,6 +558,30 @@ test("a failing cloud branch fails behind a refused entrypoint", () => {
   assert.match(found[0], /^fixture: import fail: .*cloud start failed/);
 });
 
+test("a cloud branch that never settles fails, though the entrypoint refused", () => {
+  const found = judged(
+    (top) => {
+      connecting(1)(top);
+      write(
+        top,
+        "index.js",
+        readFileSync(join(top, "index.js"), "utf8").replace(
+          "export default {};",
+          'export default {};\nexport const choose = () => import(process.env.NODE_ENV == "local" ? "./local.js" : "./cloud.js");',
+        ),
+      );
+      write(
+        top,
+        "cloud.js",
+        "await new Promise(() => {});\nexport default 1;\n",
+      );
+    },
+    { fixture: 1 },
+  );
+  assert.equal(found.length, 1, found.join("\n"));
+  assert.match(found[0], /^fixture: import fail: .*unsettled top-level await/);
+});
+
 test("an aggregate passes only when every member is a refusal", () => {
   const aggregate = (other) =>
     connecting(
