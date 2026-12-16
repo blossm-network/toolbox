@@ -141,6 +141,7 @@ const forward = (input) => {
 export const cli = async (rawArgs) => {
   const input = await normalize({
     entrypointType: "domain",
+    permissive: true,
     args: rawArgs.slice(2),
   });
 

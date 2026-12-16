@@ -17,7 +17,7 @@ const flagValue = async (flag, args) => {
   if (value != null) {
     if (flag.choices && !flag.choices.includes(value)) {
       throw new Error(
-        `${flag.name} must be one of [${flag.choices.join(", ")}].`
+        `${flag.name} must be one of [${flag.choices.join(", ")}].`,
       );
     }
     return value;
@@ -28,7 +28,7 @@ const flagValue = async (flag, args) => {
       type: "select",
       name: "flagValue",
       message: roboSay(
-        `Which of these ${flag.name}'s do you wanna use by default?`
+        `Which of these ${flag.name}'s do you wanna use by default?`,
       ),
       choices: flag.choices,
     });
@@ -37,12 +37,11 @@ const flagValue = async (flag, args) => {
   }
 
   if (flag.required) {
-    //eslint-disable-next-line no-console
     console.error(
       roboSay(
-        `You didn't give me a ${flag.name} flag. Add it then give it another go.`
+        `You didn't give me a ${flag.name} flag. Add it then give it another go.`,
       ),
-      red.bold("error")
+      red.bold("error"),
     );
     process.exit(1);
   }
@@ -50,7 +49,7 @@ const flagValue = async (flag, args) => {
 
 const parseArgs = async (
   rawArgs,
-  { permissive = true, flags = [], entrypointDefault } = {}
+  { permissive = true, flags = [], entrypointDefault } = {},
 ) => {
   const flagArgs = flags.reduce((map, flag) => {
     return {
@@ -70,7 +69,7 @@ const parseArgs = async (
       {
         argv: rawArgs,
         permissive,
-      }
+      },
     );
 
     for (const flag of flags) flag.value = await flagValue(flag, args);
@@ -89,12 +88,12 @@ const parseArgs = async (
       positionalArgs: args._.slice(1).filter((arg) => arg[0] != "-"),
     };
   } catch (e) {
-    //eslint-disable-next-line no-console
     console.error(
       roboSay(
-        e?.message || `I couldn't read the command. Flags should be set like \`--flag=flagValue\`, \`--flag flagValue\`, or \`-f flagValue\``
+        e?.message ||
+          `I couldn't read the command. Flags should be set like \`--flag=flagValue\`, \`--flag flagValue\`, or \`-f flagValue\``,
       ),
-      red.bold("error")
+      red.bold("error"),
     );
     process.exit(1);
   }
@@ -103,12 +102,11 @@ const parseArgs = async (
 const validate = async ({ entrypointType, choices, options }) => {
   if (!options.entrypoint) {
     if (options.skipPrompts || !choices) {
-      //eslint-disable-next-line no-console
       console.error(
         roboSay(
-          `You didn't tell me the ${entrypointType} you want. Add it then give it another go.`
+          `You didn't tell me the ${entrypointType} you want. Add it then give it another go.`,
         ),
-        red.bold("error")
+        red.bold("error"),
       );
       process.exit(1);
     } else {
@@ -116,7 +114,7 @@ const validate = async ({ entrypointType, choices, options }) => {
         type: "select",
         name: "entrypoint",
         message: roboSay(
-          `Which of these ${entrypointType}'s do you wanna run?`
+          `Which of these ${entrypointType}'s do you wanna run?`,
         ),
         choices,
       });
@@ -124,14 +122,13 @@ const validate = async ({ entrypointType, choices, options }) => {
       options.entrypoint = answers.entrypoint;
     }
   } else if (choices && !choices.includes(options.entrypoint)) {
-    //eslint-disable-next-line no-console
     console.error(
       roboSay(
         `This ${entrypointType} isn't recognized. Choose from one of these [${choices.join(
-          ", "
-        )}]`
+          ", ",
+        )}]`,
       ),
-      red.bold("error")
+      red.bold("error"),
     );
     process.exit(1);
   }
@@ -145,17 +142,20 @@ const format = (options, { entrypointType } = {}) => {
   return options;
 };
 
+// A router passes the words after its entrypoint on to the command it
+// chooses, so it is `permissive`: a flag it does not know is that command's.
 export default async ({
   entrypointType,
   entrypointDefault,
   choices,
   args,
   flags,
+  permissive,
 }) => {
   const options = await validate({
     entrypointType,
     choices,
-    options: await parseArgs(args, { flags, entrypointDefault }),
+    options: await parseArgs(args, { flags, entrypointDefault, permissive }),
   });
   return format(options, { entrypointType });
 };

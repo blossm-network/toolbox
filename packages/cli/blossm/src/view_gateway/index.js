@@ -10,7 +10,7 @@ const configFn = (config) => {
     operationName: operationShortName([config.context, config.procedure]),
     operationHash: hash(
       ...(config.context ? [config.context] : []),
-      config.procedure
+      config.procedure,
     ),
   };
 };
@@ -18,6 +18,7 @@ const configFn = (config) => {
 export default async (args) => {
   const input = await normalize({
     entrypointType: "action",
+    permissive: true,
     choices: ["deploy", "init"],
     args,
   });

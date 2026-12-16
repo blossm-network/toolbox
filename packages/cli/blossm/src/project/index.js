@@ -6,6 +6,7 @@ import setup from "./setup/index.js";
 export default async (args) => {
   const input = await normalize({
     entrypointType: "action",
+    permissive: true,
     choices: ["check", "setup"],
     args,
   });
