@@ -20,7 +20,7 @@
     "node": ">= 24.22.1"
   },
   "scripts": {
-    "preversion": "yarn test",
+    "preversion": "yarn test && yarn check:archives:candidate",
     "version": "auto-changelog && git add CHANGELOG.md",
     "postversion": "git push",
     "bootstrap": "yarn install --frozen-lockfile",
@@ -29,7 +29,7 @@
     "minor": "lerna version minor",
     "major": "lerna version major",
     "check-packages": "yarn runtime:check && yarn workspace:check && yarn lint && yarn test",
-    "lerna-publish": "lerna publish -y from-package",
+    "lerna-publish": "lerna publish -y from-package && yarn check:archives:registry",
     "format": "prettier --write .",
     "runtime:check": "node tools/runtime.js",
     "runtime:sync": "node tools/runtime.js --write",
@@ -38,7 +38,9 @@
     "test:lint": "node --test tools/test/lint.js",
     "prepare": "husky",
     "test:tooling": "node --test tools/test/*.js",
-    "workspace:check": "node tools/workspaces.js"
+    "workspace:check": "node tools/workspaces.js",
+    "check:archives:candidate": "node tools/check_archive_consumer.js candidate",
+    "check:archives:registry": "node tools/check_archive_consumer.js registry"
   },
   "devDependencies": {
     "auto-changelog": "^2.7.0",
@@ -53,7 +55,8 @@
     "@eslint/js": "^10.0.1",
     "globals": "^17.13.0",
     "eslint-plugin-import-x": "^4.17.1",
-    "semver": "^7.8.5"
+    "semver": "^7.8.5",
+    "yaml": "^2.9.1"
   },
   "lint-staged": {
     "*.js": [

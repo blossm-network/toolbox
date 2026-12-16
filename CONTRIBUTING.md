@@ -62,6 +62,63 @@ Runtime images and Node versions have one owner at
 versions and digests, `yarn runtime:sync` updates the checked engine, Dockerfile,
 CI and `.nvmrc` copies; `yarn runtime:check` rejects drift.
 
+## Archive-consumer gate
+
+`yarn check-packages` tests the workspace, where every `@blossm` package is
+a link to its source. The archive gate tests what an operator and a build
+get from the archives instead:
+
+```sh
+yarn check:archives:candidate
+yarn check:archives:registry
+```
+
+Candidate mode packs the closure a release would publish with `npm pack`:
+the CLI, every package a generated base manifest names, and their workspace
+dependencies. It fails if packing changes the checkout. Registry mode
+fetches the published `@blossm/cli`, by default the version
+`packages/cli/blossm/package.json` names (`--version <v>` for another), and
+lets Yarn fetch every other package from the registry.
+
+Both install the CLI into a consumer outside the workspace, in a fresh
+temporary directory with an empty home, their own npm and Yarn caches, and
+an environment holding no credential. PATH holds only Node, Yarn Classic at
+the root `packageManager` version and a recording `gcloud` that answers from
+the CLI's project stand-in and copies a submitted build instead of sending
+it. Nothing reaches a cloud provider. Each mode then:
+
+- initializes a core and a satellite and compares config.yaml with the
+  installed CLI's own init fixtures;
+- runs `blossm project check` and `blossm project setup --plan` for both,
+  which must read without changing the stand-in project;
+- generates every kind by `deploy --dry-run` from its `blossm <kind> init`
+  scaffold, and from each starter `blossm init` writes;
+- installs each build with the build's own Yarn step, in a directory with no
+  `node_modules` above it, and resolves every import of what the build runs;
+- fails an unresolved import, a package that imports what its manifest does
+  not declare, or a `@blossm` package from outside the build's own
+  `node_modules`; in candidate mode, also any `@blossm` package not from the
+  packed archives;
+- imports each entrypoint with every outbound connection refused, failing
+  if a start reaches for the network more often than recorded for its kind;
+- proves the six Redis-consuming kinds, read from
+  `@blossm/gcp-project-contract`, reach the node token, connection token and
+  Redis packages, and the three gateways the permissions package.
+
+It prints a report of versions, file counts, dependency results and
+integrity comparisons; `--report <file>` keeps it. Files a build holds but
+never runs are named, not judged. Internal dependencies are wildcards, so a
+pass proves the closure installs today, not that a later rebuild resolves
+the same versions.
+
+Order: candidate mode blocks versioning (`preversion`) and runs as the
+`archive-consumer` CI step. Registry mode runs after `lerna-publish`; a
+release is not usable, and no procedure is built from it, until registry
+mode passes. A temporary registry 404 right after publication means rerun
+`yarn check:archives:registry`, not publish again. A metadata lookup alone
+is not enough. If either mode finds a missing file or dependency, fix it in
+its own package PR; publishing the fix needs release authorization.
+
 ## Versions and publishing
 
 Release commands remain explicit:
