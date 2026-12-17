@@ -213,3 +213,40 @@ test("an upload is proven only once an install finds it, however long the regist
     rmSync(top, { recursive: true, force: true });
   }
 });
+
+test("an upload npm still processes is waited for and proven, never sent twice", async () => {
+  const top = mkdtempSync(join(tmpdir(), "publish-409-"));
+  const { registry, env } = await lagging(top, { version: 40, packument: 40 });
+  try {
+    const bundle = bundleOf(top, pack(top, "6.0.0"));
+    // Stopped while npm processes the upload.
+    await assert.rejects(
+      publish({
+        ...bundle,
+        registry: registry.url,
+        env,
+        wait: { every: 1, total: 0 },
+      }),
+      /is not on the registry yet/,
+    );
+    // Again: npm answers 409 for the upload it is processing.
+    await publish({
+      ...bundle,
+      registry: registry.url,
+      env,
+      wait: { every: 1, total: 60000 },
+    });
+    const other = bundleOf(top, pack(top, "7.0.0"));
+    await assert.rejects(
+      publish({
+        ...other,
+        registry: registry.url,
+        env: { ...env, npm_config_userconfig: join(top, "none") },
+      }),
+      /npm publish .* failed/,
+    );
+  } finally {
+    await registry.close();
+    rmSync(top, { recursive: true, force: true });
+  }
+});
