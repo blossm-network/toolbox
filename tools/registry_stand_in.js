@@ -34,10 +34,25 @@ export const archiveManifest = (bytes) => {
 };
 
 // Serves in this process: `records` are a bundle's {name, version, file};
-// `upstream` is the registry passed through to, or null for none.
-const serve = async ({ records = [], upstream = npmRegistry } = {}) => {
+// `upstream` is the registry passed through to, or null for none. `lag`
+// is how many reads of each uploaded version answer as if it were not
+// there yet, as npm does while it processes an upload: of its version
+// document, its packument and its tarball, counted apart.
+const serve = async ({
+  records = [],
+  upstream = npmRegistry,
+  lag = {},
+} = {}) => {
   // name -> version -> { manifest, bytes }
   const held = new Map();
+  // `${name}@${version}` -> reads still to hide, by kind
+  const lagging = new Map();
+  const hidden = (name, version, kind) => {
+    const left = lagging.get(`${name}@${version}`);
+    if (!left?.[kind]) return false;
+    left[kind]--;
+    return true;
+  };
   const hold = (bytes) => {
     const manifest = archiveManifest(bytes);
     const versions = held.get(manifest.name) ?? new Map();
@@ -76,6 +91,7 @@ const serve = async ({ records = [], upstream = npmRegistry } = {}) => {
     for (const [version, entry] of Object.entries(base.versions ?? {}))
       entry.dist = { ...entry.dist, tarball: tarball(name, version) };
     for (const [version, archive] of held.get(name) ?? []) {
+      if (hidden(name, version, "packument")) continue;
       base.versions[version] = own(name, version, archive);
       base["dist-tags"] = { ...base["dist-tags"], latest: version };
     }
@@ -114,8 +130,11 @@ const serve = async ({ records = [], upstream = npmRegistry } = {}) => {
           held.get(name)?.has(version) ||
           (await passed(`/${name}/${version}`))
         )
-          return send(409, { error: "cannot publish over a version" });
+          return send(409, {
+            error: `Cannot publish over previously staged version "${version}"`,
+          });
         hold(bytes);
+        lagging.set(`${name}@${version}`, { ...lag });
         return send(201, { ok: true });
       }
       if (parts[0] == "-" && parts.length == 2) {
@@ -124,6 +143,8 @@ const serve = async ({ records = [], upstream = npmRegistry } = {}) => {
           -".tgz".length,
         );
         const archive = held.get(name)?.get(version);
+        if (archive && hidden(name, version, "tarball"))
+          return send(404, { error: "Not found" });
         if (archive)
           return send(200, archive.bytes, "application/octet-stream");
         const upstreamed = await passed(path);
@@ -136,6 +157,8 @@ const serve = async ({ records = [], upstream = npmRegistry } = {}) => {
       }
       if (parts.length == 1) {
         const archive = held.get(name)?.get(parts[0]);
+        if (archive && hidden(name, parts[0], "version"))
+          return send(404, `"version not found: ${parts[0]}"`);
         if (archive) return send(200, own(name, parts[0], archive));
         // Upstream's own answer for the version, not its whole packument.
         const upstreamed = await passed(`/${name}/${parts[0]}`);
@@ -159,11 +182,14 @@ const serve = async ({ records = [], upstream = npmRegistry } = {}) => {
 
 // Serves in a process of its own, so that a caller blocked on Yarn or npm
 // is still answered. Resolves once it listens.
-export const start = ({ records = [], upstream = npmRegistry } = {}) =>
+export const start = ({ records = [], upstream = npmRegistry, lag } = {}) =>
   new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [fileURLToPath(import.meta.url), JSON.stringify({ records, upstream })],
+      [
+        fileURLToPath(import.meta.url),
+        JSON.stringify({ records, upstream, lag }),
+      ],
       // Its stdin closes with this process, and so does it.
       { stdio: ["pipe", "pipe", "inherit"] },
     );

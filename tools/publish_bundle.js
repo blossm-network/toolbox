@@ -8,10 +8,10 @@
 // recorded package and version, its SRI is the recorded one, and every
 // entry of the committed release locks for that version has that SRI. A
 // version the registry already has is skipped only if the registry's
-// integrity is the recorded one; any other is refused. After each upload
-// the registry's integrity and a downloaded tarball's SRI must be the
-// recorded one. Run it again after an interruption: what is published and
-// proven is skipped.
+// integrity is the recorded one; any other is refused. After the uploads
+// it waits until an install finds each version, and the integrity it
+// finds and a downloaded tarball's SRI must be the recorded one. Run it
+// again after an interruption: nothing is uploaded twice.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -55,39 +55,65 @@ export const proveArchive = (record, file, locks) => {
   }
 };
 
-// Proves the registry serves the record, waiting while it processes it.
-const provePublished = async (registry, record, tries = 10) => {
-  for (let tried = 1; ; tried++) {
-    const dist = await lookup(registry, record.name, record.version);
-    if (dist) {
-      assert.equal(
-        dist.integrity,
-        record.integrity,
-        `${record.name}@${record.version}: the registry's integrity`,
+const npmRegistry = "https://registry.npmjs.org";
+
+// The record's archive as an install finds it at `origin`: listed in the
+// packument npm and Yarn resolve versions from, with its `dist` and its
+// downloaded bytes, or null while either is missing.
+const installable = async (origin, { name, version }) => {
+  const response = await fetchFresh(`${origin}/${name.replace("/", "%2f")}`, {
+    headers: {
+      accept:
+        "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*",
+    },
+  });
+  if (response.status == 404) return null;
+  assert.equal(response.status, 200, `${origin}: the packument of ${name}`);
+  const dist = (await response.json()).versions?.[version]?.dist;
+  if (!dist) return null;
+  const archive = await fetchFresh(dist.tarball);
+  if (archive.status == 404) return null;
+  assert(archive.ok, `${dist.tarball}: ${archive.status}`);
+  return { dist, bytes: Buffer.from(await archive.arrayBuffer()) };
+};
+
+// Proves each origin serves the record to an install, waiting while the
+// registry processes it: npm has taken minutes to show a version (about
+// fifteen on 2026-12-07), so it reads every `every` ms for up to `total`.
+const provePublished = async (origins, record, { every, total }) => {
+  const until = Date.now() + total;
+  for (const origin of origins) {
+    let found;
+    while (!(found = await installable(origin, record))) {
+      assert(
+        Date.now() < until,
+        `${record.name}@${record.version} is not on the registry yet: rerun \`npm_config_scope=@blossm yarn release:publish\`, which uploads nothing twice`,
       );
-      const response = await fetchFresh(dist.tarball);
-      assert(response.ok, `${dist.tarball}: ${response.status}`);
-      assert.equal(
-        sri(Buffer.from(await response.arrayBuffer())),
-        record.integrity,
-        `${record.name}@${record.version}: the downloaded archive`,
-      );
-      return;
+      await sleep(every);
     }
-    assert(
-      tried < tries,
-      `${record.name}@${record.version} is not on the registry yet: rerun \`npm_config_scope=@blossm yarn release:publish\`, which uploads nothing twice`,
+    assert.equal(
+      found.dist.integrity,
+      record.integrity,
+      `${record.name}@${record.version}: the integrity at ${origin}`,
     );
-    await sleep(6000);
+    assert.equal(
+      sri(found.bytes),
+      record.integrity,
+      `${record.name}@${record.version}: the archive downloaded from ${origin}`,
+    );
   }
 };
 
+// Uploads every record the registry does not have yet, then proves each.
+// npm's own registry is proven through the canonical one too, which the
+// release locks and Yarn read.
 export const publish = async ({
   dir = bundleDir,
-  registry = "https://registry.npmjs.org",
+  registry = npmRegistry,
   options = [],
   locks,
   env = process.env,
+  wait = { every: 10000, total: 20 * 60000 },
 } = {}) => {
   const { records } = JSON.parse(
     readFileSync(join(dir, "bundle.json"), "utf8"),
@@ -102,8 +128,6 @@ export const publish = async ({
         record.integrity,
         `${record.name}@${record.version} is published with other bytes`,
       );
-      await provePublished(registry, record);
-      process.stdout.write(`${record.name}@${record.version} is published\n`);
       continue;
     }
     execFileSync(
@@ -120,8 +144,11 @@ export const publish = async ({
       ],
       { stdio: "inherit", env },
     );
-    await provePublished(registry, record);
-    process.stdout.write(`${record.name}@${record.version} published\n`);
+  }
+  const origins = registry == npmRegistry ? [registry, canonical] : [registry];
+  for (const record of records) {
+    await provePublished(origins, record, wait);
+    process.stdout.write(`${record.name}@${record.version} is published\n`);
   }
 };
 

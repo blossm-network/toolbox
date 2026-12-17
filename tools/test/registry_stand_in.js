@@ -175,3 +175,41 @@ test("a bundle is uploaded once and proven, and other bytes at its version are r
     rmSync(top, { recursive: true, force: true });
   }
 });
+
+// A stand-in that lags as `lag` says, and the npm configuration to
+// publish to it.
+const lagging = async (top, lag) => {
+  const registry = await start({ upstream: null, lag });
+  const userconfig = join(top, ".npmrc");
+  writeFileSync(
+    userconfig,
+    `//${new URL(registry.url).host}/:_authToken=stand-in\n`,
+  );
+  const env = { ...process.env, npm_config_userconfig: userconfig };
+  return { registry, env };
+};
+
+test("an upload is proven only once an install finds it, however long the registry takes", async () => {
+  const top = mkdtempSync(join(tmpdir(), "publish-lag-"));
+  const { registry, env } = await lagging(top, {
+    version: 3,
+    packument: 12,
+    tarball: 3,
+  });
+  try {
+    const bundle = bundleOf(top, pack(top, "5.0.0"));
+    await publish({
+      ...bundle,
+      registry: registry.url,
+      env,
+      wait: { every: 5, total: 60000 },
+    });
+    const { versions } = await (
+      await fetch(`${registry.url}/@blossm%2fstand-in-test`)
+    ).json();
+    assert.equal(versions["5.0.0"].dist.integrity, bundle.record.integrity);
+  } finally {
+    await registry.close();
+    rmSync(top, { recursive: true, force: true });
+  }
+});
