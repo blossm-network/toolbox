@@ -2,15 +2,11 @@
  * This file is optional. Get rid of the leading underscore _ from the file's name to require it.
  * It can be used to customize your get queries to the view store.
  *
- * - Sorting
- * - MongoDB query syntax
+ * The function takes in the request's query param, already decoded, or {} when there is none,
+ * and its whole return value is the filter run against the view store.
+ * Return the filter itself, not { query, sort }.
  *
- * The function takes in the query params from the request (req.query),
- * and is responsible for returning { query, sort }, where
- * query is the query to be executed against the view store, formatted as a MongoDB query.
- *
- * and sort is the specification of how the results should be sorted, formatted as an array of MongoDB s.
- * sort is optional.
+ * Sorting is a separate hook: sort.js.
  *
  */
 

@@ -5,7 +5,9 @@ domain: bird
 service: animals
 
 #
-# Specify whether the data in this view store should be publicly readable.
+# Specify whether this event-store's blocks hold event payloads and snapshot
+# state in plain text. If false, or left out, they are encrypted with the
+# store's private key. It does not decide who can read the store.
 #
 isPublic: true
 
@@ -30,10 +32,8 @@ schema:
 #
 # Specify how this event-store can be indexed.
 #
-# Queries to the store that aren't indexed will be rejected.
-# In other words, full collection scans are not allowed.
-#
-# Queries can only be issued against indexed properties.
+# A query no index covers is not refused: the store scans to answer it.
+# Declare an index for each property you query.
 #
 # Indexes options are not supported.
 #
