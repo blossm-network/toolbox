@@ -1,6 +1,6 @@
 {
   "name": "@blossm/test-cli-template",
-  "version": "0.0.25",
+  "version": "0.0.26",
   "description": "Tests a template.",
   "main": "index.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "echo \"Error: no test specified\" && exit 0"
   },
   "dependencies": {
-    "@blossm/robo-say": "^0.0.12",
+    "@blossm/robo-say": "^0.0.13",
     "chalk": "^5.6.2",
     "fs-extra": "^11.4.1"
   },
