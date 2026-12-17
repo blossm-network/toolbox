@@ -51,6 +51,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as acorn from "acorn";
 import yaml from "yaml";
 import { denyNetwork } from "./import_only.js";
+import { versionDist } from "./registry.js";
 import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
 import { releaseGap } from "../packages/cli/utils/merge_cli_template/src/build_release.js";
 import buildInstall from "../packages/cli/utils/merge_cli_template/src/write_build/steps/yarn_install.js";
@@ -1725,18 +1726,9 @@ const packPublished = (box, version) => {
 
 // The integrity the registry publishes for a package at a version, or null
 // where it answers that there is no such version. Any other answer fails.
-const registryIntegrity = async (name, version) => {
-  const response = await fetch(
-    `https://registry.yarnpkg.com/${name}/${version}`,
-    { signal: AbortSignal.timeout(30000) },
-  );
-  if (response.status == 404 && /not found/i.test(await response.text()))
-    return null;
-  assert.equal(response.status, 200, `the registry on ${name}@${version}`);
-  const { dist } = await response.json();
-  assert(dist?.integrity, `the registry on ${name}@${version}: no integrity`);
-  return dist.integrity;
-};
+const registryIntegrity = async (name, version) =>
+  (await versionDist("https://registry.yarnpkg.com", name, version))
+    ?.integrity ?? null;
 
 // What a run does to the world, each replaced by a stand-in in the gate's
 // own tests; everything between them is the gate as it runs.
