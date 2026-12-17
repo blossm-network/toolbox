@@ -62,17 +62,7 @@ const parseArgs = async (
   }, {});
 
   try {
-    const args = arg(
-      {
-        "--skip-prompts": Boolean,
-        "-s": "--skip-prompts",
-        ...flagArgs,
-      },
-      {
-        argv: rawArgs,
-        permissive,
-      },
-    );
+    const args = arg(flagArgs, { argv: rawArgs, permissive });
 
     // A router passes the flags it does not know on, but a word that starts
     // with a dash is never what it chooses: it is refused by its name.
@@ -107,7 +97,7 @@ const parseArgs = async (
 
 const validate = async ({ entrypointType, choices, options }) => {
   if (!options.entrypoint) {
-    if (options.skipPrompts || !choices) {
+    if (!choices) {
       console.error(
         roboSay(
           `You didn't tell me the ${entrypointType} you want. Add it then give it another go.`,

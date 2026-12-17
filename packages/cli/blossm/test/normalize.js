@@ -188,6 +188,21 @@ describe("unknown flags", () => {
       assert.doesNotMatch(message, /value/);
     });
 
+  for (const typed of ["--skip-prompts", "-s"])
+    it(`refuses ${typed}, which nothing reads`, async () => {
+      const test = await fixture();
+      await assert.rejects(
+        test.normalize({
+          entrypointType: "path",
+          entrypointDefault: ".",
+          args: [typed],
+        }),
+        /exit 1/,
+      );
+      const [[message]] = test.messages;
+      assert.equal(message, `unknown or unexpected option: ${typed}`);
+    });
+
   it("are never what a router chooses: one there is refused by its name", async () => {
     const test = await fixture();
     await assert.rejects(
