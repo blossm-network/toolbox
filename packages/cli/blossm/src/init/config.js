@@ -123,9 +123,12 @@ vendors:
         region: ${region}
         timeout: 120s
         memory: 512Mi
-      # What the project is to be made with. Nothing reads the database's
-      # choices yet, and no size is chosen for you: the database is most of
-      # what an idle project costs.
+      # What the project is to be made with. Where a store is kept in
+      # PostgreSQL, \`${runner} project setup\` makes the
+      # database instance with these choices and
+      # \`${runner} project check\` compares it with them.
+      # No size is chosen for you: the database is most of what an idle
+      # project costs.
       # What the project is under and the account that pays for it are
       # given to \`${runner} project check\` and
       # \`${runner} project setup\` when they are run,

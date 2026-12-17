@@ -1,10 +1,10 @@
 /**
  * This file is required.
  *
- * Specifies the job logic.
+ * Answers a read of the composite.
  *
- * The function takes in the payload param from the request (req.body.payload).
- * It is not responsible for returning anything.
+ * The function is given the request's query and context, and viewsFn, which
+ * reads the view stores it is made of. What it returns is sent as the answer.
  *
  */
 

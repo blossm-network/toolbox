@@ -19,7 +19,8 @@
 # Set the 'protection' property to 'none' if this route should be accessible by
 # anyone on the internet. Set 'protection' to 'context' if the route should be
 # accessible by anyone on the internet, but if a valid token is used, then
-# the request context should be parsed from it and passed along to the fact.
+# the request context should be parsed from it and passed along to the
+# view store or view composite the route names.
 #
 views:
   # - name: some-name

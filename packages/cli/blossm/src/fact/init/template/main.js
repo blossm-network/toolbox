@@ -1,10 +1,13 @@
 /**
  * This file is required.
  *
- * Specifies the job logic.
+ * Answers a read of the fact.
  *
- * The function takes in the payload param from the request (req.body.payload).
- * It is not responsible for returning anything.
+ * The function is given the request's query, the root from the URL path when
+ * there is one, the request's context and claims, and functions that read
+ * aggregates and other facts. It returns { response }, which is sent as the
+ * answer, and may return { headers } with it. A read of /stream/<root> is
+ * given streamFn to write its answer with instead.
  *
  */
 
