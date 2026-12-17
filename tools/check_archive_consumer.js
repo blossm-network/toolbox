@@ -523,6 +523,16 @@ const resolveGraph = (top) => {
 // resolve, what is imported without being declared by the module's own
 // manifest, and any @blossm package that is not an ordinary file in the
 // build's own node_modules.
+// What judging a graph lists, each a way it fails.
+const judged = [
+  "unresolved",
+  "undeclared",
+  "outside",
+  "unjudged",
+  "unparsed",
+  "unwalkable",
+  "misnamed",
+];
 export const judgeGraph = (top, { edges }) => {
   const modules = join(top, "node_modules") + sep;
   const unresolved = [];
@@ -691,17 +701,23 @@ const unitTests = (top, env) => {
   }
 };
 
-// The whole of a build's inspection in processes of its own: resolution
-// needs the flag, and an import needs a process that can be left listening.
-export const inspectBuild = (given, env, local) => {
-  const top = realpathSync(given);
+// The import graph of what `top` runs, resolved in a process of its own,
+// since resolution needs the flag.
+const graphOf = (top, env) => {
   const resolved = spawnSync(
     node,
     ["--experimental-import-meta-resolve", self, "resolve", top],
     { env, encoding: "utf8", maxBuffer: 1 << 28 },
   );
   assert.equal(resolved.status, 0, resolved.stderr);
-  const graph = JSON.parse(resolved.stdout);
+  return JSON.parse(resolved.stdout);
+};
+
+// The whole of a build's inspection in processes of its own: resolution
+// needs the flag, and an import needs a process that can be left listening.
+export const inspectBuild = (given, env, local) => {
+  const top = realpathSync(given);
+  const graph = graphOf(top, env);
   const importing = (role, targets) =>
     spawnSync(
       node,
@@ -1633,15 +1649,7 @@ export const failures = (report, expected = expectedRefusals) => {
       for (const what of ["lock", "httpDependencyLock"])
         for (const [key, value] of Object.entries(build[what] ?? {}))
           if (value === false) found.push(`${label}: ${what} ${key} is false`);
-      for (const key of [
-        "unresolved",
-        "undeclared",
-        "outside",
-        "unjudged",
-        "unparsed",
-        "unwalkable",
-        "misnamed",
-      ])
+      for (const key of judged)
         for (const item of build[key]) found.push(`${label}: ${key} ${item}`);
       for (const [step, result] of Object.entries(build.tests ?? {}))
         if (result != "pass") found.push(`${label}: yarn ${step} ${result}`);
