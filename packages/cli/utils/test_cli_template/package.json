@@ -1,6 +1,6 @@
 {
   "name": "@blossm/test-cli-template",
-  "version": "0.0.24",
+  "version": "0.0.25",
   "description": "Tests a template.",
   "main": "index.js",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@blossm/normalize-cli",
-  "version": "0.0.23",
+  "version": "0.0.24",
   "description": "Normalizes arguments passed in to smarket",
   "main": "index.js",
   "type": "module",
