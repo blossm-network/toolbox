@@ -106,11 +106,11 @@ const provePublished = async (origins, record, { every, total }) => {
 
 // Where a release published to `registry` is proven: there, and for npm's
 // own registry however it is spelled, at the canonical one too, which the
-// release locks and Yarn read.
+// release locks and Yarn read. `registry` has no trailing slash.
 export const proofOrigins = (registry) =>
   new URL(registry).origin == new URL(npmRegistry).origin
     ? [npmRegistry, canonical]
-    : [registry.replace(/\/+$/, "")];
+    : [registry];
 
 // Runs `npm publish`, with npm keeping the terminal: its web 2FA needs
 // stdin and stdout to be one. What it says on stderr is shown and kept.
@@ -138,6 +138,8 @@ export const publish = async ({
   env = process.env,
   wait = { every: 10000, total: 20 * 60000 },
 } = {}) => {
+  // One spelling for every URL built from it.
+  registry = registry.replace(/\/+$/, "");
   const { records } = JSON.parse(
     readFileSync(join(dir, "bundle.json"), "utf8"),
   );
