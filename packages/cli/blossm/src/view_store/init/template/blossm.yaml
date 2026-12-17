@@ -19,10 +19,8 @@ schema:
 #
 # Specify how this view-store can be indexed.
 #
-# Queries to the store that aren't indexed will be rejected.
-# In other words, full collection scans are not allowed.
-#
-# Queries can only be issued against indexed properties.
+# A query no index covers is not refused: the store reads every row it must
+# to answer it. Declare an index for each query the store is to serve.
 #
 # A nested array is used to accomodate index options.
 #

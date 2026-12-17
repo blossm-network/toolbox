@@ -16,7 +16,9 @@ service: animals
 #
 # The 'context' property describes which property in the requesting token's context
 # that the specified privileges should refer to.
-# If a context is specified but it isn't found, the 'redirect' is used.
+# A route with a context and privileges other than 'none' refuses a token without
+# that context with a 403, before the command runs, and with no 'redirect'.
+# The 'redirect' is attached only to a 403 the command itself answers.
 #
 # Set the 'protection' property to 'none' if this route should be accessible by
 # anyone on the internet. Set 'protection' to 'context' if the route should be

@@ -95,7 +95,7 @@ export default ({ domain, dir, preflight }) =>
                 "Wrote yarn.lock. Commit it: the procedure's builds install from it.",
               current: "yarn.lock is up to date.",
               release:
-                "This procedure adds no dependencies of its own, so its builds install from the CLI release's lock and it needs no yarn.lock.",
+                "This procedure's packages resolve to the CLI release's lock unchanged, so its builds install from that lock and it needs no yarn.lock.",
             }[locked],
           ),
         );
