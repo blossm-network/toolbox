@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "cliVersion": "0.0.2013",
+  "cliVersion": "0.0.2014",
   "packageManager": "yarn@1.22.22",
   "locks": {
     "command": "locks/command.yarn.lock",

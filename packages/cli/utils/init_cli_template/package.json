@@ -1,6 +1,6 @@
 {
   "name": "@blossm/init-cli-template",
-  "version": "0.0.53",
+  "version": "0.0.54",
   "description": "Initializes a deployable template.",
   "main": "index.js",
   "type": "module",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@blossm/gcp-project-contract": "^0.0.13",
-    "@blossm/normalize-cli": "^0.0.25",
+    "@blossm/normalize-cli": "^0.0.26",
     "@blossm/robo-say": "^0.0.13",
     "chalk": "^5.6.2",
     "fs-extra": "^11.4.1",
