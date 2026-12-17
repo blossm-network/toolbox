@@ -104,6 +104,14 @@ const provePublished = async (origins, record, { every, total }) => {
   }
 };
 
+// Where a release published to `registry` is proven: there, and for npm's
+// own registry however it is spelled, at the canonical one too, which the
+// release locks and Yarn read.
+export const proofOrigins = (registry) =>
+  new URL(registry).origin == new URL(npmRegistry).origin
+    ? [npmRegistry, canonical]
+    : [registry.replace(/\/+$/, "")];
+
 // Runs `npm publish`, with npm keeping the terminal: its web 2FA needs
 // stdin and stdout to be one. What it says on stderr is shown and kept.
 const npmPublish = (args, env) =>
@@ -122,8 +130,6 @@ const npmPublish = (args, env) =>
   });
 
 // Uploads every record the registry does not have yet, then proves each.
-// npm's own registry is proven through the canonical one too, which the
-// release locks and Yarn read.
 export const publish = async ({
   dir = bundleDir,
   registry = npmRegistry,
@@ -157,7 +163,7 @@ export const publish = async ({
     if (code !== 0 && !/\bE409\b/.test(said))
       throw new Error(`npm publish ${record.file} failed (${code ?? signal})`);
   }
-  const origins = registry == npmRegistry ? [registry, canonical] : [registry];
+  const origins = proofOrigins(registry);
   for (const record of records) {
     await provePublished(origins, record, wait);
     process.stdout.write(`${record.name}@${record.version} is published\n`);

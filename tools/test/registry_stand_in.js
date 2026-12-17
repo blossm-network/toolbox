@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { archiveManifest, sri, start } from "../registry_stand_in.js";
 import { npmCli } from "../npm.js";
-import { proveArchive, publish } from "../publish_bundle.js";
+import { proofOrigins, proveArchive, publish } from "../publish_bundle.js";
 
 // A package packed at `version`, as its archive's path.
 const pack = (top, version, source = "export default 1;\n") => {
@@ -249,4 +249,19 @@ test("an upload npm still processes is waited for and proven, never sent twice",
     await registry.close();
     rmSync(top, { recursive: true, force: true });
   }
+});
+
+test("npm's registry, however it is spelled, is proven at the canonical one too", () => {
+  for (const spelling of [
+    "https://registry.npmjs.org",
+    "https://registry.npmjs.org/",
+    "https://registry.npmjs.org:443/",
+  ])
+    assert.deepEqual(proofOrigins(spelling), [
+      "https://registry.npmjs.org",
+      "https://registry.yarnpkg.com",
+    ]);
+  assert.deepEqual(proofOrigins("http://127.0.0.1:4873/"), [
+    "http://127.0.0.1:4873",
+  ]);
 });
