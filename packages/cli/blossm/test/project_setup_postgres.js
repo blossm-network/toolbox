@@ -1277,7 +1277,7 @@ describe("blossm project setup, for a store kept in PostgreSQL", () => {
       });
       assert.equal(
         without.by[LOGINS[0]].detail,
-        "made and confirmed in SQL by a person: run the verification query `blossm project setup` prints for blossm, and every value must be true",
+        "made and confirmed in SQL by a person: run the verification query project setup prints for blossm, and every value must be true",
       );
       // With every password given, only the queries are shown again.
       assert(without.text.includes("\n\nNo changes.\n\nLeft to a person"));

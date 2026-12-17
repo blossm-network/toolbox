@@ -1,4 +1,5 @@
-# Read by the Blossm CLI. Written by `blossm init` for the development
+# Read by the Blossm CLI. Written by
+# `"$(yarn --silent bin blossm)" init` for the development
 # environment of a network built around another network's core.
 network: satellite.test
 
@@ -13,8 +14,9 @@ core:
 
 # The key this network's services call the core with. The core gives the
 # root when it registers this network: write it here. Store the secret that
-# comes with it under secretName with `blossm secret create`. The secret is
-# never written here.
+# comes with it under secretName with
+# `"$(yarn --silent bin blossm)" secret create`. The secret is never
+# written here.
 dependencies:
   core.test:
     keys:
@@ -36,8 +38,8 @@ vendors:
       projects:
         development: example-network-development
       # The project's number, used for the addresses of its services. It is
-      # not known until the project is made: `blossm project setup` writes
-      # it here then.
+      # not known until the project is made:
+      # `"$(yarn --silent bin blossm)" project setup` writes it here then.
       computeUrlIds:
         development:
       # The Cloud DNS managed zone of development.satellite.test.
@@ -69,9 +71,9 @@ vendors:
       # choices yet, and no size is chosen for you: the database is most of
       # what an idle project costs.
       # What the project is under and the account that pays for it are
-      # given to `blossm project check` and `blossm project setup` when they
-      # are run, with --parent and --billing-account, and are not written
-      # here.
+      # given to `"$(yarn --silent bin blossm)" project check` and
+      # `"$(yarn --silent bin blossm)" project setup` when they are run,
+      # with --parent and --billing-account, and are not written here.
       projectSetup:
         development:
           cloudSql:

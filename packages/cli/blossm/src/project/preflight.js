@@ -4,6 +4,7 @@ import {
   networkSlice,
   serviceNetworkingOf,
 } from "@blossm/gcp-project-contract";
+import { runner } from "@blossm/robo-say";
 
 import reader from "./gcloud.js";
 import { table, toldOnce } from "./check/rows.js";
@@ -74,6 +75,6 @@ export default async ({ config, env, account, run, sleep }) => {
     throw new Error(
       `Nothing was deployed: config.yaml has ${on} on, and the project is not ready for it. ${failing
         .map(({ what, status, detail }) => `${what} is ${status}: ${detail}`)
-        .join("; ")}. Run blossm project setup --apply, then deploy again.`,
+        .join("; ")}. Run ${runner} project setup --apply, then deploy again.`,
     );
 };

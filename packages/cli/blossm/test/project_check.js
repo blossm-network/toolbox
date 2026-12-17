@@ -110,7 +110,7 @@ const DIA_REPORT = [
   "READY     runtime identity of services/core/domains/session/event_store       named, and made by its first deployment",
   "READY     Cloud SQL instance blossm-pg",
   "READY     database blossm",
-  "EXTERNAL  database login blossm_runtime                                       made and confirmed in SQL by a person: run the verification query `blossm project setup` prints for blossm, and every value must be true",
+  "EXTERNAL  database login blossm_runtime                                       made and confirmed in SQL by a person: run the verification query project setup prints for blossm, and every value must be true",
   "READY     password secret blossm-postgres-password",
   "READY     password secret blossm-postgres-password, version 1",
   "READY     build identity grants the password secret blossm-postgres-password",

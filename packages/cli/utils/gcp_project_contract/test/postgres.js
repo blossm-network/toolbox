@@ -742,7 +742,7 @@ describe("What a project that keeps a store in PostgreSQL holds", () => {
         decide(undefined, { ...facts, confirmed }, seen(ready)),
         [
           "EXTERNAL",
-          "made and confirmed in SQL by a person: run the verification query `blossm project setup` prints for blossm_views, and every value must be true",
+          "made and confirmed in SQL by a person: run the verification query project setup prints for blossm_views, and every value must be true",
         ],
       );
     const told = (statuses) =>
