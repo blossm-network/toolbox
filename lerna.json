@@ -1,9 +1,6 @@
 {
   "npmClient": "yarn",
   "command": {
-    "publish": {
-      "ignoreChanges": ["*.md"]
-    },
     "version": {
       "allowBranch": "master"
     }
