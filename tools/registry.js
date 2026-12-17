@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 
 const closed = new Set(["UND_ERR_SOCKET", "ECONNRESET"]);
 
-export const fetchFresh = async (url) => {
-  const read = () => fetch(url, { signal: AbortSignal.timeout(30000) });
+export const fetchFresh = async (url, init = {}) => {
+  const read = () =>
+    fetch(url, { ...init, signal: AbortSignal.timeout(30000) });
   try {
     return await read();
   } catch (error) {
