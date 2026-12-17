@@ -2,6 +2,7 @@ import { execFileSync } from "child_process";
 import fs from "fs-extra";
 import os from "os";
 import path from "path";
+import { runner } from "@blossm/robo-say";
 import lockEntries from "./yarn_lock.js";
 
 export const registry = "https://registry.yarnpkg.com";
@@ -16,7 +17,7 @@ export const readRelease = (scriptDir) => {
   };
 };
 
-const relock = `Run "$(yarn --silent bin blossm)" lock in the procedure's folder.`;
+const relock = `Run ${runner} lock in the procedure's folder.`;
 
 // Every release entry a lock must keep: all its selectors on one entry of
 // that lock, which may add selectors of its own as Yarn does, with every
