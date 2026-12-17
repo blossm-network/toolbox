@@ -13,7 +13,7 @@
 // finds and a downloaded tarball's SRI must be the recorded one. Run it
 // again after an interruption: nothing is uploaded twice.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +104,23 @@ const provePublished = async (origins, record, { every, total }) => {
   }
 };
 
+// Runs `npm publish`, with npm keeping the terminal: its web 2FA needs
+// stdin and stdout to be one. What it says on stderr is shown and kept.
+const npmPublish = (args, env) =>
+  new Promise((done, fail) => {
+    const child = spawn(process.execPath, [npmCli(), "publish", ...args], {
+      stdio: ["inherit", "inherit", "pipe"],
+      env,
+    });
+    let said = "";
+    child.stderr.on("data", (chunk) => {
+      process.stderr.write(chunk);
+      said += chunk;
+    });
+    child.once("error", fail);
+    child.once("close", (code, signal) => done({ code, signal, said }));
+  });
+
 // Uploads every record the registry does not have yet, then proves each.
 // npm's own registry is proven through the canonical one too, which the
 // release locks and Yarn read.
@@ -130,20 +147,15 @@ export const publish = async ({
       );
       continue;
     }
-    execFileSync(
-      process.execPath,
-      [
-        npmCli(),
-        "publish",
-        file,
-        "--access",
-        "public",
-        "--registry",
-        registry,
-        ...options,
-      ],
-      { stdio: "inherit", env },
+    const { code, signal, said } = await npmPublish(
+      [file, "--access", "public", "--registry", registry, ...options],
+      env,
     );
+    // npm answers 409 while it still processes an earlier upload of the
+    // version ("Cannot publish over previously staged version"); the
+    // proof below waits for that upload and checks its bytes.
+    if (code !== 0 && !/\bE409\b/.test(said))
+      throw new Error(`npm publish ${record.file} failed (${code ?? signal})`);
   }
   const origins = registry == npmRegistry ? [registry, canonical] : [registry];
   for (const record of records) {
