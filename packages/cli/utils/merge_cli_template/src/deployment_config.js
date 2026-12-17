@@ -1,4 +1,5 @@
 import path from "path";
+import { runner } from "@blossm/robo-say";
 import { isIPv4 } from "node:net";
 
 import {
@@ -247,7 +248,7 @@ export const noLegacyNetworking = (config) => {
     );
   if (Object.hasOwn(config?.vendors ?? {}, "cache"))
     throw new Error(
-      "config.yaml vendors.cache must be removed: a service is told where the cache is by the secrets blossm project setup writes, with vendors.cloud.gcp.projectSetup.<env>.serviceNetworking.redis.",
+      `config.yaml vendors.cache must be removed: a service is told where the cache is by the secrets ${runner} project setup writes, with vendors.cloud.gcp.projectSetup.<env>.serviceNetworking.redis.`,
     );
 };
 

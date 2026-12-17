@@ -1,4 +1,4 @@
-import roboSay from "@blossm/robo-say";
+import roboSay, { runner } from "@blossm/robo-say";
 import normalize from "@blossm/normalize-cli";
 import fs from "fs-extra";
 import path from "path";
@@ -77,14 +77,14 @@ export default ({ domain, dir, customActionSuggestions }) =>
       roboSay(
         `What you can do now from your new ${folderDomainName} directory:
 
-       • \`blossm deploy\`
+       • \`${runner} deploy\`
           Attempt to deploy after running unit and integration tests remotely.
 
-       • \`blossm deploy --dry-run\` 
+       • \`${runner} deploy --dry-run\` 
           Run unit and integration tests remotely, 
           and print the integration test logs from each server.
 
-       • \`blossm test\` 
+       • \`${runner} test\` 
           Run unit tests locally.
        ${customActionSuggestions ? `${customActionSuggestions}` : ""}
        `,

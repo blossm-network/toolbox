@@ -639,7 +639,7 @@ by all its command gateways so that one caller has one name. Make it once,
 before the first command gateway is built:
 
 ```
-blossm secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e <environment>
+"$(yarn --silent bin blossm)" secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e <environment>
 ```
 
 A command gateway reads the secret before it listens, so its build opens by

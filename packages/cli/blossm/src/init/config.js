@@ -3,6 +3,7 @@ import {
   names,
   serviceAccount,
 } from "@blossm/gcp-project-contract";
+import { runner } from "@blossm/robo-say";
 
 // The config.yaml `blossm init` writes: one environment of one network, on
 // the one profile a project is set up for. The build identity is named, each
@@ -48,8 +49,9 @@ core:
 
 # The key this network's services call the core with. The core gives the
 # root when it registers this network: write it here. Store the secret that
-# comes with it under secretName with \`blossm secret create\`. The secret is
-# never written here.
+# comes with it under secretName with
+# \`${runner} secret create\`. The secret is never
+# written here.
 dependencies:
   ${coreNetwork}:
     keys:
@@ -69,7 +71,8 @@ export default ({
   coreRegistry,
 }) => {
   const domain = `${prefix}${network}`;
-  return `# Read by the Blossm CLI. Written by \`blossm init\` for the ${env}
+  return `# Read by the Blossm CLI. Written by
+# \`${runner} init\` for the ${env}
 # environment of ${
     kind == "satellite"
       ? "a network built around another network's core"
@@ -91,8 +94,8 @@ vendors:
       projects:
         ${env}: ${project}
       # The project's number, used for the addresses of its services. It is
-      # not known until the project is made: \`blossm project setup\` writes
-      # it here then.
+      # not known until the project is made:
+      # \`${runner} project setup\` writes it here then.
       computeUrlIds:
         ${env}:
       # The Cloud DNS managed zone of ${domain}.
@@ -124,9 +127,9 @@ vendors:
       # choices yet, and no size is chosen for you: the database is most of
       # what an idle project costs.
       # What the project is under and the account that pays for it are
-      # given to \`blossm project check\` and \`blossm project setup\` when they
-      # are run, with --parent and --billing-account, and are not written
-      # here.
+      # given to \`${runner} project check\` and
+      # \`${runner} project setup\` when they are run,
+      # with --parent and --billing-account, and are not written here.
       projectSetup:
         ${env}:
           cloudSql:

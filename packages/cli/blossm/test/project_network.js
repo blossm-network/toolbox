@@ -1617,7 +1617,7 @@ describe("blossm project setup and check, for the service network and Redis", ()
 
     it("refuses where setup has not run, or what it made has changed or cannot be read, by the row and nothing it holds", async () => {
       const guidance =
-        /^Nothing was deployed: config\.yaml has the Redis switch on, and the project is not ready for it\. .*\. Run blossm project setup --apply, then deploy again\.$/;
+        /^Nothing was deployed: config\.yaml has the Redis switch on, and the project is not ready for it\. .*\. Run "\$\(yarn --silent bin blossm\)" project setup --apply, then deploy again\.$/;
       const none = await flown(based(), ON);
       assert.match(none.result, guidance);
       assert.match(none.result, /VPC network blossm-services is MISSING/);
@@ -2363,7 +2363,7 @@ describe("blossm project setup and check, for the service network and Redis", ()
         const none = await flown(based(), EGRESS_ON);
         assert.match(
           none.result,
-          /^Nothing was deployed: config\.yaml has the fixed outbound switch on, and the project is not ready for it\. .*Cloud NAT blossm-egress is MISSING.*\. Run blossm project setup --apply, then deploy again\.$/,
+          /^Nothing was deployed: config\.yaml has the fixed outbound switch on, and the project is not ready for it\. .*Cloud NAT blossm-egress is MISSING.*\. Run "\$\(yarn --silent bin blossm\)" project setup --apply, then deploy again\.$/,
         );
         const drifted = outbound();
         drifted.regional[`${R}/${EGRESS}`].tier = "STANDARD";

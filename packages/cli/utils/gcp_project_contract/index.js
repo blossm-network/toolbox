@@ -2050,7 +2050,7 @@ const stored = (store) => ({
       if (!confirmed)
         return [
           "EXTERNAL",
-          `made and confirmed in SQL by a person: run the verification query \`blossm project setup\` prints for ${stores[store].database}, and every value must be true`,
+          `made and confirmed in SQL by a person: run the verification query project setup prints for ${stores[store].database}, and every value must be true`,
         ];
       // An instance that was adopted is there to be used: how it was
       // made is all that waits on a person.

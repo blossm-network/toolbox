@@ -1,5 +1,5 @@
 import normalize from "@blossm/normalize-cli";
-import roboSay from "@blossm/robo-say";
+import roboSay, { runner } from "@blossm/robo-say";
 import mergeCliTemplate, { lock } from "@blossm/merge-cli-template";
 import testCliTemplate from "@blossm/test-cli-template";
 import fs from "fs-extra";
@@ -78,7 +78,7 @@ export default ({ domain, dir, preflight }) =>
     });
 
     if (input.check && !input.lock)
-      throw new Error("--check goes with lock: blossm lock --check.");
+      throw new Error(`--check goes with lock: ${runner} lock --check.`);
     if (input.lock) {
       const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), "blossm-"));
       try {

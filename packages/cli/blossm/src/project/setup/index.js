@@ -4,7 +4,7 @@ import { setTimeout as later } from "node:timers/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import chalk from "chalk";
 import yaml from "yaml";
-import roboSay from "@blossm/robo-say";
+import roboSay, { runner } from "@blossm/robo-say";
 import { UnknownFlag } from "@blossm/normalize-cli/unknown_flag.js";
 
 import {
@@ -85,8 +85,7 @@ const subnet = "network:services-subnet";
 //   3   only the logins, a person's to make in SQL, are left
 //   64  refused, with nothing read
 //   70  stopped on a fault of its own, or config.yaml could not be written
-const usage =
-  "blossm project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>] [--core-project <core-project-id> [--adopt-core <core-project-id>]] [--service-subnet-range <CIDR>]";
+const usage = `${runner} project setup -e <env> --for <procedure> --project <project-id> --account <operator> --parent <organizations/<id>|folders/<id>> --billing-account <id> [--plan | --apply --adopt <project-id>] [--confirm-sql-roles <instance>] [--core-project <core-project-id> [--adopt-core <core-project-id>]] [--service-subnet-range <CIDR>]`;
 const refuse = (message) => {
   throw new Refusal(message);
 };
@@ -144,7 +143,7 @@ export const flags = (args) => {
       ...(serviceSubnetRange && { serviceSubnetRange }),
     };
   } catch {
-    return refuse(`blossm project setup takes: ${usage}.`);
+    return refuse(`${runner} project setup takes: ${usage}.`);
   }
 };
 
