@@ -58,7 +58,6 @@ The function is passed destructured arguments:
       2. an optional object with:
         • an optional `domain` of the root being aggregated. Defaults to the current domain.
         • an optional `service` of the root being aggregated. Defaults to the current service.
-        • an optional `network` of the root being aggregated. Defaults to the current network.
         • an optional `notFoundThrows` boolean that determines whether the function throws or
           returns null if the root isn't found. Defaults to true.
     and returns:
@@ -86,6 +85,8 @@ The function is passed destructured arguments:
         Defaults to the same context this command is being made in.
       • an optional `async` boolean. If true, the command is added to a task queue
         and run later, and commandFn returns once it is queued, without its answer.
+        A local build (NODE_ENV local) has no queue: it runs the command and waits,
+        and a failure is thrown, but the answer is still not returned.
         Otherwise commandFn waits for the command to run. Defaults to false.
       • an optional `wait` time in seconds that must pass at a minimum before
         the command is run, used only with `async: true`. Defaults to 0.
@@ -102,12 +103,12 @@ The function is passed destructured arguments:
       • the `domain` to query in.
       • an optional `service` of the domain being queried in.
         Defaults to the current service.
-      • an optional `network` of the domain being queried in.
-        Defaults to the current network.
+        The store queried is always in this network.
       • `queryPairs`, an array of { key, value } objects matched against
         the aggregate's state. Each `key` is a dotted path, and each `value`
         a string, number, boolean or null. Every pair must match.
-      • an optional `context` and `principal`, as for `commandFn`.
+      • an optional `context` that the request should be made in.
+        Defaults to the same context this command is being made in.
     and returns:
       An array with the `root`, `service`, `network` and `state` of each
       matching aggregate, or an empty array if none match.
@@ -153,16 +154,20 @@ The function is passed destructured arguments:
 
   • an async `logEventsFn`
     that takes positional arguments:
-      1. an array of events to write now, each formatted exactly like the events
+      1. an array of events to submit now, each formatted exactly like the events
         returned by the function.
-    and returns one { event, status } outcome per event, in order.
+    and returns one { event, status } outcome per event, in order. A store's events
+    are written before it returns when any of them has a `correctNumber`; otherwise
+    they may only be queued, with the status "queued".
 
   • a `generateRootFn`
     that takes no arguments,
     and returns a new root to for you to associate with events.
 
 and returns an object with:
-  • an optional `events` array, written once the function returns, with objects with:
+  • an optional `events` array, submitted once the function returns. A store's events
+    are written before the request is answered when any of them has a `correctNumber`
+    or is `afterCommit`'s event; otherwise they may only be queued. Objects with:
      • the `action` of event being logged.
      • the `payload` being logged with the event.
      • an optional `root` the event is for. A new root is made if none is given.
@@ -174,7 +179,8 @@ and returns an object with:
   • an optional `response` object to return to the issuer, sent with an optional
     `statusCode` and `headers`.
   • optional `tokens` and `revoke` arrays, returned to the issuer as `_tokens` and `_revoke`.
-  • an optional `thenFn`, and `afterCommit`, run after the events are written.
-    The README of @blossm/command-post says how they are written.
+  • an optional `thenFn`, run once the events are submitted, which can be before a
+    queued event is written. Work that needs an event written goes in `afterCommit`.
+    The README of @blossm/command-post says how both are written.
 
 */
