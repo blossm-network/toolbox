@@ -163,8 +163,14 @@ test("a bundle is uploaded once and proven, and other bytes at its version are r
       await fetch(`${registry.url}/@blossm/stand-in-test/4.0.0`)
     ).json();
     assert.equal(entry.dist.integrity, bundle.record.integrity);
-    // Again, as after an interruption: nothing is uploaded twice.
-    await publish({ ...bundle, registry: registry.url, env });
+    // Again, as after an interruption, with the registry spelled with a
+    // trailing slash: the published version is found, so npm, here
+    // without credentials, is not run to upload it twice.
+    await publish({
+      ...bundle,
+      registry: `${registry.url}/`,
+      env: { ...env, npm_config_userconfig: join(top, "none") },
+    });
     const other = bundleOf(top, pack(top, "4.0.0", "export default 2;\n"));
     await assert.rejects(
       publish({ ...other, registry: registry.url, env }),
@@ -261,7 +267,7 @@ test("npm's registry, however it is spelled, is proven at the canonical one too"
       "https://registry.npmjs.org",
       "https://registry.yarnpkg.com",
     ]);
-  assert.deepEqual(proofOrigins("http://127.0.0.1:4873/"), [
+  assert.deepEqual(proofOrigins("http://127.0.0.1:4873"), [
     "http://127.0.0.1:4873",
   ]);
 });
