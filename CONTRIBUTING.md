@@ -283,18 +283,28 @@ Release order:
    nothing is packed again. Before each upload it proves the archive's own
    manifest names the recorded package and version, its SRI is the
    recorded one, and every entry for that version in the committed release
-   locks has that SRI and the canonical registry URL. After each upload
-   the registry's `dist.integrity` and a downloaded tarball's SRI must be
-   the recorded one.
+   locks has that SRI and the canonical registry URL. It uploads every
+   archive first, then waits until an install finds each version: the
+   packument npm and Yarn resolve from lists it and its tarball downloads,
+   on npm's registry and on `registry.yarnpkg.com`. It reads every 10
+   seconds for up to 20 minutes per version, since npm can take minutes
+   to show one. The `dist.integrity` it finds and a downloaded tarball's
+   SRI must be the recorded one. If npm answers an upload with `E409`
+   (`Cannot publish over previously staged version`), an earlier upload
+   of that version is still being processed: the publisher waits for it
+   and proves it the same way, and never uploads it again. Any other
+   upload failure stops the run.
 3. Registry mode (`yarn check:archives:registry`) then runs on the
-   untouched committed locks; `release:publish` chains it. A release is not
-   usable, and no procedure is built from it, until registry mode passes. A
-   metadata lookup alone is not enough.
-4. If an upload, its proof or registry mode is interrupted, or the registry
-   is slow to show a version, run `yarn release:publish` again. A version
-   the registry already has is skipped only once its integrity and
-   downloaded tarball are proven to be the bundle's; a version published
-   with other bytes stops the run. Never pack or bump again to retry.
+   untouched committed locks; `release:publish` chains it once every
+   version installs. A release is not usable, and no procedure is built
+   from it, until registry mode passes. A metadata lookup alone is not
+   enough.
+4. If an upload, its proof or registry mode is interrupted, or a version
+   takes longer than the wait to show, run `yarn release:publish` again.
+   A version the registry already has, or is still processing, is not
+   uploaded again; it passes only once its integrity and downloaded
+   tarball are proven to be the bundle's, and a version published with
+   other bytes stops the run. Never pack or bump again to retry.
 
 If either mode finds a missing file or dependency, fix it in its own package
 PR; publishing the fix needs release authorization.
@@ -316,9 +326,12 @@ npm login --scope=@blossm --auth-type=web --registry=https://registry.npmjs.org/
 npm_config_scope=@blossm yarn release:publish
 ```
 
-Login and each upload can require separate browser approvals; choose
-scope-wide authorization when npm offers it. Authentication retries do not
-require another version bump: rerun `yarn release:publish`.
+Run `release:publish` in an interactive terminal. npm asks for web 2FA
+approval of each upload and, without a terminal, fails at once with
+`EOTP`. Open the link npm prints and approve; the approval page's option
+to skip approval for 5 minutes covers the following uploads, which the
+publisher makes one after another before it waits for any. Authentication
+retries do not require another version bump: rerun `yarn release:publish`.
 
 After publication, check the `latest` tag of each published package;
 `release:publish` has proven each version's integrity and registry mode its
