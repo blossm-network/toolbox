@@ -51,6 +51,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as acorn from "acorn";
 import yaml from "yaml";
 import { denyNetwork } from "./import_only.js";
+import { npmCli } from "./npm.js";
 import { versionDist } from "./registry.js";
 import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
 import { releaseGap } from "../packages/cli/utils/merge_cli_template/src/build_release.js";
@@ -63,7 +64,6 @@ const standInUrl = pathToFileURL(
   join(cliDir, "test/project_setup_stand_in.js"),
 );
 const node = process.execPath;
-const npmCli = join(dirname(node), "../lib/node_modules/npm/bin/npm-cli.js");
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const sha512 = (file) =>
   `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
@@ -787,7 +787,7 @@ const sandbox = () => {
 };
 
 const npm = ({ env }, args, cwd) =>
-  ok(run(node, [npmCli, ...args], { cwd, env }), `npm ${args.join(" ")}`);
+  ok(run(node, [npmCli(), ...args], { cwd, env }), `npm ${args.join(" ")}`);
 
 // Node, Yarn Classic at the version the workspace names, and `gcloud`.
 const tools = (box) => {
