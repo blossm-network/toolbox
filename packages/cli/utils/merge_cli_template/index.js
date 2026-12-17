@@ -22,6 +22,7 @@ import writeConfig from "./src/write_config.js";
 import writeBuild from "./src/write_build/index.js";
 import checkTesting from "./src/testing_contract.js";
 import checkCustomEnv from "./src/custom_env.js";
+import checkRouteProtection from "./src/route_protection.js";
 import gatewayKeys from "./src/gateway_keys.js";
 import eventRules, { checkCommandEvents } from "./src/event_rules.js";
 import procedureConfigs from "./src/procedure_configs.js";
@@ -310,6 +311,7 @@ const configure = async (
       });
     checkTesting(config);
     checkCustomEnv(config);
+    checkRouteProtection(config);
     // Before anything is written, and so before any build. The copy being
     // assembled is the procedure itself, wherever it is put.
     ownRuntimeAccounts({
