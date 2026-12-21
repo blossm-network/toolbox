@@ -227,4 +227,34 @@ describe("KMS signatures", () => {
       true,
     );
   });
+
+  it("rejects floods of unknown numeric kids locally with zero getPublicKey calls and no positive cache eviction", async () => {
+    const { key, calls } = keyOf({ 1: mlDsa() });
+    const { signFn } = await kms.signer(key);
+    const signature = await signFn(message);
+    const verify = kms.verify(key);
+
+    assert.equal(
+      await verify({ message, signature, keyId: "1", algorithm }),
+      true,
+    );
+    assert.deepEqual(calls, { getPublicKey: 1, list: 1 });
+
+    for (let bogus = 1000; bogus < 1200; bogus++) {
+      assert.equal(
+        await verify({
+          message,
+          signature,
+          keyId: `${bogus}`,
+          algorithm,
+        }),
+        false,
+      );
+    }
+    assert.equal(
+      await verify({ message, signature, keyId: "1", algorithm }),
+      true,
+    );
+    assert.deepEqual(calls, { getPublicKey: 1, list: 1 });
+  });
 });

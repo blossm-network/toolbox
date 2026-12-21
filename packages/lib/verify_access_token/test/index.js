@@ -137,4 +137,28 @@ describe("Verify access token", () => {
       clock.restore();
     }
   });
+
+  it("rejects malformed key versions before fetching and keeps negative lookups from evicting valid keys", async () => {
+    const key = keyPair();
+    const get = fake(async (_, { query }) =>
+      query.version == "1" ? found(key) : { statusCode: 404, body: "{}" },
+    );
+    replace(deps, "get", get);
+    const verify = verifyAccessToken({ url: url() });
+
+    for (const bad of ["1/../1", "01", "", "abc", "1e0", undefined])
+      assert.equal(await verify({ ...signed(key), keyId: bad }), false);
+    assert.equal(get.callCount, 0);
+
+    assert.equal(await verify(signed(key, "1")), true);
+    assert.equal(get.callCount, 1);
+
+    for (let bogus = 100; bogus < 300; bogus++)
+      assert.equal(await verify(signed(key, `${bogus}`)), false);
+
+    // Valid key version 1 must still be cached despite 200 distinct 404 misses.
+    const callsBefore = get.callCount;
+    assert.equal(await verify(signed(key, "1")), true);
+    assert.equal(get.callCount, callsBefore);
+  });
 });

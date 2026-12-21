@@ -21,7 +21,7 @@ const decrypt = async ({ message, key, ring, location, project }) => {
     name,
     ciphertext: Buffer.from(message, "base64"),
   });
-  return result.plaintext.toString().trim();
+  return result.plaintext.toString();
 };
 
 const encrypt = async ({
@@ -110,25 +110,44 @@ const sign = async ({
   return Buffer.from(signature).toString(format);
 };
 
-const newest = new Map();
+const keyVersions = new Map();
+
+// Cached enabled ML-DSA version numbers per key (5-min TTL), shared by both
+// signer() and publicKey() so unknown or disabled kids are rejected locally
+// without calling getPublicKey on KMS.
+const listEnabledVersions = async ({ key, ring, location, project }) => {
+  const parent = getClient().cryptoKeyPath(project, location, ring, key);
+  let cached = keyVersions.get(parent);
+  if (!cached || Date.now() - cached.at >= FIVE_MINUTES) {
+    const [versions] = await getClient().listCryptoKeyVersions({ parent });
+    const enabled = new Set(
+      versions
+        .filter(({ state, algorithm }) => state == "ENABLED" && mlDsa(algorithm))
+        .map(({ name }) => `${Number(name.split("/").pop())}`),
+    );
+    cached = { enabled, at: Date.now() };
+    keyVersions.delete(parent);
+    if (keyVersions.size >= MAX_CACHED)
+      keyVersions.delete(keyVersions.keys().next().value);
+    keyVersions.set(parent, cached);
+  }
+  return { parent, enabled: cached.enabled };
+};
 
 // Signs with the key's newest enabled ML-DSA version and says which that is,
 // so a key rotates by adding a version: signers move to it within five
 // minutes and nothing is redeployed.
 const signer = async ({ key, ring, location, project }) => {
-  const parent = getClient().cryptoKeyPath(project, location, ring, key);
-  let cached = newest.get(parent);
-  if (!cached || Date.now() - cached.at >= FIVE_MINUTES) {
-    const [versions] = await getClient().listCryptoKeyVersions({ parent });
-    const numbers = versions
-      .filter(({ state, algorithm }) => state == "ENABLED" && mlDsa(algorithm))
-      .map(({ name }) => Number(name.split("/").pop()));
-    if (!numbers.length)
-      throw new Error(`${parent} has no enabled ML-DSA version to sign with.`);
-    cached = { version: `${Math.max(...numbers)}`, at: Date.now() };
-    newest.set(parent, cached);
-  }
-  const { version } = cached;
+  const { parent, enabled } = await listEnabledVersions({
+    key,
+    ring,
+    location,
+    project,
+  });
+  const numbers = [...enabled].map(Number);
+  if (!numbers.length)
+    throw new Error(`${parent} has no enabled ML-DSA version to sign with.`);
+  const version = `${Math.max(...numbers)}`;
   return {
     keyId: version,
     signFn: (message) =>
@@ -136,27 +155,63 @@ const signer = async ({ key, ring, location, project }) => {
   };
 };
 
-const publicKeys = new Map();
+// Separate bounded caches so negative lookups can never evict active keys.
+const positiveKeys = new Map();
+const negativeKeys = new Map();
+
+const cachePut = (map, id, entry) => {
+  map.delete(id);
+  if (map.size >= MAX_CACHED) map.delete(map.keys().next().value);
+  map.set(id, entry);
+};
+
+// Returns `{ pem, keyObject }` for an enabled ML-DSA version, or undefined.
+const resolvePublicKey = async ({ key, ring, location, version, project }) => {
+  if (!isVersion(version)) return;
+  const { enabled } = await listEnabledVersions({
+    key,
+    ring,
+    location,
+    project,
+  });
+  const versionText = String(version);
+  if (!enabled.has(versionText)) return;
+
+  const id = [project, location, ring, key, versionText].join("/");
+  const now = Date.now();
+  const hit = positiveKeys.get(id);
+  if (hit && now - hit.at < FIVE_MINUTES) return hit;
+
+  const miss = negativeKeys.get(id);
+  if (miss && now - miss.at < FIVE_MINUTES) return;
+
+  const pem = await fetchPublicKey({
+    key,
+    ring,
+    location,
+    version: versionText,
+    project,
+  });
+  if (!pem) {
+    cachePut(negativeKeys, id, { at: Date.now() });
+    return;
+  }
+  const entry = {
+    pem,
+    keyObject: deps.crypto.createPublicKey(pem),
+    at: Date.now(),
+  };
+  negativeKeys.delete(id);
+  cachePut(positiveKeys, id, entry);
+  return entry;
+};
 
 // The PEM of an ML-DSA key version, or nothing for a version that cannot
 // vouch for anything: no such number, not enabled, or another algorithm.
-// Either answer is kept for five minutes, so a disabled version stops
-// vouching within five minutes and a made-up number costs one request.
-const publicKey = async ({ key, ring, location, version, project }) => {
-  const id = [project, location, ring, key, version].join("/");
-  let cached = publicKeys.get(id);
-  if (!cached || Date.now() - cached.at >= FIVE_MINUTES) {
-    cached = {
-      pem: await fetchPublicKey({ key, ring, location, version, project }),
-      at: Date.now(),
-    };
-    publicKeys.delete(id);
-    if (publicKeys.size >= MAX_CACHED)
-      publicKeys.delete(publicKeys.keys().next().value);
-    publicKeys.set(id, cached);
-  }
-  return cached.pem;
-};
+// Checked against the cached enabled version list before calling getPublicKey,
+// so unknown kids never consume getPublicKey quota or evict valid keys.
+const publicKey = async ({ key, ring, location, version, project }) =>
+  (await resolvePublicKey({ key, ring, location, version, project }))?.pem;
 
 // Verifies against the version a signature names. Any enabled version of the
 // key is trusted. `algorithm` is the one the caller accepts, such as
@@ -164,21 +219,20 @@ const publicKey = async ({ key, ring, location, version, project }) => {
 const verify =
   ({ key, ring, location, project }) =>
   async ({ message, signature, keyId, algorithm, format = "base64" }) => {
-    const pem = await publicKey({
+    const resolved = await resolvePublicKey({
       key,
       ring,
       location,
       version: keyId,
       project,
     });
-    if (!pem) return false;
-    const keyObject = deps.crypto.createPublicKey(pem);
+    if (!resolved) return false;
     return (
-      keyObject.asymmetricKeyType.toUpperCase() == algorithm &&
+      resolved.keyObject.asymmetricKeyType.toUpperCase() == algorithm &&
       deps.crypto.verify(
         null,
         Buffer.from(message),
-        keyObject,
+        resolved.keyObject,
         Buffer.from(signature, format),
       )
     );

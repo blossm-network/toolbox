@@ -290,7 +290,9 @@ keys:
 `sign` grants `roles/cloudkms.signer` and `roles/cloudkms.viewer`. A signer
 uses the key's newest enabled ML-DSA version, which it finds by listing the
 key's versions; the viewer role allows that and reads no key material. `verify`
-grants `roles/cloudkms.publicKeyViewer`.
+grants `roles/cloudkms.publicKeyViewer` and `roles/cloudkms.viewer` so
+verifiers can cache the enabled version set and reject unknown `kid`s locally
+without calling `getPublicKey`.
 
 Signing keys are ML-DSA-65 (`pq-sign-ml-dsa-65`), the NIST post-quantum
 signature. To rotate one, add a version: signers move to it within five

@@ -56,9 +56,20 @@ describe("KMS client initialization", function () {
       import assert from "node:assert/strict";
       const {default: deps} = await import(${JSON.stringify(dependency)});
       let constructions = 0;
+      let lists = 0;
       let retrievals = 0;
       deps.Client = class {
         constructor() { constructions++; this.marker = "client"; }
+        cryptoKeyPath(...parts) {
+          assert.equal(this.marker, "client");
+          assert.deepEqual(parts, ["project", "global", "ring", "key"]);
+          return parts.join("/");
+        }
+        async listCryptoKeyVersions({parent}) {
+          assert.equal(parent, "project/global/ring/key");
+          lists++;
+          return [[]];
+        }
         cryptoKeyVersionPath(...parts) {
           assert.equal(this.marker, "client");
           assert.deepEqual(parts, ["project", "global", "ring", "key", "2"]);
@@ -77,7 +88,8 @@ describe("KMS client initialization", function () {
       assert.equal(await verify(signed), false);
       assert.equal(await verify(signed), false);
       assert.equal(constructions, 1);
-      assert.equal(retrievals, 1);
+      assert.equal(lists, 1);
+      assert.equal(retrievals, 0);
     `);
   });
 });

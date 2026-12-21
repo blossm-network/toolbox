@@ -240,6 +240,7 @@ describe("Caller bindings", () => {
         `kms keys global/jwt/access ${runtime} cloudkms.signer`,
         `kms keys global/jwt/access ${runtime} cloudkms.viewer`,
         `kms keys us-east1/jwt/access ${runtime} cloudkms.publicKeyViewer`,
+        `kms keys us-east1/jwt/access ${runtime} cloudkms.viewer`,
       ],
     );
     for (const key of [

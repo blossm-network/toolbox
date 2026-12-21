@@ -32,11 +32,12 @@ const queue = ({ name, domain, service, context, procedure }) => {
 };
 
 // What a procedure declares it does with a key, as the roles that allow it.
-// A signer uses the key's newest enabled version, which it finds by listing
-// the versions: that is all the viewer role adds, and it reads no key material.
+// Both signers and verifiers list enabled key versions via `roles/cloudkms.viewer`
+// (which reads no key material): signers to pick the newest version, and
+// verifiers to reject unknown kids locally without calling getPublicKey.
 const keyRoles = {
   sign: ["roles/cloudkms.signer", "roles/cloudkms.viewer"],
-  verify: ["roles/cloudkms.publicKeyViewer"],
+  verify: ["roles/cloudkms.publicKeyViewer", "roles/cloudkms.viewer"],
   encrypt: ["roles/cloudkms.cryptoKeyEncrypter"],
   decrypt: ["roles/cloudkms.cryptoKeyDecrypter"],
 };
