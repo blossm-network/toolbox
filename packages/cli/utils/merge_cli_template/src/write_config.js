@@ -211,7 +211,10 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
     case "command-gateway": {
       const dependencies = [
         ...(config.commands.some(
-          (c) => c.protection == undefined || c.protection == "strict",
+          (c) =>
+            c.protection == undefined ||
+            c.protection == "strict" ||
+            (typeof c.protection == "object" && c.protection !== null),
         )
           ? tokenDependencies
           : []),
@@ -253,7 +256,10 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
     case "view-gateway":
       return [
         ...(config.views.some(
-          (s) => s.protection == undefined || s.protection == "strict",
+          (s) =>
+            s.protection == undefined ||
+            s.protection == "strict" ||
+            (typeof s.protection == "object" && s.protection !== null),
         )
           ? tokenDependencies
           : []),
@@ -273,7 +279,10 @@ const addDefaultDependencies = ({ config, localNetwork, localCoreNetwork }) => {
     case "fact-gateway": {
       return [
         ...(config.facts.some(
-          (f) => f.protection == undefined || f.protection == "strict",
+          (f) =>
+            f.protection == undefined ||
+            f.protection == "strict" ||
+            (typeof f.protection == "object" && f.protection !== null),
         )
           ? tokenDependencies
           : []),

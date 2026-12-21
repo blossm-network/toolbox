@@ -46,11 +46,18 @@ export default ({
         throw deps.forbiddenError.message("There are missing permissions.");
     }
 
+    const nodeMatchesContext = Boolean(
+      node &&
+        req.context?.connection &&
+        req.context?.key &&
+        typeof relevantContext?.network == "string" &&
+        relevantContext.network &&
+        relevantContext.network == req.context.network,
+    );
+
     await Promise.all([
       // If there are permissions with a lookup fn, check if the permissions are met.
-      ...(permissions &&
-      (!node || relevantContext.network != req.context.network) &&
-      permissionsLookupFn
+      ...(permissions && !nodeMatchesContext && permissionsLookupFn
         ? [
             deps.authorize({
               principal: req.context.principal,

@@ -44,7 +44,9 @@ describe("View gateway integration tests", () => {
       const tokenContext = token ? decode(token).claims.context : {};
       const missingContext = config.context && !tokenContext[config.context];
       const strict =
-        view.protection === undefined || view.protection === "strict";
+        view.protection === undefined ||
+        view.protection === "strict" ||
+        (typeof view.protection === "object" && view.protection !== null);
       const emptyPermissions =
         Array.isArray(view.permissions) && view.permissions.length === 0;
       parallelFns.push(async () => {
@@ -74,10 +76,7 @@ describe("View gateway integration tests", () => {
 
       // A strict permission policy needs a principal in the supplied context.
       // Omitted permissions and non-strict discovery support contextless calls.
-      if (
-        !view.permissions ||
-        (view.protection && view.protection !== "strict")
-      ) {
+      if (!view.permissions || !strict) {
         parallelFns.push(async () => {
           const response = await request.get(url, {
             query: { name: view.name },

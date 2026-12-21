@@ -95,11 +95,14 @@ describe("Authorization middleware", () => {
       network,
     };
     const contextKey = "some-context-key";
+    const nodeKey = { root: "node-key-root" };
     const context = {
       network,
       session,
       scene,
       principal,
+      connection: { root: "node-connection-root" },
+      key: nodeKey,
       [contextKey]: contextObj,
     };
     const path = "some-path";
@@ -115,11 +118,13 @@ describe("Authorization middleware", () => {
     const nextFake = fake();
     const terminatedSessionCheckFake = fake();
     const deletedSceneCheckFake = fake();
+    const revokedKeyCheckFake = fake();
 
     await authorizationMiddleware({
       permissionsLookupFn,
       terminatedSessionCheckFn: terminatedSessionCheckFake,
       deletedSceneCheckFn: deletedSceneCheckFake,
+      revokedKeyCheckFn: revokedKeyCheckFake,
       internalTokenFn,
       permissions,
       context: contextKey,
@@ -127,6 +132,10 @@ describe("Authorization middleware", () => {
     })(req, null, nextFake);
 
     expect(authorizationFake).to.not.have.been.called;
+    expect(revokedKeyCheckFake).to.have.been.calledWith({
+      key: nodeKey,
+      token: { internalFn: internalTokenFn },
+    });
     expect(terminatedSessionCheckFake).to.have.been.calledWith({
       session,
       token: {
@@ -149,6 +158,39 @@ describe("Authorization middleware", () => {
       },
     });
 
+    expect(nextFake).to.have.been.calledOnce;
+  });
+  it("still authorizes an ordinary session without node connection/key even when node is true", async () => {
+    const network = "some-network";
+    const contextObj = { network };
+    const contextKey = "some-context-key";
+    const req = {
+      path: "some-path",
+      context: {
+        network,
+        session,
+        scene,
+        principal,
+        [contextKey]: contextObj,
+      },
+      token,
+    };
+
+    const authorizationFake = fake();
+    replace(deps, "authorize", authorizationFake);
+
+    const nextFake = fake();
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: fake(),
+      deletedSceneCheckFn: fake(),
+      internalTokenFn,
+      permissions,
+      context: contextKey,
+      node: true,
+    })(req, null, nextFake);
+
+    expect(authorizationFake).to.have.been.calledOnce;
     expect(nextFake).to.have.been.calledOnce;
   });
   it("should call correctly if node and context.network doesn't match", async () => {
