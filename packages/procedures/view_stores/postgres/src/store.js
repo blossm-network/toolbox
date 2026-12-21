@@ -53,10 +53,26 @@ const ensureIndexConcurrently = async ({
     });
   }
   const createSql = `CREATE ${isUnique ? "UNIQUE " : ""}INDEX CONCURRENTLY ${name} ON ${table} ${on}`;
+  const dropInvalidIfPresent = async () => {
+    const refreshed = await queryCatalogIndexes({ database, namespace });
+    if (refreshed.get(name) === false) {
+      await deps.db.query({
+        database,
+        text: `DROP INDEX CONCURRENTLY IF EXISTS ${schemaName}.${deps.db.identifier(name)}`,
+      });
+    }
+    return refreshed;
+  };
   try {
     await deps.db.query({ database, text: createSql });
   } catch (error) {
-    if (error?.code !== "23505" && error?.code !== "42P07") throw error;
+    const isCatalogRace =
+      error?.code === "42P07" ||
+      (error?.code === "23505" && error?.constraint !== name);
+    if (!isCatalogRace) {
+      await dropInvalidIfPresent();
+      throw error;
+    }
     const refreshed = await queryCatalogIndexes({ database, namespace });
     if (refreshed.get(name) === true) return;
     if (refreshed.get(name) === false) {
@@ -64,7 +80,12 @@ const ensureIndexConcurrently = async ({
         database,
         text: `DROP INDEX CONCURRENTLY IF EXISTS ${schemaName}.${deps.db.identifier(name)}`,
       });
-      await deps.db.query({ database, text: createSql });
+      try {
+        await deps.db.query({ database, text: createSql });
+      } catch (retryError) {
+        await dropInvalidIfPresent();
+        throw retryError;
+      }
       return;
     }
     throw error;
