@@ -7,7 +7,7 @@ describe("Scheduled publication recovery", () => {
   afterEach(restore);
   it("drains committed notices even when the created block has no changed roots", async () => {
     process.env.NODE_ENV = "audit";
-    replace(deps, "createBlockTransaction", () => async () => ({
+    replace(deps, "buildBlock", () => async () => ({
       block: { headers: { sCount: 0 } },
       full: false,
     }));
@@ -21,7 +21,7 @@ describe("Scheduled publication recovery", () => {
   it("does not dispatch in explicit local mode", async () => {
     const nodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "local";
-    replace(deps, "createBlockTransaction", () => async () => ({
+    replace(deps, "buildBlock", () => async () => ({
       block: {},
       full: false,
     }));

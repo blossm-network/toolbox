@@ -18,28 +18,26 @@ export default ({
   isPublic,
   publishPendingFn,
 }) => async (_, res) => {
-  const { block, full } = await createTransactionFn(
-    deps.createBlockTransaction({
-      saveSnapshotFn,
-      rootStreamFn,
-      latestBlockFn,
-      saveBlockFn,
-      encryptFn,
-      signFn,
-      findOneSnapshotFn,
-      eventStreamFn,
-      handlers,
-      blockPublisherPublicKeyFn,
-      isPublic,
-      blockLimit,
-    })
-  );
+  const { block, full } = await deps.buildBlock({
+    saveSnapshotFn,
+    rootStreamFn,
+    latestBlockFn,
+    saveBlockFn,
+    createTransactionFn,
+    encryptFn,
+    signFn,
+    findOneSnapshotFn,
+    eventStreamFn,
+    handlers,
+    blockPublisherPublicKeyFn,
+    isPublic,
+    blockLimit,
+  })();
 
   //Create another block if the one just created was full.
   if (full) await createBlockFn();
 
-  if (process.env.NODE_ENV != "local")
-    await publishPendingFn();
+  if (process.env.NODE_ENV != "local") await publishPendingFn();
 
   res.send(block);
 };

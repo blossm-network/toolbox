@@ -9,17 +9,19 @@ chai.use(sinonChai);
 
 const { expect } = chai;
 
-describe("Event store post", () => {
+describe("Event store create block", () => {
   afterEach(() => {
     restore();
   });
 
   it("should call with the correct params", async () => {
-    const createBlockTransactionResult = "some-post-transaction-result";
-    const createBlockTransactionFake = fake.returns(
-      createBlockTransactionResult
-    );
-    replace(deps, "createBlockTransaction", createBlockTransactionFake);
+    const createdTransactionResult = "some-created-transaction-result";
+    const runFake = fake.resolves({
+      block: createdTransactionResult,
+      full: false,
+    });
+    const buildBlockFake = fake.returns(runFake);
+    replace(deps, "buildBlock", buildBlockFake);
 
     const req = {};
 
@@ -39,13 +41,9 @@ describe("Event store post", () => {
     const handlers = "some-handlers";
     const blockPublisherPublicKeyFn = "some-block-publisher-key-fn";
     const isPublic = "some public";
-
-    const createdTransactionResult = "some-created-transaction-result";
-    const createTransactionFnFake = fake.returns({
-      block: createdTransactionResult,
-      full: false,
-    });
+    const createTransactionFnFake = fake();
     const createBlockFnFake = fake();
+
     await createBlock({
       saveSnapshotFn,
       rootStreamFn,
@@ -63,15 +61,14 @@ describe("Event store post", () => {
       publishPendingFn: fake.resolves(),
     })(req, res);
 
-    expect(createTransactionFnFake).to.have.been.calledWith(
-      createBlockTransactionResult
-    );
+    expect(runFake).to.have.been.calledOnce;
     expect(createBlockFnFake).to.not.have.been.called;
-    expect(createBlockTransactionFake).to.have.been.calledWith({
+    expect(buildBlockFake).to.have.been.calledWith({
       saveSnapshotFn,
       rootStreamFn,
       latestBlockFn,
       saveBlockFn,
+      createTransactionFn: createTransactionFnFake,
       encryptFn,
       signFn,
       findOneSnapshotFn,
@@ -84,11 +81,13 @@ describe("Event store post", () => {
     expect(sendFake).to.have.been.calledWith(createdTransactionResult);
   });
   it("should call with the correct params if block has reached limit", async () => {
-    const createBlockTransactionResult = "some-post-transaction-result";
-    const createBlockTransactionFake = fake.returns(
-      createBlockTransactionResult
-    );
-    replace(deps, "createBlockTransaction", createBlockTransactionFake);
+    const createdTransactionResult = "some-created-transaction-result";
+    const runFake = fake.resolves({
+      block: createdTransactionResult,
+      full: true,
+    });
+    const buildBlockFake = fake.returns(runFake);
+    replace(deps, "buildBlock", buildBlockFake);
 
     const req = {};
 
@@ -108,13 +107,9 @@ describe("Event store post", () => {
     const handlers = "some-handlers";
     const blockPublisherPublicKeyFn = "some-block-publisher-key-fn";
     const isPublic = "some public";
-
-    const createdTransactionResult = "some-created-transaction-result";
-    const createTransactionFnFake = fake.returns({
-      block: createdTransactionResult,
-      full: true,
-    });
+    const createTransactionFnFake = fake();
     const createBlockFnFake = fake();
+
     await createBlock({
       saveSnapshotFn,
       rootStreamFn,
@@ -132,15 +127,14 @@ describe("Event store post", () => {
       publishPendingFn: fake.resolves(),
     })(req, res);
 
-    expect(createTransactionFnFake).to.have.been.calledWith(
-      createBlockTransactionResult
-    );
+    expect(runFake).to.have.been.calledOnce;
     expect(createBlockFnFake).to.have.been.calledOnce;
-    expect(createBlockTransactionFake).to.have.been.calledWith({
+    expect(buildBlockFake).to.have.been.calledWith({
       saveSnapshotFn,
       rootStreamFn,
       latestBlockFn,
       saveBlockFn,
+      createTransactionFn: createTransactionFnFake,
       encryptFn,
       signFn,
       findOneSnapshotFn,

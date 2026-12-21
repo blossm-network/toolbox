@@ -1,5 +1,8 @@
-import createBlockTransaction from "@blossm/event-store-create-block-transaction";
+import createBlockTransaction, {
+  buildBlock,
+} from "@blossm/event-store-create-block-transaction";
 
 export default {
   createBlockTransaction,
+  buildBlock,
 };
