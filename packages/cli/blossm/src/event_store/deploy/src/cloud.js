@@ -1,3 +1,4 @@
+import { createCipheriv, randomBytes } from "node:crypto";
 import gcpPubsub from "@blossm/gcp-pubsub";
 import eventStoreRpc from "@blossm/event-store-rpc";
 import gcpKms from "@blossm/gcp-kms";
@@ -25,15 +26,36 @@ const signer = () => (signing ||= gcpKms.signer(producer));
 
 export const signFn = async (message) => (await signer()).signFn(message);
 
-export const encryptFn = (message) =>
-  gcpKms.encrypt({
-    message,
+// Envelope encryption: AES-256-GCM encrypts arbitrary-sized payloads locally
+// and Cloud KMS wraps only the 32-byte DEK, avoiding KMS's 64 KiB plaintext cap.
+export const encryptFn = async (message) => {
+  const dek = randomBytes(32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", dek, iv);
+  const ct = Buffer.concat([
+    cipher.update(Buffer.from(message, "utf8")),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  const wrappedDek = await gcpKms.encrypt({
+    message: dek,
     key: "private",
     ring: blockchainKeyRing,
     location: "global",
     project: process.env.GCP_PROJECT,
     format: "base64",
   });
+  return Buffer.from(
+    JSON.stringify({
+      v: 1,
+      alg: "aes-256-gcm",
+      dek: wrappedDek,
+      iv: iv.toString("base64"),
+      tag: tag.toString("base64"),
+      ct: ct.toString("base64"),
+    }),
+  ).toString("base64");
+};
 
 export const createBlockFn = () =>
   eventStoreRpc({ domain: process.env.DOMAIN, service: process.env.SERVICE })
