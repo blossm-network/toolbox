@@ -78,6 +78,7 @@ export default async ({
       signFn,
       blockPublisherPublicKeyFn,
       isPublic,
+      onShutdown: () => database.end(),
     });
     return { close: () => database.end() };
   } catch (err) {

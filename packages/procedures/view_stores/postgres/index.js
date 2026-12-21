@@ -170,24 +170,35 @@ export default async ({
     sorts,
     context: process.env.CONTEXT,
   });
-  const views = await store({
-    database: connect(connection),
-    namespace,
-    schema,
-    indexes: declared.indexes,
-    filters: declared.filters,
-    sorts: declared.sorts,
-  });
-  return deps.viewStore({
-    ...server,
-    findFn: ({ query, text, sort, limit, skip }) =>
-      find({ store: views, query, text, sort, limit, skip }),
-    countFn: ({ query, text }) => count({ store: views, query, text }),
-    streamFn: ({ query, text, sort, parallel, fn }) =>
-      stream({ store: views, query, text, sort, parallel, fn }),
-    writeFn: ({ query, data, arrayFilters, mark }) =>
-      write({ store: views, query, data, arrayFilters, mark }),
-    removeFn: (query, { mark }) => remove({ store: views, query, mark }),
-    generationFn: () => generation({ store: views }),
-  });
+  const database = connect(connection);
+  try {
+    const views = await store({
+      database,
+      namespace,
+      schema,
+      indexes: declared.indexes,
+      filters: declared.filters,
+      sorts: declared.sorts,
+    });
+    return await deps.viewStore({
+      ...server,
+      findFn: ({ query, text, sort, limit, skip }) =>
+        find({ store: views, query, text, sort, limit, skip }),
+      countFn: ({ query, text }) => count({ store: views, query, text }),
+      streamFn: ({ query, text, sort, parallel, fn }) =>
+        stream({ store: views, query, text, sort, parallel, fn }),
+      writeFn: ({ query, data, arrayFilters, mark }) =>
+        write({ store: views, query, data, arrayFilters, mark }),
+      removeFn: (query, { mark }) => remove({ store: views, query, mark }),
+      generationFn: () => generation({ store: views }),
+      onShutdown: () => views.database.end(),
+    });
+  } catch (err) {
+    try {
+      await database.end();
+    } catch {
+      // Retain the original startup error.
+    }
+    throw err;
+  }
 };

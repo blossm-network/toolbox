@@ -3,61 +3,126 @@ import logger from "@blossm/logger";
 
 import deps from "./deps.js";
 
-export default ({ prehook, posthook } = {}) => {
+const SHUTDOWN_TIMEOUT_MS = 8_000;
+const shutdownHooks = new Set();
+
+export const onShutdown = (fn) => {
+  if (typeof fn !== "function") return () => {};
+  shutdownHooks.add(fn);
+  return () => shutdownHooks.delete(fn);
+};
+
+export default ({
+  prehook,
+  posthook,
+  onShutdown: serverShutdown,
+  checkIn,
+} = {}) => {
   const app = deps.express();
   if (prehook) prehook(app);
   deps.expressMiddleware(app);
 
-  app.get("/_check-in", (_, res) => {
-    res.send("ok");
-  });
+  app.get(
+    "/_check-in",
+    deps.asyncHandler(async (req, res) => {
+      if (checkIn) await checkIn(req);
+      res.send("ok");
+    }),
+  );
 
   const listen = ({ port } = {}) => {
     port = port || process.env.PORT || 3000;
     if (posthook) posthook(app);
     app.use(deps.errorMiddleware);
     logger.info("Starting server.", { port });
-    app.listen(port);
+    const httpServer = app.listen(port);
     logger.info("Thank you server.", { port });
+
+    if (httpServer && typeof httpServer.close === "function") {
+      let shuttingDown = false;
+      const runShutdown = async (signal) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        logger.info("Shutting down server.", { signal });
+        const timer = setTimeout(() => {
+          httpServer.closeAllConnections?.();
+          process.exit(1);
+        }, SHUTDOWN_TIMEOUT_MS).unref();
+        try {
+          await new Promise((resolve) => {
+            httpServer.close(() => resolve());
+            httpServer.closeIdleConnections?.();
+          });
+          const hooks = [
+            ...(typeof serverShutdown === "function" ? [serverShutdown] : []),
+            ...shutdownHooks,
+          ];
+          const results = await Promise.allSettled(
+            hooks.map((hook) => hook(signal)),
+          );
+          for (const result of results) {
+            if (result.status === "rejected")
+              logger.error("Shutdown hook failed.", { err: result.reason });
+          }
+          clearTimeout(timer);
+          process.exit(0);
+        } catch (err) {
+          clearTimeout(timer);
+          logger.error("Server shutdown failed.", { err });
+          process.exit(1);
+        }
+      };
+
+      const onSigTerm = () => runShutdown("SIGTERM");
+      const onSigInt = () => runShutdown("SIGINT");
+      const cleanup = () => {
+        process.off("SIGTERM", onSigTerm);
+        process.off("SIGINT", onSigInt);
+      };
+      process.once("SIGTERM", onSigTerm);
+      process.once("SIGINT", onSigInt);
+      httpServer.once?.("close", cleanup);
+    }
+
     return app;
   };
 
   const methods = {
     post: (
       fn,
-      { path = "/", preMiddleware = [], postMiddleware = [] } = {}
+      { path = "/", preMiddleware = [], postMiddleware = [] } = {},
     ) => {
       app.post(
         path,
         ...preMiddleware,
         deps.asyncHandler(fn),
-        ...postMiddleware
+        ...postMiddleware,
       );
       return { ...methods, listen };
     },
     put: (
       fn,
-      { path = "/:id", preMiddleware = [], postMiddleware = [] } = {}
+      { path = "/:id", preMiddleware = [], postMiddleware = [] } = {},
     ) => {
       app.put(path, ...preMiddleware, deps.asyncHandler(fn), ...postMiddleware);
       return { ...methods, listen };
     },
     get: (
       fn,
-      { path = "/:id?", preMiddleware = [], postMiddleware = [] } = {}
+      { path = "/:id?", preMiddleware = [], postMiddleware = [] } = {},
     ) => {
       app.get(path, ...preMiddleware, deps.asyncHandler(fn), ...postMiddleware);
       return { ...methods, listen };
     },
     delete: (
       fn,
-      { path = "/:id?", preMiddleware = [], postMiddleware = [] } = {}
+      { path = "/:id?", preMiddleware = [], postMiddleware = [] } = {},
     ) => {
       app.delete(
         path,
         ...preMiddleware,
         deps.asyncHandler(fn),
-        ...postMiddleware
+        ...postMiddleware,
       );
       return { ...methods, listen };
     },

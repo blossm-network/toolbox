@@ -28,6 +28,7 @@ export default async ({
   isPublic,
   // Whether the adapter's exact-event and step routes are proven. Others refuse.
   steps,
+  onShutdown,
 } = {}) => {
   if (process.env.NODE_ENV != "local" && typeof publishPendingFn != "function")
     throw deps.internalServerError.message(
@@ -61,8 +62,13 @@ export default async ({
     );
   };
 
+  const serverOptions = {
+    ...(onShutdown && { onShutdown }),
+    ...(process.env.NODE_ENV != "local" && { checkIn: recoverPublications }),
+  };
+
   deps
-    .server()
+    .server(Object.keys(serverOptions).length ? serverOptions : undefined)
     .get(
       deps.aggregateStream({
         rootStreamFn,
