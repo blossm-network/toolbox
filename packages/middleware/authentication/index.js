@@ -123,6 +123,7 @@ export default ({
           throw refused;
         // For the authorization middleware to check the key is still good.
         req.vouchedBy = by;
+        req.vouchedToken = networkToken;
       }
 
       req.context = atHome(claims.context);
