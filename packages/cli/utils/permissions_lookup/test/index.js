@@ -89,6 +89,33 @@ describe("Contextual permission cache", () => {
       { service: "system", domain: "node", privilege: "delete" },
     ]);
   });
+  it("loads role documents in memory and caches parsed defaults for five minutes", async () => {
+    held = [{ id: "admin", subject: contextA }];
+    const downloadContentsFn = fake.resolves([
+      Buffer.from(
+        "admin:\n  title: Admin\n  permissions:\n    - core:group:update\n",
+      ),
+      Buffer.from("admin:\n  permissions:\n    - system:node:delete\n"),
+    ]);
+    const inMemory = permissionsLookup({ downloadContentsFn });
+    expect(
+      await inMemory({ principal, context: contextA }),
+    ).to.have.deep.members([
+      { service: "core", domain: "group", privilege: "update" },
+      { service: "system", domain: "node", privilege: "delete" },
+    ]);
+    // Second principal misses Redis permissions cache, but reuses cached roles YAML.
+    expect(
+      await inMemory({
+        principal: { ...principal, root: "user-2" },
+        context: contextA,
+      }),
+    ).to.have.deep.members([
+      { service: "core", domain: "group", privilege: "update" },
+      { service: "system", domain: "node", privilege: "delete" },
+    ]);
+    expect(downloadContentsFn.callCount).to.equal(1);
+  });
   it("distinguishes the network whose roles are being resolved", async () => {
     expect(await lookup({ principal })).to.deep.equal([permission]);
     process.env.NETWORK = "another.test";

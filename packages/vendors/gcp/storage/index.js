@@ -33,8 +33,30 @@ const download = async ({ bucket: bucketName, destination, file }) => {
   }
 };
 
+const uploadBuffer = async ({ bucket, buffer, destination }) => {
+  await __client.bucket(bucket).file(destination).save(buffer);
+};
+
+const downloadBuffer = async ({ bucket: bucketName, file }) => {
+  const [contents] = await __client.bucket(bucketName).file(file).download();
+  return contents;
+};
+
+const downloadContents = async ({ bucket: bucketName }) => {
+  const [files] = await __client.bucket(bucketName).getFiles();
+  return Promise.all(
+    files.map(async (file) => {
+      const [contents] = await file.download();
+      return contents;
+    }),
+  );
+};
+
 export default {
   __client,
   upload,
   download,
+  uploadBuffer,
+  downloadBuffer,
+  downloadContents,
 };
