@@ -136,6 +136,7 @@ describe("Fact get", () => {
       query: {},
       context,
       claims,
+      token,
       root,
       queryAggregatesFn,
       readFactFn,

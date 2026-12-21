@@ -161,4 +161,28 @@ describe("Verify access token", () => {
     assert.equal(await verify(signed(key, "1")), true);
     assert.equal(get.callCount, callsBefore);
   });
+
+  it("forwards extra query parameters and caches distinct keys separately", async () => {
+    const accessKey = keyPair();
+    const updatesKey = keyPair();
+    const get = fake(async (_, { query }) =>
+      found(query.key == "updates" ? updatesKey : accessKey),
+    );
+    replace(deps, "get", get);
+    const source = url();
+    const verifyAccess = verifyAccessToken({ url: source });
+    const verifyUpdates = verifyAccessToken({
+      url: source,
+      query: { key: "updates" },
+    });
+
+    assert.equal(await verifyAccess(signed(accessKey)), true);
+    assert.equal(await verifyUpdates(signed(updatesKey)), true);
+    assert.equal(await verifyUpdates(signed(accessKey)), false);
+    assert.deepEqual(get.secondCall.args, [
+      source,
+      { query: { key: "updates", version: "1" } },
+    ]);
+    assert.equal(get.callCount, 2);
+  });
 });

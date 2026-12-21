@@ -34,34 +34,55 @@ export default async ({
       preMiddleware: [
         (req, res, next) => {
           const view = views.find((v) => v.name == req.query.name);
+          if (!view) return res.status(404).send("This view isn't found.");
 
-          //Channels are only available to protected views.
-          if (!view || (view.protection != undefined && !isStrict(view.protection)))
-            return next();
+          const protection = view.protection ?? "strict";
+          const key = view.key ?? "access";
+          const permissions = view.permissions ?? "none";
 
-          //Set the req context since the authenticate middleware isn't called.
-          req.context = req.query.context;
+          const runAuthz = (err) => {
+            if (err) return next(err);
+            if (!isStrict(protection)) return next();
+            return deps.authorization({
+              permissionsLookupFn,
+              terminatedSessionCheckFn,
+              deletedSceneCheckFn,
+              revokedKeyCheckFn,
+              originKeyCheckFn,
+              internalTokenFn,
+              context,
+              permissions:
+                permissions instanceof Array
+                  ? permissions.map((permission) => {
+                      const [service, domain, privilege] =
+                        permission.split(":");
+                      return {
+                        service,
+                        domain,
+                        privilege,
+                      };
+                    })
+                  : permissions,
+            })(req, res, next);
+          };
 
-          return deps.authorization({
-            permissionsLookupFn,
-            terminatedSessionCheckFn,
-            deletedSceneCheckFn,
-            revokedKeyCheckFn,
-            originKeyCheckFn,
-            internalTokenFn,
-            context,
-            permissions:
-              view.permissions instanceof Array
-                ? view.permissions.map((permission) => {
-                    const [service, domain, privilege] = permission.split(":");
-                    return {
-                      service,
-                      domain,
-                      privilege,
-                    };
-                  })
-                : view.permissions,
-          })(req, res, next);
+          const updatesVerifyFn = verifyFn({ key: "updates" });
+          const viewVerifyFn =
+            key == "updates" ? updatesVerifyFn : verifyFn({ key });
+          const channelVerifyFn =
+            key == "updates"
+              ? updatesVerifyFn
+              : async (params) =>
+                  (await updatesVerifyFn(params)) ||
+                  (await viewVerifyFn(params));
+
+          return deps.authentication({
+            verifyFn: channelVerifyFn,
+            audience,
+            algorithm,
+            protection,
+            cookieKey: "updates",
+          })(req, res, runAuthz);
         },
       ],
     });

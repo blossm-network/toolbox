@@ -3,7 +3,7 @@ import deps from "./deps.js";
 export default (req, res) => {
   if (
     process.env.CONTEXT &&
-    (!req.query.context || !req.query.context[process.env.CONTEXT])
+    (!req.context || !req.context[process.env.CONTEXT])
   )
     throw deps.forbiddenError.message("Missing required permissions.");
 
@@ -30,22 +30,22 @@ const build = (req) =>
     network: process.env.NETWORK,
     ...(process.env.CONTEXT && {
       context: {
-        root: req.query.context[process.env.CONTEXT].root,
+        root: req.context[process.env.CONTEXT].root,
         domain: process.env.CONTEXT,
-        service: req.query.context[process.env.CONTEXT].service,
-        network: req.query.context[process.env.CONTEXT].network,
+        service: req.context[process.env.CONTEXT].service,
+        network: req.context[process.env.CONTEXT].network,
       },
     }),
     ...(req.query.key && {
       key: req.query.key,
     }),
     ...(!process.env.CONTEXT &&
-      req.query.context &&
-      req.query.context.principal && {
+      req.context &&
+      req.context.principal && {
         principal: {
-          root: req.query.context.principal.root,
-          service: req.query.context.principal.service,
-          network: req.query.context.principal.network,
+          root: req.context.principal.root,
+          service: req.context.principal.service,
+          network: req.context.principal.network,
         },
       }),
   });

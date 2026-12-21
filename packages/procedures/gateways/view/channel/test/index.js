@@ -35,11 +35,11 @@ describe("View gateway get", () => {
     const key = "some-a-key";
     const query = {
       name,
-      context: queryContext,
       key,
     };
 
     const req = {
+      context: queryContext,
       query,
     };
 
@@ -85,10 +85,10 @@ describe("View gateway get", () => {
 
     const query = {
       name,
-      context,
     };
 
     const req = {
+      context,
       query,
     };
 
@@ -126,7 +126,7 @@ describe("View gateway get", () => {
     });
 
     try {
-      await get({ query: { context: {} } });
+      await get({ context: {}, query: {} });
       //shouldn't get called
       expect(2).to.equal(1);
     } catch (e) {
@@ -144,7 +144,7 @@ describe("View gateway get", () => {
     });
 
     try {
-      await get({ query: {} });
+      await get({ query: { context: { [context]: { root: "spoofed" } } } });
       //shouldn't get called
       expect(2).to.equal(1);
     } catch (e) {
@@ -166,7 +166,7 @@ describe("View gateway get", () => {
     const sendFake = fake();
     try {
       await get(
-        { query: { name, context: { [context]: {} }, key: "a.b" } },
+        { context: { [context]: {} }, query: { name, key: "a.b" } },
         { status: fake.returns({ send: sendFake }) },
       );
       expect.fail("should have thrown");

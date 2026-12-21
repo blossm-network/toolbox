@@ -21,30 +21,32 @@ export default ({
         },
       });
 
+    const forwarded = deps.forwardedToken(req);
     const { headers = {}, response } = await mainFn({
       query: req.query.query || {},
       ...(req.params.root && { root: req.params.root }),
       ...(req.query.context && { context: req.query.context }),
       ...(req.query.claims && { claims: req.query.claims }),
+      ...(forwarded && { token: forwarded }),
       queryAggregatesFn: queryAggregatesFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
+        ...(forwarded && { token: forwarded }),
       }),
       aggregateFn: aggregateFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
+        ...(forwarded && { token: forwarded }),
       }),
       readFactFn: readFactFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
+        ...(forwarded && { token: forwarded }),
       }),
       streamFactFn: streamFactFn({
         ...(req.query.context && { context: req.query.context }),
         ...(req.query.claims && { claims: req.query.claims }),
-        ...(deps.forwardedToken(req) && { token: deps.forwardedToken(req) }),
+        ...(forwarded && { token: forwarded }),
       }),
     });
 
