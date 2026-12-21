@@ -361,6 +361,37 @@ describe("Redis cache", () => {
         clock.restore();
       }
     });
+    it("isolates cached copies from caller mutations in local fallback mode", async () => {
+      const cache = await load();
+      const input = { nested: { flag: true } };
+      await cache.writeObject("isolated", input, { seconds: 60, use });
+      input.nested.flag = false;
+      const first = await cache.readObject("isolated", { use });
+      assert.deepEqual(first, { nested: { flag: true } });
+      first.nested.flag = false;
+      const second = await cache.readObject("isolated", { use });
+      assert.deepEqual(second, { nested: { flag: true } });
+    });
+    it("bounds the local fallback cache with LRU eviction and closes cleanly", async () => {
+      const clock = useFakeTimers({ now: 1000 });
+      try {
+        const cache = await load();
+        for (let i = 0; i < 5000; i++)
+          await cache.writeObject(`k-${i}`, { i }, { seconds: 60, use });
+        // Reading k-0 refreshes its recency so k-1 becomes least-recently-used.
+        assert.deepEqual(await cache.readObject("k-0", { use }), { i: 0 });
+        await cache.writeObject("k-5000", { i: 5000 }, { seconds: 60, use });
+        assert.deepEqual(await cache.readObject("k-0", { use }), { i: 0 });
+        assert.equal(await cache.readObject("k-1", { use }), undefined);
+        assert.deepEqual(await cache.readObject("k-5000", { use }), {
+          i: 5000,
+        });
+        assert.equal(clock.countTimers(), 0);
+        cache.close();
+      } finally {
+        clock.restore();
+      }
+    });
   });
 
   describe("summary", () => {
