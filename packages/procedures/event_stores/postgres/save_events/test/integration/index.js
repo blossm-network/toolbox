@@ -311,6 +311,18 @@ describe("Postgres event store operations integration", function () {
       ]);
 
       available = true;
+      // After a second failure, exponential backoff defers immediate retry.
+      await drain();
+      expect(calls.slice(4)).to.deep.equal([]);
+      expect(await outbox()).to.deep.equal([
+        { hash: events[1].hash, attempts: 2 },
+      ]);
+
+      // Once the backoff window elapses, the notice is delivered and removed.
+      await database.query(
+        `UPDATE ${db.publicationsStore.table} SET next_attempt_at = NOW() WHERE hash = $1`,
+        [events[1].hash],
+      );
       await drain();
       expect(calls.slice(4)).to.deep.equal([notice(events[1])]);
       expect(await outbox()).to.deep.equal([]);
@@ -318,24 +330,42 @@ describe("Postgres event store operations integration", function () {
       expect(calls).to.have.length(5);
     });
 
-    it("should deliver a notice again when its removal was lost after a successful delivery", async () => {
+    it("should skip locked notices and deliver again when removal fails after delivery and lease expires", async () => {
       const [saved] = await post({ root: "root", amount: 1 });
       const calls = [];
-      // The removal waits on a row lock held elsewhere, then times out.
-      const impatient = pool({ max: 2, options: "-c lock_timeout=200" });
-      const drain = publishPending({
-        publicationsStore: { ...db.publicationsStore, database: impatient },
-        publishFn: async (data, topic) => calls.push([data, topic]),
-      });
-
-      const holder = await database.connect();
-      let error;
+      // First prove SKIP LOCKED skips a row currently locked by another worker.
+      const blocker = await database.connect();
       try {
-        await holder.query("BEGIN");
-        await holder.query(
+        await blocker.query("BEGIN");
+        await blocker.query(
           `SELECT 1 FROM ${db.publicationsStore.table} WHERE hash = $1 FOR UPDATE`,
           [saved.hash],
         );
+        await publishPending({
+          publicationsStore: db.publicationsStore,
+          publishFn: async (data, topic) => calls.push([data, topic]),
+        })();
+        expect(calls).to.deep.equal([]);
+      } finally {
+        await blocker.query("ROLLBACK").finally(() => blocker.release());
+      }
+
+      // Now acquire a row lock during publishFn so the subsequent DELETE hits lock_timeout.
+      const impatient = pool({ max: 2, options: "-c lock_timeout=200" });
+      const holder = await database.connect();
+      let error;
+      try {
+        const drain = publishPending({
+          publicationsStore: { ...db.publicationsStore, database: impatient },
+          publishFn: async (data, topic) => {
+            calls.push([data, topic]);
+            await holder.query("BEGIN");
+            await holder.query(
+              `SELECT 1 FROM ${db.publicationsStore.table} WHERE hash = $1 FOR UPDATE`,
+              [saved.hash],
+            );
+          },
+        });
         error = await failure(drain);
       } finally {
         await holder.query("ROLLBACK").finally(() => holder.release());
@@ -345,6 +375,19 @@ describe("Postgres event store operations integration", function () {
       expect(calls).to.deep.equal([notice(saved)]);
       expect(await outbox()).to.deep.equal([{ hash: saved.hash, attempts: 0 }]);
 
+      // While the claim lease is active, another worker does not duplicate-deliver.
+      const drain = publishPending({
+        publicationsStore: db.publicationsStore,
+        publishFn: async (data, topic) => calls.push([data, topic]),
+      });
+      await drain();
+      expect(calls).to.deep.equal([notice(saved)]);
+
+      // Once the lease expires, the notice is claimed, delivered, and removed.
+      await database.query(
+        `UPDATE ${db.publicationsStore.table} SET locked_until = NOW() - INTERVAL '1 second' WHERE hash = $1`,
+        [saved.hash],
+      );
       await drain();
       expect(calls).to.deep.equal([notice(saved), notice(saved)]);
       expect(await outbox()).to.deep.equal([]);
