@@ -1189,7 +1189,9 @@ describe("Command gateway", () => {
             verifier,
           });
           const { req, error } = await call(post, {
-            headers: { authorization: `Bearer ${challenge}` },
+            headers: {
+              authorization: `Bearer ${signed({ aud: network, context: challengeContext })}`,
+            },
           });
           expect(verifyFn).to.have.been.calledOnceWithExactly({
             key: "challenge",
@@ -1223,7 +1225,9 @@ describe("Command gateway", () => {
         verifyFn: () => verifier,
       });
       const { error } = await call(posts[0], {
-        headers: { authorization: `Bearer ${challenge}` },
+        headers: {
+          authorization: `Bearer ${signed({ aud: network, context: challengeContext })}`,
+        },
       });
       expect(error).to.equal(undefined);
       expect(verifier).to.have.been.calledOnce;

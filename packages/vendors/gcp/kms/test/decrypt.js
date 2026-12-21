@@ -40,18 +40,18 @@ describe("Kms decrypt", () => {
       ciphertext: Buffer.from(message, "base64"),
     });
   });
-  it("should decrypt correctly with new lines removed", async () => {
+  it("should preserve leading and trailing whitespace losslessly", async () => {
     const path = "some-path";
     const pathFake = fake.returns(path);
-    const decrpytedMessage = "some-decrypted-message";
+    const decryptedMessage = " some-decrypted-message\n";
     const decryptFake = fake.returns([
-      { plaintext: Buffer.from(`${decrpytedMessage}\n`) },
+      { plaintext: Buffer.from(decryptedMessage) },
     ]);
     replace(kms.__client, "decrypt", decryptFake);
     replace(kms.__client, "cryptoKeyPath", pathFake);
     const result = await kms.decrypt({ message, key, ring, location, project });
     expect(pathFake).to.have.been.calledWith(project, location, ring, key);
-    expect(result).to.equal(decrpytedMessage);
+    expect(result).to.equal(decryptedMessage);
     expect(decryptFake).to.have.been.calledWith({
       name: path,
       ciphertext: Buffer.from(message, "base64"),

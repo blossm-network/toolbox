@@ -51,16 +51,6 @@ export default async ({
 
   if (typeof headers.kid != "string") throw invalidFormat();
 
-  const isVerified = await verifyFn({
-    message: `${header}.${payload}`,
-    signature: base64url.toBase64(signature),
-    keyId: headers.kid,
-    algorithm,
-  });
-
-  if (!isVerified)
-    throw deps.invalidCredentialsError.message("The signature is wrong.");
-
   if (
     typeof claims.aud != "string" ||
     !claims.aud.split(",").includes(audience)
@@ -69,7 +59,7 @@ export default async ({
       "The token is intended for a different audience.",
     );
 
-  //Throw if the token is expired.
+  // Throw if the token is expired or not active yet before calling verifyFn.
   const now = Date.now();
 
   if (timeClaim(claims.exp) <= now)
@@ -79,6 +69,16 @@ export default async ({
 
   if (claims.nbf !== undefined && timeClaim(claims.nbf) > now)
     throw deps.invalidCredentialsError.message("The token isn't active yet.");
+
+  const isVerified = await verifyFn({
+    message: `${header}.${payload}`,
+    signature: base64url.toBase64(signature),
+    keyId: headers.kid,
+    algorithm,
+  });
+
+  if (!isVerified)
+    throw deps.invalidCredentialsError.message("The signature is wrong.");
 
   return claims;
 };

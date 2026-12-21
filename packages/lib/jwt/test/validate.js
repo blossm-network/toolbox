@@ -359,6 +359,38 @@ describe("Signed token time claims", () => {
       );
     expect(verified).to.not.have.been.called;
   });
+  it("rejects mismatched audience, expired, or not-yet-active tokens before calling verifyFn", async () => {
+    const verified = fake.returns(true);
+    await assert.rejects(
+      validate({
+        token: tokenFor({ aud: "other-aud", exp: "9999-01-01T00:00:00.000Z" }),
+        verifyFn: verified,
+        audience,
+      }),
+      { message: "The token is intended for a different audience." },
+    );
+    await assert.rejects(
+      validate({
+        token: tokenFor({ aud: audience, exp: "2000-01-01T00:00:00.000Z" }),
+        verifyFn: verified,
+        audience,
+      }),
+      { message: "The token is expired." },
+    );
+    await assert.rejects(
+      validate({
+        token: tokenFor({
+          aud: audience,
+          exp: "9999-01-01T00:00:00.000Z",
+          nbf: "9998-01-01T00:00:00.000Z",
+        }),
+        verifyFn: verified,
+        audience,
+      }),
+      { message: "The token isn't active yet." },
+    );
+    expect(verified).to.not.have.been.called;
+  });
 });
 
 describe("Compact token encoding", () => {
