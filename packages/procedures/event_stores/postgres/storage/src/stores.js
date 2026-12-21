@@ -63,10 +63,19 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
         hash text PRIMARY KEY,
         created timestamptz NOT NULL,
         attempts bigint NOT NULL DEFAULT 0,
+        locked_until timestamptz,
+        next_attempt_at timestamptz NOT NULL DEFAULT NOW(),
+        quarantined_at timestamptz,
         doc jsonb NOT NULL
       )`);
       await query(
-        `CREATE INDEX IF NOT EXISTS publications_pending ON ${publications.table} (attempts, created, hash)`,
+        `ALTER TABLE ${publications.table}
+          ADD COLUMN IF NOT EXISTS locked_until timestamptz,
+          ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT NOW(),
+          ADD COLUMN IF NOT EXISTS quarantined_at timestamptz`,
+      );
+      await query(
+        `CREATE INDEX IF NOT EXISTS publications_pending ON ${publications.table} (next_attempt_at, attempts, created, hash) WHERE quarantined_at IS NULL`,
       );
       await query(
         `CREATE INDEX IF NOT EXISTS events_created_number ON ${events.table} (created, number)`,

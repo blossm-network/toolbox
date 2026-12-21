@@ -240,7 +240,9 @@ const notice = (req) => {
 
 // The route Pub/Sub pushes a saved event's notice to. Answers 204 only once
 // the operation's completion is stored. A notice that can never succeed is
-// answered 400 or 409; anything else 503, so it is sent again.
+// answered 400 or 409 (Pub/Sub treats 4xx as NACK so the message is routed
+// to event-dead-letters after max-delivery-attempts rather than silently
+// dropped); transient failures answer 503 for retry.
 export default ({ rules, eventFn, runFn }) =>
   async (req, res) => {
     const context = { rule: req.params.rule };

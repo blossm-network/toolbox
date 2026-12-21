@@ -270,7 +270,7 @@ describe("Postgres pending publication storage", () => {
     table: '"public"."publications"',
   };
 
-  it("reads a bounded batch in retry order and decodes its notice", async () => {
+  it("claims a bounded batch with SKIP LOCKED lease in retry order and decodes its notice", async () => {
     const notice = {
       hash: "notice",
       created: headers.created,
@@ -282,14 +282,16 @@ describe("Postgres pending publication storage", () => {
     expect(await findPublications({ store, limit: 100 })).to.deep.equal([
       notice,
     ]);
-    expect(query.firstCall.args[0]).to.deep.equal({
-      database,
-      text: 'SELECT doc FROM "public"."publications" ORDER BY attempts, created, hash LIMIT $1',
-      values: [100],
-    });
+    const call = query.firstCall.args[0];
+    expect(call.database).to.equal(database);
+    expect(call.values).to.deep.equal([100, 60_000]);
+    expect(call.text).to.include("FOR UPDATE SKIP LOCKED");
+    expect(call.text).to.include("quarantined_at IS NULL");
+    expect(call.text).to.include("next_attempt_at <= NOW()");
+    expect(call.text).to.include("ORDER BY attempts, created, hash");
   });
 
-  it("deletes and increments failed attempts only by parameterized hash", async () => {
+  it("deletes and increments failed attempts with backoff/quarantine only by parameterized hash", async () => {
     const query = fake.resolves({ rows: [] });
     replace(deps, "db", { query });
     const hash = "notice'; DROP TABLE events; --";
@@ -300,10 +302,12 @@ describe("Postgres pending publication storage", () => {
       text: 'DELETE FROM "public"."publications" WHERE hash = $1',
       values: [hash],
     });
-    expect(query.secondCall.args[0]).to.deep.equal({
-      database,
-      text: 'UPDATE "public"."publications" SET attempts = attempts + 1 WHERE hash = $1',
-      values: [hash],
-    });
+    const updateCall = query.secondCall.args[0];
+    expect(updateCall.database).to.equal(database);
+    expect(updateCall.values).to.deep.equal([hash, 3_600_000, 5_000, 20]);
+    expect(updateCall.text).to.include("attempts = attempts + 1");
+    expect(updateCall.text).to.include("locked_until = NULL");
+    expect(updateCall.text).to.include("quarantined_at");
+    expect(updateCall.text).to.include("WHERE hash = $1");
   });
 });

@@ -82,11 +82,31 @@ export const save = async ({ store, data, transaction }) => {
   return decode({ kind: store.kind, row: result.rows[0] });
 };
 
-export const findPublications = async ({ store, limit }) => {
+export const findPublications = async ({
+  store,
+  limit,
+  leaseMs = 60_000,
+}) => {
   const { rows } = await deps.db.query({
     database: store.database,
-    text: `SELECT doc FROM ${store.table} ORDER BY attempts, created, hash LIMIT $1`,
-    values: [limit],
+    text: `WITH claimed AS (
+      SELECT hash FROM ${store.table}
+      WHERE quarantined_at IS NULL
+        AND next_attempt_at <= NOW()
+        AND (locked_until IS NULL OR locked_until <= NOW())
+      ORDER BY attempts, created, hash
+      LIMIT $1
+      FOR UPDATE SKIP LOCKED
+    ),
+    updated AS (
+      UPDATE ${store.table} p
+      SET locked_until = NOW() + ($2 * INTERVAL '1 millisecond')
+      FROM claimed
+      WHERE p.hash = claimed.hash
+      RETURNING p.doc, p.attempts, p.created, p.hash
+    )
+    SELECT doc FROM updated ORDER BY attempts, created, hash`,
+    values: [limit, leaseMs],
   });
   return rows.map((row) => decode({ kind: store.kind, row }));
 };
@@ -98,11 +118,28 @@ export const removePublication = ({ store, query: { hash } }) =>
     values: [hash],
   });
 
-export const incrementPublicationAttempts = ({ store, query: { hash } }) =>
+export const incrementPublicationAttempts = ({
+  store,
+  query: { hash },
+  baseBackoffMs = 5_000,
+  maxBackoffMs = 3_600_000,
+  maxAttempts = 20,
+}) =>
   deps.db.query({
     database: store.database,
-    text: `UPDATE ${store.table} SET attempts = attempts + 1 WHERE hash = $1`,
-    values: [hash],
+    text: `UPDATE ${store.table}
+      SET attempts = attempts + 1,
+          locked_until = NULL,
+          next_attempt_at = CASE
+            WHEN attempts = 0 THEN NOW()
+            ELSE NOW() + (LEAST($2::bigint, ($3::bigint * POWER(2, LEAST(attempts - 1, 20)))::bigint) * INTERVAL '1 millisecond')
+          END,
+          quarantined_at = CASE
+            WHEN attempts + 1 >= $4 THEN NOW()
+            ELSE quarantined_at
+          END
+      WHERE hash = $1`,
+    values: [hash, maxBackoffMs, baseBackoffMs, maxAttempts],
   });
 
 // Filter snapshot coverage before applying the caller's limit. The generic block
