@@ -116,6 +116,8 @@ const forward = async (input) => {
       return fact(input.args);
     case "view-composite":
       return viewComposite(input.args);
+    case "replay":
+      return projection(["replay", ...input.args]);
     // Only `deploy`, `test` and `lock` reach here: the domain is one of the choices.
     default:
       return (await tryShortcuts(input))?.();
@@ -130,7 +132,7 @@ export const cli = async (rawArgs) => {
   const input = await normalize({
     entrypointType: "domain",
     permissive: true,
-    choices: [...domains, ...Object.keys(shortcuts)],
+    choices: [...domains, "replay", ...Object.keys(shortcuts)],
     args: rawArgs.slice(2),
   });
 

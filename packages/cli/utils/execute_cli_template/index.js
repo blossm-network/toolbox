@@ -54,13 +54,18 @@ const queueName = ({ config, data }) => {
 const urlPath = ({ config, data }) =>
   config.procedure == "projection" && !data ? "replay" : "";
 
-const execute = async (input, configFn) => {
+const execute = async (input, configFn, domain) => {
   const functionPath = path.resolve(
     process.cwd(),
     input.path || "",
     "blossm.yaml",
   );
   const blossmConfig = yaml.parse(fs.readFileSync(functionPath, "utf8"));
+
+  if (domain && blossmConfig.procedure !== domain)
+    throw new Error(
+      `Expected a ${domain} procedure, found ${blossmConfig.procedure || "none"}.`,
+    );
 
   const { operationHash, operationName } = configFn(blossmConfig);
 
@@ -166,5 +171,5 @@ export default ({ domain }) =>
     });
 
     console.log(roboSay(`Executing your ${domain.split("-").join(" ")}.`));
-    await execute(input, configFn);
+    await execute(input, configFn, domain);
   };

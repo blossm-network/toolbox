@@ -89,7 +89,8 @@ export default async (args) => {
 
   if (!input.message && !input.file) {
     const { message } = await prompt({
-      type: "string",
+      type: "password",
+      mask: "*",
       name: "message",
       message: roboSay(`What's the secret?`),
     });
