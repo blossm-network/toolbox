@@ -246,6 +246,17 @@ export const remove =
     return { deletedCount };
   };
 
+// A condition on the body, at the top of the query or inside and/or/nor.
+// With one, a write changes a row that matches and never makes a row, and a
+// no-op conditional write/removal does not advance the row's mark.
+export const conditions = (query) =>
+  Boolean(query && typeof query === "object") &&
+  Object.entries(query).some(([key, value]) =>
+    key.startsWith("$")
+      ? Array.isArray(value) && value.some(conditions)
+      : key.startsWith("body."),
+  );
+
 // What a store does with a write: the update as operators, and whether it
 // may make the row when none matches.
 export const plan = ({ query, data }) => {
@@ -269,15 +280,6 @@ export const plan = ({ query, data }) => {
   const containsMatcher = Object.values(update).some((fields) =>
     Object.keys(fields).some((key) => key.includes(".$")),
   );
-
-  // A condition on the body, at the top of the query or inside and/or/nor.
-  // With one, a write changes a row that matches and never makes a row.
-  const conditions = (query) =>
-    Object.entries(query).some(([key, value]) =>
-      key.startsWith("$")
-        ? Array.isArray(value) && value.some(conditions)
-        : key.startsWith("body."),
-    );
 
   return { update, upsert: !containsMatcher && !conditions(query) };
 };

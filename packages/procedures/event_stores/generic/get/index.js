@@ -6,6 +6,7 @@ export default ({
   findOneSnapshotFn,
   eventStreamFn,
   handlers,
+  createReadTransactionFn,
 }) => async (req, res) => {
   if (req.params.root) {
     const result = await deps.aggregate({
@@ -36,6 +37,7 @@ export default ({
       findOneSnapshotFn,
       eventStreamFn,
       handlers,
+      ...(createReadTransactionFn && { createReadTransactionFn }),
     })(pairs);
     res.send(results);
   }

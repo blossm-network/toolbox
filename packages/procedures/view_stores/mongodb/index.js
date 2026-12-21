@@ -206,22 +206,18 @@ export default async ({
   // takes a document out of here.
   const marks = () => store.db.collection("view_marks");
 
+  class Noop extends Error {}
+
   // A mutation and the taking of its mark, in one transaction: both are
   // kept or neither is. Answers `stale` where the row has, from the mark's
-  // root, that mark or a greater one.
+  // root, that mark or a greater one, or when a conditional write/removal
+  // matches no row and aborts via Noop.
   const marked = async ({ id, mark, stale, fn }, tries = 5) => {
     const kept = `marks.${mark.key}`;
     const session = await store.startSession();
     try {
       let result;
       await session.withTransaction(async () => {
-        // In one statement the mark is kept where the row has none from
-        // that root or a lesser one, the number compared before the
-        // generation (`accepts`, in @blossm/view-store-mutations). Where
-        // it has that mark or a greater one the statement finds no document
-        // to change, tries to make one, and is refused by the id the two
-        // would share. The document stays locked until the transaction
-        // ends, so mutations of one row are one after another.
         try {
           await marks().updateOne(
             {
@@ -250,6 +246,7 @@ export default async ({
       });
       return result;
     } catch (error) {
+      if (error instanceof Noop) return stale;
       if (!(error instanceof Stale)) throw error;
     } finally {
       await session.endSession();
@@ -274,8 +271,8 @@ export default async ({
       id: query["headers.id"],
       mark,
       stale: null,
-      fn: (session) =>
-        deps.db.write({
+      fn: async (session) => {
+        const written = await deps.db.write({
           store,
           query,
           update,
@@ -289,13 +286,17 @@ export default async ({
             ...(arrayFilters && { arrayFilters }),
             session,
           },
-        }),
+        });
+        if (!written && !upsert) throw new Noop();
+        return written;
+      },
     });
   };
 
-  // The row a removal names, where it meets the removal's query. The mark
-  // is kept whether or not the row is there: what an older reading writes
-  // afterwards makes no row.
+  // The row a removal names, where it meets the removal's query. An
+  // unconditional removal of an absent row keeps its tombstone mark; a
+  // conditional removal (or cross-context mismatch) that matches no row rolls
+  // back its mark so retries can apply once conditions hold.
   const removeFn = (query, { mark }) =>
     marked({
       id: query["headers.id"],
@@ -303,6 +304,16 @@ export default async ({
       stale: { deletedCount: 0 },
       fn: async (session) => {
         const { deletedCount } = await store.deleteOne(query, { session });
+        if (deletedCount === 0) {
+          if (deps.conditions(query)) throw new Noop();
+          if ("headers.context" in query) {
+            const existing = await store.findOne(
+              { "headers.id": query["headers.id"] },
+              { _id: 1, session },
+            );
+            if (existing) throw new Noop();
+          }
+        }
         return { deletedCount };
       },
     });

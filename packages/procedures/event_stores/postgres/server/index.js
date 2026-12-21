@@ -33,6 +33,7 @@ export default async ({
       process.env.NODE_ENV == "local" ? undefined : publicationsStore;
 
     const saveSnapshot = deps.saveSnapshot({ snapshotStore });
+    const createTransactionFn = deps.createTransaction({ database });
     await deps.eventStore({
       normalizeTransactionFn,
       ...(normalizePayloadFn && { normalizePayloadFn }),
@@ -51,7 +52,8 @@ export default async ({
       rootStreamFn: deps.rootStream({ countsStore, snapshotStore }),
       countFn: deps.count({ countsStore }),
       idempotencyConflictCheckFn: deps.idempotencyConflictCheck({ eventStore }),
-      createTransactionFn: deps.createTransaction({ database }),
+      createTransactionFn,
+      createReadTransactionFn: createTransactionFn,
       // Appends queue on a root's count row and must then read the count its
       // holder committed. Block creation keeps one repeatable snapshot.
       createWriteTransactionFn: deps.createTransaction({

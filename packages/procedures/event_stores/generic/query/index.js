@@ -16,6 +16,7 @@ export default ({
     findOneSnapshotFn,
     eventStreamFn,
     handlers,
+    createReadTransactionFn,
   }) =>
   async (queryPairs) => {
     if (!Array.isArray(queryPairs))
@@ -41,26 +42,37 @@ export default ({
       eventStreamFn,
       handlers,
     });
-    const roots = new Set();
-    if (queryPairs.length) {
-      const snapshots = await findSnapshotsFn({
-        query: {
-          $and: queryPairs.map(({ key, value }) => ({
-            [`state.${key}`]: value,
-          })),
+    const collect = async (transaction) => {
+      const candidateRoots = new Set();
+      if (queryPairs.length) {
+        const snapshots = await findSnapshotsFn({
+          query: {
+            $and: queryPairs.map(({ key, value }) => ({
+              [`state.${key}`]: value,
+            })),
+          },
+          select: { "headers.root": 1 },
+          limit: null,
+          ...(transaction && { transaction }),
+        });
+        for (const snapshot of snapshots)
+          candidateRoots.add(snapshot.headers.root);
+      }
+      await rootStreamFn({
+        parallel: 1,
+        ...(queryPairs.length && { unsnapshottedOnly: true }),
+        ...(transaction && { transaction }),
+        fn: async ({ root }) => {
+          candidateRoots.add(root);
         },
-        select: { "headers.root": 1 },
-        limit: null,
       });
-      for (const snapshot of snapshots) roots.add(snapshot.headers.root);
-    }
-    await rootStreamFn({
-      parallel: 1,
-      ...(queryPairs.length && { unsnapshottedOnly: true }),
-      fn: async ({ root }) => {
-        roots.add(root);
-      },
-    });
+      return candidateRoots;
+    };
+
+    const roots =
+      queryPairs.length && createReadTransactionFn
+        ? await createReadTransactionFn(collect)
+        : await collect();
     const results = [];
     for (const root of roots) {
       const aggregate = await aggregateFn(root);

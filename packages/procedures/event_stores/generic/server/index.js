@@ -11,6 +11,7 @@ export default async ({
   // The transaction that appends events, for an adapter whose appends need
   // another kind than its block creation. Block creation keeps the one above.
   createWriteTransactionFn = createTransactionFn,
+  createReadTransactionFn,
   idempotencyConflictCheckFn,
   saveSnapshotFn,
   countFn,
@@ -97,6 +98,7 @@ export default async ({
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
+        ...(createReadTransactionFn && { createReadTransactionFn }),
       }),
       { path: "/:root?" },
     )

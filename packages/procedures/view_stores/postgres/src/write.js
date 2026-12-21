@@ -242,7 +242,16 @@ export const taken = async ({ store, id, mark }) => {
 // lock cannot cover a row that is not there yet, and a snapshot taken before
 // waiting for the lock would miss what its holder wrote, so the transaction
 // reads what is committed at each statement.
-export default async ({ store, query, data, arrayFilters, mark }) => {
+class Noop extends Error {}
+
+export default async ({
+  store,
+  query,
+  data,
+  arrayFilters,
+  mark,
+  timeoutMs,
+}) => {
   const id = query["headers.id"];
   if (typeof id != "string" || !id.length)
     refuse("A write names the row by its id.");
@@ -260,49 +269,56 @@ export default async ({ store, query, data, arrayFilters, mark }) => {
   supported(typed.update);
   apart(typed.update);
 
-  return deps.db.createTransaction({
-    database: store.database,
-    isolation: "READ COMMITTED",
-    fn: async () => {
-      const run = (text, values) =>
-        deps.db.query({ database: store.database, text, values });
-      await run("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-        `${store.table}:${id}`,
-      ]);
-      // An older reading writes nothing, and is answered as a write whose
-      // query no row met.
-      if (!(await taken({ store, id, mark }))) return null;
-      // By the query as the update cast it, and held: a removal does not
-      // take the lock on the id, and waits for the row instead.
-      const { where, values } = translate(store);
-      const {
-        rows: [row],
-      } = await run(
-        `SELECT doc FROM ${store.table} WHERE ${where(typed.filter, { typed: true })} FOR UPDATE`,
-        values,
-      );
-      // No row meets the query: one is made only where the write allows it.
-      if (!row && !upsert) return null;
-      const doc = row ? row.doc : { headers: { id } };
+  try {
+    return await deps.db.createTransaction({
+      database: store.database,
+      isolation: "READ COMMITTED",
+      fn: async () => {
+        const run = (text, values) =>
+          deps.db.query({ database: store.database, text, values });
+        if (timeoutMs > 0)
+          await run(`SET LOCAL statement_timeout = ${Number(timeoutMs)}`);
+        await run("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          `${store.table}:${id}`,
+        ]);
+        // An older reading writes nothing, and is answered as a write whose
+        // query no row met.
+        if (!(await taken({ store, id, mark }))) return null;
+        // By the query as the update cast it, and held: a removal does not
+        // take the lock on the id, and waits for the row instead.
+        const { where, values } = translate(store);
+        const {
+          rows: [row],
+        } = await run(
+          `SELECT doc FROM ${store.table} WHERE ${where(typed.filter, { typed: true })} FOR UPDATE`,
+          values,
+        );
+        // No row meets the query: roll back mark if not upserting so retries can apply.
+        if (!row && !upsert) throw new Noop();
+        const doc = row ? row.doc : { headers: { id } };
 
-      // Defaults are for a row being made, never for one already there.
-      const { $setOnInsert: defaults, ...modifier } = typed.update;
-      if (!row && defaults) modifier.$set = { ...defaults, ...modifier.$set };
-      change(doc, positional(doc, modifier, typed.filter), typed.arrayFilters);
+        // Defaults are for a row being made, never for one already there.
+        const { $setOnInsert: defaults, ...modifier } = typed.update;
+        if (!row && defaults) modifier.$set = { ...defaults, ...modifier.$set };
+        change(doc, positional(doc, modifier, typed.filter), typed.arrayFilters);
 
-      const next = JSON.parse(JSON.stringify(doc, finite));
-      if (next.headers?.id !== id) refuse("A write keeps the row's id.");
-      const { rowCount } = await run(
-        row
-          ? `UPDATE ${store.table} SET doc = $2 WHERE id = $1`
-          : `INSERT INTO ${store.table} (id, doc) VALUES ($1, $2)`,
-        [id, JSON.stringify(next)],
-      );
-      if (rowCount != 1)
-        throw deps.internalServerError.message("The row was not written.", {
-          info: { id },
-        });
-      return next;
-    },
-  });
+        const next = JSON.parse(JSON.stringify(doc, finite));
+        if (next.headers?.id !== id) refuse("A write keeps the row's id.");
+        const { rowCount } = await run(
+          row
+            ? `UPDATE ${store.table} SET doc = $2 WHERE id = $1`
+            : `INSERT INTO ${store.table} (id, doc) VALUES ($1, $2)`,
+          [id, JSON.stringify(next)],
+        );
+        if (rowCount != 1)
+          throw deps.internalServerError.message("The row was not written.", {
+            info: { id },
+          });
+        return next;
+      },
+    });
+  } catch (error) {
+    if (error instanceof Noop) return null;
+    throw error;
+  }
 };
