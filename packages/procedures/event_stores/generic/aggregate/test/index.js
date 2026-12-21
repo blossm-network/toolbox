@@ -713,4 +713,72 @@ describe("Mongodb event store aggregate", () => {
         expect(result.context.value).to.deep.equal(expected);
       });
     }
+
+  it("does not mutate snapshot.context or aggregate.events[0].context during replay", async () => {
+    const firstEventContext = { a: "one", shared: "v1" };
+    const secondEventContext = { b: "two", shared: "v2" };
+    const eventResult = await aggregate({
+      findOneSnapshotFn: async () => undefined,
+      eventStreamFn: async ({ fn }) => {
+        await fn({
+          headers: { action: "set", number: 0, created: "2026-10-22" },
+          payload: {},
+          context: firstEventContext,
+          tx: {},
+        });
+        await fn({
+          headers: { action: "set", number: 1, created: "2026-10-22" },
+          payload: {},
+          context: secondEventContext,
+          tx: {},
+        });
+      },
+      handlers: { set: () => ({ ok: true }) },
+    })("root", { includeEvents: true });
+
+    expect(eventResult.context).to.deep.equal({
+      a: "one",
+      b: "two",
+      shared: false,
+    });
+    expect(firstEventContext).to.deep.equal({ a: "one", shared: "v1" });
+    expect(eventResult.events[0].context).to.deep.equal({
+      a: "one",
+      shared: "v1",
+    });
+
+    const snapshotContext = { a: "one", shared: "v1" };
+    const snapshotResult = await aggregate({
+      findOneSnapshotFn: async () => ({
+        hash: "snapshot",
+        headers: {
+          root: "root",
+          nonce: "root_0",
+          number: 0,
+          lastEventNumber: 0,
+          created: "2026-10-22",
+        },
+        state: { ok: true },
+        context: snapshotContext,
+        groups: [],
+        txIds: [],
+      }),
+      eventStreamFn: async ({ fn }) => {
+        await fn({
+          headers: { action: "set", number: 1, created: "2026-10-22" },
+          payload: {},
+          context: secondEventContext,
+          tx: {},
+        });
+      },
+      handlers: { set: () => ({ ok: true }) },
+    })("root");
+
+    expect(snapshotResult.context).to.deep.equal({
+      a: "one",
+      b: "two",
+      shared: false,
+    });
+    expect(snapshotContext).to.deep.equal({ a: "one", shared: "v1" });
+  });
 });
