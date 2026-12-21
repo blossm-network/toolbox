@@ -152,4 +152,39 @@ describe("HTTP dependency compatibility", function () {
       );
     }
   });
+
+  it("runs optional checkIn callback on /_check-in and detaches shutdown listeners on close", async () => {
+    let checkIns = 0;
+    let listener;
+    const beforeTerm = process.listenerCount("SIGTERM");
+    const beforeInt = process.listenerCount("SIGINT");
+    const routes = createServer({
+      checkIn: async () => {
+        checkIns++;
+      },
+      prehook: (app) => {
+        const origListen = app.listen.bind(app);
+        app.listen = () => {
+          listener = origListen(0, "127.0.0.1");
+          return listener;
+        };
+      },
+    });
+    routes.get((_req, res) => res.send("hi"), { path: "/ping" }).listen();
+    try {
+      await once(listener, "listening");
+      assert.equal(process.listenerCount("SIGTERM"), beforeTerm + 1);
+      assert.equal(process.listenerCount("SIGINT"), beforeInt + 1);
+      const origin = `http://127.0.0.1:${listener.address().port}`;
+      assert.equal((await fetch(origin + "/_check-in")).status, 200);
+      assert.equal(checkIns, 1);
+    } finally {
+      listener.closeAllConnections();
+      await new Promise((resolve, reject) =>
+        listener.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+    assert.equal(process.listenerCount("SIGTERM"), beforeTerm);
+    assert.equal(process.listenerCount("SIGINT"), beforeInt);
+  });
 });
