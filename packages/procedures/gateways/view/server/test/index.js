@@ -35,7 +35,7 @@ describe("View gateway", () => {
     const corsMiddlewareFake = fake();
     replace(deps, "corsMiddleware", corsMiddlewareFake);
 
-    const authenticationResult = "some-authentication";
+    const authenticationResult = fake((req, res, done) => done());
     const authenticationFake = fake.returns(authenticationResult);
     replace(deps, "authentication", authenticationFake);
 
@@ -125,13 +125,22 @@ describe("View gateway", () => {
       preMiddleware: [
         match((fn) => {
           const req = {
-            query: { name, context: reqContext },
+            context: reqContext,
+            query: { name, context: "spoofed-query-context" },
           };
-          const res = "some-res";
-          const next = "some-next";
+          const res = { status: fake.returns({ send: fake() }) };
+          const next = fake();
           const result = fn(req, res, next);
           return (
             result == channelAuthorizationResultFakeResult &&
+            verifyFnFake.calledWith({ key: "updates" }) &&
+            authenticationFake.calledWith({
+              verifyFn: match.func,
+              audience,
+              algorithm,
+              protection: "strict",
+              cookieKey: "updates",
+            }) &&
             authorizationFake.calledWith({
               permissionsLookupFn,
               terminatedSessionCheckFn,
@@ -148,11 +157,8 @@ describe("View gateway", () => {
                 },
               ],
             }) &&
-            channelAuthorizationResultFake.calledWith(
-              { ...req, context: reqContext },
-              res,
-              next,
-            )
+            channelAuthorizationResultFake.calledWith(req, res, next) &&
+            req.context == reqContext
           );
         }),
       ],
@@ -190,7 +196,7 @@ describe("View gateway", () => {
     const corsMiddlewareFake = fake();
     replace(deps, "corsMiddleware", corsMiddlewareFake);
 
-    const authenticationResult = "some-authentication";
+    const authenticationResult = fake((req, res, done) => done());
     const authenticationFake = fake.returns(authenticationResult);
     replace(deps, "authentication", authenticationFake);
 
@@ -308,7 +314,7 @@ describe("View gateway", () => {
     const corsMiddlewareFake = fake();
     replace(deps, "corsMiddleware", corsMiddlewareFake);
 
-    const authenticationResult = "some-authentication";
+    const authenticationResult = fake((req, res, done) => done());
     const authenticationFake = fake.returns(authenticationResult);
     replace(deps, "authentication", authenticationFake);
 
@@ -413,7 +419,7 @@ describe("View gateway", () => {
     const corsMiddlewareFake = fake();
     replace(deps, "corsMiddleware", corsMiddlewareFake);
 
-    const authenticationResult = "some-authentication";
+    const authenticationResult = fake((req, res, done) => done());
     const authenticationFake = fake.returns(authenticationResult);
     replace(deps, "authentication", authenticationFake);
 
@@ -495,13 +501,22 @@ describe("View gateway", () => {
       preMiddleware: [
         match((fn) => {
           const req = {
-            query: { name, context: reqContext },
+            context: reqContext,
+            query: { name, context: "spoofed-query-context" },
           };
-          const res = "some-res";
-          const next = "some-next";
+          const res = { status: fake.returns({ send: fake() }) };
+          const next = fake();
           const result = fn(req, res, next);
           return (
             result == channelAuthorizationResultFakeResult &&
+            verifyFnFake.calledWith({ key: "updates" }) &&
+            authenticationFake.calledWith({
+              verifyFn: match.func,
+              audience,
+              algorithm,
+              protection: "strict",
+              cookieKey: "updates",
+            }) &&
             authorizationFake.calledWith({
               permissionsLookupFn,
               terminatedSessionCheckFn,
@@ -518,11 +533,8 @@ describe("View gateway", () => {
                 },
               ],
             }) &&
-            channelAuthorizationResultFake.calledWith(
-              { ...req, context: reqContext },
-              res,
-              next,
-            )
+            channelAuthorizationResultFake.calledWith(req, res, next) &&
+            req.context == reqContext
           );
         }),
       ],
@@ -532,7 +544,7 @@ describe("View gateway", () => {
     const corsMiddlewareFake = fake();
     replace(deps, "corsMiddleware", corsMiddlewareFake);
 
-    const authenticationResult = "some-authentication";
+    const authenticationResult = fake((req, res, done) => done());
     const authenticationFake = fake.returns(authenticationResult);
     replace(deps, "authentication", authenticationFake);
 
@@ -672,6 +684,46 @@ describe("View gateway", () => {
         },
       ],
     });
+  });
+  it("returns 404 on GET / for an unknown view name without calling auth", async () => {
+    replace(deps, "corsMiddleware", fake());
+    const authenticationFake = fake.returns(fake());
+    replace(deps, "authentication", authenticationFake);
+    const authorizationFake = fake.returns(fake());
+    replace(deps, "authorization", authorizationFake);
+    let channelMiddleware;
+    const server = {
+      get: (handler, options) => {
+        if (options.path == "/") channelMiddleware = options.preMiddleware[0];
+        return server;
+      },
+      listen: fake(),
+    };
+    replace(deps, "server", fake.returns(server));
+    replace(deps, "get", fake.returns(fake()));
+
+    await gateway({
+      views: [{ name: "known", procedure }],
+      allow,
+      permissionsLookupFn,
+      terminatedSessionCheckFn,
+      deletedSceneCheckFn,
+      revokedKeyCheckFn,
+      originKeyCheckFn,
+      verifyFn: fake.returns(fake()),
+      algorithm,
+      internalTokenFn,
+      nodeExternalTokenFn,
+      audience,
+      redirect,
+    });
+
+    const send = fake();
+    const status = fake.returns({ send });
+    const next = fake();
+    channelMiddleware({ query: { name: "unknown" } }, { status }, next);
+    expect(status).to.have.been.calledOnceWith(404);
+    expect(next).to.not.have.been.called;
   });
   it("should throw correctly", async () => {
     const errorMessage = "error-message";

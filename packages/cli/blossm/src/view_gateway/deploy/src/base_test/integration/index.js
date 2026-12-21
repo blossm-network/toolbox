@@ -50,9 +50,14 @@ describe("View gateway integration tests", () => {
       const emptyPermissions =
         Array.isArray(view.permissions) && view.permissions.length === 0;
       parallelFns.push(async () => {
-        // Channel discovery uses explicit query context, not Bearer authentication.
+        // Channel discovery authenticates via Bearer token, never query context.
         const response = await request.get(url, {
-          query: { name: view.name, context: tokenContext },
+          query: { name: view.name },
+          ...(needsToken && {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }),
         });
         expect(response.statusCode).to.equal(
           (strict && emptyPermissions) || missingContext ? 403 : 200,
@@ -74,9 +79,7 @@ describe("View gateway integration tests", () => {
         );
       });
 
-      // A strict permission policy needs a principal in the supplied context.
-      // Omitted permissions and non-strict discovery support contextless calls.
-      if (!view.permissions || !strict) {
+      if (!strict) {
         parallelFns.push(async () => {
           const response = await request.get(url, {
             query: { name: view.name },
@@ -86,6 +89,13 @@ describe("View gateway integration tests", () => {
       }
 
       if (!needsToken) continue;
+
+      parallelFns.push(async () => {
+        const response = await request.get(url, {
+          query: { name: view.name },
+        });
+        expect(response.statusCode).to.equal(401);
+      });
 
       parallelFns.push(async () => {
         const response1 = await request.get(`${url}/${view.name}`, {

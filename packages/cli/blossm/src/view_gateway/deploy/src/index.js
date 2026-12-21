@@ -34,9 +34,10 @@ export default gateway({
   revokedKeyCheckFn: revokedKeyCheck,
   originKeyCheckFn: originKeyCheck,
   verifyFn: ({ key }) =>
-    key == "access" && process.env.NODE_ENV != "local"
+    (key == "access" || key == "updates") && process.env.NODE_ENV != "local"
       ? verify({
           url: process.env.PUBLIC_KEY_URL,
+          ...(key != "access" && { query: { key } }),
         })
       : gcpKms.verify({
           ring: "jwt",

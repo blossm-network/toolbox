@@ -15,18 +15,21 @@ const cachePut = (map, id, entry) => {
 // Verifies against the key version a token names, fetched from `url`, which
 // answers 404 for a version that is absent or no longer enabled. `algorithm`
 // is the one the caller accepts, such as "ML-DSA-65".
-export default ({ url, cacheMilliseconds = FIVE_MINUTES }) =>
+export default ({ url, query = {}, cacheMilliseconds = FIVE_MINUTES }) =>
   async ({ message, signature, keyId, algorithm }) => {
     if (!isVersion(keyId)) return false;
 
-    const id = `${url} ${keyId}`;
+    const extra = Object.keys(query).length ? JSON.stringify(query) : "";
+    const id = extra ? `${url} ${extra} ${keyId}` : `${url} ${keyId}`;
     const now = Date.now();
     let hit = positiveKeys.get(id);
     if (!hit || now - hit.fetchedAt >= cacheMilliseconds) {
       const miss = negativeKeys.get(id);
       if (miss && now - miss.fetchedAt < cacheMilliseconds) return false;
 
-      const response = await deps.get(url, { query: { version: keyId } });
+      const response = await deps.get(url, {
+        query: { ...query, version: keyId },
+      });
       // Only a plain no reads as a no: an outage must not sign everyone out.
       if (response.statusCode != 200 && response.statusCode != 404)
         throw new Error(
