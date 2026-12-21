@@ -49,9 +49,14 @@ const declared = (config) =>
       procedure,
     }));
 
+const needsStrictChecks = (route) =>
+  isStrict(route) && route.checks != "none";
+
 const gateway = ({ routes, coreIsOwn, callee }) => [
   ...routed(routes).map(callee),
-  ...(coreIsOwn && (routes || []).some(isStrict) ? strictRouteFacts : []),
+  ...(coreIsOwn && (routes || []).some(needsStrictChecks)
+    ? strictRouteFacts
+    : []),
 ];
 
 export default (config, { coreIsOwn = true } = {}) => {

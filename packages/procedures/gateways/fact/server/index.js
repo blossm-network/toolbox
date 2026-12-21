@@ -42,6 +42,7 @@ export default async ({
     raw = false,
     root = false,
     local = false,
+    checks,
   } of facts) {
     const get = ({ stream }) =>
       local && services && services[name]
@@ -78,6 +79,7 @@ export default async ({
                   originKeyCheckFn,
                   internalTokenFn,
                   context,
+                  ...(checks && { checks }),
                   // What the scene has to be of, where the route's fact is.
                   ...(subject && {
                     subject: {

@@ -134,7 +134,7 @@ describe("Authorization middleware", () => {
     expect(authorizationFake).to.not.have.been.called;
     expect(revokedKeyCheckFake).to.have.been.calledWith({
       key: nodeKey,
-      token: { internalFn: internalTokenFn },
+      token: { internalFn: internalTokenFn, externalFn: match.func },
     });
     expect(terminatedSessionCheckFake).to.have.been.calledWith({
       session,
@@ -404,7 +404,10 @@ describe("Authorization middleware", () => {
 
     expect(revokedKeyCheckFake).to.have.been.calledOnceWith({
       key,
-      token: { internalFn: internalTokenFn },
+      token: {
+        internalFn: internalTokenFn,
+        externalFn: match.func,
+      },
     });
     expect(nextFake).to.have.been.calledWith(error);
   });
@@ -455,6 +458,77 @@ describe("Authorization middleware", () => {
         }),
       },
     });
+    expect(nextFake).to.have.been.calledOnceWithExactly();
+  });
+  it("should pass vouchedToken to revokedKeyCheckFn and skip revocation checks when checks is none", async () => {
+    replace(deps, "authorize", fake());
+    const revokedKeyCheckFake = fake();
+    const terminatedSessionCheckFake = fake();
+    const deletedSceneCheckFake = fake();
+    const originKeyCheckFake = fake();
+    const nextFake = fake();
+
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: terminatedSessionCheckFake,
+      deletedSceneCheckFn: deletedSceneCheckFake,
+      revokedKeyCheckFn: revokedKeyCheckFake,
+      originKeyCheckFn: originKeyCheckFake,
+      internalTokenFn,
+      permissions: "none",
+    })(
+      {
+        path: "some-path",
+        context: {},
+        vouchedBy: { key: { root: "vouch-key" } },
+        vouchedToken: "network-vouch-token",
+      },
+      null,
+      nextFake,
+    );
+    expect(revokedKeyCheckFake).to.have.been.calledOnceWith({
+      key: { root: "vouch-key" },
+      token: {
+        internalFn: internalTokenFn,
+        externalFn: match((fn) => {
+          expect(fn()).to.deep.equal({
+            token: "network-vouch-token",
+            type: "Bearer",
+          });
+          return true;
+        }),
+      },
+    });
+
+    revokedKeyCheckFake.resetHistory();
+    nextFake.resetHistory();
+    await authorizationMiddleware({
+      permissionsLookupFn,
+      terminatedSessionCheckFn: terminatedSessionCheckFake,
+      deletedSceneCheckFn: deletedSceneCheckFake,
+      revokedKeyCheckFn: revokedKeyCheckFake,
+      originKeyCheckFn: originKeyCheckFake,
+      internalTokenFn,
+      permissions: "none",
+      checks: "none",
+    })(
+      {
+        path: "some-path",
+        context: {
+          session,
+          scene: { root: "s" },
+          key: { root: "k" },
+          origin: { root: "o" },
+        },
+        vouchedBy: { key: { root: "v" } },
+      },
+      null,
+      nextFake,
+    );
+    expect(terminatedSessionCheckFake).to.not.have.been.called;
+    expect(deletedSceneCheckFake).to.not.have.been.called;
+    expect(revokedKeyCheckFake).to.not.have.been.called;
+    expect(originKeyCheckFake).to.not.have.been.called;
     expect(nextFake).to.have.been.calledOnceWithExactly();
   });
   it("should throw if the key a session comes from is refused, with no privileges needed", async () => {

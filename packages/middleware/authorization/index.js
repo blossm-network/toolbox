@@ -13,6 +13,7 @@ export default ({
   context,
   subject,
   node,
+  checks = "all",
 }) => {
   // A group stands behind a scene, and a scene can be of anything: a node, a
   // chat, a store. A role in some group says nothing about this route unless
@@ -55,6 +56,12 @@ export default ({
         relevantContext.network == req.context.network,
     );
 
+    const runChecks = checks != "none";
+    const vouchedExternalTokenFn = () => ({
+      token: req.vouchedToken,
+      type: "Bearer",
+    });
+
     await Promise.all([
       // If there are permissions with a lookup fn, check if the permissions are met.
       ...(permissions && !nodeMatchesContext && permissionsLookupFn
@@ -70,7 +77,7 @@ export default ({
           ]
         : []),
       // If there is a session, check if it's terminated.
-      ...(req.context && req.context.session
+      ...(runChecks && req.context && req.context.session
         ? [
             terminatedSessionCheckFn({
               session: req.context.session,
@@ -83,7 +90,7 @@ export default ({
         : []),
       // If there is a scene, check that it's not deleted and still open to
       // the principal.
-      ...(req.context && req.context.scene
+      ...(runChecks && req.context && req.context.scene
         ? [
             deletedSceneCheckFn({
               scene: req.context.scene,
@@ -96,26 +103,32 @@ export default ({
           ]
         : []),
       // If a network vouched for the request, check its key is still good.
-      ...(req.vouchedBy
+      ...(runChecks && req.vouchedBy
         ? [
             revokedKeyCheckFn({
               key: req.vouchedBy.key,
-              token: { internalFn: internalTokenFn },
+              token: {
+                internalFn: internalTokenFn,
+                externalFn: vouchedExternalTokenFn,
+              },
             }),
           ]
         : []),
       // If there is a key, check if it's revoked.
-      ...(req.context && req.context.key
+      ...(runChecks && req.context && req.context.key
         ? [
             revokedKeyCheckFn({
               key: req.context.key,
-              token: { internalFn: internalTokenFn },
+              token: {
+                internalFn: internalTokenFn,
+                externalFn: externalTokenFn,
+              },
             }),
           ]
         : []),
       // If the session comes from a key, check that key is still good. It
       // is asked the way this network can ask: see the function given.
-      ...(req.context && req.context.origin
+      ...(runChecks && req.context && req.context.origin
         ? [
             originKeyCheckFn({
               origin: req.context.origin,

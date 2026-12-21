@@ -1,5 +1,5 @@
-import state from "./state.js";
+import checkValid from "./valid.js";
 
-// Throws if the key is revoked.
-export default ({ key, token: { internalFn } }) =>
-  state({ root: key.root, token: internalFn });
+// Throws if the key is revoked (locally via key.state on core, or via
+// core's key.valid fact on a satellite network).
+export default ({ key, token }) => checkValid({ root: key.root, token });
