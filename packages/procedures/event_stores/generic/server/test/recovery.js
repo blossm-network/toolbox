@@ -136,7 +136,11 @@ describe("Required durable publication", () => {
     await server({
       normalizeTransactionFn,
       publishPendingFn,
-      createTransactionFn: fake.resolves({ block, full: false }),
+      createTransactionFn: fake((fn) => fn({})),
+      latestBlockFn: fake.resolves(null),
+      saveBlockFn: fake.resolves(block),
+      blockPublisherPublicKeyFn: fake.resolves(Buffer.from("pub")),
+      signFn: fake.resolves("sig"),
     });
     const send = fake();
     await deps.createBlock.firstCall.returnValue({}, { send });

@@ -3,30 +3,21 @@ import { replace, restore, fake } from "sinon";
 import secret from "../index.js";
 import deps from "../deps.js";
 
-describe("Secret file ownership and recovery", () => {
+describe("Secret concurrency and recovery", () => {
   afterEach(restore);
-  it("keeps concurrent same-key writes in separate local files", async () => {
-    let sequence = 0;
-    let writes = 0;
+  it("keeps concurrent same-key uploads isolated in memory", async () => {
+    let arrived = 0;
     let release;
-    const bothWritten = new Promise((resolve) => {
+    const bothArrived = new Promise((resolve) => {
       release = resolve;
     });
-    const files = new Map();
     const uploaded = new Map();
-    replace(deps, "uuid", () => `temp-${sequence++}`);
     replace(deps, "createKey", fake.resolves());
     replace(deps, "encrypt", async ({ message }) => `ciphertext:${message}`);
-    replace(deps, "writeFile", async (file, bytes) => {
-      files.set(file, bytes);
-      if (++writes === 2) release();
-      await bothWritten;
-    });
-    replace(deps, "upload", async ({ file, bucket, destination }) => {
-      uploaded.set(`${bucket}/${destination}`, files.get(file));
-    });
-    replace(deps, "unlink", async (file) => {
-      assert.ok(files.delete(file));
+    replace(deps, "uploadBuffer", async ({ buffer, bucket, destination }) => {
+      if (++arrived === 2) release();
+      await bothArrived;
+      uploaded.set(`${bucket}/${destination}`, buffer.toString("utf8"));
     });
     await Promise.all([
       secret.create("same-key", "A", { bucket: "bucket-A" }),
@@ -34,48 +25,40 @@ describe("Secret file ownership and recovery", () => {
     ]);
     assert.equal(
       uploaded.get("bucket-A/same-key.txt.encrypted"),
-      "ciphertext:A"
+      "ciphertext:A",
     );
     assert.equal(
       uploaded.get("bucket-B/same-key.txt.encrypted"),
-      "ciphertext:B"
+      "ciphertext:B",
     );
-    assert.equal(files.size, 0);
   });
-  it("cleans up failed uploads without masking the upload error", async () => {
+  it("surfaces upload failures directly", async () => {
     const failure = new Error("upload failed");
-    const cleanup = fake.rejects(new Error("cleanup also failed"));
     replace(deps, "createKey", fake.resolves());
     replace(deps, "encrypt", fake.resolves("cipher"));
-    replace(deps, "writeFile", fake.resolves());
-    replace(deps, "upload", fake.rejects(failure));
-    replace(deps, "unlink", cleanup);
+    replace(deps, "uploadBuffer", fake.rejects(failure));
     await assert.rejects(
       secret.create("key", "dummy"),
-      (error) => error === failure
+      (error) => error === failure,
     );
-    assert.equal(cleanup.callCount, 1);
   });
-  it("cleans up after read failures", async () => {
-    const failure = new Error("read failed");
-    const cleanup = fake.resolves();
-    replace(deps, "download", fake.resolves());
-    replace(deps, "readFile", fake.rejects(failure));
-    replace(deps, "unlink", cleanup);
+  it("surfaces download failures without calling decrypt", async () => {
+    const failure = new Error("download failed");
+    const decrypt = fake();
+    replace(deps, "downloadBuffer", fake.rejects(failure));
+    replace(deps, "decrypt", decrypt);
     await assert.rejects(secret.get("key"), (error) => error === failure);
-    assert.equal(cleanup.callCount, 1);
+    assert.equal(decrypt.callCount, 0);
   });
   it("surfaces KMS permission failures instead of treating them as existing keys", async () => {
     const failure = Object.assign(new Error("permission denied"), { code: 7 });
     replace(deps, "createKey", fake.rejects(failure));
     const encrypt = fake.resolves("cipher");
     replace(deps, "encrypt", encrypt);
-    replace(deps, "writeFile", fake.resolves());
-    replace(deps, "upload", fake.resolves());
-    replace(deps, "unlink", fake.resolves());
+    replace(deps, "uploadBuffer", fake.resolves());
     await assert.rejects(
       secret.create("key", "dummy"),
-      (error) => error === failure
+      (error) => error === failure,
     );
     assert.equal(encrypt.callCount, 0);
   });
