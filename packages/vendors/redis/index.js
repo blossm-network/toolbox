@@ -88,6 +88,9 @@ let retire = () => {};
 let retirements = 0;
 let reported = false;
 let refusalReported = false;
+let closed = false;
+let activeDeadline;
+let reconnectTimer;
 const unavailable = (error) => {
   if (reported) return;
   reported = true;
@@ -95,6 +98,7 @@ const unavailable = (error) => {
 };
 
 const connect = ({ host, port, ca, password }) => {
+  if (closed) return;
   const current = deps.redis.createClient({
     password,
     // A command fails at once while disconnected rather than waiting.
@@ -120,10 +124,15 @@ const connect = ({ host, port, ca, password }) => {
     if (client !== current) return destroy();
     client = undefined;
     clearTimeout(deadline);
+    if (activeDeadline === deadline) activeDeadline = undefined;
     destroy();
+    if (closed) return;
     unavailable(error);
-    setTimeout(
-      () => connect({ host, port, ca, password }),
+    reconnectTimer = setTimeout(
+      () => {
+        reconnectTimer = undefined;
+        connect({ host, port, ca, password });
+      },
       Math.min(RECONNECT_MS * 2 ** retirements++, RECONNECT_CAP_MS),
     ).unref();
   };
@@ -131,17 +140,37 @@ const connect = ({ host, port, ca, password }) => {
     () => retireCurrent(timedOut()),
     READY_TIMEOUT_MS,
   ).unref();
+  activeDeadline = deadline;
   client = current;
   retire = retireCurrent;
   current.on("error", retireCurrent);
   current.on("ready", () => {
     if (client !== current) return destroy();
     clearTimeout(deadline);
+    if (activeDeadline === deadline) activeDeadline = undefined;
     reported = false;
     refusalReported = false;
     console.log("Redis ready");
   });
   current.connect().catch(retireCurrent);
+};
+
+const close = () => {
+  closed = true;
+  clearTimeout(activeDeadline);
+  activeDeadline = undefined;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  const current = client;
+  client = undefined;
+  retire = () => {};
+  if (current) {
+    try {
+      current.destroy();
+    } catch {
+      // Already closed.
+    }
+  }
 };
 
 const configured = configuration(process.env);
@@ -262,11 +291,32 @@ const remotely = async (use, command) => {
   }
 };
 
+const MAX_LOCAL_ENTRIES = 5000;
 const fallbackObjectCache = new Map();
 const fallbackEntry = (key) => {
   const entry = fallbackObjectCache.get(key);
-  if (entry && entry.expiresAt <= Date.now()) fallbackObjectCache.delete(key);
-  return fallbackObjectCache.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    fallbackObjectCache.delete(key);
+    return undefined;
+  }
+  // Refresh LRU recency on live reads/touches.
+  fallbackObjectCache.delete(key);
+  fallbackObjectCache.set(key, entry);
+  return entry;
+};
+const fallbackWrite = (key, text, expiresAt) => {
+  fallbackObjectCache.delete(key);
+  if (fallbackObjectCache.size >= MAX_LOCAL_ENTRIES) {
+    const now = Date.now();
+    for (const [existingKey, existing] of fallbackObjectCache) {
+      if (existing.expiresAt <= now) fallbackObjectCache.delete(existingKey);
+      if (fallbackObjectCache.size < MAX_LOCAL_ENTRIES) break;
+    }
+    while (fallbackObjectCache.size >= MAX_LOCAL_ENTRIES)
+      fallbackObjectCache.delete(fallbackObjectCache.keys().next().value);
+  }
+  fallbackObjectCache.set(key, { text, expiresAt });
 };
 
 // A zero or negative TTL would remove the entry rather than keep it.
@@ -297,11 +347,7 @@ const writeObject = async (key, object, { seconds, use } = {}) => {
       expiration: { type: "EX", value: seconds },
     }),
   );
-  if (!stored)
-    fallbackObjectCache.set(key, {
-      value: object,
-      expiresAt: Date.now() + seconds * 1000,
-    });
+  if (!stored) fallbackWrite(key, text, Date.now() + seconds * 1000);
   summarize();
 };
 
@@ -312,8 +358,10 @@ const readObject = async (key, { use } = {}) => {
   const answered = await remotely(use, async () => {
     text = await client.GET(key);
   });
-  if (!answered) value = fallbackEntry(key)?.value;
-  else
+  if (!answered) {
+    const entry = fallbackEntry(key);
+    if (entry) value = JSON.parse(entry.text);
+  } else
     try {
       // What was stored under the key is held to what this cache writes.
       // Anything else is not a value of its own, so it is refused and the
@@ -344,4 +392,5 @@ export default {
   writeObject,
   readObject,
   touch,
+  close,
 };
