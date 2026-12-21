@@ -19,6 +19,8 @@ describe("Generated build steps", () => {
         "RUN yarn install --production --frozen-lockfile --non-interactive\n",
       ),
     );
+    assert(dockerfile.includes("USER node\n"));
+    assert(dockerfile.includes('CMD ["node", "index.js"]'));
     assert(!dockerfile.includes("npm install"));
     for (const entry of [
       "node_modules",
@@ -67,6 +69,8 @@ describe("Generated build steps", () => {
         "RUN yarn install --production --frozen-lockfile --non-interactive\n",
       ),
     );
+    assert(dockerfile.includes("USER node\n"));
+    assert(dockerfile.includes('CMD ["node", "index.js"]'));
     assert(!dockerfile.includes("npm install"));
   });
 });

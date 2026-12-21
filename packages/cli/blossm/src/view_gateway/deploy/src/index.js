@@ -24,10 +24,9 @@ export default gateway({
   internalTokenFn: gcpToken,
   nodeExternalTokenFn: nodeExternalToken,
   permissionsLookupFn: permissionsLookup({
-    downloadFileFn: ({ fileName, extension }) =>
-      gcpStorage.download({
+    downloadContentsFn: () =>
+      gcpStorage.downloadContents({
         bucket: process.env.GCP_ROLES_BUCKET,
-        destination: fileName + extension,
       }),
   }),
   terminatedSessionCheckFn: terminatedSessionCheck,
