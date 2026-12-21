@@ -24,7 +24,10 @@ export default async ({
     )
       continue;
 
-    const defaultRole = defaultRoles[role.id];
+    const defaultRole =
+      defaultRoles && Object.hasOwn(defaultRoles, role.id)
+        ? defaultRoles[role.id]
+        : undefined;
 
     if (!defaultRole) {
       nonDefaultRoles.push(role);

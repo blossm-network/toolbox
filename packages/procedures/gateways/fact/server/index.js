@@ -1,5 +1,8 @@
 import deps from "./deps.js";
 
+const isStrict = (protection) =>
+  protection == "strict" || (typeof protection == "object" && protection !== null);
+
 export default async ({
   facts,
   domain = process.env.DOMAIN,
@@ -65,7 +68,7 @@ export default async ({
             protection,
             cookieKey: key,
           }),
-          ...(protection == "strict"
+          ...(isStrict(protection)
             ? [
                 deps.authorization({
                   permissionsLookupFn,
@@ -86,7 +89,11 @@ export default async ({
                   permissions:
                     privileges instanceof Array
                       ? privileges.map((privilege) => {
-                          return { service, domain, privilege };
+                          return {
+                            service: factService || service,
+                            domain,
+                            privilege,
+                          };
                         })
                       : privileges,
                 }),

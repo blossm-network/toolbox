@@ -164,7 +164,13 @@ export default async ({
 // Shared by generated gateway integration suites; route protection and grants
 // must agree before a valid fixture token can exercise the HTTP boundary.
 export const gatewayTokenOptions = (
-  { protection = "strict", privileges, permissions, context: routeContext },
+  {
+    protection = "strict",
+    privileges,
+    permissions,
+    context: routeContext,
+    service: routeService,
+  },
   {
     context = {},
     contextName,
@@ -172,7 +178,11 @@ export const gatewayTokenOptions = (
     service = process.env.SERVICE,
   } = {},
 ) => {
-  if (protection !== "strict" && typeof protection !== "object") return;
+  if (
+    protection !== "strict" &&
+    !(typeof protection === "object" && protection !== null)
+  )
+    return;
   const tokenContext = {
     ...context,
     ...(typeof protection === "object" &&
@@ -187,7 +197,7 @@ export const gatewayTokenOptions = (
       ? []
       : grants.map((grant) => {
           if (permissions === undefined)
-            return { privilege: grant, domain, service };
+            return { privilege: grant, domain, service: routeService || service };
           const [grantService, grantDomain, privilege] = grant.split(":");
           return { service: grantService, domain: grantDomain, privilege };
         }),

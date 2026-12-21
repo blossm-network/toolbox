@@ -2,6 +2,9 @@ import { secretName } from "@blossm/caller-hmac";
 
 import deps from "./deps.js";
 
+const isStrict = (protection) =>
+  protection == "strict" || (typeof protection == "object" && protection !== null);
+
 export default async ({
   commands,
   domain = process.env.DOMAIN,
@@ -82,7 +85,7 @@ export default async ({
   } of commands) {
     // The key behind a vouch is checked for revocation with a strict route's
     // other checks, so a vouched route has to be one.
-    if (vouched && protection != "strict")
+    if (vouched && !isStrict(protection))
       throw new Error(
         `The vouched route "${name}" must be strictly protected.`,
       );
@@ -132,7 +135,7 @@ export default async ({
                 allowBasic: basic,
                 ...(vouched && { vouched }),
               }),
-          ...(protection == "strict"
+          ...(isStrict(protection)
             ? [
                 deps.authorization({
                   permissionsLookupFn,
@@ -154,7 +157,11 @@ export default async ({
                   permissions:
                     privileges instanceof Array
                       ? privileges.map((privilege) => {
-                          return { service, domain, privilege };
+                          return {
+                            service: commandService || service,
+                            domain,
+                            privilege,
+                          };
                         })
                       : privileges,
                 }),

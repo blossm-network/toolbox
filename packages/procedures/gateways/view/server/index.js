@@ -1,5 +1,8 @@
 import deps from "./deps.js";
 
+const isStrict = (protection) =>
+  protection == "strict" || (typeof protection == "object" && protection !== null);
+
 export default async ({
   views,
   context = process.env.CONTEXT,
@@ -33,7 +36,7 @@ export default async ({
           const view = views.find((v) => v.name == req.query.name);
 
           //Channels are only available to protected views.
-          if (!view || (view.protection && view.protection != "strict"))
+          if (!view || (view.protection != undefined && !isStrict(view.protection)))
             return next();
 
           //Set the req context since the authenticate middleware isn't called.
@@ -91,7 +94,7 @@ export default async ({
             protection,
             cookieKey: key,
           }),
-          ...(protection == "strict"
+          ...(isStrict(protection)
             ? [
                 deps.authorization({
                   permissionsLookupFn,

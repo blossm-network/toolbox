@@ -66,7 +66,9 @@ export default ({
   asyncHandler(async (req, _, next) => {
     const { jwt, basic } = carried(req, { cookieKey });
 
-    const shouldThrow = protection == "strict" || typeof protection == "object";
+    const isObjectProtection =
+      typeof protection == "object" && protection !== null;
+    const shouldThrow = protection == "strict" || isObjectProtection;
     try {
       const claims = await deps.authenticate({
         ...(jwt && { jwt }),
@@ -77,7 +79,7 @@ export default ({
         algorithm,
       });
 
-      if (typeof protection == "object") {
+      if (isObjectProtection) {
         for (const key in protection) {
           // A token with no context has none of what the route asks for.
           if (claims.context?.[key] == undefined)

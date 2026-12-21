@@ -16,14 +16,20 @@ const strictRouteFacts = [
 ].map((fact) => ({ ...fact, procedure: "fact" }));
 
 const isStrict = ({ protection }) =>
-  protection == undefined || protection == "strict";
+  protection == undefined ||
+  protection == "strict" ||
+  (typeof protection == "object" && protection !== null);
 
-// A strict route that requires a privilege looks the caller's roles up, and
-// the lookup reads the roles bucket.
+// A strict route that requires a privilege (or permission on views) looks the
+// caller's roles up, and the lookup reads the roles bucket.
 export const readsRoles = ({ commands, facts, views }) =>
-  (commands || facts || views || []).some(
+  (commands || facts || []).some(
     (route) =>
       isStrict(route) && route.privileges && route.privileges != "none",
+  ) ||
+  (views || []).some(
+    (route) =>
+      isStrict(route) && route.permissions && route.permissions != "none",
   );
 
 // A route to another network leaves through that network's gateway, and a
