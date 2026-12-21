@@ -37,7 +37,7 @@ export default ({ findOneSnapshotFn, eventStreamFn, handlers }) => async (
     },
     ...(snapshot && {
       state: snapshot.state,
-      context: snapshot.context,
+      context: snapshot.context && { ...snapshot.context },
     }),
     groups: (snapshot && snapshot.groups) || [],
     ...(snapshot && {
@@ -102,9 +102,9 @@ export default ({ findOneSnapshotFn, eventStreamFn, handlers }) => async (
             result[key] = false;
           }
           return result;
-        }, aggregate.context);
+        }, { ...aggregate.context });
       } else {
-        aggregate.context = event.context;
+        aggregate.context = event.context && { ...event.context };
       }
 
       if (event.groupsAdded)
