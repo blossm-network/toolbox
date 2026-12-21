@@ -795,11 +795,11 @@ describe("PostgreSQL view store, on PostgreSQL", () => {
       );
     });
 
-    it("stops a statement that runs too long, without blaming the asker", async () => {
+    it("stops a statement that runs too long via SET LOCAL, without startup parameters or blaming the asker", async () => {
       const {
-        rows: [{ statement_timeout: timeout }],
+        rows: [{ statement_timeout: startupTimeout }],
       } = await sql({ database, text: "SHOW statement_timeout" });
-      assert.equal(timeout, "10s");
+      assert.equal(startupTimeout, "0");
       const hurried = connect({
         connectionString: process.env.TEST_POSTGRES_URL,
         max: 1,

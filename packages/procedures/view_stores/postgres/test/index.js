@@ -268,12 +268,18 @@ describe("PostgreSQL view store reads", () => {
       (error) => error.statusCode == 500,
     );
   });
-  it("connects with a limit on how long a statement may run", () => {
+  it("connects without startup statement_timeout (PgBouncer-safe) while tracking timeout per pool", () => {
     let given;
-    deps.db = { ...original, connect: (connection) => (given = connection) };
+    const pool = {};
+    deps.db = {
+      ...original,
+      connect: (connection) => {
+        given = connection;
+        return pool;
+      },
+    };
     connect({ host: "some-host" });
     assert.deepEqual(given, {
-      statement_timeout: statementTimeout,
       host: "some-host",
     });
     assert.equal(statementTimeout, 10000);
