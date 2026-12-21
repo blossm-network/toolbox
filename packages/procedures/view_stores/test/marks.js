@@ -289,17 +289,23 @@ export default ({ store, context, rounds = 50 }) => {
     );
   });
 
-  it("takes the mark of a write, and of a removal, whose query the row did not meet", async () => {
+  it("does not advance the mark of a conditional write or removal whose query no row met", async () => {
     const id = randomUUID();
     await put(id, { title: `here ${id}` }, [1, 0]);
     assert.equal(
       await put(id, { value: 3 }, [3, 0], { query: { title: "elsewhere" } }),
       undefined,
     );
-    assert.equal(await put(id, { title: `older ${id}` }, [2, 0]), undefined);
+    // Mark stayed at [1, 0], so [2, 0] still applies.
+    assert.deepEqual(await put(id, { title: `updated ${id}` }, [2, 0]), {
+      title: `updated ${id}`,
+    });
     assert.equal(await del(id, [4, 0], { query: { title: "elsewhere" } }), 0);
-    assert.equal(await put(id, { title: `older ${id}` }, [4, 0]), undefined);
-    assert.deepEqual(await read(id), { title: `here ${id}` });
+    // Mark stayed at [2, 0], so [3, 0] still applies.
+    assert.deepEqual(await put(id, { title: `final ${id}` }, [3, 0]), {
+      title: `final ${id}`,
+    });
+    assert.deepEqual(await read(id), { title: `final ${id}` });
   });
 
   it("keeps no mark of a write refused for what it holds", async () => {
