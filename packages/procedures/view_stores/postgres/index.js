@@ -6,12 +6,39 @@ import change, { taken } from "./src/write.js";
 
 export { store };
 
-// How long one statement may run unless the connection says otherwise. A
-// pattern can be written to take PostgreSQL any amount of time, and its
-// length does not bound that.
+class Noop extends Error {}
+
+// How long one query/mutation statement may run unless the connection says
+// otherwise. Applied via SET LOCAL inside transactions instead of PostgreSQL
+// StartupMessage parameters so PgBouncer / Cloud SQL pooling accepts connections
+// cleanly and DDL index builds are not killed by the query cap.
 export const statementTimeout = 10_000;
-export const connect = (connection) =>
-  deps.db.connect({ statement_timeout: statementTimeout, ...connection });
+const poolTimeouts = new WeakMap();
+
+export const timeoutFor = (database) => poolTimeouts.get(database);
+
+export const connect = (connection = {}) => {
+  const { statement_timeout: timeout = statementTimeout, ...rest } = connection;
+  const pool = deps.db.connect(rest);
+  if (pool && typeof pool === "object") poolTimeouts.set(pool, timeout);
+  return pool;
+};
+
+const withReadTimeout = (database, fn) => {
+  const timeout = poolTimeouts.get(database);
+  if (!(timeout > 0)) return fn();
+  return deps.db.createTransaction({
+    database,
+    isolation: "READ COMMITTED",
+    fn: async () => {
+      await deps.db.query({
+        database,
+        text: `SET LOCAL statement_timeout = ${Number(timeout)}`,
+      });
+      return fn();
+    },
+  });
+};
 
 // A pattern is compiled by PostgreSQL, so one that cannot be is learned of
 // there, and is the asker's mistake. Nothing else PostgreSQL raises is put
@@ -61,28 +88,32 @@ const select = ({ store, query, text, sort, limit, skip }) => {
 };
 
 export const find = ({ store, query, text, sort, limit, skip }) =>
-  run(async () => {
-    const { rows } = await deps.db.query({
-      database: store.database,
-      ...select({ store, query, text, sort, limit, skip }),
-    });
-    return rows.map((row) => row.doc);
-  });
+  run(() =>
+    withReadTimeout(store.database, async () => {
+      const { rows } = await deps.db.query({
+        database: store.database,
+        ...select({ store, query, text, sort, limit, skip }),
+      });
+      return rows.map((row) => row.doc);
+    }),
+  );
 
 export const count = ({ store, query, text }) =>
-  run(async () => {
-    const { where, values } = matching({ store, query, text });
-    const { rows } = await deps.db.query({
-      database: store.database,
-      text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where}`,
-      values,
-    });
-    // PostgreSQL counts in 64 bits, which arrive as text.
-    const count = Number(rows[0].count);
-    if (!Number.isSafeInteger(count))
-      throw deps.internalServerError.message("This count is too large.");
-    return count;
-  });
+  run(() =>
+    withReadTimeout(store.database, async () => {
+      const { where, values } = matching({ store, query, text });
+      const { rows } = await deps.db.query({
+        database: store.database,
+        text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where}`,
+        values,
+      });
+      // PostgreSQL counts in 64 bits, which arrive as text.
+      const count = Number(rows[0].count);
+      if (!Number.isSafeInteger(count))
+        throw deps.internalServerError.message("This count is too large.");
+      return count;
+    }),
+  );
 
 export const stream = async ({ store, query, text, sort, parallel, fn }) => {
   // What the caller's own function throws is the caller's, as thrown.
@@ -109,30 +140,53 @@ export const stream = async ({ store, query, text, sort, parallel, fn }) => {
   }
 };
 
-// The row a removal names, where it meets the removal's query. The mark is
-// kept whether or not the row is there: what an older reading writes
-// afterwards makes no row. An older removal removes nothing.
+// The row a removal names, where it meets the removal's query. An unconditional
+// removal of an absent row still keeps its tombstone mark so an older create
+// cannot resurrect it. A conditional removal (or cross-context mismatch) that
+// matches no row rolls back its mark so retries can apply once conditions hold.
 export const remove = ({ store, query, mark }) =>
-  run(() =>
-    deps.db.createTransaction({
-      database: store.database,
-      isolation: "READ COMMITTED",
-      fn: async () => {
-        if (!(await taken({ store, id: query["headers.id"], mark })))
-          return { deletedCount: 0 };
-        const { where, values } = translate(store);
-        const { rowCount } = await deps.db.query({
-          database: store.database,
-          text: `DELETE FROM ${store.table} WHERE id = (
-            SELECT id FROM ${store.table} WHERE ${where(query)}
-            ORDER BY id LIMIT 1 FOR UPDATE
-          )`,
-          values,
-        });
-        return { deletedCount: rowCount };
-      },
-    }),
-  );
+  run(async () => {
+    const id = query["headers.id"];
+    const timeout = poolTimeouts.get(store.database);
+    try {
+      return await deps.db.createTransaction({
+        database: store.database,
+        isolation: "READ COMMITTED",
+        fn: async () => {
+          if (timeout > 0)
+            await deps.db.query({
+              database: store.database,
+              text: `SET LOCAL statement_timeout = ${Number(timeout)}`,
+            });
+          if (!(await taken({ store, id, mark }))) return { deletedCount: 0 };
+          const { where, values } = translate(store);
+          const { rowCount } = await deps.db.query({
+            database: store.database,
+            text: `DELETE FROM ${store.table} WHERE id = (
+              SELECT id FROM ${store.table} WHERE ${where(query)}
+              ORDER BY id LIMIT 1 FOR UPDATE
+            )`,
+            values,
+          });
+          if (rowCount === 0) {
+            if (deps.conditions(query)) throw new Noop();
+            if ("headers.context" in query) {
+              const { rows } = await deps.db.query({
+                database: store.database,
+                text: `SELECT 1 FROM ${store.table} WHERE id = $1`,
+                values: [id],
+              });
+              if (rows.length > 0) throw new Noop();
+            }
+          }
+          return { deletedCount: rowCount };
+        },
+      });
+    } catch (error) {
+      if (error instanceof Noop) return { deletedCount: 0 };
+      throw error;
+    }
+  });
 
 // A replay's generation: a whole number above zero, higher than any this
 // store gave before, from a sequence beside the rows. Two asked at once get
@@ -151,7 +205,16 @@ export const generation = ({ store }) =>
 // the write may not make one. A write that waited too long is the server's
 // to retry, not the asker's mistake.
 export const write = ({ store, query, data, arrayFilters, mark }) =>
-  run(() => change({ store, query, data, arrayFilters, mark }));
+  run(() =>
+    change({
+      store,
+      query,
+      data,
+      arrayFilters,
+      mark,
+      timeoutMs: poolTimeouts.get(store.database),
+    }),
+  );
 
 // A view store server on PostgreSQL: the store made for what the view
 // declares, behind the routes every view store has (@blossm/view-store).
@@ -163,6 +226,7 @@ export default async ({
   sorts,
   connection,
   namespace,
+  prune,
   ...server
 } = {}) => {
   const declared = deps.viewIndexes({
@@ -179,6 +243,7 @@ export default async ({
       indexes: declared.indexes,
       filters: declared.filters,
       sorts: declared.sorts,
+      ...(prune !== undefined && { prune }),
     });
     return await deps.viewStore({
       ...server,
