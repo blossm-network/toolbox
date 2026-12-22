@@ -10,6 +10,7 @@ export default commandProcedure({
   mainFn: main,
   ...(config.contexts && { contexts: config.contexts }),
   ...(config.root && { requiresRoot: config.root }),
+  ...(config.streaming && { streaming: config.streaming }),
   ...(validate && { validateFn: validate }),
   ...(normalize && { normalizeFn: normalize }),
   ...(fill && { fillFn: fill }),

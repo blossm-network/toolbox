@@ -12,7 +12,14 @@ import {
   timed,
 } from "./src/response.js";
 
-const contextFor = ({ signal, timeout = 30000 } = {}) => {
+const defaultTimeout = () => {
+  const raw = process.env.BLOSSM_REQUEST_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return 30000;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 30000;
+};
+
+const contextFor = ({ signal, timeout = defaultTimeout() } = {}) => {
   const controller = new AbortController();
   return { controller, signal: signalFor(controller, signal), timeout };
 };
@@ -83,12 +90,23 @@ const get = (url, { query, ...options } = {}) =>
   });
 
 async function* records(
-  { url, query, headers, onResponseFn, decode },
+  { method = "GET", url, query, body, headers, onResponseFn, decode },
   context,
 ) {
+  const requestHeaders = new Headers(headers);
+  let requestBody;
+  if (body !== undefined) {
+    requestBody = JSON.stringify(body);
+    if (!requestHeaders.has("content-type"))
+      requestHeaders.set("content-type", "application/json");
+    if (!requestHeaders.has("accept"))
+      requestHeaders.set("accept", "text/event-stream, application/json");
+  }
   const response = await open({
-    url: deps.urlEncodeQueryData(url, query),
-    headers,
+    method,
+    url: query ? deps.urlEncodeQueryData(url, query) : url,
+    headers: requestHeaders,
+    ...(requestBody !== undefined && { body: requestBody }),
     ...context,
   });
   if (response.status >= 300) throw await failure(response, context);

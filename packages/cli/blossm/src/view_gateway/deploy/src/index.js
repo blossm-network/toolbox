@@ -47,4 +47,5 @@ export default gateway({
           location: "global",
           project: process.env.GCP_PROJECT,
         }),
+  ...(config.spec && { spec: config.spec }),
 });

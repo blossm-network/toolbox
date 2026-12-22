@@ -25,6 +25,7 @@ export default async ({
   redirect,
   services,
   secretFn,
+  spec,
 }) => {
   // Read once, before the first request. A gateway that can't name its
   // callers doesn't start: the counts kept against a caller rest on it.
@@ -59,12 +60,13 @@ export default async ({
   };
 
   let server = deps.server({
+    ...(spec && { spec }),
     prehook: (app) =>
       deps.corsMiddleware({
         app,
         allow,
         credentials: true,
-        methods: ["POST"],
+        methods: spec ? ["POST", "GET"] : ["POST"],
       }),
   });
 
@@ -83,6 +85,8 @@ export default async ({
     multipart = false,
     uploadLimits,
     local = false,
+    streaming,
+    timeout,
   } of commands) {
     // The key behind a vouch is checked for revocation with a strict route's
     // other checks, so a vouched route has to be one.
@@ -109,6 +113,7 @@ export default async ({
         (protection == "none" || protection == "context"));
     const cookieKey = key == "access" || key == "updates" ? undefined : key;
 
+    const toolName = spec?.mcp?.tools?.find((t) => t.route == name)?.name;
     server = server.post(
       served
         ? services[name]({ internalTokenFn })
@@ -121,9 +126,12 @@ export default async ({
             nodeExternalTokenFn,
             key,
             ...(redirect && { redirect }),
+            ...(streaming && { streaming }),
+            ...(timeout !== undefined && { timeout }),
           }),
       {
         path: `/${name}`,
+        ...(toolName && { mcp: { tool: toolName } }),
         preMiddleware: [
           nameCaller,
           carried

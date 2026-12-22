@@ -4,6 +4,7 @@ import rootDir from "@blossm/cli-root-dir";
 import realOverStandIn from "./real_over_stand_in.js";
 import standIn from "./stand_in.js";
 import { eventStores } from "./event_rules.js";
+import { buildGatewaySpec } from "./spec.js";
 import resolveTransientInfo, {
   examplePayloads,
 } from "./resolve_transient_info.js";
@@ -359,6 +360,9 @@ export default ({
   };
 
   delete config.testing.events;
+
+  const gatewaySpec = buildGatewaySpec({ config, workspace });
+  if (gatewaySpec) config.spec = gatewaySpec;
 
   fs.writeFileSync(newConfigPath, JSON.stringify(config));
 };

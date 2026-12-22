@@ -84,11 +84,11 @@ describe("The events a procedure runs on", () => {
     refuses({ events: ["issue"] }, "events[0] must be a map.");
     refuses(
       { events: [{ ...entry, id: "send" }] },
-      "events[0].id is not read: an entry holds domain, service, actions.",
+      "events[0].id is not read: an entry holds domain, service, actions, signal.",
     );
     refuses(
       { events: [entry, { ...entry, payload: "/delivery" }] },
-      "events[1].payload is not read: an entry holds domain, service, actions.",
+      "events[1].payload is not read: an entry holds domain, service, actions, signal.",
     );
     for (const member of ["domain", "service"])
       refuses(

@@ -242,4 +242,31 @@ export default ({ region, operationNameComponents }) => ({
       data: query,
     });
   },
+  streamPost: (fn, data = {}, { raw, onResponseFn, signal, timeout } = {}) => {
+    return common({
+      method: async (url, reqOptions) => {
+        const decoder = raw ? null : deps.jsonDecoder();
+        const response = await deps.stream(
+          url,
+          async (chunk) => {
+            if (raw) return await fn(chunk);
+            for (const value of decoder.write(chunk)) await fn(value);
+          },
+          {
+            method: "POST",
+            ...reqOptions,
+            ...(onResponseFn && { onResponseFn }),
+            ...(signal && { signal }),
+            ...(timeout !== undefined && { timeout }),
+          },
+        );
+        if (decoder) for (const value of decoder.end()) await fn(value);
+        return response;
+      },
+      dataParam: "body",
+      region,
+      operationNameComponents,
+      data,
+    });
+  },
 });

@@ -21,6 +21,7 @@
     "@blossm/event-outcome-consts": "^0.0.2",
     "@blossm/event-store-rpc": "^0.0.317",
     "@blossm/rpc-delivery-consts": "^0.0.2",
+    "@blossm/server": "^0.0.53",
     "@blossm/uuid": "^0.0.11"
   },
   "devDependencies": {

@@ -34,6 +34,13 @@ import phoneNumber from "./src/phone_number.js";
 import numeric from "./src/numeric.js";
 import imageUrl from "./src/image_url.js";
 import domain from "./src/domain.js";
+import {
+  toJsonSchema,
+  payloadToJsonSchema,
+  mongooseSchemaToJsonSchema,
+} from "./src/json_schema.js";
+
+export { toJsonSchema, payloadToJsonSchema, mongooseSchemaToJsonSchema };
 
 export default {
   string,
@@ -72,4 +79,7 @@ export default {
   numeric,
   imageUrl,
   domain,
+  toJsonSchema,
+  payloadToJsonSchema,
+  mongooseSchemaToJsonSchema,
 };

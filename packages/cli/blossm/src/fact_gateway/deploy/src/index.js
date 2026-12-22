@@ -51,4 +51,5 @@ export default gateway({
           project: process.env.GCP_PROJECT,
         }),
   ...(services && { services }),
+  ...(config.spec && { spec: config.spec }),
 });
