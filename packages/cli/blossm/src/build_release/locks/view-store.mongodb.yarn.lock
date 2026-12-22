@@ -31,13 +31,13 @@
   resolved "https://registry.yarnpkg.com/@blossm/enqueue-operation/-/enqueue-operation-0.0.12.tgz#d074e270dc5923e513b3af775cec049772ec3c0f"
   integrity sha512-Fdei28gunV+MzYXKwdDxlsA2byrhcnQNIX+DgYcp8qpK+dNsP+RgUxX1orq2LF7tpEMpJM16pda4ClMbmbhwhQ==
 
-"@blossm/error-middleware@^0.0.34":
-  version "0.0.34"
-  resolved "https://registry.yarnpkg.com/@blossm/error-middleware/-/error-middleware-0.0.34.tgz#0c68f194f89909b7251170c0a5f6afb0df041a29"
-  integrity sha512-+JnO0UUxffWv5bztNi1M7nswpgiVf8x5ebxsYBTFsistY9yQeto7Y5XxnX8ABsLEy+juJb4cEnU2sew87VI7Kw==
+"@blossm/error-middleware@^0.0.35":
+  version "0.0.35"
+  resolved "https://registry.yarnpkg.com/@blossm/error-middleware/-/error-middleware-0.0.35.tgz#b38d7c634e0e6976b9477f4e23fd3f8be79c41a0"
+  integrity sha512-Zz4ta2r5884vgsOdfZW3+KTZvgytLiw+AIuekE/gwPk7P4jpRW8jrSk4UlYtMvWaCantjnSXe7IzfCBBbpc/fQ==
   dependencies:
     "@blossm/errors" "^0.0.41"
-    "@blossm/logger" "^0.0.14"
+    "@blossm/logger" "^0.0.15"
     "@blossm/tokens-from-req" "^0.0.35"
 
 "@blossm/errors@^0.0.41":
@@ -47,13 +47,13 @@
   dependencies:
     restify-errors "^8.1.0"
 
-"@blossm/event-store-rpc@0.0.316":
-  version "0.0.316"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-rpc/-/event-store-rpc-0.0.316.tgz#2d7161b1bdcfc26e6ce40aef8fd93562132ab799"
-  integrity sha512-r3PMy1vbUBdPBSijkvDC6vZvOg5qO+qLNXd1vEOzhUZT3vUcxCa8O3bG+mU2uzaJ36ZogEQRr2lX4ziMnSMkvQ==
+"@blossm/event-store-rpc@0.0.317":
+  version "0.0.317"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-rpc/-/event-store-rpc-0.0.317.tgz#8624ef511639b4570579f830655125bfbe11ae79"
+  integrity sha512-qICIL3o/8iIcaPOWVneeBeywxOQeisZjNxKjqu4FhsrwwqQi4yIA358skrhG9Mn4lPdPxkSRXb7H8F073wiNiQ==
   dependencies:
     "@blossm/request" "^0.0.70"
-    "@blossm/rpc" "^0.0.272"
+    "@blossm/rpc" "^0.0.273"
 
 "@blossm/express-middleware@^0.0.11":
   version "0.0.11"
@@ -64,12 +64,12 @@
     body-parser "^2.4.0"
     cookie-parser "^1.4.7"
 
-"@blossm/fact-rpc@0.0.213":
-  version "0.0.213"
-  resolved "https://registry.yarnpkg.com/@blossm/fact-rpc/-/fact-rpc-0.0.213.tgz#bccf8a9828053f7a51436ff97eda24ec980b9ad4"
-  integrity sha512-xbS4ZbanJUmIHTM709wNX0mRAec/XndCsoVtua2VgDFYJNdOf7jVgavLWLsTkR+y7/VkY9bKMQ2/ZkpmLhCDTw==
+"@blossm/fact-rpc@0.0.214":
+  version "0.0.214"
+  resolved "https://registry.yarnpkg.com/@blossm/fact-rpc/-/fact-rpc-0.0.214.tgz#79f866033db306bdcf1303114207834fd459bcf4"
+  integrity sha512-W9Uoolcg7O5saCLxRMmIW4jwGoJ4AfXd0H7Nb+MYkIZvIv1X0McFuzrs8wnOPB6Ywy6/2+70RT1iGZwfIUjGzA==
   dependencies:
-    "@blossm/rpc" "^0.0.272"
+    "@blossm/rpc" "^0.0.273"
 
 "@blossm/format-mongodb-schema@^0.0.20":
   version "0.0.20"
@@ -81,44 +81,44 @@
   resolved "https://registry.yarnpkg.com/@blossm/forwarded-token/-/forwarded-token-0.0.3.tgz#c8fa911c72148c8ef0db18634b530ab12a08d76f"
   integrity sha512-vtmfqcbU9yiFWZoEe9LHSKHTKzDefsw5Zqz3On8YbiSXmYXXIs1l8FeqBZB0IExIDAt15UK9k8d8klO2U9iXtA==
 
-"@blossm/gcp-kms@^0.0.46":
-  version "0.0.46"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-kms/-/gcp-kms-0.0.46.tgz#cba3911c341a07296f4958478b3b4401146047e0"
-  integrity sha512-lLcnFa7L/FqsoktgF+H/zi6rUn7eGG0doXrgUm8laGM7k5EUhimPaNHH05n/zOnfMlFmM8lCQvupKqUzmA/v8A==
+"@blossm/gcp-kms@^0.0.47":
+  version "0.0.47"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-kms/-/gcp-kms-0.0.47.tgz#1f9204faeed2ca662d6c2472351b4204bde72798"
+  integrity sha512-eJdhodyP3LNuT2uEV02NKrxJiPKfTCwfV0f1YeZQYJr6AmrbaOwgL32tRxgOcVu1rddOQpCswjnapLEUoz/8hw==
   dependencies:
     "@google-cloud/kms" "^6.3.0"
 
-"@blossm/gcp-log-transports@^0.0.8":
-  version "0.0.8"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-log-transports/-/gcp-log-transports-0.0.8.tgz#59fcf8ec35ce76cfafccbdfc67471193e4a6dc4b"
-  integrity sha512-kcYdnYl4kdqIlpw1x5Pq5DtYs9uvF1DcFmV/xOAwD8+Y/dTgTJvDJ5KyuVq1vlHhxXqJrDZtPiwTsXyLkVcDJg==
+"@blossm/gcp-log-transports@^0.0.9":
+  version "0.0.9"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-log-transports/-/gcp-log-transports-0.0.9.tgz#7d3c04da3d1d0834b5efdea31d4f24ca1e5fb657"
+  integrity sha512-cHUBgmVZV5HJ3I4z2GWzYhFklFTAdXjyxj1+0l0YR2E8qeIGDPSEbUM6ygvGIDX2VTJtszGBIGPBkFrov28nSQ==
   dependencies:
     "@google-cloud/logging-winston" "^7.3.0"
     dotenv "^16.6.1"
     winston "^3.19.0"
 
-"@blossm/gcp-secret@0.0.68":
-  version "0.0.68"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-secret/-/gcp-secret-0.0.68.tgz#0be176281e52e35e3c12750d85c67e94cbf35b27"
-  integrity sha512-nN7lIRzCkr47uR3uh+ZCrnte5dTjtFPVSJgFgVn/JKnTaZAGfUsOgxWw9cqWr2elt4/A67GGWQm2tnjmghrcPg==
+"@blossm/gcp-secret@0.0.69":
+  version "0.0.69"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-secret/-/gcp-secret-0.0.69.tgz#ce45841a1b74a422d20aaa6ba4397e2dce268983"
+  integrity sha512-DJDlM/q+Dle4M146GHpHaqdViGzzlR/0MUeF/o+W8xd3f1sTmLv7PizPGy9IEtyEpVCYe2YEZwH9DPelbM9yFA==
   dependencies:
-    "@blossm/gcp-kms" "^0.0.46"
-    "@blossm/gcp-storage" "^0.0.18"
+    "@blossm/gcp-kms" "^0.0.47"
+    "@blossm/gcp-storage" "^0.0.19"
     "@blossm/uuid" "^0.0.11"
 
-"@blossm/gcp-storage@^0.0.18":
-  version "0.0.18"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-storage/-/gcp-storage-0.0.18.tgz#eb56c5da6b37dad70fc92dd1f4413aaa92ea539d"
-  integrity sha512-W3Ztp55VF28cLHgSk/TyZonlFHTpspRpfzONAfQLhuSdBxlERpI+4UIjkh/jyGXvVFUgeA+J+xLC+W0zV2MwGA==
+"@blossm/gcp-storage@^0.0.19":
+  version "0.0.19"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-storage/-/gcp-storage-0.0.19.tgz#2e34328b4fa940ee6ca7d5d232bd4ac7818b7a3d"
+  integrity sha512-B95+slUeQEolLT26wUd+BQgMEaxcm82i/7ymIJGF6S92XWM1XjqTVIDg/NZu4SMISFg5Rb+WPG4I7t2i5Bp/SQ==
   dependencies:
     "@google-cloud/storage" "^8.4.0"
 
-"@blossm/gcp-token@0.0.89":
-  version "0.0.89"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-token/-/gcp-token-0.0.89.tgz#a0725f71360ff62736dbcec34ab8861df3cdf33d"
-  integrity sha512-PYlfGgqcKqsd05ZJetPuutZ9jqNLmjRfLxHiZe3+TDVvhLwFDZl4OYT+EWlzKMkeO/CyHZlIkYcmpX24hSkgSg==
+"@blossm/gcp-token@0.0.90":
+  version "0.0.90"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-token/-/gcp-token-0.0.90.tgz#e81ddc606773ff73b4943c86aa8aae487a4ef035"
+  integrity sha512-j1eYEOYlZoFbNfa85kA0FqsDWO0Z45KV+yQBCKOQ8uHn1Y/ecSaMjRkrfmADb+flY3VjFB2U91+rv8yvVH4cBw==
   dependencies:
-    "@blossm/logger" "^0.0.14"
+    "@blossm/logger" "^0.0.15"
     "@blossm/request" "^0.0.70"
 
 "@blossm/hash-string@^0.0.8":
@@ -136,37 +136,37 @@
     "@json2csv/formatters" "^7.0.8"
     "@json2csv/plainjs" "^7.0.8"
 
-"@blossm/logger@^0.0.14":
-  version "0.0.14"
-  resolved "https://registry.yarnpkg.com/@blossm/logger/-/logger-0.0.14.tgz#2bf47f77fe4f51b4247fdbe4396bf11c5de5884d"
-  integrity sha512-6gNmh2jp9YE+byP4NF7ABvD1ctfrJuJMMNU2ajwlYOAs2IhyIksnlzfGW7N91JGson1arGxbPO73EO+LWNostg==
+"@blossm/logger@^0.0.15":
+  version "0.0.15"
+  resolved "https://registry.yarnpkg.com/@blossm/logger/-/logger-0.0.15.tgz#5328a2081c5155cb6a5627162706aadaa5b6e2ff"
+  integrity sha512-bxgjymytmkz7+rn5KjofPqiIY5MGsaFcTNxD2laaMpp5VGgzDhoEUjJgSLg3pD6P1MAAQwlsgDaLKQaKkmZxmQ==
   dependencies:
-    "@blossm/gcp-log-transports" "^0.0.8"
+    "@blossm/gcp-log-transports" "^0.0.9"
 
-"@blossm/mongodb-database@^0.0.135":
-  version "0.0.135"
-  resolved "https://registry.yarnpkg.com/@blossm/mongodb-database/-/mongodb-database-0.0.135.tgz#9727c92ce660b6c5e7e604b0446675ff1ac7c0d5"
-  integrity sha512-si66yWQeAa30aXBVqgP0F3R2LuAc2BF0S8OpF7AHgmfrab63omynjplmuZ1e+zVt/B6Pl9TfKfcpPopNNXm7bg==
+"@blossm/mongodb-database@^0.0.136":
+  version "0.0.136"
+  resolved "https://registry.yarnpkg.com/@blossm/mongodb-database/-/mongodb-database-0.0.136.tgz#a5fc988374f2504065d8a5dfc509c38de2621062"
+  integrity sha512-vVqvBa2/gDo9FeNnqsTycEhErACHhj4eDryI5ZUEmJfrMZx84eaic/CM6pSm4tLJrPpVmgNk/uRjGy7oueqBDQ==
   dependencies:
     "@blossm/errors" "^0.0.41"
-    "@blossm/logger" "^0.0.14"
+    "@blossm/logger" "^0.0.15"
     "@blossm/url-encode-query-data" "^0.0.11"
     mongoose "^9.12.1"
     restify-errors "^8.1.0"
 
-"@blossm/mongodb-view-store@0.0.527":
-  version "0.0.527"
-  resolved "https://registry.yarnpkg.com/@blossm/mongodb-view-store/-/mongodb-view-store-0.0.527.tgz#31f34ab20f2057c3dfc085b50cf371ce655e7fcf"
-  integrity sha512-xDhU/QSO3hqswXWSQvokAJS1Z4VJhTw/scHsVvGlnY1kj3xTaECjTT/W5KfgrnHdXb5cTt02wXy3jKk9mnJ8kw==
+"@blossm/mongodb-view-store@0.0.528":
+  version "0.0.528"
+  resolved "https://registry.yarnpkg.com/@blossm/mongodb-view-store/-/mongodb-view-store-0.0.528.tgz#a4bdb4623ae5c80a0baeba596c855b85cf79d622"
+  integrity sha512-9+cOFFBRxfyPJv46YKotlQcM+4DcKgpCGt/A2S0lvl8rJm7bw7ux+tWzuvHlPChevLVq4L1nWY+Pz2vf8MO33Q==
   dependencies:
     "@blossm/datetime" "^0.0.19"
     "@blossm/format-mongodb-schema" "^0.0.20"
-    "@blossm/logger" "^0.0.14"
-    "@blossm/mongodb-database" "^0.0.135"
+    "@blossm/logger" "^0.0.15"
+    "@blossm/mongodb-database" "^0.0.136"
     "@blossm/uuid" "^0.0.11"
     "@blossm/uuid-validator" "^0.0.4"
-    "@blossm/view-store" "^0.0.370"
-    "@blossm/view-store-mutations" "^0.0.4"
+    "@blossm/view-store" "^0.0.371"
+    "@blossm/view-store-mutations" "^0.0.5"
 
 "@blossm/network-token@^0.0.11":
   version "0.0.11"
@@ -218,15 +218,15 @@
   resolved "https://registry.yarnpkg.com/@blossm/rpc-delivery-consts/-/rpc-delivery-consts-0.0.2.tgz#27c8ec78daac5e754155b6c992200ba5d619c0e7"
   integrity sha512-KVUHse5OLRC3c6MrxrlOBN52VC6onWcU9Jc1ykhPA9r6n/D6MEDQfJRAumGLPntpgZUC95oANUr1ogIqnYZBFg==
 
-"@blossm/rpc@^0.0.272":
-  version "0.0.272"
-  resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.272.tgz#0a646ccb7ee2e251f4c4c36dc5c2e09218404795"
-  integrity sha512-4FRlJfoIlzJfciKBIGfWI/Qn7uUAjS21FRjcO9u6nBPgOLL9g0C6TECBFIJbwcywaWPXrBI8q/Duc/BdPfIcDg==
+"@blossm/rpc@^0.0.273":
+  version "0.0.273"
+  resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.273.tgz#791c6ed1a931a190390fcb90288e8453e6acf216"
+  integrity sha512-Na6/rf+EyZMnyErvrgmQ/Tadle3pqWqYvYgxcWmdcVCBirbLS8ZqBchn7pbr7iw8h06Eaqe/M5I3XELabJ2bwA==
   dependencies:
     "@blossm/enqueue-operation" "^0.0.12"
     "@blossm/errors" "^0.0.41"
     "@blossm/forwarded-token" "^0.0.3"
-    "@blossm/logger" "^0.0.14"
+    "@blossm/logger" "^0.0.15"
     "@blossm/network-token" "^0.0.11"
     "@blossm/network-url" "^0.0.8"
     "@blossm/operation-hash" "^0.0.18"
@@ -236,14 +236,14 @@
     "@blossm/request" "^0.0.70"
     "@blossm/rpc-delivery-consts" "^0.0.2"
 
-"@blossm/server@^0.0.52":
-  version "0.0.52"
-  resolved "https://registry.yarnpkg.com/@blossm/server/-/server-0.0.52.tgz#47c56fd9a62d30381a9c9bb51c5fca817cbd3230"
-  integrity sha512-KmkYyhzCfu344u87MWyN3wIyyfN6hy+sHNKWet/wTmtGNEHHtsJ30lEEaxft7wjvuRDnXQ/ToztVUMeH4YmR1Q==
+"@blossm/server@^0.0.53":
+  version "0.0.53"
+  resolved "https://registry.yarnpkg.com/@blossm/server/-/server-0.0.53.tgz#644cba78f7523a9ad7a9c3c028eaf3296b761242"
+  integrity sha512-uui8InkKdYg3WMAdXp+SzkGdZ81X1k7jFVojgmb/FDMIPMbztuENuOn5z6Gsfsg/YuYD7/fBDhBvh5Stn2/P7g==
   dependencies:
-    "@blossm/error-middleware" "^0.0.34"
+    "@blossm/error-middleware" "^0.0.35"
     "@blossm/express-middleware" "^0.0.11"
-    "@blossm/logger" "^0.0.14"
+    "@blossm/logger" "^0.0.15"
     express "^4.22.3"
     express-async-handler "^1.2.0"
     localenv "^0.2.2"
@@ -296,12 +296,12 @@
   dependencies:
     "@blossm/errors" "^0.0.41"
 
-"@blossm/view-store-delete@^0.0.81":
-  version "0.0.81"
-  resolved "https://registry.yarnpkg.com/@blossm/view-store-delete/-/view-store-delete-0.0.81.tgz#de620f9564bdee5fb419f31c60fa4c23d5d033ae"
-  integrity sha512-xD5hQ5242J0UcBBHH6bNy0zDk1dGVXQO+rmR5xLN2RQxv8nqo7TQXAGuq5XLNMQfhQtOJu8b1WDio+oXbQZstQ==
+"@blossm/view-store-delete@^0.0.82":
+  version "0.0.82"
+  resolved "https://registry.yarnpkg.com/@blossm/view-store-delete/-/view-store-delete-0.0.82.tgz#20cc7ae0a5a29104b8c7379b508219142d1d9022"
+  integrity sha512-WKKGVMwMmV8wjcWGPPEM0orwu/jI/7ItcW1FhmmGMNEj/7sflpSTWiyvCJSZKCnSUCJP7A4WJJfoNgw2HWyDew==
   dependencies:
-    "@blossm/view-store-mutations" "^0.0.4"
+    "@blossm/view-store-mutations" "^0.0.5"
 
 "@blossm/view-store-get@^0.0.197":
   version "0.0.197"
@@ -321,39 +321,39 @@
   dependencies:
     "@blossm/view-query" "^0.0.1"
 
-"@blossm/view-store-mutations@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/view-store-mutations/-/view-store-mutations-0.0.4.tgz#f1f46d32444abb173a24c8b71988a20b5e87d519"
-  integrity sha512-q7e0ULFczbu1QRplvwD3TE2RORaGBx+rzlgenumGxCHtvFO7P+u8JV8vduJIfzmC71oi+iCYBC/sdQEDYfCg2A==
+"@blossm/view-store-mutations@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/view-store-mutations/-/view-store-mutations-0.0.5.tgz#283c2feb623b24c2e764cd4e8c4fec8d9125e84e"
+  integrity sha512-rOrMXV7svrdp6KQFWmK40zRicUBiAoZS9eKIv6eyFJ/0LZNP5u2GJQ85MqyTYWyMEuO7fMR1akvGi8i93Xr2+w==
   dependencies:
     "@blossm/datetime" "^0.0.19"
     "@blossm/errors" "^0.0.41"
     "@blossm/view-query" "^0.0.1"
 
-"@blossm/view-store-put@^0.0.115":
-  version "0.0.115"
-  resolved "https://registry.yarnpkg.com/@blossm/view-store-put/-/view-store-put-0.0.115.tgz#766fb17999b7da5db1a6acbd2709db95b79d7da8"
-  integrity sha512-AgNcrzwrO+LAYYa31mwWGPGpGTOXqXRO+SODxLFEoWKlheh22AjsFePohYgR2p9vIIauYdsR5Ba8WKcxPECa2Q==
+"@blossm/view-store-put@^0.0.116":
+  version "0.0.116"
+  resolved "https://registry.yarnpkg.com/@blossm/view-store-put/-/view-store-put-0.0.116.tgz#e00847cc6525820cf08d13c063459003ae20bdd3"
+  integrity sha512-pAGy604w9X2usueULSx+tb3hdCF/cUwowWMs/TF6dSAzXeg8ccNw3gOmVWD6C3WmO6ID+sH3llNRQHuM7W2KAQ==
   dependencies:
-    "@blossm/view-store-mutations" "^0.0.4"
+    "@blossm/view-store-mutations" "^0.0.5"
 
 "@blossm/view-store-replay-generation@^0.0.1":
   version "0.0.1"
   resolved "https://registry.yarnpkg.com/@blossm/view-store-replay-generation/-/view-store-replay-generation-0.0.1.tgz#7f31c9d9282a5efd7574e901623224e64d8ffa65"
   integrity sha512-eoAEGcswyg8rtOUwre+lg8BmDQFJfQwKBMwNkv+6o9xKpFYv2x9UV4S+0bDKpau7NwA6wKgSj5iZBalMLV5c0g==
 
-"@blossm/view-store@^0.0.370":
-  version "0.0.370"
-  resolved "https://registry.yarnpkg.com/@blossm/view-store/-/view-store-0.0.370.tgz#662a0f39a86c9c6afe48dd7fd44408f9f5ca5a82"
-  integrity sha512-bWEiRHswK87aeoFTJaKBvpEmJFE9AIN+V3AOOvGhdvx4X1DvotTaYIXTrFMSggAKSQvKODUpcOqimwhPePuTdg==
+"@blossm/view-store@^0.0.371":
+  version "0.0.371"
+  resolved "https://registry.yarnpkg.com/@blossm/view-store/-/view-store-0.0.371.tgz#bb10664a4634010cc06051f5f001c56d0a084221"
+  integrity sha512-cTs9TKV3yxt/+xsFwR4BYdgx5aPlFL7Z16ZhmefBtbAPCjTDINq32BVVRtfIsI+bGrcBORV9P/Ib5QIgaeMg4A==
   dependencies:
     "@blossm/datetime" "^0.0.19"
-    "@blossm/logger" "^0.0.14"
-    "@blossm/server" "^0.0.52"
-    "@blossm/view-store-delete" "^0.0.81"
+    "@blossm/logger" "^0.0.15"
+    "@blossm/server" "^0.0.53"
+    "@blossm/view-store-delete" "^0.0.82"
     "@blossm/view-store-get" "^0.0.197"
     "@blossm/view-store-id-stream" "^0.0.8"
-    "@blossm/view-store-put" "^0.0.115"
+    "@blossm/view-store-put" "^0.0.116"
     "@blossm/view-store-replay-generation" "^0.0.1"
 
 "@colors/colors@1.6.0":
@@ -523,9 +523,9 @@
     "@streamparser/json" "^0.0.23"
 
 "@mongodb-js/saslprep@^1.5.0":
-  version "1.6.6"
-  resolved "https://registry.yarnpkg.com/@mongodb-js/saslprep/-/saslprep-1.6.6.tgz#bc7d49fb7eb07d8b9918e0de657cb7bc623fa482"
-  integrity sha512-8YBBSPM/akRk9Rw8UKWfI4v9vLsNVWq+93+Wp6eI4VW8gORXvht99dVQtAk7O5pX0YIxEMfXXi4XLIrJal7h6g==
+  version "1.6.7"
+  resolved "https://registry.yarnpkg.com/@mongodb-js/saslprep/-/saslprep-1.6.7.tgz#6bdcf7796426f945d519dd945dbaea276477dd28"
+  integrity sha512-yImKTTk4NWb4y8fUMg7tIQ6IZ3my4IFv3WatQzvW6wniBrMcD5kyfPzM8xo00aZsFYLFPTb3vLrTVKJEGf9B3w==
   dependencies:
     sparse-bitfield "^3.0.3"
 
@@ -1424,9 +1424,9 @@ he@^1.2.0:
   integrity sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==
 
 html-entities@^2.5.2:
-  version "2.6.0"
-  resolved "https://registry.yarnpkg.com/html-entities/-/html-entities-2.6.0.tgz#7c64f1ea3b36818ccae3d3fb48b6974208e984f8"
-  integrity sha512-kig+rMn/QOVRvr7c86gQ8lWXq+Hkv6CbAH1hLu+RG338StTpE8Z0b44SDVaqVu7HGKf27frdmUYEs9hTUX/cLQ==
+  version "2.6.1"
+  resolved "https://registry.yarnpkg.com/html-entities/-/html-entities-2.6.1.tgz#ea680cb5ebac98436b3f6c4ddd87fe9cfa056314"
+  integrity sha512-mmxyZh6DfbtWaS80qiA4FmM74U9SxM72m/MYy27Dz4B/VL2vQ+vIf732aolGGUAlkFlz+yG5YGueGwObLRI06w==
 
 http-errors@^2.0.1, http-errors@~2.0.0, http-errors@~2.0.1:
   version "2.0.1"
@@ -1548,9 +1548,9 @@ json-bigint@^1.0.0:
     bignumber.js "^9.0.0"
 
 jwa@^2.0.1:
-  version "2.0.1"
-  resolved "https://registry.yarnpkg.com/jwa/-/jwa-2.0.1.tgz#bf8176d1ad0cd72e0f3f58338595a13e110bc804"
-  integrity sha512-hRF04fqJIP8Abbkq5NKGN0Bbr3JxlQ+qhZufXVr0DvujKy93ZCbXZMHDL4EOtodSbCWxOqR8MS1tXA5hwqCXDg==
+  version "2.0.2"
+  resolved "https://registry.yarnpkg.com/jwa/-/jwa-2.0.2.tgz#3419745ce3e39c7c6d9653eec6c43b675e65ab42"
+  integrity sha512-mDU7wIfQ2BLa8FpQfK96Kj+yzTGklqQSVMv8lE4xxffUPtPU/IDPIAgvl+x8alQ0+/mqKmQYaQOHSB7WQO3HMg==
   dependencies:
     buffer-equal-constant-time "^1.0.1"
     ecdsa-sig-formatter "1.0.11"

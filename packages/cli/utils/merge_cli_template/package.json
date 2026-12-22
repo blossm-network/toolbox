@@ -1,6 +1,6 @@
 {
   "name": "@blossm/merge-cli-template",
-  "version": "0.0.693",
+  "version": "0.0.694",
   "description": "Merges the contents of a file with a template.",
   "main": "index.js",
   "type": "module",
@@ -18,7 +18,7 @@
     "@blossm/caller-hmac": "^0.0.1",
     "@blossm/cli-root-dir": "^0.0.19",
     "@blossm/gcp-project-contract": "^0.0.13",
-    "@blossm/node-external-token": "^0.0.214",
+    "@blossm/node-external-token": "^0.0.215",
     "@blossm/operation-hash": "^0.0.18",
     "@blossm/operation-short-name": "^0.0.2",
     "@blossm/robo-say": "^0.0.13",
@@ -29,8 +29,8 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@blossm/rpc": "^0.0.272",
-    "@blossm/view-composite-rpc": "^0.0.169",
+    "@blossm/rpc": "^0.0.273",
+    "@blossm/view-composite-rpc": "^0.0.170",
     "mocha": "^12.0.3"
   }
 }

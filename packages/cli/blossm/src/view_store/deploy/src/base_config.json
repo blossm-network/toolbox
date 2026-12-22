@@ -1,13 +1,13 @@
 {
   "dependencies": {
-    "@blossm/fact-rpc": "0.0.213",
-    "@blossm/gcp-secret": "0.0.68",
-    "@blossm/gcp-token": "0.0.89",
-    "@blossm/mongodb-view-store": "0.0.527"
+    "@blossm/fact-rpc": "0.0.214",
+    "@blossm/gcp-secret": "0.0.69",
+    "@blossm/gcp-token": "0.0.90",
+    "@blossm/mongodb-view-store": "0.0.528"
   },
   "devDependencies": {
     "@blossm/create-event": "0.0.58",
-    "@blossm/event-store-rpc": "0.0.316",
+    "@blossm/event-store-rpc": "0.0.317",
     "@blossm/request": "0.0.70",
     "@blossm/uuid": "0.0.11",
     "chai": "5.3.3",

@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store-aggregate",
   "description": "An event store server aggregate function.",
-  "version": "0.0.19",
+  "version": "0.0.20",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",

@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "@blossm/job": "0.0.72"
+    "@blossm/job": "0.0.73"
   },
   "devDependencies": {
     "@blossm/datetime": "0.0.19",

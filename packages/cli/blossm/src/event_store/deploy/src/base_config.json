@@ -1,12 +1,12 @@
 {
   "dependencies": {
-    "@blossm/event-store-rpc": "0.0.316",
-    "@blossm/gcp-kms": "0.0.46",
+    "@blossm/event-store-rpc": "0.0.317",
+    "@blossm/gcp-kms": "0.0.47",
     "@blossm/gcp-pubsub": "0.0.28",
     "@blossm/gcp-queue": "0.0.40",
-    "@blossm/gcp-secret": "0.0.68",
-    "@blossm/gcp-token": "0.0.89",
-    "@blossm/mongodb-event-store": "0.0.584"
+    "@blossm/gcp-secret": "0.0.69",
+    "@blossm/gcp-token": "0.0.90",
+    "@blossm/mongodb-event-store": "0.0.585"
   },
   "devDependencies": {
     "@blossm/cononical-string": "0.0.10",

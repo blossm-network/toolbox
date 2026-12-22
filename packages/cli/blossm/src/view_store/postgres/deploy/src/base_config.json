@@ -1,12 +1,12 @@
 {
   "dependencies": {
-    "@blossm/fact-rpc": "0.0.213",
-    "@blossm/gcp-token": "0.0.89",
-    "@blossm/postgres-view-store": "0.0.6"
+    "@blossm/fact-rpc": "0.0.214",
+    "@blossm/gcp-token": "0.0.90",
+    "@blossm/postgres-view-store": "0.0.7"
   },
   "devDependencies": {
     "@blossm/create-event": "0.0.58",
-    "@blossm/event-store-rpc": "0.0.316",
+    "@blossm/event-store-rpc": "0.0.317",
     "@blossm/request": "0.0.70",
     "@blossm/uuid": "0.0.11",
     "chai": "5.3.3",

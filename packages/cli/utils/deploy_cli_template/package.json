@@ -1,6 +1,6 @@
 {
   "name": "@blossm/deploy-cli-template",
-  "version": "0.0.730",
+  "version": "0.0.731",
   "description": "Deploys a template to cloud build.",
   "main": "index.js",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@blossm/cli-root-dir": "^0.0.19",
     "@blossm/gcp-project-contract": "^0.0.13",
-    "@blossm/merge-cli-template": "^0.0.693",
+    "@blossm/merge-cli-template": "^0.0.694",
     "@blossm/normalize-cli": "^0.0.26",
     "@blossm/robo-say": "^0.0.13",
     "@blossm/test-cli-template": "^0.0.26",

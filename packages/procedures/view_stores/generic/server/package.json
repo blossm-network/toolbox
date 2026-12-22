@@ -1,7 +1,7 @@
 {
   "name": "@blossm/view-store",
   "description": "A view store server.",
-  "version": "0.0.370",
+  "version": "0.0.371",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -16,12 +16,12 @@
   },
   "dependencies": {
     "@blossm/datetime": "^0.0.19",
-    "@blossm/logger": "^0.0.14",
-    "@blossm/server": "^0.0.52",
-    "@blossm/view-store-delete": "^0.0.81",
+    "@blossm/logger": "^0.0.15",
+    "@blossm/server": "^0.0.53",
+    "@blossm/view-store-delete": "^0.0.82",
     "@blossm/view-store-get": "^0.0.197",
     "@blossm/view-store-id-stream": "^0.0.8",
-    "@blossm/view-store-put": "^0.0.115",
+    "@blossm/view-store-put": "^0.0.116",
     "@blossm/view-store-replay-generation": "^0.0.1"
   },
   "devDependencies": {

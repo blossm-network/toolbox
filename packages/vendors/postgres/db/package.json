@@ -1,6 +1,6 @@
 {
   "name": "@blossm/postgres-database",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Read and write from a PostgreSQL database.",
   "main": "index.js",
   "type": "module",
@@ -16,7 +16,7 @@
     "test:integration": "mocha --timeout 20000 \"test/integration/*.js\""
   },
   "dependencies": {
-    "@blossm/logger": "^0.0.14",
+    "@blossm/logger": "^0.0.15",
     "pg": "^8.23.1"
   },
   "devDependencies": {
