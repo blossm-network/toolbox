@@ -48,7 +48,10 @@ describe("Event store aggregate stream", () => {
   it("ends the response without writing when a requested root does not exist", async () => {
     replace(deps, "aggregate", fake.returns(fake.resolves(undefined)));
     const res = { write: fake(), end: fake() };
-    await aggregateStream({ findOneSnapshotFn, eventStreamFn, handlers })({ query: { root: "missing" } }, res);
+    await aggregateStream({ findOneSnapshotFn, eventStreamFn, handlers })(
+      { query: { root: "missing" } },
+      res,
+    );
     expect(res.write).to.not.have.been.called;
     expect(res.end).to.have.been.calledOnce;
   });
@@ -72,7 +75,7 @@ describe("Event store aggregate stream", () => {
     const stringifyFake = fake.returns(stringifyResult);
     replace(JSON, "stringify", stringifyFake);
 
-    const parallel = "some-parallel";
+    const parallel = 4;
     const updatedOnOrAfter = "some-updated-on-or-after";
     const params = { root };
 
@@ -135,7 +138,7 @@ describe("Event store aggregate stream", () => {
     const stringifyFake = fake.returns(stringifyResult);
     replace(JSON, "stringify", stringifyFake);
 
-    const parallel = "some-parallel";
+    const parallel = 4;
     const updatedOnOrAfter = "some-updated-on-or-after";
     const params = { root };
 
@@ -228,5 +231,37 @@ describe("Event store aggregate stream", () => {
       context: aggregateContext,
     });
     expect(endFake).to.have.been.calledOnce;
+  });
+  it("clamps parallel to [1..100] and aborts cleanly on client close", async () => {
+    const EventEmitter = (await import("node:events")).EventEmitter;
+    const res = new EventEmitter();
+    res.writableEnded = false;
+    res.destroyed = false;
+    res.write = fake.returns(true);
+    res.end = fake(() => {
+      res.writableEnded = true;
+    });
+
+    let seenSignal;
+    let seenParallel;
+    const rootStreamFn = async ({ parallel, signal, fn }) => {
+      seenParallel = parallel;
+      seenSignal = signal;
+      res.emit("close");
+      await fn({ root: "should-not-run" });
+    };
+    const aggregateFake = fake();
+    replace(deps, "aggregate", fake.returns(aggregateFake));
+
+    await aggregateStream({
+      rootStreamFn,
+      findOneSnapshotFn,
+      eventStreamFn,
+      handlers,
+    })({ query: { parallel: "9999" }, params: {} }, res);
+
+    expect(seenParallel).to.equal(100);
+    expect(seenSignal.aborted).to.equal(true);
+    expect(aggregateFake).to.not.have.been.called;
   });
 });

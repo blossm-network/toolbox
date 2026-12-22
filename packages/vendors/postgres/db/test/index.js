@@ -648,4 +648,53 @@ describe("PostgreSQL database", () => {
     expect(second.query.lastCall.args).to.deep.equal(["COMMIT"]);
     expect(sleep.calledOnce).to.equal(true);
   });
+
+  it("should stop fetching and close the cursor when signal aborts", async () => {
+    const transaction = client();
+    transaction.query.onCall(2).resolves({ rows: [1, 2] });
+    transaction.query.onCall(3).resolves({ rows: [3, 4] });
+    const database = pool(transaction);
+    const controller = new AbortController();
+    const seen = [];
+    await stream({
+      database,
+      text: "SELECT 1",
+      signal: controller.signal,
+      fn: (row) => {
+        seen.push(row);
+        controller.abort();
+      },
+    });
+    expect(seen).to.deep.equal([1]);
+    expect(transaction.query.args.map(([text]) => text).slice(-2)[0]).to.match(
+      /^CLOSE /,
+    );
+    expect(transaction.query.lastCall.args).to.deep.equal(["COMMIT"]);
+  });
+
+  it("should serialize overlapping queries on a single transaction client", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const transaction = client();
+    transaction.query.callsFake(async (text) => {
+      if (text.startsWith("SELECT")) {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+      }
+      return { rows: [] };
+    });
+    const database = pool(transaction);
+    await createTransaction({
+      database,
+      fn: () =>
+        Promise.all([
+          query({ database, text: "SELECT 1" }),
+          query({ database, text: "SELECT 2" }),
+          query({ database, text: "SELECT 3" }),
+        ]),
+    });
+    expect(maxActive).to.equal(1);
+  });
 });

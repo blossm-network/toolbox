@@ -97,7 +97,7 @@ describe("Fact stream", () => {
     const claims = "some-claims";
     const token = "some-token";
     const root = "some-root";
-    const parallel = "some-parallel";
+    const parallel = 25;
     const req = {
       headers: { "blossm-token": token },
       params: {
