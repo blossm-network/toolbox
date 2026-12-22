@@ -15,6 +15,7 @@ export default async ({
   formatCsv,
   emptyFn,
   countFn,
+  findAndCountFn,
   groupsLookupFn,
   one,
   group,
@@ -30,6 +31,7 @@ export default async ({
       deps.get({
         findFn,
         countFn,
+        ...(findAndCountFn && { findAndCountFn }),
         groupsLookupFn,
         ...(queryFn && { queryFn }),
         ...(formatCsv && { formatCsv }),

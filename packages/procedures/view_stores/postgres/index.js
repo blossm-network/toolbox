@@ -115,6 +115,37 @@ export const count = ({ store, query, text }) =>
     }),
   );
 
+export const findAndCount = ({ store, query, text, sort, limit, skip }) =>
+  run(() =>
+    deps.db.createTransaction({
+      database: store.database,
+      isolation: "REPEATABLE READ",
+      fn: async () => {
+        const timeout = poolTimeouts.get(store.database);
+        if (timeout > 0) {
+          await deps.db.query({
+            database: store.database,
+            text: `SET LOCAL statement_timeout = ${Number(timeout)}`,
+          });
+        }
+        const { rows: docRows } = await deps.db.query({
+          database: store.database,
+          ...select({ store, query, text, sort, limit, skip }),
+        });
+        const { where, values } = matching({ store, query, text });
+        const { rows: countRows } = await deps.db.query({
+          database: store.database,
+          text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where}`,
+          values,
+        });
+        const total = Number(countRows[0].count);
+        if (!Number.isSafeInteger(total))
+          throw deps.internalServerError.message("This count is too large.");
+        return [docRows.map((row) => row.doc), total];
+      },
+    }),
+  );
+
 export const stream = async ({ store, query, text, sort, parallel, fn }) => {
   // What the caller's own function throws is the caller's, as thrown.
   let fault;
@@ -250,6 +281,8 @@ export default async ({
       findFn: ({ query, text, sort, limit, skip }) =>
         find({ store: views, query, text, sort, limit, skip }),
       countFn: ({ query, text }) => count({ store: views, query, text }),
+      findAndCountFn: ({ query, text, sort, limit, skip }) =>
+        findAndCount({ store: views, query, text, sort, limit, skip }),
       streamFn: ({ query, text, sort, parallel, fn }) =>
         stream({ store: views, query, text, sort, parallel, fn }),
       writeFn: ({ query, data, arrayFilters, mark }) =>

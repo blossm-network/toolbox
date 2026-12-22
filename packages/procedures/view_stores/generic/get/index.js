@@ -54,6 +54,7 @@ const parseSpecialValues = (value) => {
 export default ({
     findFn,
     countFn,
+    findAndCountFn,
     one = false,
     group,
     formatFn,
@@ -153,16 +154,24 @@ export default ({
             "skip",
           );
 
-    const [results, count] = await Promise.all([
-      findFn({
-        query,
-        limit,
-        skip,
-        ...(text && { text }),
-        ...(formattedSort && { sort: formattedSort }),
-      }),
-      ...(one || bootstrap ? [] : [countFn({ query, ...(text && { text }) })]),
-    ]);
+    const isCsv = req.query.download == "csv" && Boolean(formatCsv);
+    const findArgs = {
+      query,
+      limit,
+      skip,
+      ...(text && { text }),
+      ...(formattedSort && { sort: formattedSort }),
+    };
+    let results;
+    let count;
+    if (one || bootstrap || isCsv) {
+      results = await findFn(findArgs);
+    } else if (findAndCountFn) {
+      [results, count] = await findAndCountFn(findArgs);
+    } else {
+      results = await findFn(findArgs);
+      count = await countFn({ query, ...(text && { text }) });
+    }
 
     if (req.query.download == "csv" && formatCsv) {
       const fields = [
