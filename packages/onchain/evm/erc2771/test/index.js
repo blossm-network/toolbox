@@ -166,7 +166,6 @@ describe("V6 ERC-2771 signing", () => {
     state.nonce = BigInt("9007199254740993");
     state.domain[1] = "Reported forwarder";
     state.domain[2] = "2";
-    state.domain[4] = request.to;
     const encoded = await erc2771.signErc2771ForwardRequest({
       ...baseOptions,
       domainName: "Ignored legacy expectation",
@@ -227,6 +226,67 @@ describe("V6 ERC-2771 signing", () => {
       },
     );
     expect(rpc.callCount).to.equal(0);
+  });
+
+  it("should reject forwardRequestData.from that does not match signing account", async () => {
+    await assert.rejects(
+      erc2771.signErc2771ForwardRequest({
+        ...baseOptions,
+        forwardRequestData: { ...request, from: request.to },
+      }),
+      (error) => error.statusCode === 409,
+    );
+    expect(rpc.callCount).to.equal(0);
+  });
+
+  it("should reject a forwarder verifyingContract mismatch", async () => {
+    state.domain[4] = request.to;
+    await assert.rejects(
+      erc2771.signErc2771ForwardRequest(baseOptions),
+      (error) => error.statusCode === 500,
+    );
+  });
+
+  it("should reject deadline values outside uint48 bounds", async () => {
+    for (const badDeadline of [-1, BigInt(1) << BigInt(48), "not-a-number"]) {
+      await assert.rejects(
+        erc2771.signErc2771ForwardRequest({
+          ...baseOptions,
+          deadline: badDeadline,
+        }),
+        (error) => error.statusCode === 409,
+      );
+    }
+    expect(rpc.callCount).to.equal(0);
+  });
+
+  it("should use optional explicit top-level nonce without calling nonces()", async () => {
+    const explicitNonce = 42n;
+    const encoded = await erc2771.signErc2771ForwardRequest({
+      ...baseOptions,
+      nonce: explicitNonce,
+    });
+    const { signature, ...forwardRequest } = decodeFunctionData({
+      abi,
+      data: encoded,
+    }).args[0];
+    expect(
+      state.reads.filter((read) => read.functionName === "nonces"),
+    ).to.have.length(0);
+    expect(
+      await recoverTypedDataAddress({
+        domain: {
+          name: state.domain[1],
+          version: state.domain[2],
+          chainId: BigInt(1),
+          verifyingContract: state.domain[4],
+        },
+        types,
+        primaryType: "ForwardRequest",
+        message: { ...forwardRequest, nonce: explicitNonce },
+        signature,
+      }),
+    ).to.equal(account.address);
   });
 
   it("should reject a reported domain chain mismatch before reading the nonce", async () => {
