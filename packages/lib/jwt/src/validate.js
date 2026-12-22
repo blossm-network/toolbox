@@ -4,19 +4,77 @@ import defaultAlgorithm from "./algorithm.js";
 
 import deps from "../deps.js";
 
+const MAX_ACT_DEPTH = 4;
+
 const timeClaim = (value) => {
-  const timestamp = typeof value == "string" ? Date.parse(value) : NaN;
-  if (!Number.isFinite(timestamp))
+  if (typeof value != "number" || !Number.isSafeInteger(value))
     throw deps.invalidCredentialsError.message(
       "The token time claim is invalid.",
     );
-  return timestamp;
+  return value;
+};
+
+const matchesAudience = (claim, audience) => {
+  if (typeof audience != "string" || !audience) return false;
+  if (typeof claim == "string") return claim === audience;
+  if (
+    Array.isArray(claim) &&
+    claim.length > 0 &&
+    claim.every((entry) => typeof entry == "string" && entry.length > 0)
+  )
+    return claim.includes(audience);
+  return false;
+};
+
+const matchesIssuer = (claim, issuer) => {
+  if (typeof claim != "string" || !claim) return false;
+  if (Array.isArray(issuer)) return issuer.includes(claim);
+  return claim === issuer;
+};
+
+const isNonEmptyString = (value) => typeof value == "string" && value.length > 0;
+
+const isStringArray = (value) =>
+  Array.isArray(value) && value.length > 0 && value.every(isNonEmptyString);
+
+const isValidAct = (value, depth = 1) => {
+  if (
+    depth > MAX_ACT_DEPTH ||
+    !value ||
+    typeof value != "object" ||
+    Array.isArray(value)
+  )
+    return false;
+  if (!isNonEmptyString(value.sub) || value.sub.length > 256) return false;
+  if (value.iss !== undefined && !isNonEmptyString(value.iss)) return false;
+  if (value.act !== undefined && !isValidAct(value.act, depth + 1)) return false;
+  return true;
+};
+
+const validateDelegationClaims = (claims) => {
+  const invalid = () =>
+    deps.invalidCredentialsError.message(
+      "The token delegation claim is invalid.",
+    );
+  if (claims.act !== undefined && !isValidAct(claims.act)) throw invalid();
+  if (claims.scopes !== undefined && !isStringArray(claims.scopes))
+    throw invalid();
+  if (claims.allowedRoots !== undefined && !isStringArray(claims.allowedRoots))
+    throw invalid();
+  if (
+    claims.maxCost !== undefined &&
+    (typeof claims.maxCost != "number" ||
+      !Number.isFinite(claims.maxCost) ||
+      claims.maxCost < 0)
+  )
+    throw invalid();
 };
 
 export default async ({
   token,
   verifyFn,
   audience,
+  issuer,
   algorithm = defaultAlgorithm,
 }) => {
   const invalidFormat = () =>
@@ -49,26 +107,30 @@ export default async ({
   if (headers?.alg != algorithm)
     throw deps.invalidCredentialsError.message("The token algorithm is wrong.");
 
-  if (typeof headers.kid != "string") throw invalidFormat();
+  if (typeof headers.kid != "string" || !headers.kid) throw invalidFormat();
 
-  if (
-    typeof claims.aud != "string" ||
-    !claims.aud.split(",").includes(audience)
-  )
+  if (!matchesAudience(claims.aud, audience))
     throw deps.invalidCredentialsError.message(
       "The token is intended for a different audience.",
     );
 
-  // Throw if the token is expired or not active yet before calling verifyFn.
-  const now = Date.now();
+  if (issuer !== undefined && !matchesIssuer(claims.iss, issuer))
+    throw deps.invalidCredentialsError.message("The token issuer is invalid.");
 
-  if (timeClaim(claims.exp) <= now)
+  // Throw if the token is expired or not active yet before calling verifyFn.
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (timeClaim(claims.exp) <= nowSec)
     throw deps.invalidCredentialsError.message("The token is expired.", {
       info: { reason: "expired" },
     });
 
-  if (claims.nbf !== undefined && timeClaim(claims.nbf) > now)
+  if (claims.nbf !== undefined && timeClaim(claims.nbf) > nowSec)
     throw deps.invalidCredentialsError.message("The token isn't active yet.");
+
+  if (claims.iat !== undefined) timeClaim(claims.iat);
+
+  validateDelegationClaims(claims);
 
   const isVerified = await verifyFn({
     message: `${header}.${payload}`,

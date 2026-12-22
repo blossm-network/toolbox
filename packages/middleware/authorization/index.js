@@ -2,6 +2,86 @@ import asyncHandler from "express-async-handler";
 
 import deps from "./deps.js";
 
+const acceptedScopesFor = ({ route, permissions }) => {
+  const accepted = new Set();
+  if (route?.kind == "view") {
+    if (route.name) accepted.add(`view:${route.context || "root"}:${route.name}`);
+  } else if (route?.service && route?.domain && route?.name) {
+    accepted.add(`${route.service}:${route.domain}:${route.name}`);
+  }
+  if (Array.isArray(permissions)) {
+    for (const permission of permissions) {
+      if (permission?.service && permission?.domain && permission?.privilege) {
+        accepted.add(
+          `${permission.service}:${permission.domain}:${permission.privilege}`,
+        );
+      }
+    }
+  }
+  return accepted;
+};
+
+const enforceDelegation = ({ req, route, permissions, relevantContext }) => {
+  const claims = req.claims;
+  if (!claims) return;
+  const hasDelegation =
+    claims.act !== undefined ||
+    claims.scopes !== undefined ||
+    claims.allowedRoots !== undefined ||
+    claims.maxCost !== undefined;
+  if (!hasDelegation) return;
+
+  if (
+    claims.act !== undefined &&
+    (!Array.isArray(claims.scopes) || claims.scopes.length == 0)
+  ) {
+    throw deps.forbiddenError.message("The delegated token has no scopes.", {
+      info: { reason: "missing-scope" },
+    });
+  }
+
+  if (Array.isArray(claims.scopes) && route) {
+    const accepted = acceptedScopesFor({ route, permissions });
+    if (
+      accepted.size == 0 ||
+      !claims.scopes.some((scope) => accepted.has(scope))
+    ) {
+      throw deps.forbiddenError.message(
+        "The delegated token lacks the required scope.",
+        { info: { reason: "missing-scope" } },
+      );
+    }
+  }
+
+  if (Array.isArray(claims.allowedRoots)) {
+    const targetRoot =
+      req.body?.root ||
+      req.params?.root ||
+      req.params?.id ||
+      relevantContext?.root;
+    if (!targetRoot || !claims.allowedRoots.includes(targetRoot)) {
+      throw deps.forbiddenError.message(
+        "The delegated token is not allowed to access this root.",
+        { info: { reason: "root-not-allowed" } },
+      );
+    }
+  }
+
+  if (claims.maxCost !== undefined) {
+    const cost = req.body?.payload?.cost ?? req.body?.cost;
+    if (
+      typeof cost == "number" &&
+      Number.isFinite(cost) &&
+      cost > claims.maxCost
+    ) {
+      throw deps.forbiddenError.message(
+        "The request cost exceeds the delegated token budget.",
+        { info: { reason: "max-cost-exceeded" } },
+      );
+    }
+  }
+};
+
 export default ({
   permissionsLookupFn,
   terminatedSessionCheckFn,
@@ -14,6 +94,8 @@ export default ({
   subject,
   node,
   checks = "all",
+  route,
+  delegatedCheck = false,
 }) => {
   // A group stands behind a scene, and a scene can be of anything: a node, a
   // chat, a store. A role in some group says nothing about this route unless
@@ -57,6 +139,9 @@ export default ({
     );
 
     const runChecks = checks != "none";
+    if (runChecks && !delegatedCheck) {
+      enforceDelegation({ req, route, permissions, relevantContext });
+    }
     const vouchedExternalTokenFn = () => ({
       token: req.vouchedToken,
       type: "Bearer",

@@ -2,31 +2,51 @@ import deps from "../deps.js";
 import base64url from "base64url";
 import defaultAlgorithm from "./algorithm.js";
 
-// `expiresAt` is written as it is given, with no clock read, so the token
-// ends exactly when the caller says. It is a date string as `validate` reads
-// one.
-const expiry = ({ expiresAt, expiresIn }) => {
-  if (expiresAt === undefined)
-    return deps.stringFromDate(new Date(deps.fineTimestamp() + expiresIn));
+// `expiresAt` is an RFC 7519 integer NumericDate (Unix epoch seconds), written
+// unchanged with no clock read. `expiresIn` is milliseconds from now.
+const expiry = ({ expiresAt, expiresIn, now }) => {
+  if (expiresAt === undefined) return Math.floor((now + expiresIn) / 1000);
   if (expiresIn !== undefined)
     throw new Error("State expiresAt or expiresIn, not both.");
-  if (typeof expiresAt != "string" || !Number.isFinite(Date.parse(expiresAt)))
-    throw new Error("expiresAt must be a date string.");
+  if (typeof expiresAt != "number" || !Number.isSafeInteger(expiresAt))
+    throw new Error("expiresAt must be an integer NumericDate in seconds.");
   return expiresAt;
 };
 
+const normalizeAudience = (audience) => {
+  if (audience === undefined) return undefined;
+  if (typeof audience == "string") return audience;
+  if (
+    Array.isArray(audience) &&
+    audience.length > 0 &&
+    audience.every((entry) => typeof entry == "string" && entry.length > 0)
+  )
+    return audience.length == 1 ? audience[0] : audience;
+  throw new Error(
+    "audience must be a string or non-empty array of non-empty strings.",
+  );
+};
+
 export default async ({
-  options: { issuer, subject, audience, expiresAt, expiresIn, activeIn = 0 },
+  options: {
+    issuer,
+    subject,
+    audience,
+    expiresAt,
+    expiresIn,
+    activeIn = 0,
+    typ = "JWT",
+  },
   payload = {},
   signFn,
-  // The version of the key that signs, which the verifier then looks up.
+  // The namespaced key version that signs ("access-2"), looked up on verify.
   keyId,
   algorithm = defaultAlgorithm,
 }) => {
   const header = {
     alg: algorithm,
-    typ: "JWT",
-    kid: keyId,
+    typ,
+    ...(keyId !== undefined && { kid: keyId }),
   };
 
   const stringifiedHeader = JSON.stringify(header);
@@ -34,14 +54,15 @@ export default async ({
     Buffer.from(stringifiedHeader).toString("base64"),
   );
 
+  const now = deps.fineTimestamp();
   const stringifiedPayload = JSON.stringify({
     ...payload,
     iss: issuer,
-    aud: audience instanceof Array ? audience.join(",") : audience,
+    aud: normalizeAudience(audience),
     sub: subject,
-    exp: expiry({ expiresAt, expiresIn }),
-    nbf: deps.stringFromDate(new Date(deps.fineTimestamp() + activeIn)),
-    iat: deps.dateString(),
+    exp: expiry({ expiresAt, expiresIn, now }),
+    nbf: Math.floor((now + activeIn) / 1000),
+    iat: Math.floor(now / 1000),
     jti: deps.uuid(),
   });
 

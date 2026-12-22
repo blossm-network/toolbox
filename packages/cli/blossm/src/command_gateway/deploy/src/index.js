@@ -27,6 +27,7 @@ export default gateway({
   })),
   allow: config.allow,
   audience: process.env.NETWORK,
+  issuer: `https://f.${process.env.CORE_NETWORK || process.env.NETWORK}`,
   internalTokenFn: gcpToken,
   redirect: config.redirect || "/auth",
   nodeExternalTokenFn: nodeExternalToken,
@@ -44,11 +45,12 @@ export default gateway({
   // Reads the secret a gateway names its callers with.
   secretFn: gcpSecret.get,
   verifyFn: ({ key }) =>
-    // The public key is an access key.
+    // The JWKS endpoint serves enabled ML-DSA access keys.
     // The local dev uses the images from the core network that uses gcp keys.
     key == "access" && process.env.NODE_ENV != "local"
       ? verify({
           url: process.env.PUBLIC_KEY_URL,
+          key,
         })
       : gcpKms.verify({
           ring: "jwt",

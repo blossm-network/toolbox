@@ -43,15 +43,27 @@ const encrypt = async ({
 const FIVE_MINUTES = 5 * 60 * 1000;
 const MAX_CACHED = 100;
 
-// A token names the version that signed it, so a version is a stranger's text
-// until it reads as a number.
-const isVersion = (version) => /^[1-9]\d{0,5}$/.test(version);
+// A token names the key and version that signed it ("access-2"), so a kid is
+// untrusted text until it matches the expected key and a positive version.
+const isVersion = (version) => /^[1-9]\d{0,5}$/.test(`${version}`);
+
+const parseKeyId = (key, keyId) => {
+  if (typeof keyId != "string" || !keyId.startsWith(`${key}-`)) return;
+  const version = keyId.slice(key.length + 1);
+  return isVersion(version) ? version : undefined;
+};
+
+const parsePublicKeyVersion = (key, version) => {
+  if (typeof version == "string" && version.startsWith(`${key}-`))
+    return parseKeyId(key, version);
+  return isVersion(version) ? String(version) : undefined;
+};
 
 // "PQ_SIGN_ML_DSA_65" is "ML-DSA-65" everywhere outside KMS.
 const mlDsa = (algorithm) =>
   /^PQ_SIGN_(ML_DSA_\d+)$/.exec(`${algorithm}`)?.[1].replace(/_/g, "-");
 
-const fetchPublicKey = async ({ key, ring, location, version, project }) => {
+const fetchPublicKeyJwk = async ({ key, ring, location, version, project }) => {
   if (!isVersion(version)) return;
   let found;
   try {
@@ -74,16 +86,13 @@ const fetchPublicKey = async ({ key, ring, location, version, project }) => {
   }
   const alg = mlDsa(found.algorithm);
   if (!alg) return;
-  return deps.crypto
-    .createPublicKey({
-      format: "jwk",
-      key: {
-        kty: "AKP",
-        alg,
-        pub: Buffer.from(found.publicKey.data).toString("base64url"),
-      },
-    })
-    .export({ type: "spki", format: "pem" });
+  return {
+    kty: "AKP",
+    alg,
+    use: "sig",
+    kid: `${key}-${version}`,
+    pub: Buffer.from(found.publicKey.data).toString("base64url"),
+  };
 };
 
 // ML-DSA signs the message itself: there is no digest to make first.
@@ -149,7 +158,7 @@ const signer = async ({ key, ring, location, project }) => {
     throw new Error(`${parent} has no enabled ML-DSA version to sign with.`);
   const version = `${Math.max(...numbers)}`;
   return {
-    keyId: version,
+    keyId: `${key}-${version}`,
     signFn: (message) =>
       sign({ message, key, ring, location, version, project }),
   };
@@ -165,7 +174,7 @@ const cachePut = (map, id, entry) => {
   map.set(id, entry);
 };
 
-// Returns `{ pem, keyObject }` for an enabled ML-DSA version, or undefined.
+// Returns `{ jwk, pem, keyObject }` for an enabled ML-DSA version, or undefined.
 const resolvePublicKey = async ({ key, ring, location, version, project }) => {
   if (!isVersion(version)) return;
   const { enabled } = await listEnabledVersions({
@@ -185,20 +194,25 @@ const resolvePublicKey = async ({ key, ring, location, version, project }) => {
   const miss = negativeKeys.get(id);
   if (miss && now - miss.at < FIVE_MINUTES) return;
 
-  const pem = await fetchPublicKey({
+  const jwk = await fetchPublicKeyJwk({
     key,
     ring,
     location,
     version: versionText,
     project,
   });
-  if (!pem) {
+  if (!jwk) {
     cachePut(negativeKeys, id, { at: Date.now() });
     return;
   }
+  const keyObject = deps.crypto.createPublicKey({
+    format: "jwk",
+    key: { kty: jwk.kty, alg: jwk.alg, pub: jwk.pub },
+  });
   const entry = {
-    pem,
-    keyObject: deps.crypto.createPublicKey(pem),
+    jwk,
+    pem: keyObject.export({ type: "spki", format: "pem" }),
+    keyObject,
     at: Date.now(),
   };
   negativeKeys.delete(id);
@@ -208,22 +222,45 @@ const resolvePublicKey = async ({ key, ring, location, version, project }) => {
 
 // The PEM of an ML-DSA key version, or nothing for a version that cannot
 // vouch for anything: no such number, not enabled, or another algorithm.
-// Checked against the cached enabled version list before calling getPublicKey,
-// so unknown kids never consume getPublicKey quota or evict valid keys.
-const publicKey = async ({ key, ring, location, version, project }) =>
-  (await resolvePublicKey({ key, ring, location, version, project }))?.pem;
+// Accepts either a namespaced kid ("producer-1") or a bare positive version.
+const publicKey = async ({ key, ring, location, version, project }) => {
+  const parsed = parsePublicKeyVersion(key, version);
+  if (!parsed) return;
+  return (await resolvePublicKey({ key, ring, location, version: parsed, project }))
+    ?.pem;
+};
 
-// Verifies against the version a signature names. Any enabled version of the
-// key is trusted. `algorithm` is the one the caller accepts, such as
-// "ML-DSA-65".
+// All enabled ML-DSA versions of a key as AKP JWKs (newest version first),
+// ready to serve from `/.well-known/jwks.json`.
+const publicKeys = async ({ key, ring, location, project }) => {
+  const { enabled } = await listEnabledVersions({
+    key,
+    ring,
+    location,
+    project,
+  });
+  const versions = [...enabled].sort((a, b) => Number(b) - Number(a));
+  const resolved = await Promise.all(
+    versions.map((version) =>
+      resolvePublicKey({ key, ring, location, version, project }),
+    ),
+  );
+  return resolved.filter(Boolean).map(({ jwk }) => jwk);
+};
+
+// Verifies against the namespaced kid ("access-2") a signature names. Any
+// enabled version of the named key is trusted. `algorithm` is the one the
+// caller accepts, such as "ML-DSA-65".
 const verify =
   ({ key, ring, location, project }) =>
   async ({ message, signature, keyId, algorithm, format = "base64" }) => {
+    const version = parseKeyId(key, keyId);
+    if (!version) return false;
     const resolved = await resolvePublicKey({
       key,
       ring,
       location,
-      version: keyId,
+      version,
       project,
     });
     if (!resolved) return false;
@@ -246,6 +283,7 @@ export default {
   decrypt,
   encrypt,
   publicKey,
+  publicKeys,
   sign,
   signer,
   verify,

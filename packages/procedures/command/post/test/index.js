@@ -1356,6 +1356,7 @@ describe("Command handler post", () => {
       context,
       options,
       claims,
+      token,
       aggregateFn,
       commandFn,
       queryAggregatesFn,

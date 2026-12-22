@@ -13,6 +13,7 @@ export default async ({
   nodeExternalTokenFn,
   algorithm,
   audience,
+  issuer,
   allow,
   permissionsLookupFn,
   terminatedSessionCheckFn,
@@ -100,11 +101,13 @@ export default async ({
     // route, and a route that must know its caller is never passed on
     // unchecked.
     const carried =
-      !served &&
-      network &&
-      network != process.env.NETWORK &&
-      key != "access" &&
-      (protection == "none" || protection == "context");
+      protection == "opaque" ||
+      (!served &&
+        network &&
+        network != process.env.NETWORK &&
+        key != "access" &&
+        (protection == "none" || protection == "context"));
+    const cookieKey = key == "access" || key == "updates" ? undefined : key;
 
     server = server.post(
       served
@@ -127,9 +130,10 @@ export default async ({
             ? deps.carryToken({ cookieKey: key })
             : deps.authentication({
                 verifyFn: verifyFn({ key }),
-                cookieKey: key,
+                ...(cookieKey && { cookieKey }),
                 keyClaimsFn,
                 audience,
+                ...(issuer !== undefined && { issuer }),
                 algorithm,
                 protection,
                 allowBasic: basic,
@@ -145,6 +149,12 @@ export default async ({
                   originKeyCheckFn,
                   internalTokenFn,
                   context,
+                  route: {
+                    kind: "command",
+                    service: commandService || service,
+                    domain,
+                    name,
+                  },
                   // What the scene has to be of, where the route's command is.
                   ...(subject && {
                     subject: {

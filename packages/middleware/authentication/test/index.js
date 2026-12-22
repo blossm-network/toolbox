@@ -478,18 +478,27 @@ describe("Carrying a token on", () => {
   it("keeps the token as it came and checks nothing", async () => {
     const authenticateFake = fake();
     replace(deps, "authenticate", authenticateFake);
-    for (const [carried, token] of [
-      [{ headers: { authorization: "Bearer some-bearer" } }, "some-bearer"],
-      [{ headers: {}, cookies: { "some-key": "some-cookie" } }, "some-cookie"],
+    for (const [carried, token, tokenSource] of [
+      [
+        { headers: { authorization: "Bearer some-bearer" } },
+        "some-bearer",
+        "bearer",
+      ],
+      [
+        { headers: {}, cookies: { "some-key": "some-cookie" } },
+        "some-cookie",
+        "cookie",
+      ],
       [
         {
           headers: { authorization: "Bearer some-bearer" },
           cookies: { "some-key": "some-cookie" },
         },
         "some-bearer",
+        "bearer",
       ],
-      [{ headers: { authorization: "Basic some-basic" } }, undefined],
-      [{ headers: {} }, undefined],
+      [{ headers: { authorization: "Basic some-basic" } }, undefined, undefined],
+      [{ headers: {} }, undefined, undefined],
     ]) {
       const req = { ...carried };
       const next = fake();
@@ -497,7 +506,7 @@ describe("Carrying a token on", () => {
       expect(next).to.have.been.calledOnceWithExactly();
       expect(req).to.deep.equal({
         ...carried,
-        ...(token && { token }),
+        ...(token && { token, tokenSource }),
         tokenCookie: "some-key",
       });
     }
@@ -653,10 +662,10 @@ describe("Optional context authentication", () => {
   describe("with optional credentials", () => {
     const part = (value) =>
       Buffer.from(JSON.stringify(value)).toString("base64url");
-    const future = new Date(Date.now() + 60000).toISOString();
+    const future = Math.floor(Date.now() / 1000) + 60;
     const signed = ({ header = {}, claims = {} } = {}) =>
       [
-        part({ alg: "ML-DSA-65", kid: "1", ...header }),
+        part({ alg: "ML-DSA-65", kid: "access-1", ...header }),
         part({ aud: "here.network", exp: future, context: {}, ...claims }),
         part("signature"),
       ].join(".");
@@ -690,7 +699,17 @@ describe("Optional context authentication", () => {
     };
     const found = async () => ({
       statusCode: 200,
-      body: JSON.stringify({ key: "some-key" }),
+      body: JSON.stringify({
+        keys: [
+          {
+            kty: "AKP",
+            alg: "ML-DSA-65",
+            use: "sig",
+            kid: "access-1",
+            pub: "cHVi",
+          },
+        ],
+      }),
     });
     beforeEach(() => {
       keyRequest = found;
@@ -717,7 +736,7 @@ describe("Optional context authentication", () => {
         "expired",
         () => ({
           bearer: signed({
-            claims: { exp: new Date(Date.now() - 1000).toISOString() },
+            claims: { exp: Math.floor(Date.now() / 1000) - 10 },
           }),
         }),
       ],
@@ -731,14 +750,14 @@ describe("Optional context authentication", () => {
         () => ({ bearer: signed({ claims: { aud: undefined } }) }),
       ],
       [
-        "with an audience that is not text",
-        () => ({ bearer: signed({ claims: { aud: ["here.network"] } }) }),
+        "with an audience that is not valid",
+        () => ({ bearer: signed({ claims: { aud: [123] } }) }),
       ],
       [
         "with claims that are not an object",
         () => ({
           bearer: [
-            part({ alg: "ML-DSA-65", kid: "1" }),
+            part({ alg: "ML-DSA-65", kid: "access-1" }),
             part(null),
             "c2ln",
           ].join("."),
@@ -749,8 +768,8 @@ describe("Optional context authentication", () => {
         () => ({ bearer: signed({ claims: { exp: undefined } }) }),
       ],
       [
-        "with a start that is not a time",
-        () => ({ bearer: signed({ claims: { nbf: 1 } }) }),
+        "with a start that is not a NumericDate",
+        () => ({ bearer: signed({ claims: { nbf: "not-a-number" } }) }),
       ],
       [
         "signed by a key version that is not there",

@@ -186,6 +186,7 @@ export default ({
       ...(req.body.options && { options: req.body.options }),
       ...(req.body.claims && { claims: req.body.claims }),
       ...(req.body.context && { context: req.body.context }),
+      ...(req.body.token && { token: req.body.token }),
       ...(req.body.tx?.callerHmac !== undefined && {
         callerHmac: req.body.tx.callerHmac,
       }),

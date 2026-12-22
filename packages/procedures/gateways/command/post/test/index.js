@@ -1,7 +1,6 @@
 import * as chai from "chai";
 import sinonChai from "sinon-chai";
 import { restore, replace, fake, match, useFakeTimers } from "sinon";
-import { string as dateString } from "@blossm/datetime";
 
 import deps from "../deps.js";
 import post from "../index.js";
@@ -458,7 +457,8 @@ describe("Command gateway post", () => {
       set: setFake,
     });
     replace(deps, "command", commandFake);
-    const decodeFake = fake.returns({ claims: { exp: dateString() } });
+    const expSec = Math.floor(now.getTime() / 1000);
+    const decodeFake = fake.returns({ claims: { exp: expSec } });
     replace(deps, "decode", decodeFake);
     const reqToken = "some-req-token";
     const idempotency = "some-idempotency";
@@ -509,14 +509,14 @@ describe("Command gateway post", () => {
       httpOnly: true,
       secure: true,
       sameSite: "lax",
-      expires: new Date(dateString()),
+      expires: new Date(expSec * 1000),
     });
     expect(cookieFake).to.have.been.calledWith(token2Type, token2Value, {
       domain: token2Network,
       httpOnly: true,
       secure: true,
       sameSite: "lax",
-      expires: new Date(dateString()),
+      expires: new Date(expSec * 1000),
     });
     expect(validateFake).to.have.been.calledWith({
       ...body,
@@ -568,6 +568,73 @@ describe("Command gateway post", () => {
     expect(decodeFake.getCall(1)).to.have.been.calledWith(token2Value);
     expect(sendFake).to.have.been.calledWith({});
     expect(statusFake).to.have.been.calledWith(statusCode);
+  });
+  it("sets opaque refresh cookies with SameSite=Strict and forwards tokenSource", async () => {
+    replace(deps, "validate", fake());
+    const expiresSec = Math.floor(now.getTime() / 1000) + 90 * 24 * 3600;
+    const issueFake = fake.returns({
+      body: {
+        accessToken: "jwt-access",
+        _tokens: [
+          {
+            type: "refresh",
+            network: envNetwork,
+            value: "session-root.opaque-secret",
+            expires: expiresSec,
+          },
+        ],
+        _revoke: [{ type: "refresh", network: envNetwork }],
+      },
+      statusCode: 202,
+    });
+    replace(deps, "command", fake.returns({ set: fake.returns({ issue: issueFake }) }));
+    const decodeFake = fake();
+    replace(deps, "decode", decodeFake);
+    const cookieFake = fake();
+    const clearCookieFake = fake();
+    const sendFake = fake();
+    const res = {
+      cookie: cookieFake,
+      clearCookie: clearCookieFake,
+      status: fake.returns({ send: sendFake }),
+    };
+    const req = {
+      body,
+      params: {},
+      headers: {},
+      token: "session-root.old-secret",
+      tokenSource: "cookie",
+      callerHmac,
+    };
+    await post({
+      name: "refresh",
+      domain: "session",
+      internalTokenFn,
+      nodeExternalTokenFn: fake(),
+      key: "refresh",
+    })(req, res);
+    expect(decodeFake).to.not.have.been.called;
+    expect(issueFake.firstCall.args[1].options).to.deep.equal({
+      tokenSource: "cookie",
+    });
+    expect(cookieFake).to.have.been.calledWith(
+      "refresh",
+      "session-root.opaque-secret",
+      {
+        domain: envNetwork,
+        httpOnly: true,
+        secure: true,
+        sameSite: "strict",
+        expires: new Date(expiresSec * 1000),
+      },
+    );
+    expect(clearCookieFake).to.have.been.calledWith("refresh", {
+      domain: envNetwork,
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+    });
+    expect(sendFake).to.have.been.calledWith({ accessToken: "jwt-access" });
   });
   it("should throw correctly", async () => {
     const errorMessage = "error-message";

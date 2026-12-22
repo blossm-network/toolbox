@@ -24,9 +24,10 @@ describe("Event transaction schema", () => {
     hash: "some-hash",
   };
 
-  it("normalizes dates to ISO strings and keeps the declared shape", async () => {
+  it("normalizes path dates, keeps integer NumericDate claims and delegation claims", async () => {
     const date = new Date("2026-01-02T03:04:05.006Z");
     const iso = date.toISOString();
+    const sec = Math.floor(date.getTime() / 1000);
     assert.deepEqual(
       await normalize({
         callerHmac:
@@ -34,13 +35,22 @@ describe("Event transaction schema", () => {
         id: "some-id",
         dropped: "undeclared",
         claims: {
-          iss: "issuer",
+          iss: "https://f.some.network",
           aud: ["a", "b"],
           sub: "subject",
-          exp: date,
-          iat: date.getTime(),
-          nbf: iso,
+          exp: sec + 900,
+          iat: sec,
+          nbf: sec,
           jti: "some-jti",
+          principal: {
+            root: "p-root",
+            service: "core",
+            network: "some.network",
+          },
+          act: { sub: "agent-1", iss: "https://agents.example" },
+          scopes: ["core:account:read"],
+          allowedRoots: ["r-1"],
+          maxCost: 12.5,
           custom: { empty: {} },
         },
         path: [{ ...step, issued: date, timestamp: iso, extra: 1 }],
@@ -50,13 +60,22 @@ describe("Event transaction schema", () => {
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         id: "some-id",
         claims: {
-          iss: "issuer",
+          iss: "https://f.some.network",
           aud: ["a", "b"],
           sub: "subject",
-          exp: iso,
-          iat: iso,
-          nbf: iso,
+          exp: sec + 900,
+          iat: sec,
+          nbf: sec,
           jti: "some-jti",
+          principal: {
+            root: "p-root",
+            service: "core",
+            network: "some.network",
+          },
+          act: { sub: "agent-1", iss: "https://agents.example" },
+          scopes: ["core:account:read"],
+          allowedRoots: ["r-1"],
+          maxCost: 12.5,
           custom: { empty: {} },
         },
         path: [{ ...step, issued: iso, timestamp: iso, extra: 1 }],
@@ -94,19 +113,29 @@ describe("Event transaction schema", () => {
       });
   });
 
-  it("rejects invalid dates, audiences and incomplete path entries", async () => {
+  it("rejects invalid dates, audiences, delegation claims and incomplete path entries", async () => {
     const rejects = (tx, path) =>
       assert.rejects(normalize(tx), (error) => {
         assert(error.errors[path], `expected an error at ${path}`);
         return true;
       });
-    for (const field of ["exp", "iat", "nbf"])
+    for (const field of ["exp", "iat", "nbf"]) {
       await rejects(
-        { claims: { [field]: "not-a-date" } },
+        { claims: { [field]: "2026-01-01T00:00:00.000Z" } },
         `tx.claims.${field}`,
       );
+      await rejects({ claims: { [field]: 1700000000.5 } }, `tx.claims.${field}`);
+    }
     for (const aud of [1, ["a", 1], { a: 1 }])
       await rejects({ claims: { aud } }, "tx.claims.aud");
+    for (const act of [null, "agent", {}, { sub: "" }])
+      await rejects({ claims: { act } }, "tx.claims.act");
+    for (const scopes of [[], [1], "read"])
+      await rejects({ claims: { scopes } }, "tx.claims.scopes");
+    for (const allowedRoots of [[], [""], "root"])
+      await rejects({ claims: { allowedRoots } }, "tx.claims.allowedRoots");
+    for (const maxCost of [-1, "10", NaN])
+      await rejects({ claims: { maxCost } }, "tx.claims.maxCost");
     for (const field of ["issued", "timestamp"])
       await rejects(
         { path: [{ ...step, [field]: "not-a-date" }] },

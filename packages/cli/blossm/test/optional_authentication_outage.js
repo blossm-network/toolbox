@@ -19,12 +19,12 @@ describe("An origin key check while the core cannot verify tokens", () => {
   const part = (value) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
   const token = [
-    part({ alg: "ML-DSA-65", kid: "1" }),
+    part({ alg: "ML-DSA-65", kid: "access-1" }),
     part({
-      aud: "core.network,satellite.network",
+      aud: ["core.network", "satellite.network"],
       // Set when the file loads, long before the tests run in a full suite:
       // an hour holds on a busy machine where a minute did not.
-      exp: new Date(Date.now() + 3600000).toISOString(),
+      exp: Math.floor(Date.now() / 1000) + 3600,
       context: {
         network: "core.network",
         origin: { root: "origin-key-root" },
@@ -120,7 +120,17 @@ describe("An origin key check while the core cannot verify tokens", () => {
     assert.equal(
       await checked(async () => ({
         statusCode: 200,
-        body: JSON.stringify({ key: "some-key" }),
+        body: JSON.stringify({
+          keys: [
+            {
+              kty: "AKP",
+              alg: "ML-DSA-65",
+              use: "sig",
+              kid: "access-1",
+              pub: "cHVi",
+            },
+          ],
+        }),
       })),
       undefined,
     );

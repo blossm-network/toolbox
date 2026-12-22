@@ -67,7 +67,7 @@ describe("Transaction token claims", () => {
         ),
     });
     for (const field of ["exp", "iat", "nbf"])
-      assert.equal(typeof claims[field], "string");
+      assert.equal(typeof claims[field], "number");
     const tx = { id: "authenticated", claims, path: [] };
     const normalized = await normalizeTransaction(tx);
     assert.deepEqual(normalized, tx);

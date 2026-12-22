@@ -130,7 +130,6 @@ describe("Fact gateway", () => {
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledWith({
@@ -141,6 +140,7 @@ describe("Fact gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "fact", service, domain, name },
       permissions: privileges.map((privilege) => {
         return { service, domain, privilege };
       }),
@@ -231,7 +231,6 @@ describe("Fact gateway", () => {
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledWith({
@@ -242,6 +241,7 @@ describe("Fact gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "fact", service, domain, name },
       permissions: privileges.map((privilege) => {
         return { service, domain, privilege };
       }),
@@ -373,6 +373,7 @@ describe("Fact gateway", () => {
       revokedKeyCheckFn,
       originKeyCheckFn,
       internalTokenFn,
+      route: { kind: "fact", service: factService, domain, name },
       permissions: "none",
       context,
     });
@@ -599,14 +600,12 @@ describe("Fact gateway", () => {
       audience,
       algorithm,
       protection: "context",
-      cookieKey: "access",
     });
     expect(authenticationFake.getCall(1)).to.have.been.calledWith({
       verifyFn: verifyFnResult,
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledOnce;
@@ -618,6 +617,7 @@ describe("Fact gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "fact", service, domain, name: name3 },
       permissions: privileges.map((privilege) => {
         return { service, domain, privilege };
       }),
@@ -710,11 +710,57 @@ describe("Fact gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "fact", service: otherService, domain: otherDomain, name },
       permissions: privileges.map((privilege) => {
         return { service: otherService, domain: otherDomain, privilege };
       }),
     });
   });
+  it("mounts custom path routes without a stream endpoint and forwards delegatedCheck", async () => {
+    replace(deps, "corsMiddleware", fake());
+    const authFake = fake.returns("auth");
+    const authzFake = fake.returns("authz");
+    replace(deps, "authentication", authFake);
+    replace(deps, "authorization", authzFake);
+    const routes = [];
+    const server = {
+      get: (handler, options) => {
+        routes.push({ handler, options });
+        return server;
+      },
+      listen: fake(),
+    };
+    replace(deps, "server", fake.returns(server));
+    replace(deps, "get", fake.returns("get-handler"));
+
+    await gateway({
+      facts: [
+        { name: "jwks", path: "/.well-known/jwks.json", protection: "none" },
+        { name: "roles", privileges: "none", delegatedCheck: true },
+      ],
+      allow,
+      permissionsLookupFn,
+      terminatedSessionCheckFn,
+      deletedSceneCheckFn,
+      revokedKeyCheckFn,
+      originKeyCheckFn,
+      verifyFn: fake.returns("verify"),
+      internalTokenFn,
+      nodeExternalTokenFn,
+      algorithm,
+      audience,
+      issuer: "https://f.some.network",
+    });
+
+    expect(routes.map((r) => r.options.path)).to.deep.equal([
+      "/.well-known/jwks.json",
+      "/roles/stream/:root?",
+      "/roles/:root?",
+    ]);
+    expect(authFake.firstCall.args[0].issuer).to.equal("https://f.some.network");
+    expect(authzFake.firstCall.args[0].delegatedCheck).to.equal(true);
+  });
+
   it("should throw correctly", async () => {
     const errorMessage = "error-message";
     const serverFake = fake.throws(new Error(errorMessage));

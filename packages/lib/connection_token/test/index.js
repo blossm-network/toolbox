@@ -11,7 +11,8 @@ import { create } from "@blossm/jwt";
 const token = "some-token";
 const root = "some-credentials-root";
 const secret = "some-credentials-secret";
-const exp = "9999-01-03T00:02:12.000Z";
+const expSec = 253370937732;
+const exp = new Date(expSec * 1000).toISOString();
 const expiredExp = "2000-01-03T00:02:12.000Z";
 const network = "some-network";
 const basicToken = "some-basic-token";
@@ -56,7 +57,7 @@ describe("Connection token", () => {
       set: setFake,
     });
     replace(deps, "command", commandFake);
-    const decodeFake = fake.returns({ claims: { exp } });
+    const decodeFake = fake.returns({ claims: { exp: expSec } });
     replace(deps, "decode", decodeFake);
     const basicTokenFake = fake.returns(basicToken);
     replace(deps, "basicToken", basicTokenFake);
@@ -130,7 +131,7 @@ describe("Connection token", () => {
       set: setFake,
     });
     replace(deps, "command", commandFake);
-    const decodeFake = fake.returns({ claims: { exp } });
+    const decodeFake = fake.returns({ claims: { exp: expSec } });
     replace(deps, "decode", decodeFake);
     const basicTokenFake = fake.returns(basicToken);
     replace(deps, "basicToken", basicTokenFake);
@@ -161,7 +162,7 @@ describe("Connection token", () => {
       set: setFake,
     });
     replace(deps, "command", commandFake);
-    const decodeFake = fake.returns({ claims: { exp } });
+    const decodeFake = fake.returns({ claims: { exp: expSec } });
     replace(deps, "decode", decodeFake);
     const basicTokenFake = fake.returns(basicToken);
     replace(deps, "basicToken", basicTokenFake);
@@ -254,7 +255,7 @@ describe("Connection token cache", () => {
   const issuing = () => {
     const issue = fake.returns({ body: { token: { value: token } } });
     replace(deps, "command", () => ({ set: () => ({ issue }) }));
-    replace(deps, "decode", () => ({ claims: { exp } }));
+    replace(deps, "decode", () => ({ claims: { exp: expSec } }));
     replace(deps, "basicToken", () => basicToken);
     return issue;
   };
@@ -318,7 +319,7 @@ describe("Connection token cache", () => {
         },
       }),
     }));
-    replace(deps, "decode", () => ({ claims: { exp } }));
+    replace(deps, "decode", () => ({ claims: { exp: expSec } }));
     replace(deps, "basicToken", (credentials) => credentials);
     const target = "rekeyed.example.test";
     let keyRoot = "root-a";

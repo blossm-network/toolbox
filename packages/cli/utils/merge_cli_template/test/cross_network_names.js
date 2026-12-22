@@ -87,7 +87,7 @@ describe("Cross-network names", () => {
       assert.equal(envCoreNetwork({ env, config }), `${prefix}core.network`);
       assert.equal(
         envPublicKeyUrl({ env, config }),
-        `https://f.${prefix}core.network/public-key`,
+        `https://f.${prefix}core.network/.well-known/jwks.json`,
       );
 
       const variables = deployed({ env, config });
@@ -121,7 +121,7 @@ describe("Cross-network names", () => {
     assert.equal(routed(variables, "$core"), variables.NETWORK);
     assert.equal(
       envPublicKeyUrl({ env: "development", config }),
-      "https://f.development.some.network/public-key",
+      "https://f.development.some.network/.well-known/jwks.json",
     );
   });
 

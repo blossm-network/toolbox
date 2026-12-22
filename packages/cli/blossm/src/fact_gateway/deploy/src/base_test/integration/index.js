@@ -40,8 +40,9 @@ describe("Fact gateway integration tests", () => {
       });
       const needsToken = tokenOptions !== undefined;
       const { token } = needsToken ? await getToken(tokenOptions) : {};
+      const routePath = fact.path || `/${fact.name}`;
       parallelFns.push(async () => {
-        const response0 = await request.get(`${url}/${fact.name}`, {
+        const response0 = await request.get(`${url}${routePath}`, {
           query: {
             root,
           },
@@ -62,7 +63,7 @@ describe("Fact gateway integration tests", () => {
       if (!needsToken) continue;
 
       parallelFns.push(async () => {
-        const response1 = await request.get(`${url}/${fact.name}`, {
+        const response1 = await request.get(`${url}${routePath}`, {
           query: {
             root,
           },
@@ -72,7 +73,7 @@ describe("Fact gateway integration tests", () => {
       });
 
       parallelFns.push(async () => {
-        const response2 = await request.get(`${url}/${fact.name}`, {
+        const response2 = await request.get(`${url}${routePath}`, {
           query: {
             root,
           },

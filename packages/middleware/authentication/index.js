@@ -33,7 +33,10 @@ const carried = (req, { cookieKey }) => {
   const tokens = deps.tokensFromReq(req, { cookieKey });
   const jwt = tokens.bearer || tokens.cookie;
 
-  if (jwt) req.token = jwt;
+  if (jwt) {
+    req.token = jwt;
+    req.tokenSource = tokens.bearer ? "bearer" : "cookie";
+  }
   // The cookie this route reads its token from, for the error middleware
   // to remove if the request turns out to be unauthorized.
   if (cookieKey) req.tokenCookie = cookieKey;
@@ -58,6 +61,7 @@ export default ({
   keyClaimsFn,
   protection = "strict",
   audience,
+  issuer,
   algorithm,
   cookieKey,
   allowBasic = false,
@@ -76,6 +80,7 @@ export default ({
         verifyFn,
         keyClaimsFn,
         audience,
+        ...(issuer !== undefined && { issuer }),
         algorithm,
       });
 
@@ -109,6 +114,7 @@ export default ({
           jwt: networkToken,
           verifyFn,
           audience,
+          ...(issuer !== undefined && { issuer }),
           algorithm,
         });
         // The vouch must name a network, and the user's token the same one:
@@ -133,7 +139,15 @@ export default ({
         sub: claims.sub,
         exp: claims.exp,
         iat: claims.iat,
+        ...(claims.nbf !== undefined && { nbf: claims.nbf }),
         jti: claims.jti,
+        ...(req.context?.principal && { principal: req.context.principal }),
+        ...(claims.act !== undefined && { act: claims.act }),
+        ...(claims.scopes !== undefined && { scopes: claims.scopes }),
+        ...(claims.allowedRoots !== undefined && {
+          allowedRoots: claims.allowedRoots,
+        }),
+        ...(claims.maxCost !== undefined && { maxCost: claims.maxCost }),
       };
     } catch (err) {
       // A vouched route never runs without its checks. A route that takes

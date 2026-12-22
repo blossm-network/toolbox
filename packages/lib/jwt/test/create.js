@@ -12,12 +12,12 @@ import { create } from "../index.js";
 chai.use(sinonChai);
 chai.use(chaiDatetime);
 
-const expiresIn = 300;
-const activeIn = 10;
+const expiresIn = 300000;
+const activeIn = 10000;
 
 let clock;
 
-const now = new Date();
+const now = new Date("2026-01-01T00:00:00.000Z");
 
 describe("Create", () => {
   beforeEach(() => {
@@ -42,7 +42,7 @@ describe("Create", () => {
       activeIn,
     };
     const algorithm = "ML-DSA-65";
-    const keyId = "3";
+    const keyId = "access-3";
     const payload = {
       root,
       a: 1,
@@ -67,15 +67,16 @@ describe("Create", () => {
     const encodedHeader = base64url.fromBase64(
       Buffer.from(stringifiedHeader).toString("base64"),
     );
+    const nowSec = Math.floor(deps.fineTimestamp() / 1000);
     const stringifiedPayload = JSON.stringify({
       root,
       a: 1,
       iss: issuer,
       aud: audience,
       sub: subject,
-      exp: deps.stringFromDate(new Date(deps.fineTimestamp() + expiresIn)),
-      nbf: deps.stringFromDate(new Date(deps.fineTimestamp() + activeIn)),
-      iat: deps.dateString(),
+      exp: Math.floor((deps.fineTimestamp() + expiresIn) / 1000),
+      nbf: Math.floor((deps.fineTimestamp() + activeIn) / 1000),
+      iat: nowSec,
       jti: uuid,
     });
     const encodedPayload = base64url.fromBase64(
@@ -102,7 +103,7 @@ describe("Create", () => {
       activeIn,
     };
     const algorithm = "ML-DSA-65";
-    const keyId = "3";
+    const keyId = "access-3";
     const payload = {
       root,
       a: 1,
@@ -127,15 +128,16 @@ describe("Create", () => {
     const encodedHeader = base64url.fromBase64(
       Buffer.from(stringifiedHeader).toString("base64"),
     );
+    const nowSec = Math.floor(deps.fineTimestamp() / 1000);
     const stringifiedPayload = JSON.stringify({
       root,
       a: 1,
       iss: issuer,
-      aud: "some-audience,some-other-audience",
+      aud: ["some-audience", "some-other-audience"],
       sub: subject,
-      exp: deps.stringFromDate(new Date(deps.fineTimestamp() + expiresIn)),
-      nbf: deps.stringFromDate(new Date(deps.fineTimestamp() + activeIn)),
-      iat: deps.dateString(),
+      exp: Math.floor((deps.fineTimestamp() + expiresIn) / 1000),
+      nbf: Math.floor((deps.fineTimestamp() + activeIn) / 1000),
+      iat: nowSec,
       jti: uuid,
     });
     const encodedPayload = base64url.fromBase64(
@@ -177,15 +179,16 @@ describe("Create", () => {
     const encodedHeader = base64url.fromBase64(
       Buffer.from(stringifiedHeader).toString("base64"),
     );
+    const nowSec = Math.floor(deps.fineTimestamp() / 1000);
     const stringifiedPayload = JSON.stringify({
       root,
       a: 1,
       iss: issuer,
       aud: audience,
       sub: subject,
-      exp: deps.stringFromDate(new Date(deps.fineTimestamp() + expiresIn)),
-      nbf: deps.stringFromDate(new Date(deps.fineTimestamp())),
-      iat: deps.dateString(),
+      exp: Math.floor((deps.fineTimestamp() + expiresIn) / 1000),
+      nbf: nowSec,
+      iat: nowSec,
       jti: uuid,
     });
     const encodedPayload = base64url.fromBase64(
@@ -198,7 +201,7 @@ describe("Create", () => {
     expect(result).to.equal(`${token}.${base64url.fromBase64(signature)}`);
   });
   it("writes expiresAt as exp unchanged, however slow the signer", async () => {
-    const expiresAt = "2030-01-01T00:00:00.000Z";
+    const expiresAt = 1893456000;
     const token = await create({
       options: { issuer: "i", subject: "s", audience: "a", expiresAt },
       signFn: async () => {
@@ -211,15 +214,20 @@ describe("Create", () => {
     );
     expect(exp).to.equal(expiresAt);
   });
-  it("refuses expiresAt beside expiresIn, and one that is not a date", async () => {
+  it("refuses expiresAt beside expiresIn, and one that is not an integer NumericDate", async () => {
     const make = (options) => create({ options, signFn: fake.returns("") });
-    await assert.rejects(
-      make({ expiresAt: "2030-01-01T00:00:00.000Z", expiresIn }),
-      { message: "State expiresAt or expiresIn, not both." },
-    );
-    for (const expiresAt of ["invalid", 1900000000, null, new Date()])
+    await assert.rejects(make({ expiresAt: 1893456000, expiresIn }), {
+      message: "State expiresAt or expiresIn, not both.",
+    });
+    for (const expiresAt of [
+      "2030-01-01T00:00:00.000Z",
+      "invalid",
+      1900000000.5,
+      null,
+      new Date(),
+    ])
       await assert.rejects(make({ expiresAt }), {
-        message: "expiresAt must be a date string.",
+        message: "expiresAt must be an integer NumericDate in seconds.",
       });
   });
 });

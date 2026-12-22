@@ -397,12 +397,15 @@ describe("Postgres event store schema normalization", () => {
       callerHmac:
         "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       claims: {
-        iss: "issuer",
+        iss: "https://f.network",
         aud: ["a", "b"],
         sub: "principal",
-        exp: "2026-01-01T00:01:00.000Z",
-        iat: "2026-01-01T00:00:00.000Z",
-        nbf: "2026-01-01T00:00:00.000Z",
+        exp: 1767225660,
+        iat: 1767225600,
+        nbf: 1767225600,
+        principal: { root: "p-1", service: "core", network: "network" },
+        act: { sub: "agent-1" },
+        scopes: ["core:account:read"],
         context: { session: { root: "session" } },
       },
       path: [
@@ -426,13 +429,13 @@ describe("Postgres event store schema normalization", () => {
     assert.deepEqual(
       await normalizeTransactionFn({
         id: 123,
-        claims: { sub: "api-key", exp: "2026-01-01T00:00:00Z" },
+        claims: { sub: "api-key", exp: 1767225600 },
         path: [],
         undeclared: true,
       }),
       {
         id: "123",
-        claims: { sub: "api-key", exp: "2026-01-01T00:00:00.000Z" },
+        claims: { sub: "api-key", exp: 1767225600 },
         path: [],
       },
     );

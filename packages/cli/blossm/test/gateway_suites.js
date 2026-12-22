@@ -109,7 +109,7 @@ const suite = async (domain, { broken = false, context } = {}) => {
         if (name != "access") return { body: {} };
         const token = `fixture-${tokens.size}`;
         tokens.set(token, { context });
-        return { body: { _tokens: [{ value: token }] } };
+        return { body: { accessToken: token } };
       },
     }),
   }));

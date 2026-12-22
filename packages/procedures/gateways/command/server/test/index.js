@@ -151,7 +151,6 @@ describe("Command gateway", () => {
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
-      cookieKey: "access",
       keyClaimsFn,
       audience,
       algorithm,
@@ -167,6 +166,7 @@ describe("Command gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       node: false,
+      route: { kind: "command", service, domain, name },
       permissions: privileges.map((privilege) => {
         return { service, domain, privilege };
       }),
@@ -255,7 +255,6 @@ describe("Command gateway", () => {
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
-      cookieKey: "access",
       keyClaimsFn,
       audience,
       algorithm,
@@ -272,6 +271,7 @@ describe("Command gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       node: false,
+      route: { kind: "command", service, domain, name },
       permissions: privileges.map((privilege) => {
         return { service, domain, privilege };
       }),
@@ -381,7 +381,6 @@ describe("Command gateway", () => {
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
-      cookieKey: "access",
       keyClaimsFn,
       audience,
       algorithm,
@@ -397,6 +396,7 @@ describe("Command gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "command", service, domain, name },
       permissions: "none",
       node: true,
     });
@@ -567,7 +567,6 @@ describe("Command gateway", () => {
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
-      cookieKey: "access",
       keyClaimsFn,
       algorithm,
       audience,
@@ -576,7 +575,6 @@ describe("Command gateway", () => {
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
-      cookieKey: "access",
       keyClaimsFn,
       algorithm,
       audience,
@@ -593,6 +591,7 @@ describe("Command gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "command", service, domain, name: name2 },
       node: false,
       permissions: privileges.map((privilege) => {
         return { service, domain, privilege };
@@ -672,6 +671,7 @@ describe("Command gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "command", service: otherService, domain: otherDomain, name },
       node: false,
       permissions: privileges.map((privilege) => {
         return { service: otherService, domain: otherDomain, privilege };
@@ -937,10 +937,10 @@ describe("Command gateway", () => {
     });
     const part = (value) =>
       Buffer.from(JSON.stringify(value)).toString("base64url");
-    const future = new Date(Date.now() + 60000).toISOString();
+    const future = Math.floor(Date.now() / 1000) + 60;
     const signed = (claims) =>
       [
-        part({ alg: algorithm, kid: "1" }),
+        part({ alg: algorithm, kid: "access-1" }),
         part({ exp: future, ...claims }),
         part("signature"),
       ].join(".");
@@ -1065,7 +1065,7 @@ describe("Command gateway", () => {
           const { url, authorization, body } = sent(fetched);
           expect(url).to.equal(`https://c.challenge.core.${core}/answer`);
           expect(authorization).to.equal(`Bearer ${challenge}`);
-          expect(body).to.have.all.keys("payload", "headers", "tx");
+          expect(body).to.have.all.keys("payload", "headers", "tx", "options");
         });
     it("sends the node's own token when the request carries none", async () => {
       const verifier = fake.rejects(denied());
@@ -1232,6 +1232,33 @@ describe("Command gateway", () => {
       expect(error).to.equal(undefined);
       expect(verifier).to.have.been.calledOnce;
       expect(serving).to.have.been.calledOnce;
+    });
+    it("carries opaque tokens on protection: opaque routes without validating JWTs", async () => {
+      const carryTokenFake = fake.returns("carry-middleware");
+      replace(deps, "carryToken", carryTokenFake);
+      const authFake = fake();
+      replace(deps, "authentication", authFake);
+      const posts = [];
+      const server = {
+        post: (handler, options) => {
+          posts.push({ handler, options });
+          return server;
+        },
+        listen: fake(),
+      };
+      replace(deps, "server", fake.returns(server));
+      replace(deps, "corsMiddleware", fake());
+      replace(deps, "post", fake.returns("post-handler"));
+      await gateway({
+        secretFn,
+        commands: [{ name: "refresh", key: "refresh", protection: "opaque" }],
+        verifyFn: fake(),
+      });
+      expect(carryTokenFake).to.have.been.calledOnceWithExactly({
+        cookieKey: "refresh",
+      });
+      expect(authFake).to.not.have.been.called;
+      expect(posts[0].options.preMiddleware[1]).to.equal("carry-middleware");
     });
   });
 });

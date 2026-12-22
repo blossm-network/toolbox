@@ -33,10 +33,12 @@ describe("Authorize", () => {
     replace(deps, "validate", validateFake);
 
     const jwt = "some-jwt";
+    const issuer = "https://f.some.network";
     const result = await authenticate({
       jwt,
       verifyFn,
       audience,
+      issuer,
       algorithm,
     });
 
@@ -44,6 +46,7 @@ describe("Authorize", () => {
       token: jwt,
       verifyFn,
       audience,
+      issuer,
       algorithm,
     });
     expect(result).to.deep.equal(claims);

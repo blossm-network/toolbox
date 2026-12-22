@@ -25,6 +25,7 @@ export default gateway({
   })),
   allow: config.allow,
   audience: process.env.NETWORK,
+  issuer: `https://f.${process.env.CORE_NETWORK || process.env.NETWORK}`,
   internalTokenFn: gcpToken,
   nodeExternalTokenFn: nodeExternalToken,
   permissionsLookupFn: permissionsLookup({
@@ -41,6 +42,7 @@ export default gateway({
     key == "access" && process.env.NODE_ENV != "local"
       ? verify({
           url: process.env.PUBLIC_KEY_URL,
+          key,
         })
       : gcpKms.verify({
           ring: "jwt",
