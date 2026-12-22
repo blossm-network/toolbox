@@ -192,12 +192,21 @@ describe("Native multiple-event-store composition", () => {
       ],
     }).stream((record) => output.push(record.headers.root));
     assert.deepEqual(output.sort(), ["a", "b", "extra", "z"]);
+    const sortedCalls = rootCalls.sort((a, b) =>
+      a.domain.localeCompare(b.domain),
+    );
+    for (const call of sortedCalls) {
+      assert.ok(call.options.signal instanceof AbortSignal);
+    }
     assert.deepEqual(
-      rootCalls.sort((a, b) => a.domain.localeCompare(b.domain)),
+      sortedCalls.map(({ domain, options: { signal: _signal, ...rest } }) => ({
+        domain,
+        options: rest,
+      })),
       [
         {
           domain: "alpha",
-          options: { parallel: "1", updatedOnOrAfter: "2020-01-01" },
+          options: { parallel: 1, updatedOnOrAfter: "2020-01-01" },
         },
         { domain: "beta", options: {} },
       ],
