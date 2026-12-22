@@ -57,7 +57,34 @@ describe("HTTP dependency compatibility", function () {
         body: "{",
       });
       assert.equal(malformed.status, 400);
-      assert.equal((await fetch(origin + "/_check-in")).status, 200);
+      const checkIn = await fetch(origin + "/_check-in");
+      assert.equal(checkIn.status, 200);
+      assert.equal(checkIn.headers.get("x-powered-by"), null);
+      assert.equal(checkIn.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(checkIn.headers.get("x-frame-options"), "DENY");
+      assert.equal(checkIn.headers.get("referrer-policy"), "no-referrer");
+      const prevEnv = process.env.NODE_ENV;
+      try {
+        process.env.NODE_ENV = "local";
+        const localRes = await fetch(origin + "/_check-in");
+        assert.equal(localRes.headers.get("strict-transport-security"), null);
+        const httpsRes = await fetch(origin + "/_check-in", {
+          headers: { "x-forwarded-proto": "https" },
+        });
+        assert.equal(
+          httpsRes.headers.get("strict-transport-security"),
+          "max-age=31536000; includeSubDomains",
+        );
+        process.env.NODE_ENV = "production";
+        const prodRes = await fetch(origin + "/_check-in");
+        assert.equal(
+          prodRes.headers.get("strict-transport-security"),
+          "max-age=31536000; includeSubDomains",
+        );
+      } finally {
+        if (prevEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevEnv;
+      }
     } finally {
       listener.closeAllConnections();
       await new Promise((resolve, reject) =>

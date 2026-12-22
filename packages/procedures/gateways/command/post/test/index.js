@@ -484,9 +484,9 @@ describe("Command gateway post", () => {
       send: sendFake,
     });
     const cookieFake = fake();
-    const resSetFake = fake();
+    const resAppendFake = fake();
     const res = {
-      set: resSetFake,
+      append: resAppendFake,
       cookie: cookieFake,
       status: statusFake,
     };
@@ -499,7 +499,10 @@ describe("Command gateway post", () => {
       key,
     })(req, res);
     expect(nodeExternalTokenFnFake).to.not.have.been.called;
-    expect(resSetFake).to.have.been.calledWith("set-cookie", cookie);
+    expect(resAppendFake).to.have.been.calledOnceWithExactly(
+      "set-cookie",
+      cookie,
+    );
     expect(cookieFake).to.have.been.calledTwice;
     expect(cookieFake).to.have.been.calledWith(token1Type, token1Value, {
       domain: token1Network,
@@ -726,6 +729,57 @@ describe("Command gateway post", () => {
       ).to.equal(202);
       expect(sent().get("authorization")).to.equal("Bearer user-token");
       expect(sent().has("blossm-network-token")).to.be.false;
+    });
+    it("appends only HttpOnly, Secure cookies scoped to local NETWORK from a remote gateway", async () => {
+      replace(deps, "validate", fake());
+      const validCookie = `access=abc; Domain=${envNetwork}; HttpOnly; Secure; SameSite=Lax`;
+      const dottedCookie = `access.1=def; Domain=.${envNetwork}; HttpOnly; Secure`;
+      const hostOnlyCookie = "access=evil; HttpOnly; Secure";
+      const foreignCookie = "access=evil; Domain=evil.test; HttpOnly; Secure";
+      const insecureCookie = `access=evil; Domain=${envNetwork}; HttpOnly`;
+      const noHttpOnlyCookie = `access=evil; Domain=${envNetwork}; Secure`;
+
+      const headers = new Headers();
+      for (const c of [
+        validCookie,
+        dottedCookie,
+        hostOnlyCookie,
+        foreignCookie,
+        insecureCookie,
+        noHttpOnlyCookie,
+      ]) {
+        headers.append("set-cookie", c);
+      }
+      send = fake.resolves(
+        new Response(JSON.stringify({}), { status: 200, headers }),
+      );
+      replace(globalThis, "fetch", send);
+
+      const appendFake = fake();
+      const res = {
+        append: appendFake,
+        status: fake.returns({ send: fake() }),
+      };
+      await post({
+        name,
+        domain,
+        service: "some-service",
+        network,
+        nodeExternalTokenFn: fake.resolves({
+          token: "node-token",
+          type: "Bearer",
+        }),
+      })({ body, headers: {} }, res);
+
+      expect(appendFake).to.have.been.calledTwice;
+      expect(appendFake).to.have.been.calledWithExactly(
+        "set-cookie",
+        validCookie,
+      );
+      expect(appendFake).to.have.been.calledWithExactly(
+        "set-cookie",
+        dottedCookie,
+      );
     });
   });
 });
