@@ -16,11 +16,12 @@ export const postgresReady = {
   [postgresServiceKey]: { condition: "service_healthy" },
 };
 
-// Whether a procedure keeps its data in PostgreSQL: each kind of store is
-// selected on its own, and no other procedure keeps any.
-export const onPostgres = ({ procedure }, { eventStore, viewStore }) =>
+// Whether a procedure keeps its data in PostgreSQL or opts into a PostgreSQL
+// connection (e.g. LISTEN/NOTIFY updates bus).
+export const onPostgres = ({ procedure, postgres }, { eventStore, viewStore }) =>
+  Boolean(postgres) ||
   ({ "event-store": eventStore, "view-store": viewStore })[procedure] ==
-  "postgres";
+    "postgres";
 
 // Every store shares the fixture database under its own namespace,
 // matching the deployed layout.

@@ -1,3 +1,5 @@
+import { postgresBindings, postgresRun } from "./postgres_runtime.js";
+import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
 import yarnInstall from "./steps/yarn_install.js";
 import unitTests from "./steps/unit_tests.js";
 import baseUnitTests from "./steps/base_unit_tests.js";
@@ -22,6 +24,7 @@ import eventDelivery from "./event_delivery.js";
 
 export default ({
   cloudRun,
+  postgres,
   name,
   region,
   domain,
@@ -102,6 +105,15 @@ export default ({
             containerRegistery,
             procedure,
           }),
+          ...(postgres
+            ? postgresBindings({ postgres }).map((binding) =>
+                addIamPolicyBinding({
+                  ...binding,
+                  member: cloudRun?.serviceAccount,
+                  project,
+                }),
+              )
+            : []),
           deployRun({
             cloudRun,
             serviceName,
@@ -127,9 +139,17 @@ export default ({
               NAME: name,
               DOMAIN: domain,
               SERVICE: service,
+              ...(postgres
+                ? postgresRun({ postgres, namespace: "public" }).env
+                : {}),
               ...dependencyKeyEnvironmentVariables,
               ...envVars,
             },
+            ...(postgres && {
+              cloudSqlInstance: postgresRun({ postgres, namespace: "public" })
+                .cloudSqlInstance,
+              secrets: postgresRun({ postgres, namespace: "public" }).secrets,
+            }),
             labels: { name, domain, service },
           }),
           createQueue({

@@ -255,6 +255,7 @@ const steps = ({
     case "command":
       return command({
         cloudRun,
+        ...(postgres?.optIn && { postgres }),
         imageExtension,
         name,
         region,
@@ -456,6 +457,7 @@ const steps = ({
     case "fact-gateway":
       return factGateway({
         cloudRun,
+        ...(postgres?.optIn && { postgres }),
         imageExtension,
         publicKeyUrl,
         region,

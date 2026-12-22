@@ -108,6 +108,20 @@ const optional = (config, key, env, valid, expectation) => {
 const account = (value) =>
   typeof value == "string" && serviceAccount.test(value);
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const concurrencyLimit = (value) =>
+  Number.isSafeInteger(value) && value >= 1 && value <= 1000;
+
+export const noLegacyDnsZone = (config) => {
+  if (Object.hasOwn(config?.vendors?.cloud?.gcp ?? {}, "dnsZone"))
+    throw new Error(
+      "config.yaml vendors.cloud.gcp.dnsZone must be replaced with vendors.cloud.gcp.dnsZones.<env>.",
+    );
+};
+
+export const dnsZoneOf = ({ env, config, procedure }) => {
+  noLegacyDnsZone(config);
+  return procedure?.dnsZone || config?.vendors?.cloud?.gcp?.dnsZones?.[env];
+};
 // What Cloud Run accepts: a fraction of a CPU from 0.08, or 1, 2, 4, 6 or 8.
 const cpus = (value) =>
   typeof value == "number" &&
@@ -323,6 +337,9 @@ export const cloudRun = ({
       `vendors.cloud.gcp.minInstances.${env}`,
       "no greater than maxInstances",
     );
+  const concurrency = procedure.concurrency;
+  if (concurrency != undefined && !concurrencyLimit(concurrency))
+    fail("concurrency", "an integer between 1 and 1000", "blossm.yaml");
   return {
     serviceAccount: runtimeAccount({ env, config, procedure }),
     vpcNetwork,
@@ -342,6 +359,7 @@ export const cloudRun = ({
     ),
     maxInstances,
     minInstances,
+    ...(concurrency != undefined && { concurrency }),
     cpu: optional(
       config,
       "cpu",

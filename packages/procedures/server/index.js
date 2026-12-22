@@ -4,7 +4,14 @@ import logger from "@blossm/logger";
 import deps from "./deps.js";
 
 const SHUTDOWN_TIMEOUT_MS = 8_000;
+const drainHooks = new Set();
 const shutdownHooks = new Set();
+
+export const onDrain = (fn) => {
+  if (typeof fn !== "function") return () => {};
+  drainHooks.add(fn);
+  return () => drainHooks.delete(fn);
+};
 
 export const onShutdown = (fn) => {
   if (typeof fn !== "function") return () => {};
@@ -15,6 +22,7 @@ export const onShutdown = (fn) => {
 export default ({
   prehook,
   posthook,
+  onDrain: serverDrain,
   onShutdown: serverShutdown,
   checkIn,
 } = {}) => {
@@ -66,6 +74,19 @@ export default ({
           process.exit(1);
         }, SHUTDOWN_TIMEOUT_MS).unref();
         try {
+          const drains = [
+            ...(typeof serverDrain === "function" ? [serverDrain] : []),
+            ...drainHooks,
+          ];
+          if (drains.length) {
+            const drainResults = await Promise.allSettled(
+              drains.map((hook) => hook(signal)),
+            );
+            for (const result of drainResults) {
+              if (result.status === "rejected")
+                logger.error("Drain hook failed.", { err: result.reason });
+            }
+          }
           await new Promise((resolve) => {
             httpServer.close(() => resolve());
             httpServer.closeIdleConnections?.();

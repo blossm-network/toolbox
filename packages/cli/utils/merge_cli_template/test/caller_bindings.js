@@ -199,6 +199,7 @@ describe("Caller bindings", () => {
       invoker(serviceOf("principals", "group", "core", "fact"), runtime),
       enqueuer("event-store-core-session"),
       enqueuer("view-store-account-sessions"),
+      enqueuer("command-system-updates-push"),
       enqueuer("projection-account-sessions-play"),
       enqueuer("projection-account-sessions-replay"),
     ]);

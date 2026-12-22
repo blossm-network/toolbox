@@ -1900,7 +1900,7 @@ describe("blossm project check", () => {
         "viewStore",
       ]);
       assert.deepEqual(Object.keys(config.vendors.cloud.gcp), [
-        ...["projects", "computeUrlIds", "dnsZone", "registries"],
+        ...["projects", "computeUrlIds", "dnsZones", "registries"],
         ...["buildServiceAccounts", "ingress"],
         ...["maxInstances", "minInstances", "cpu", "secretsBuckets"],
         ...["rolesBuckets", "defaults"],
@@ -2243,12 +2243,17 @@ describe("blossm project check", () => {
     it("are refused, with nothing read, where config.yaml names no zone or a procedure declares a key that is none", async () => {
       for (const [change, message] of [
         [
-          (config) => delete config.vendors.cloud.gcp.dnsZone,
-          /^config\.yaml vendors\.cloud\.gcp\.dnsZone must name the Cloud DNS zone of development\.example\.network: /,
+          (config) => delete config.vendors.cloud.gcp.dnsZones,
+          /^config\.yaml vendors\.cloud\.gcp\.dnsZones\.development must name the Cloud DNS zone of development\.example\.network: /,
         ],
         [
-          (config) => (config.vendors.cloud.gcp.dnsZone = "Not_A_Zone"),
-          /^config\.yaml vendors\.cloud\.gcp\.dnsZone must name the Cloud DNS zone of /,
+          (config) =>
+            (config.vendors.cloud.gcp.dnsZones.development = "Not_A_Zone"),
+          /^config\.yaml vendors\.cloud\.gcp\.dnsZones\.development must name the Cloud DNS zone of /,
+        ],
+        [
+          (config) => (config.vendors.cloud.gcp.dnsZone = "legacy-zone"),
+          /^config\.yaml vendors\.cloud\.gcp\.dnsZone must be replaced with vendors\.cloud\.gcp\.dnsZones\.<env>\.$/,
         ],
         [
           (config, dir) => {
@@ -2277,7 +2282,7 @@ describe("blossm project check", () => {
       }
       // A procedure with no gateway among those it calls needs no zone.
       const cwd = workspace(
-        (config) => delete config.vendors.cloud.gcp.dnsZone,
+        (config) => delete config.vendors.cloud.gcp.dnsZones,
       );
       const { by } = await checked(`${session}/event_store`, { cwd });
       assert(!Object.keys(by).some((what) => what.startsWith("DNS zone")));

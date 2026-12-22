@@ -86,7 +86,6 @@ export default (config, { coreIsOwn = true } = {}) => {
                     domain: "updates",
                     service: "system",
                     procedure: "command",
-                    queued: false,
                   },
                   {
                     name: "principals",

@@ -125,8 +125,8 @@ describe("Generated projection helper semantics", () => {
       groups.map(({ root, service, network }) => [service, network, root]),
     );
     assert.deepStrictEqual(
-      test.notifications.map(({ principal }) => principal),
-      [{ root: "principal-of-team" }],
+      test.notifications.map(({ principals }) => principals),
+      [[{ root: "principal-of-team" }]],
     );
   });
 });

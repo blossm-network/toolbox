@@ -826,6 +826,7 @@ export const operations = {
   "gcloud compute backend-services describe": operation(["compute"], balancer),
   "gcloud compute backend-services create": operation(["compute"], balancer, [
     "--load-balancing-scheme",
+    "--timeout",
   ]),
   "gcloud compute backend-services add-backend": operation(
     ["compute"],
@@ -834,6 +835,7 @@ export const operations = {
   ),
   "gcloud compute backend-services update": operation(["compute"], balancer, [
     "--security-policy",
+    "--timeout",
   ]),
   "gcloud compute url-maps describe": operation(["compute"], balancer),
   "gcloud compute url-maps add-path-matcher": operation(["compute"], balancer, [
@@ -2688,14 +2690,14 @@ export const sharedKeys = (procedures, { reserved = [] } = {}) => {
 // The zone config.yaml names, with the domain it is of: the environment's
 // prefix and the network. Either that is not a name is refused, and a zone
 // name that is wrong is not said back.
-export const zoneOf = ({ name, domain }) => {
+export const zoneOf = ({ name, domain, env }) => {
   if (!text(domain) || !dnsName.test(domain))
     throw new Error(
       "config.yaml's network, after its environment's prefix, must be a domain name in lower case, such as example.test.",
     );
   if (!text(name) || !zoneName.test(name))
     throw new Error(
-      `config.yaml vendors.cloud.gcp.dnsZone must name the Cloud DNS zone of ${domain}: 1 to 63 lower case letters, digits and dashes, starting with a letter and ending with a letter or a digit.`,
+      `config.yaml vendors.cloud.gcp.dnsZones.${env || "<env>"} must name the Cloud DNS zone of ${domain}: 1 to 63 lower case letters, digits and dashes, starting with a letter and ending with a letter or a digit.`,
     );
   return { name, domain };
 };

@@ -15,5 +15,6 @@ export default commandProcedure({
   ...(fill && { fillFn: fill }),
   // The events this command runs on, as the build read them from `events`.
   ...(config.rules && { rules: config.rules }),
+  ...(config.testing?.store === false && { store: false }),
   ...functions,
 });

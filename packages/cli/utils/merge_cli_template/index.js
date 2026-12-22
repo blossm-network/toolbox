@@ -36,6 +36,7 @@ import {
   registry,
   buildServiceAccount,
   cloudRun,
+  dnsZoneOf,
   ownRuntimeAccounts,
   reservedVariables,
 } from "./src/deployment_config.js";
@@ -356,7 +357,7 @@ const configure = async (
       : network;
     const coreNetwork = envCoreNetwork({ env, config: blossmConfig });
 
-    const dnsZone = config.dnsZone || blossmConfig.vendors.cloud.gcp.dnsZone;
+    const dnsZone = dnsZoneOf({ env, config: blossmConfig, procedure: config });
 
     const domain = config.domain;
     const service = config.service;
@@ -464,12 +465,15 @@ const configure = async (
       eventStore,
       // Cloud connection settings are consumed only by a real deployment.
       postgres:
-        strict && store == "postgres"
-          ? postgresConnection({
-              env,
-              config: blossmConfig,
-              store: storeKey(procedure),
-            })
+        strict && (store == "postgres" || config.postgres)
+          ? {
+              ...postgresConnection({
+                env,
+                config: blossmConfig,
+                store: config.postgres || storeKey(procedure),
+              }),
+              ...(config.postgres && { optIn: true }),
+            }
           : undefined,
       // Every procedure names its own runtime identity in blossm.yaml.
       cloudRun: cloudRun({

@@ -52,9 +52,9 @@ export default ({
   const mongodbHost = "mongodb";
   const mongodbAdminDatabase = "admin";
 
-  // PostgreSQL event stores use their own fixture; Mongo serves the rest.
+  // PostgreSQL event stores and opt-in postgres procedures use their own fixture.
   const stores = [
-    { procedure, service, domain, context, name },
+    { procedure, service, domain, context, name, postgres: config.postgres },
     ...config.testing.dependencies,
   ];
   const selected = { eventStore, viewStore };
@@ -99,6 +99,7 @@ export default ({
 
   const main = mainService({
     procedure,
+    postgres: config.postgres,
     operationHash,
     port,
     mainContainerName,
@@ -141,7 +142,10 @@ export default ({
         ...main,
         // Only a main PostgreSQL store connects at startup, so it alone
         // waits for the fixture to accept connections.
-        depends_on: onPostgres({ procedure }, selected)
+        depends_on: onPostgres(
+          { procedure, postgres: config.postgres },
+          selected,
+        )
           ? {
               ...Object.fromEntries(
                 dependsOn.map((key) => [key, { condition: "service_started" }]),

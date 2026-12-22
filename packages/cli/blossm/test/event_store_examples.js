@@ -95,12 +95,11 @@ const run = async (name, { examples, handlers, schema = {}, indexes }) => {
           );
         },
         stream: async (url, fn, options) => {
-          const [first, , third] = [...roots.keys()];
+          const [first] = [...roots.keys()];
           const send = (value) => fn(Buffer.from(JSON.stringify(value)));
           if (url.endsWith("/roots")) return send({ root: first });
           if (!options) return send(aggregate(first));
-          for (const root of [first, third])
-            send({ headers: { root, lastEventNumber: 0 } });
+          send({ headers: { root: first, lastEventNumber: 0 } });
         },
       },
     },

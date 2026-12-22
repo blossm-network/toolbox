@@ -40,7 +40,7 @@ export const deadLetters = "event-dead-letters";
 
 // A Cloud Run timeout as seconds: a number, or hours, minutes and seconds
 // written as `1h`, `10m`, `600s` or together.
-const seconds = (timeout) => {
+export const seconds = (timeout) => {
   if (/^\d+$/.test(`${timeout}`)) return Number(timeout);
   const parts = /^(?=.)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(timeout);
   if (!parts) return NaN;

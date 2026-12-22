@@ -388,9 +388,128 @@ const touch = async (key, { seconds, use } = {}) => {
   summarize();
 };
 
+const publish = async (channel, message) => {
+  if (!configured || !client?.isReady) return false;
+  const text = typeof message === "string" ? message : JSON.stringify(message);
+  let timer;
+  try {
+    await Promise.race([
+      client.publish(channel, text),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(timedOut()), COMMAND_TIMEOUT_MS);
+      }),
+    ]);
+    return true;
+  } catch (error) {
+    retire(error);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const subscribe = async (channel, onMessage, { onReconnect, onError } = {}) => {
+  if (!configured) return null;
+  let stopped = false;
+  let subscriber;
+  let timer;
+  let attempts = 0;
+
+  const scheduleReconnect = () => {
+    if (stopped || timer) return;
+    const delay =
+      Math.min(RECONNECT_MS * 2 ** attempts++, RECONNECT_CAP_MS) +
+      Math.floor(Math.random() * 250);
+    timer = setTimeout(async () => {
+      timer = undefined;
+      if (stopped) return;
+      try {
+        await start(true);
+      } catch (err) {
+        onError?.(err);
+        scheduleReconnect();
+      }
+    }, delay);
+    timer.unref?.();
+  };
+
+  const start = async (isReconnect) => {
+    const next = deps.redis.createClient({
+      password: configured.password,
+      disableOfflineQueue: true,
+      socket: {
+        host: configured.host,
+        port: configured.port,
+        tls: true,
+        ca: configured.ca,
+        rejectUnauthorized: true,
+        connectTimeout: READY_TIMEOUT_MS,
+        reconnectStrategy: false,
+      },
+    });
+    let retired = false;
+    const retireSub = (err) => {
+      if (retired) return;
+      retired = true;
+      if (subscriber === next) subscriber = undefined;
+      if (err) onError?.(err);
+      try {
+        next.destroy();
+      } catch {
+        // Already closed.
+      }
+      scheduleReconnect();
+    };
+    next.on("error", retireSub);
+    next.on("end", () => retireSub());
+    await next.connect();
+    if (stopped) {
+      try {
+        next.destroy();
+      } catch {
+        // Already closed.
+      }
+      return;
+    }
+    await next.subscribe(channel, (message) => onMessage?.(message));
+    subscriber = next;
+    attempts = 0;
+    if (isReconnect) onReconnect?.();
+  };
+
+  await start(false);
+
+  return {
+    close: async () => {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      const active = subscriber;
+      subscriber = undefined;
+      if (active) {
+        try {
+          await active.unsubscribe(channel);
+        } catch {
+          // Already closed.
+        }
+        try {
+          active.destroy();
+        } catch {
+          // Already closed.
+        }
+      }
+    },
+  };
+};
+
 export default {
+  isConfigured: Boolean(configured),
   writeObject,
   readObject,
   touch,
+  publish,
+  subscribe,
   close,
 };
