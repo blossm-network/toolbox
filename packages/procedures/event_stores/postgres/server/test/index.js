@@ -81,8 +81,13 @@ describe("Postgres event store server", () => {
         { blockchainStore: "blockchain" },
       ]);
     const composition = deps.eventStore.firstCall.args[0];
-    for (const name of operationNames)
-      expect(composition[`${name}Fn`]).to.equal(name);
+    for (const name of operationNames) {
+      if (name == "clearPendingBlocks") {
+        expect(composition.clearPendingBlocksFn).to.be.a("function");
+      } else {
+        expect(composition[`${name}Fn`]).to.equal(name);
+      }
+    }
     expect(composition.createWriteTransactionFn).to.equal("READ COMMITTED");
     for (const name of [
       "handlers",

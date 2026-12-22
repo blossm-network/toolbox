@@ -52,6 +52,7 @@ describe("View store base integration tests", () => {
     if (config.testing.empty) {
       const emptyResponse = await request.get(url, {
         query: {
+          includeCount: true,
           context: {
             ...(process.env.CONTEXT && {
               [process.env.CONTEXT]: {
@@ -138,6 +139,7 @@ describe("View store base integration tests", () => {
 
     const response1 = await request.get(url, {
       query: {
+        includeCount: true,
         context: {
           ...(process.env.CONTEXT && {
             [process.env.CONTEXT]: {
@@ -210,6 +212,7 @@ describe("View store base integration tests", () => {
       // By its id, for the same reason.
       const moreResponse1 = await request.get(`${url}/${moreId}`, {
         query: {
+          includeCount: true,
           ...(example.query && { query: example.query }),
           context: {
             ...(process.env.CONTEXT && {
@@ -280,6 +283,7 @@ describe("View store base integration tests", () => {
     // order among them is asked for.
     const response3 = await request.get(`${url}/${id}`, {
       query: {
+        includeCount: true,
         context: {
           ...(process.env.CONTEXT && {
             [process.env.CONTEXT]: {
@@ -391,6 +395,7 @@ describe("View store base integration tests", () => {
       const read = async (query) => {
         const response = await request.get(url, {
           query: {
+            includeCount: true,
             context: {
               ...scoped(root),
               ...(config.group && {

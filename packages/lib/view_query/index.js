@@ -18,6 +18,8 @@ export const limits = {
   parallel: 100,
   arrayFilters: 16,
   text: 256,
+  cursor: 2048,
+  vectorDimensions: 2000,
 };
 
 export const comparisons = ["$eq", "$ne", "$gt", "$gte", "$lt", "$lte"];
@@ -303,4 +305,71 @@ export const text = (value) => {
   )
     refuse(`A search takes text of at most ${limits.text} characters.`);
   return value;
+};
+
+export const sortSignature = (sortSpec) =>
+  JSON.stringify(Object.entries(sortSpec || {}));
+
+export const encodeCursor = ({ sort: sortSpec, values = [], id }) =>
+  Buffer.from(
+    JSON.stringify({ v: 1, s: sortSignature(sortSpec), k: values, id }),
+    "utf8",
+  ).toString("base64url");
+
+export const cursor = (value) => {
+  if (value == undefined) return;
+  if (typeof value != "string" || !value.length || value.length > limits.cursor)
+    refuse("This cursor isn't valid.");
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+  } catch {
+    refuse("This cursor isn't valid.");
+  }
+  if (
+    !plain(parsed) ||
+    parsed.v !== 1 ||
+    typeof parsed.s != "string" ||
+    !Array.isArray(parsed.k) ||
+    parsed.k.length > limits.sortKeys ||
+    typeof parsed.id != "string" ||
+    !parsed.id.length ||
+    !sound(parsed.id)
+  )
+    refuse("This cursor isn't valid.");
+  return parsed;
+};
+
+export const includeCount = (value) => {
+  if (value == undefined) return false;
+  const parsed = flag(value);
+  if (typeof parsed != "boolean") refuse("includeCount takes true or false.");
+  return parsed;
+};
+
+export const vector = (value) => {
+  if (value == undefined) return;
+  let parsed = value;
+  if (typeof value == "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      refuse("This vector isn't valid.");
+    }
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length < 1 ||
+    parsed.length > limits.vectorDimensions ||
+    !parsed.every((n) => typeof n == "number" && Number.isFinite(n))
+  )
+    refuse(
+      `A vector is a list of 1 to ${limits.vectorDimensions} finite numbers.`,
+    );
+  return parsed;
+};
+
+export const vectorField = (value) => {
+  if (value == undefined) return;
+  return path(value);
 };

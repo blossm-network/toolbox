@@ -13,7 +13,20 @@ export default ({
       currentToken,
       token: { internalFn: internalTokenFn, externalFn: externalTokenFn } = {},
     } = {}) =>
-    ({ query, sort, download, text, id, skip, limit, bootstrap } = {}) =>
+    ({
+      query,
+      sort,
+      download,
+      text,
+      vector,
+      vectorField,
+      cursor,
+      includeCount,
+      id,
+      skip,
+      limit,
+      bootstrap,
+    } = {}) =>
       deps
         .rpc({
           region,
@@ -26,6 +39,10 @@ export default ({
         .get({
           ...(query && { query }),
           ...(text && { text }),
+          ...(vector && { vector }),
+          ...(vectorField && { vectorField }),
+          ...(cursor && { cursor }),
+          ...(includeCount != undefined && { includeCount }),
           ...(skip && { skip }),
           ...(limit && { limit }),
           ...(bootstrap && { bootstrap }),

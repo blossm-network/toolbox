@@ -16,6 +16,8 @@ export default ({
     findOneSnapshotFn,
     eventStreamFn,
     handlers,
+    upcasters,
+    schemaVersion,
     createReadTransactionFn,
   }) =>
   async (queryPairs) => {
@@ -41,6 +43,8 @@ export default ({
       findOneSnapshotFn,
       eventStreamFn,
       handlers,
+      ...(upcasters && { upcasters }),
+      ...(schemaVersion != null && { schemaVersion }),
     });
     const collect = async (transaction) => {
       const candidateRoots = new Set();

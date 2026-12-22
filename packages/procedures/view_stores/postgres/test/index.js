@@ -368,7 +368,7 @@ describe("PostgreSQL view store writes", () => {
     ]);
     assert.match(
       statements.texts[1],
-      /WHERE NOT kept\.marks \? \$2\s+OR \(\s*\(kept\.marks -> \$2 ->> 0\)::numeric,\s*\(kept\.marks -> \$2 ->> 1\)::numeric\s*\) < \(\$3::numeric, \$4::numeric\)/,
+      /ON CONFLICT \(view_id, root_key\) DO UPDATE[\s\S]+WHERE \(kept\.number, kept\.generation\) < \(EXCLUDED\.number, EXCLUDED\.generation\)/,
     );
     assert.equal(statements[3][0], "SELECT doc");
     assert.deepEqual(statements[4], [
@@ -390,21 +390,25 @@ describe("PostgreSQL view store writes", () => {
     assert.equal(statements.length, 3);
     assert.equal(statements[2][0], "INSERT INTO");
   });
-  it("removes in one transaction, the mark taken before the row, and removes nothing for a mark the row does not take", async () => {
+  it("removes in one transaction, locking the id and taking the mark before the row, and removes nothing for a stale mark", async () => {
     const query = { "headers.id": "some-id", "body.name": "ada" };
     let statements = holding(row());
     assert.deepEqual(await remove({ store, query, mark }), { deletedCount: 1 });
     assert.equal(statements[0], "READ COMMITTED");
     assert.deepEqual(statements[1], [
+      "SELECT pg_advisory_xact_lock(hashtextextended($1,",
+      ['"s".views:some-id'],
+    ]);
+    assert.deepEqual(statements[2], [
       "INSERT INTO",
       ["some-id", "some-key", 6, 2],
     ]);
-    assert.equal(statements[2][0], "DELETE FROM");
-    assert.equal(statements.length, 3);
+    assert.equal(statements[3][0], "DELETE FROM");
+    assert.equal(statements.length, 4);
 
     statements = holding(row(), { stale: true });
     assert.deepEqual(await remove({ store, query, mark }), { deletedCount: 0 });
-    assert.equal(statements.length, 2);
+    assert.equal(statements.length, 3);
   });
   it("gives a replay the sequence's next number, as a number", async () => {
     let asked;
@@ -1130,5 +1134,44 @@ describe("PostgreSQL view store unique indexes", () => {
       ],
     ])
       assert.throws(() => made(indexes), TypeError);
+  });
+});
+
+describe("PostgreSQL view store vectors and keyset cursors", () => {
+  it("extracts vector schema columns and validates dimensions and metrics", () => {
+    const vecSchema = typed({
+      name: String,
+      embedding: { type: "vector", dimensions: 3, metric: "cosine" },
+    });
+    assert.equal(vecSchema.vectors.length, 1);
+    const [col] = vecSchema.vectors;
+    assert.equal(col.path, "body.embedding");
+    assert.equal(col.dimensions, 3);
+    assert.equal(col.metric, "cosine");
+    assert.equal(col.operator, "<=>");
+    assert.equal(col.opClass, "vector_cosine_ops");
+
+    assert.throws(
+      () => typed({ embedding: { type: "vector", dimensions: 0 } }),
+      TypeError,
+    );
+    assert.throws(
+      () =>
+        typed({
+          embedding: { type: "vector", dimensions: 3, metric: "invalid" },
+        }),
+      TypeError,
+    );
+  });
+
+  it("translates keyset cursor predicates for mixed ASC/DESC sorts", () => {
+    const tr = translate({ schema });
+    const clause = tr.afterCursor({
+      sort: { "body.count": -1, "body.name": 1 },
+      cursor: { s: "", k: [42, "ada"], id: "row-1" },
+    });
+    assert.ok(clause.includes("doc #>"));
+    assert.ok(clause.includes("id >"));
+    assert.ok(tr.values.includes("row-1"));
   });
 });

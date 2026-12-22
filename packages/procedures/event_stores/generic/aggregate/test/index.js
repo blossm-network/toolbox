@@ -125,8 +125,8 @@ describe("Mongodb event store aggregate", () => {
         "headers.root": root,
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -213,8 +213,8 @@ describe("Mongodb event store aggregate", () => {
         "headers.root": root,
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -331,8 +331,8 @@ describe("Mongodb event store aggregate", () => {
         "headers.root": root,
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -407,7 +407,7 @@ describe("Mongodb event store aggregate", () => {
       query: {
         "headers.root": root,
         "headers.number": { $gt: 6 },
-        "headers.created": { $lte: timestamp },
+        "headers.committed": { $lte: timestamp },
       },
       sort: {
         "headers.number": 1,
@@ -418,11 +418,11 @@ describe("Mongodb event store aggregate", () => {
     expect(findOneSnapshotFnFake).to.have.been.calledWith({
       query: {
         "headers.root": root,
-        "headers.created": { $lte: timestamp },
+        "headers.committed": { $lte: timestamp },
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -504,8 +504,8 @@ describe("Mongodb event store aggregate", () => {
         "headers.root": root,
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -560,8 +560,8 @@ describe("Mongodb event store aggregate", () => {
         "headers.root": root,
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -618,8 +618,8 @@ describe("Mongodb event store aggregate", () => {
         "headers.root": root,
       },
       sort: {
-        "headers.number": -1,
-        "headers.created": -1,
+        "headers.lastEventNumber": -1,
+        "headers.committed": -1,
       },
       select: {
         events: 0,
@@ -832,5 +832,48 @@ describe("Mongodb event store aggregate", () => {
       expect(result.state).to.equal(initial);
       expect(result.headers.lastEventNumber).to.equal(1);
     }
+  });
+
+  it("applies event upcasters before handlers and ignores snapshots with stale schemaVersion", async () => {
+    const seenPayloads = [];
+    const result = await aggregate({
+      schemaVersion: 2,
+      upcasters: {
+        create: (payload) => ({ ...payload, migrated: true }),
+      },
+      findOneSnapshotFn: async () => ({
+        hash: "old-snap",
+        headers: {
+          root: "root",
+          nonce: "root_0",
+          number: 0,
+          lastEventNumber: 0,
+          schemaVersion: 1,
+          created: "2026-12-20",
+        },
+        state: { stale: true },
+        context: {},
+        groups: [],
+        txIds: [],
+      }),
+      eventStreamFn: async ({ fn }) => {
+        await fn({
+          headers: { action: "create", number: 0, created: "2026-12-20" },
+          payload: { name: "ada" },
+          context: {},
+          tx: {},
+        });
+      },
+      handlers: {
+        create: (_prev, payload) => {
+          seenPayloads.push(payload);
+          return payload;
+        },
+      },
+    })("root");
+
+    expect(seenPayloads).to.deep.equal([{ name: "ada", migrated: true }]);
+    expect(result.state).to.deep.equal({ name: "ada", migrated: true });
+    expect(result.headers.lastEventNumber).to.equal(0);
   });
 });

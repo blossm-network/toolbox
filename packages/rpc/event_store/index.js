@@ -133,13 +133,18 @@ export default ({
       claims,
       token: { internalFn: internalTokenFn, externalFn: externalTokenFn } = {},
     } = {}) =>
-    (fn, { parallel } = {}) =>
+    (fn, { parallel, after, limit, order } = {}) =>
       deps
         .rpc({
           region,
           operationNameComponents: [domain, service, "event-store"],
         })
-        .stream(fn, { ...(parallel && { parallel }) })
+        .stream(fn, {
+          ...(parallel && { parallel }),
+          ...(after != undefined && { after }),
+          ...(limit != undefined && { limit }),
+          ...(order && { order }),
+        })
         .in({
           ...(context && { context }),
         })

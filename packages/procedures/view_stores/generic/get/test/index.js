@@ -161,9 +161,9 @@ describe("View store get", () => {
     const findFn = fake.resolves([]);
     const countFn = fake.resolves(0);
     for (const [pagination, limit, skip] of [
-      [{}, 50, 0],
-      [{ limit: "1", skip: "0" }, 1, 0],
-      [{ limit: 10000, skip: 9007199254740991 }, 10000, 9007199254740991],
+      [{}, 51, 0],
+      [{ limit: "1", skip: "0" }, 2, 0],
+      [{ limit: 10000, skip: 9007199254740991 }, 10001, 9007199254740991],
     ]) {
       await get({ findFn, countFn })(
         { query: { context, ...pagination }, params: {} },
@@ -185,7 +185,7 @@ describe("View store get", () => {
     const formattedResults = [];
 
     const formatFake = stub();
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 51; i++) {
       results.push({
         body: obj,
         headers: { id, created, modified, context: foundContext },
@@ -195,9 +195,11 @@ describe("View store get", () => {
           "amother-service": { "another-domain": [txId2] },
         },
       });
-      const formattedResult = { i: "something" };
-      formattedResults.push(formattedResult);
-      formatFake.onCall(i).returns(formattedResult);
+      if (i < 50) {
+        const formattedResult = { i: "something" };
+        formattedResults.push(formattedResult);
+        formatFake.onCall(i).returns(formattedResult);
+      }
     }
     const findFake = fake.returns(results);
     const countFake = fake.returns(200);
@@ -217,6 +219,7 @@ describe("View store get", () => {
         sort,
         context,
         query,
+        includeCount: "true",
       },
       params: {
         id,
@@ -232,7 +235,7 @@ describe("View store get", () => {
       res,
     );
     expect(findFake).to.have.been.calledWith({
-      limit: 50,
+      limit: 51,
       skip: 0,
       sort: { "body.a": 1 },
       query: {
@@ -264,16 +267,22 @@ describe("View store get", () => {
         },
       },
     });
+    const expectedNextCursor = deps.viewQuery.encodeCursor({
+      sort: { "body.a": 1 },
+      values: [obj.a],
+      id,
+    });
     expect(urlEncodeQueryDataFake).to.have.been.calledWith(
       `https://v.${envContext}.${envNetwork}/${envName}`,
       {
         sort: { a: "1" },
         query,
-        skip: 50,
+        cursor: expectedNextCursor,
         limit: 50,
+        includeCount: true,
       },
     );
-    for (let i = 0; i < results.length; i++) {
+    for (let i = 0; i < 50; i++) {
       expect(formatFake.getCall(i)).to.have.been.calledWith({
         body: results[i].body,
         id: results[i].headers.id,
@@ -293,6 +302,7 @@ describe("View store get", () => {
       updates:
         "https://updates.some-base-network/channel?name=some-env-name&context=some-env-context&network=some-env-network",
       next: nextUrl,
+      nextCursor: expectedNextCursor,
       count: 200,
     });
   });
@@ -402,7 +412,7 @@ describe("View store get", () => {
     const formattedResults = [];
 
     const formatFake = stub();
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 51; i++) {
       results.push({
         body: {
           ...obj,
@@ -415,9 +425,11 @@ describe("View store get", () => {
           "amother-service": { "another-domain": [txId2] },
         },
       });
-      const formattedResult = { i: "something" };
-      formattedResults.push(formattedResult);
-      formatFake.onCall(i).returns(formattedResult);
+      if (i < 50) {
+        const formattedResult = { i: "something" };
+        formattedResults.push(formattedResult);
+        formatFake.onCall(i).returns(formattedResult);
+      }
     }
     const findFake = fake.returns(results);
     const countFake = fake.returns(200);
@@ -446,6 +458,7 @@ describe("View store get", () => {
           "some-other-query-key.a.b": "something",
         },
         text,
+        includeCount: "true",
       },
       headers: { "blossm-token": token },
       params: {
@@ -470,7 +483,7 @@ describe("View store get", () => {
     })(req, res);
 
     expect(findFake).to.have.been.calledWith({
-      limit: 50,
+      limit: 51,
       skip: 0,
       sort: { "body.a": 1 },
       text,
@@ -515,9 +528,10 @@ describe("View store get", () => {
         text,
         skip: 50,
         limit: 50,
+        includeCount: true,
       },
     );
-    for (let i = 0; i < results.length; i++) {
+    for (let i = 0; i < 50; i++) {
       expect(formatFake.getCall(i)).to.have.been.calledWith({
         body: results[i].body,
         id: results[i].headers.id,
@@ -554,6 +568,7 @@ describe("View store get", () => {
         sort,
         context,
         query,
+        includeCount: "true",
       },
       params: {
         id,
@@ -575,7 +590,7 @@ describe("View store get", () => {
     })(req, res);
 
     expect(findFake).to.have.been.calledWith({
-      limit: 50,
+      limit: 51,
       skip: 0,
       sort: { "body.a": 1 },
       query: {
@@ -611,17 +626,16 @@ describe("View store get", () => {
     });
   });
   it("should call with the correct params if limit reached", async () => {
-    const findFake = fake.returns([
-      {
-        body: obj,
-        headers: { id, created, modified, context: foundContext },
-        trace: {
-          "some-service": { "some-domain": [txId0] },
-          "some-other-service": { "some-other-domain": [txId1] },
-          "amother-service": { "another-domain": [txId2] },
-        },
+    const row = {
+      body: obj,
+      headers: { id, created, modified, context: foundContext },
+      trace: {
+        "some-service": { "some-domain": [txId0] },
+        "some-other-service": { "some-other-domain": [txId1] },
+        "amother-service": { "another-domain": [txId2] },
       },
-    ]);
+    };
+    const findFake = fake.returns([row, { ...row, headers: { ...row.headers, id: "next-id" } }]);
     const formattedResult = { formatted: "result " };
     const formatFake = fake.returns(formattedResult);
     const countFake = fake.returns(3);
@@ -641,6 +655,7 @@ describe("View store get", () => {
         query,
         skip,
         limit,
+        includeCount: "true",
       },
       params: {},
     };
@@ -654,7 +669,7 @@ describe("View store get", () => {
       res,
     );
     expect(findFake).to.have.been.calledWith({
-      limit: 1,
+      limit: 2,
       skip: 1,
       sort: { "body.a": 1 },
       query: {
@@ -678,13 +693,19 @@ describe("View store get", () => {
         },
       },
     });
+    const expectedNextCursor = deps.viewQuery.encodeCursor({
+      sort: { "body.a": 1 },
+      values: [obj.a],
+      id,
+    });
     expect(urlEncodeQueryDataFake).to.have.been.calledWith(
       `https://v.${envContext}.${envNetwork}/${envName}`,
       {
         sort: { a: "1" },
         query,
-        skip: 2,
+        cursor: expectedNextCursor,
         limit: 1,
+        includeCount: true,
       },
     );
     expect(formatFake.getCall(0)).to.have.been.calledWith({
@@ -708,6 +729,7 @@ describe("View store get", () => {
       updates:
         "https://updates.some-base-network/channel?name=some-env-name&context=some-env-context&network=some-env-network",
       next: nextUrl,
+      nextCursor: expectedNextCursor,
       count: 3,
     });
   });
@@ -742,6 +764,7 @@ describe("View store get", () => {
         query,
         skip,
         limit,
+        includeCount: "true",
       },
       params: {},
     };
@@ -755,7 +778,7 @@ describe("View store get", () => {
       res,
     );
     expect(findFake).to.have.been.calledWith({
-      limit: 1,
+      limit: 2,
       skip: 0,
       sort: { "body.a": 1 },
       query: {
@@ -843,7 +866,7 @@ describe("View store get", () => {
       res,
     );
     expect(findFake).to.have.been.calledWith({
-      limit: 50,
+      limit: 51,
       skip: 0,
       query: {
         "headers.context": {
@@ -854,16 +877,7 @@ describe("View store get", () => {
         },
       },
     });
-    expect(countFake).to.have.been.calledWith({
-      query: {
-        "headers.context": {
-          root: envContextRoot,
-          domain: "some-env-context",
-          service: envContextService,
-          network: envContextNetwork,
-        },
-      },
-    });
+    expect(countFake).to.not.have.been.called;
     expect(urlEncodeQueryDataFake).to.not.have.been.called;
     expect(formatFake.getCall(0)).to.have.been.calledWith({
       body: obj,
@@ -881,8 +895,55 @@ describe("View store get", () => {
       ],
       updates:
         "https://updates.some-base-network/channel?name=some-env-name&context=some-env-context&network=some-env-network",
-      count,
     });
+  });
+
+  it("rejects cursor combined with skip, text/vector, or mismatched sort", async () => {
+    const findFake = fake.resolves([]);
+    const validCursor = deps.viewQuery.encodeCursor({
+      sort: { "body.a": 1 },
+      values: [1],
+      id: "row-1",
+    });
+
+    for (const badQuery of [
+      { context, sort, cursor: validCursor, skip: "1" },
+      { context, sort, cursor: validCursor, text: "hello" },
+      { context, sort, cursor: validCursor, vector: "0.1,0.2" },
+      { context, sort: { b: "1" }, cursor: validCursor },
+    ]) {
+      let caught;
+      try {
+        await get({ findFn: findFake })(
+          { query: badQuery, params: {} },
+          { send: fake() },
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).to.exist;
+      expect(caught.statusCode).to.equal(400);
+    }
+    expect(findFake).to.not.have.been.called;
+  });
+
+  it("forwards vector and vectorField to findFn", async () => {
+    const findFake = fake.resolves([]);
+    await get({ findFn: findFake })(
+      {
+        query: {
+          context,
+          vector: "[0.25,-0.5,1]",
+          vectorField: "embedding",
+        },
+        params: {},
+      },
+      { send: fake() },
+    );
+    expect(findFake.lastCall.args[0]).to.include({
+      vectorField: "embedding",
+    });
+    expect(findFake.lastCall.args[0].vector).to.deep.equal([0.25, -0.5, 1]);
   });
   it("should call with the correct params with no params, one as true", async () => {
     const findFake = fake.returns([

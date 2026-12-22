@@ -142,7 +142,7 @@ describe("Postgres event store query", () => {
     for (const query of [
       { $or: [] },
       { toString: "value" },
-      { "headers.action": "registered" },
+      { "headers.unknown": "registered" },
       { "headers.number": { $in: [1, 2] } },
       { "headers.number": {} },
       { "headers.root": { $gt: "a" } },

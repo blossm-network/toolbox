@@ -1,8 +1,14 @@
-import { fields, binaryFields } from "./document.js";
+import { queryFields, binaryFields } from "./document.js";
 
 const rangeOperators = { $gt: ">", $gte: ">=", $lt: "<", $lte: "<=" };
-const numeric = new Set(["number", "value"]);
-const timestamps = new Set(["created", "updated"]);
+const numeric = new Set([
+  "number",
+  "value",
+  "last_event_number",
+  "schema_version",
+]);
+const timestamps = new Set(["created", "updated", "committed"]);
+const orderable = new Set(["root"]);
 
 export default ({ store, query = {}, sort, select, limit }) => {
   const values = [];
@@ -29,8 +35,8 @@ export default ({ store, query = {}, sort, select, limit }) => {
     });
 
   const conditions = predicates(query).map(([path, value]) => {
-    const column = Object.hasOwn(fields[store.kind], path)
-      ? fields[store.kind][path]
+    const column = Object.hasOwn(queryFields[store.kind], path)
+      ? queryFields[store.kind][path]
       : undefined;
     if (column) {
       if (
@@ -38,7 +44,11 @@ export default ({ store, query = {}, sort, select, limit }) => {
         typeof value == "object" &&
         !(value instanceof Date)
       ) {
-        if (!numeric.has(column) && !timestamps.has(column))
+        if (
+          !numeric.has(column) &&
+          !timestamps.has(column) &&
+          !(store.kind == "counts" && orderable.has(column))
+        )
           throw new TypeError(
             "Range queries require numeric or timestamp metadata.",
           );
@@ -54,7 +64,15 @@ export default ({ store, query = {}, sort, select, limit }) => {
           .join(" AND ");
       }
       if (value === null) return `${column} IS NULL`;
+      // Literal predicate so PostgreSQL's planner matches partial index `WHERE pending_block`.
+      if (column == "pending_block" && value === true) return "pending_block";
       return `${column} = ${parameter(value)}`;
+    }
+
+    if (store.kind == "events" && path == "headers.action") {
+      if (typeof value != "string" || !value)
+        throw new TypeError("headers.action queries require a non-empty string.");
+      return `doc #>> '{headers,action}' = ${parameter(value)}`;
     }
 
     const parts = path.split(".");
@@ -104,8 +122,8 @@ export default ({ store, query = {}, sort, select, limit }) => {
   });
 
   const ordering = Object.entries(sort || {}).map(([path, direction]) => {
-    const column = Object.hasOwn(fields[store.kind], path)
-      ? fields[store.kind][path]
+    const column = Object.hasOwn(queryFields[store.kind], path)
+      ? queryFields[store.kind][path]
       : undefined;
     if (!column || (direction !== 1 && direction !== -1))
       throw new TypeError(`Unsupported sort: ${path}.`);

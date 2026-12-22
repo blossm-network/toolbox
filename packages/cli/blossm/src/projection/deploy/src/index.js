@@ -489,13 +489,26 @@ export default projection({
         enqueue: { fn: gcpQueue.enqueue },
       })
       .play({ root, domain, service, generation }),
-  rootStreamFn: ({ fn, domain, service }) =>
+  enqueueReplayFn: ({ generation, storeIndex, cursor, batchSize, taskName }) =>
+    projectionRpc({
+      name: config.name,
+      context: config.context,
+    })
+      .set({
+        token: { internalFn: gcpToken },
+        enqueue: { fn: gcpQueue.enqueue },
+      })
+      .replay({ generation, storeIndex, cursor, batchSize, taskName }),
+  rootStreamFn: ({ fn, domain, service, after, limit, order }) =>
     eventStore({ domain, service })
       .set({
         token: { internalFn: gcpToken },
       })
       .rootStream(fn, {
-        parallel: 100,
+        parallel: order == "root" ? 1 : 100,
+        ...(after != undefined && { after }),
+        ...(limit != undefined && { limit }),
+        ...(order && { order }),
       }),
   replayStores: config.replay || config.events,
   secretFn: gcpSecret.get,

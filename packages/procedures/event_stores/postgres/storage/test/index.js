@@ -215,12 +215,9 @@ describe("Postgres event store storage", () => {
     const { text, values, ...call } = streamFake.firstCall.args[0];
     expect(call).to.include({ database, transaction, parallel: 2 });
     expect(text.replace(/\s+/g, " ")).to.equal(
-      "SELECT root, value, updated FROM (SELECT c.root, c.value, c.updated " +
-        'FROM "public"."counts" c WHERE c.value > COALESCE(( ' +
-        "SELECT (s.doc #>> '{headers,lastEventNumber}')::bigint " +
-        'FROM "public"."snapshots" s WHERE s.root = c.root ' +
-        "ORDER BY s.number DESC, s.created DESC LIMIT 1 ), -1) + 1) AS pending_roots " +
-        "WHERE updated >= $1 AND updated < $2 ORDER BY updated ASC, root ASC LIMIT $3",
+      'SELECT root, value, updated FROM "public"."counts" ' +
+        "WHERE updated >= $1 AND updated < $2 AND pending_block " +
+        "ORDER BY updated ASC, root ASC LIMIT $3",
     );
     expect(values).to.deep.equal(["2026-01-01", "2026-02-01", 5]);
     expect(fn.firstCall.args[0]).to.deep.equal({

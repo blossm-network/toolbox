@@ -1,7 +1,10 @@
 import eventStore from "@blossm/postgres-event-store";
 import handlers from "./handlers.js";
+import optionalImport from "./optional_import.js";
 
 import config from "./config.json" with { type: "json" };
+
+const upcasters = await optionalImport(new URL("./upcasters.js", import.meta.url));
 
 // Cloud clients are loaded only outside local mode.
 const {
@@ -40,6 +43,13 @@ export default await eventStore({
   schema: config.schema,
   indexes: config.indexes,
   handlers,
+  ...(upcasters && { upcasters }),
+  ...(config.schemaVersion != undefined && {
+    schemaVersion: config.schemaVersion,
+  }),
+  ...(config.snapshotEvery != undefined && {
+    snapshotEvery: config.snapshotEvery,
+  }),
   publishFn,
   signFn,
   encryptFn,

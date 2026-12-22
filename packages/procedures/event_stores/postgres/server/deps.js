@@ -1,6 +1,8 @@
 import publishPending from "@blossm/postgres-event-store-publish-pending";
 import { connect } from "@blossm/postgres-database";
-import stores from "@blossm/postgres-event-store-storage";
+import stores, {
+  clearPendingBlocks,
+} from "@blossm/postgres-event-store-storage";
 import eventStore from "@blossm/event-store";
 import count from "@blossm/postgres-event-store-count";
 import createTransaction from "@blossm/postgres-event-store-create-transaction";
@@ -20,6 +22,7 @@ export default {
   db: { connect },
   publishPending,
   stores,
+  clearPendingBlocks,
   eventStore,
   count,
   createTransaction,

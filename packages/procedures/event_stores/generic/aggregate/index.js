@@ -1,26 +1,69 @@
 import deps from "./deps.js";
 
-export default ({ findOneSnapshotFn, eventStreamFn, handlers }) =>
+const upcastPayload = (event, upcasters) => {
+  if (!upcasters) return event.payload;
+  if (typeof upcasters == "function") return upcasters(event);
+  const actionUpcasters = upcasters[event.headers.action];
+  if (!actionUpcasters) return event.payload;
+  if (typeof actionUpcasters == "function")
+    return actionUpcasters(event.payload, event);
+  let payload = event.payload;
+  let version = event.headers.version ?? 0;
+  while (typeof actionUpcasters[version] == "function") {
+    payload = actionUpcasters[version](payload, event);
+    version++;
+  }
+  return payload;
+};
+
+export default ({
+    findOneSnapshotFn,
+    eventStreamFn,
+    handlers,
+    upcasters,
+    schemaVersion,
+  }) =>
   async (
     root,
-    { timestamp, includeEvents = false, eventLimit, transaction } = {},
+    {
+      timestamp,
+      includeEvents = false,
+      eventLimit,
+      blockSnapshotsOnly = false,
+      transaction,
+    } = {},
   ) => {
     const snapshot = await findOneSnapshotFn({
       query: {
         "headers.root": root,
+        ...(blockSnapshotsOnly && { "headers.kind": "block" }),
+        ...(!blockSnapshotsOnly &&
+          schemaVersion != null && { "headers.schemaVersion": schemaVersion }),
         ...(timestamp != undefined && {
-          "headers.created": { $lte: timestamp },
+          "headers.committed": { $lte: timestamp },
         }),
       },
-      sort: {
-        "headers.number": -1,
-        "headers.created": -1,
-      },
+      sort: blockSnapshotsOnly
+        ? {
+            "headers.number": -1,
+            "headers.committed": -1,
+          }
+        : {
+            "headers.lastEventNumber": -1,
+            "headers.committed": -1,
+          },
       select: {
         events: 0,
       },
       ...(transaction && { transaction }),
     });
+
+    const snapshotSchemaVersion = snapshot?.headers?.schemaVersion ?? 1;
+    const staleSchema =
+      Boolean(snapshot) &&
+      schemaVersion != null &&
+      snapshotSchemaVersion != schemaVersion;
+    const blockCutoff = snapshot?.headers?.lastEventNumber;
 
     const aggregate = {
       headers: {
@@ -28,22 +71,25 @@ export default ({ findOneSnapshotFn, eventStreamFn, handlers }) =>
         domain: process.env.DOMAIN,
         service: process.env.SERVICE,
         network: process.env.NETWORK,
-        ...(snapshot && {
-          nonce: snapshot.headers.nonce,
-          number: snapshot.headers.number,
-          lastEventNumber: snapshot.headers.lastEventNumber,
-          snapshotHash: snapshot.hash,
-          timestamp: snapshot.headers.created,
-        }),
+        ...(snapshot &&
+          (!staleSchema || blockSnapshotsOnly) && {
+            nonce: snapshot.headers.nonce,
+            number: snapshot.headers.number,
+            lastEventNumber: snapshot.headers.lastEventNumber,
+            snapshotHash: snapshot.hash,
+            timestamp: snapshot.headers.created,
+          }),
       },
-      ...(snapshot && {
-        state: snapshot.state,
-        context: snapshot.context && { ...snapshot.context },
-      }),
-      groups: (snapshot && snapshot.groups) || [],
-      ...(snapshot && {
-        txIds: snapshot.txIds,
-      }),
+      ...(snapshot &&
+        !staleSchema && {
+          state: snapshot.state,
+          context: snapshot.context && { ...snapshot.context },
+        }),
+      groups: (snapshot && !staleSchema && snapshot.groups) || [],
+      ...(snapshot &&
+        !staleSchema && {
+          txIds: snapshot.txIds,
+        }),
       ...(includeEvents && { events: [] }),
     };
 
@@ -51,11 +97,12 @@ export default ({ findOneSnapshotFn, eventStreamFn, handlers }) =>
       ...(transaction && { transaction }),
       query: {
         "headers.root": root,
-        ...(snapshot && {
-          "headers.number": { $gt: snapshot.headers.lastEventNumber },
-        }),
+        ...(snapshot &&
+          !staleSchema && {
+            "headers.number": { $gt: snapshot.headers.lastEventNumber },
+          }),
         ...(timestamp != undefined && {
-          "headers.created": { $lte: timestamp },
+          "headers.committed": { $lte: timestamp },
         }),
       },
       sort: {
@@ -77,7 +124,7 @@ export default ({ findOneSnapshotFn, eventStreamFn, handlers }) =>
         aggregate.headers.timestamp = event.headers.created;
         aggregate.state = handler(
           aggregate.state === undefined ? {} : aggregate.state,
-          event.payload,
+          upcastPayload(event, upcasters),
         );
         const allTxIds = [
           ...(event.tx.id ? [event.tx.id] : []),
@@ -130,7 +177,11 @@ export default ({ findOneSnapshotFn, eventStreamFn, handlers }) =>
             return true;
           });
 
-        if (includeEvents) aggregate.events.push(event);
+        if (
+          includeEvents &&
+          (!staleSchema || event.headers.number > blockCutoff)
+        )
+          aggregate.events.push(event);
       },
     });
 

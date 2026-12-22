@@ -332,7 +332,7 @@ exit 0
       const gateway = procedure.endsWith("-gateway");
       assert.deepEqual(
         grants,
-        Array(gateway ? 0 : procedure == "projection" ? 2 : 1).fill(
+        Array(gateway ? 0 : procedure == "projection" ? 3 : 1).fill(
           `--member=serviceAccount:${custom}`,
         ),
         procedure,

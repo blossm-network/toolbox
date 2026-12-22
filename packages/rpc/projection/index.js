@@ -29,12 +29,47 @@ export default ({ name, context, region = process.env.GCP_REGION }) => {
             }),
           }),
         });
+  const replay =
+    ({
+      token: { internalFn: internalTokenFn } = {},
+      enqueue: { fn: enqueueFn, wait: enqueueWait } = {},
+    } = {}) =>
+    ({ generation, storeIndex, cursor, batchSize, taskName } = {}) =>
+      deps
+        .rpc({
+          region,
+          operationNameComponents: [
+            name,
+            ...(context ? [context] : []),
+            "projection",
+          ],
+        })
+        .post({
+          ...(generation != undefined && { generation }),
+          ...(storeIndex != undefined && { storeIndex }),
+          ...(cursor !== undefined && { cursor }),
+          ...(batchSize != undefined && { batchSize }),
+        })
+        .in({})
+        .with({
+          path: "/replay",
+          ...(internalTokenFn && { internalTokenFn }),
+          ...(enqueueFn && {
+            enqueueFn: enqueueFn({
+              queue: `projection${context ? `-${context}` : ""}-${name}-replay`,
+              ...(enqueueWait && { wait: enqueueWait }),
+              ...(taskName && { taskName }),
+            }),
+          }),
+        });
   return {
     set: ({ token, enqueue }) => {
       return {
         play: play({ token, enqueue }),
+        replay: replay({ token, enqueue }),
       };
     },
     play: play(),
+    replay: replay(),
   };
 };

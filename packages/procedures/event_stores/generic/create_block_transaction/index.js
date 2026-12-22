@@ -11,6 +11,9 @@ export default ({
   findOneSnapshotFn,
   eventStreamFn,
   handlers,
+  upcasters,
+  schemaVersion,
+  clearPendingBlocksFn,
   blockPublisherPublicKeyFn,
   isPublic,
   blockLimit,
@@ -80,6 +83,8 @@ export default ({
     findOneSnapshotFn,
     eventStreamFn,
     handlers,
+    ...(upcasters && { upcasters }),
+    ...(schemaVersion != null && { schemaVersion }),
   });
 
   // Snapshot lastEventNumber owns progress; timestamps are block metadata only.
@@ -103,6 +108,7 @@ export default ({
 
       const aggregate = await aggregateFn(root, {
         includeEvents: true,
+        blockSnapshotsOnly: true,
         ...(transaction && { transaction }),
       });
 
@@ -164,6 +170,7 @@ export default ({
         eCount: stringifiedEventPairs.length,
         eRoot: eventsMerkleRoot.toString("base64"),
         eSize: Buffer.byteLength(encodedEvents),
+        ...(schemaVersion != null && { schemaVersion }),
       };
 
       const snapshotHeadersHash = deps.hash(snapshotHeaders).create();
@@ -273,6 +280,16 @@ export default ({
     ...(transaction && { transaction }),
   });
 
+  if (clearPendingBlocksFn && snapshots.length) {
+    await clearPendingBlocksFn({
+      sealed: snapshots.map((s) => ({
+        root: s.headers.root,
+        sealedCount: s.headers.lastEventNumber + 1,
+      })),
+      ...(transaction && { transaction }),
+    });
+  }
+
   return { block, full };
 };
 
@@ -296,6 +313,9 @@ export const buildBlock = ({
   findOneSnapshotFn,
   eventStreamFn,
   handlers,
+  upcasters,
+  schemaVersion,
+  clearPendingBlocksFn,
   blockPublisherPublicKeyFn,
   isPublic,
   blockLimit,
@@ -315,6 +335,8 @@ export const buildBlock = ({
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
+        ...(upcasters && { upcasters }),
+        ...(schemaVersion != null && { schemaVersion }),
       });
 
       const readEnd = deps.dateString();
@@ -333,6 +355,7 @@ export const buildBlock = ({
           }
           const aggregate = await aggregateFn(root, {
             includeEvents: true,
+            blockSnapshotsOnly: true,
             ...(transaction && { transaction }),
           });
           if (!aggregate || aggregate.events.length == 0) return;
@@ -450,6 +473,7 @@ export const buildBlock = ({
         eCount: stringifiedEventPairs.length,
         eRoot: eventsMerkleRoot.toString("base64"),
         eSize: Buffer.byteLength(encodedEvents),
+        ...(schemaVersion != null && { schemaVersion }),
       };
 
       const snapshotHeadersHash = deps.hash(snapshotHeaders).create();
@@ -557,10 +581,22 @@ export const buildBlock = ({
         });
       }
 
-      return saveBlockFn({
+      const block = await saveBlockFn({
         block: preparedBlock,
         ...(transaction && { transaction }),
       });
+
+      if (clearPendingBlocksFn && preparedSnapshots.length) {
+        await clearPendingBlocksFn({
+          sealed: preparedSnapshots.map((s) => ({
+            root: s.headers.root,
+            sealedCount: s.headers.lastEventNumber + 1,
+          })),
+          ...(transaction && { transaction }),
+        });
+      }
+
+      return block;
     });
 
     return { block: savedBlock, full };
@@ -569,4 +605,90 @@ export const buildBlock = ({
       throw conflictError(error);
     throw error;
   }
+};
+
+const isSyntheticRoot = (root) =>
+  typeof root == "string" &&
+  (root.startsWith("_step:") || root.startsWith("_wait:"));
+
+// Writes fast intraday operational snapshots whenever a root crosses a
+// `snapshotEvery` boundary, keeping reads O(snapshotEvery) without waiting for
+// daily block sealing. Best-effort: never fails a committed event write.
+export const maybeWriteOperationalSnapshots = ({
+  findOneSnapshotFn,
+  eventStreamFn,
+  saveSnapshotFn,
+  handlers,
+  upcasters,
+  schemaVersion = 1,
+  snapshotEvery = 0,
+  isPublic = false,
+  logger,
+}) => {
+  if (!snapshotEvery || snapshotEvery <= 0 || !saveSnapshotFn) return;
+  const aggregateFn = deps.aggregate({
+    findOneSnapshotFn,
+    eventStreamFn,
+    handlers,
+    ...(upcasters && { upcasters }),
+    schemaVersion,
+  });
+
+  return async (savedEvents) => {
+    if (!Array.isArray(savedEvents) || !savedEvents.length) return;
+    const ranges = new Map();
+    for (const event of savedEvents) {
+      const root = event?.headers?.root;
+      const num = event?.headers?.number;
+      if (!root || isSyntheticRoot(root) || typeof num != "number") continue;
+      const existing = ranges.get(root);
+      if (!existing) ranges.set(root, { min: num, max: num });
+      else {
+        if (num < existing.min) existing.min = num;
+        if (num > existing.max) existing.max = num;
+      }
+    }
+
+    for (const [root, { min, max }] of ranges.entries()) {
+      if (
+        Math.floor((max + 1) / snapshotEvery) <= Math.floor(min / snapshotEvery)
+      )
+        continue;
+      try {
+        const aggregate = await aggregateFn(root);
+        if (!aggregate || aggregate.headers.lastEventNumber == undefined)
+          continue;
+        const lastEventNumber = aggregate.headers.lastEventNumber;
+        const snapshotHeaders = {
+          nonce: `${root}_op_${lastEventNumber}`,
+          kind: "operational",
+          number: lastEventNumber,
+          lastEventNumber,
+          schemaVersion,
+          created: deps.dateString(),
+          root,
+          isPublic,
+          domain: process.env.DOMAIN,
+          service: process.env.SERVICE,
+          network: process.env.NETWORK,
+        };
+        const snapshot = {
+          hash: deps.hash(snapshotHeaders).create(),
+          headers: snapshotHeaders,
+          context: aggregate.context,
+          groups: aggregate.groups,
+          state: aggregate.state,
+          events: Buffer.alloc(0),
+          txIds: aggregate.txIds,
+        };
+        await saveSnapshotFn({ snapshot, onConflictDoNothing: true });
+      } catch (error) {
+        logger?.error?.("Operational snapshot write failed.", {
+          root,
+          name: error?.name,
+          code: error?.code,
+        });
+      }
+    }
+  };
 };

@@ -98,6 +98,10 @@ export default ({
       queryFn(req.query.query ? parseSpecialValues(req.query.query) : {}),
     );
     const text = deps.viewQuery.text(req.query.text);
+    const vector = deps.viewQuery.vector(req.query.vector);
+    const vectorField = deps.viewQuery.vectorField(req.query.vectorField);
+    const cursor = deps.viewQuery.cursor(req.query.cursor);
+    const includeCount = deps.viewQuery.includeCount(req.query.includeCount);
     const formattedQueryBody = deps.viewQuery.under("body", queryBody);
 
     const principalGroups =
@@ -155,23 +159,48 @@ export default ({
           );
 
     const isCsv = req.query.download == "csv" && Boolean(formatCsv);
+    if (cursor && skip > 0)
+      throw deps.badRequestError.message(
+        "cursor and skip cannot be used together.",
+      );
+    if (cursor && (text || vector))
+      throw deps.badRequestError.message(
+        "cursor pagination is not supported with text or vector search.",
+      );
+    if (cursor && cursor.s !== deps.viewQuery.sortSignature(formattedSort))
+      throw deps.badRequestError.message(
+        "This cursor doesn't match the current sort.",
+      );
+
+    const listRead = !one && !bootstrap && !isCsv;
+    const findLimit = listRead ? limit + 1 : limit;
     const findArgs = {
       query,
-      limit,
+      limit: findLimit,
       skip,
       ...(text && { text }),
+      ...(vector && { vector }),
+      ...(vectorField && { vectorField }),
+      ...(cursor && { cursor }),
       ...(formattedSort && { sort: formattedSort }),
     };
-    let results;
+    let rawResults;
     let count;
-    if (one || bootstrap || isCsv) {
-      results = await findFn(findArgs);
+    if (!listRead || !includeCount) {
+      rawResults = await findFn(findArgs);
     } else if (findAndCountFn) {
-      [results, count] = await findAndCountFn(findArgs);
+      [rawResults, count] = await findAndCountFn(findArgs);
     } else {
-      results = await findFn(findArgs);
-      count = await countFn({ query, ...(text && { text }) });
+      rawResults = await findFn(findArgs);
+      count = await countFn({
+        query,
+        ...(text && { text }),
+        ...(vector && { vector }),
+        ...(vectorField && { vectorField }),
+      });
     }
+    const hasMore = listRead && rawResults.length > limit;
+    const results = hasMore ? rawResults.slice(0, limit) : rawResults;
 
     if (req.query.download == "csv" && formatCsv) {
       const fields = [
@@ -249,20 +278,35 @@ export default ({
       const url = `https://v${
         process.env.CONTEXT ? `.${process.env.CONTEXT}` : ``
       }.${process.env.NETWORK}/${process.env.NAME}`;
-      const next =
-        formattedResults.length == limit && skip + limit < count
-          ? deps.urlEncodeQueryData(url, {
-              ...(req.query.query && {
-                query: req.query.query,
+      const canKeyset = !text && !vector;
+      const lastRaw = hasMore ? results.at(-1) : undefined;
+      const nextCursor =
+        hasMore && canKeyset && lastRaw
+          ? deps.viewQuery.encodeCursor({
+              sort: formattedSort,
+              values: Object.keys(formattedSort || {}).map((path) => {
+                const val = path
+                  .split(".")
+                  .reduce((obj, seg) => (obj == null ? undefined : obj[seg]), lastRaw);
+                return val === undefined ? null : val;
               }),
-              ...(req.query.sort && {
-                sort: req.query.sort,
-              }),
-              ...(req.query.text && { text: req.query.text }),
-              skip: skip + limit,
-              limit,
+              id: lastRaw.headers.id,
             })
-          : null;
+          : undefined;
+      const next = hasMore
+        ? deps.urlEncodeQueryData(url, {
+            ...(req.query.query && {
+              query: req.query.query,
+            }),
+            ...(req.query.sort && {
+              sort: req.query.sort,
+            }),
+            ...(req.query.text && { text: req.query.text }),
+            ...(nextCursor ? { cursor: nextCursor } : { skip: skip + limit }),
+            limit,
+            ...(includeCount && { includeCount: true }),
+          })
+        : null;
 
       res.send({
         content:
@@ -271,7 +315,8 @@ export default ({
             : formattedResults,
         updates,
         ...(next && { next }),
-        count,
+        ...(nextCursor && { nextCursor }),
+        ...(includeCount && { count }),
       });
     } else if (formattedResults.length > 0) {
       res.send({

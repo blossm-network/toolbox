@@ -38,6 +38,7 @@ export default ({
     normalizeTransactionFn,
     normalizePayloadFn,
     publishPendingFn,
+    onEventsCommittedFn,
   }) =>
   async (req, res) => {
     const { eventData, tx } = req.body;
@@ -127,6 +128,8 @@ export default ({
         return res.send({ outcome: deps.DUPLICATE, events });
       }
       if (process.env.NODE_ENV != "local") await publishPendingFn();
+      if (onEventsCommittedFn && events?.length)
+        await onEventsCommittedFn(events);
     }
 
     res.send({ outcome, events });

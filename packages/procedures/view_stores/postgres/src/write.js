@@ -213,26 +213,20 @@ const change = (doc, modifier, arrayFilters = []) => {
   apply(doc, plain, { now: deps.dateString() });
 };
 
-// Takes a mark for a row, in one statement: it is kept where the row has
-// none from that root or a lesser one, the number compared before the
-// generation (`accepts`, in @blossm/view-store-mutations), and the answer
-// says whether it was. The same mark is not taken twice. The row in `marks`
-// stays locked until the transaction ends, so mutations of one row are one
-// after another, and what an older reading would write is not written.
+// Takes a mark for a (view_id, root_key) pair in one statement. Callers hold
+// the advisory xact lock on `${store.table}:${id}` so concurrent mutations and
+// removals of the same row serialize cleanly across all feeding roots.
 export const taken = async ({ store, id, mark }) => {
   const { rows } = await deps.db.query({
     database: store.database,
-    text: `INSERT INTO ${store.marks} AS kept (id, marks)
-      VALUES ($1, jsonb_build_object(
-        $2::text, jsonb_build_array($3::bigint, $4::bigint)
-      ))
-      ON CONFLICT (id) DO UPDATE SET marks = kept.marks || EXCLUDED.marks
-      WHERE NOT kept.marks ? $2
-        OR (
-          (kept.marks -> $2 ->> 0)::numeric,
-          (kept.marks -> $2 ->> 1)::numeric
-        ) < ($3::numeric, $4::numeric)
-      RETURNING id`,
+    text: `INSERT INTO ${store.marks} AS kept (view_id, root_key, number, generation, updated_at)
+      VALUES ($1, $2, $3, $4, NOW())
+      ON CONFLICT (view_id, root_key) DO UPDATE
+      SET number = EXCLUDED.number,
+          generation = EXCLUDED.generation,
+          updated_at = NOW()
+      WHERE (kept.number, kept.generation) < (EXCLUDED.number, EXCLUDED.generation)
+      RETURNING view_id`,
     values: [id, mark.key, mark.number, mark.generation],
   });
   return rows.length == 1;
@@ -304,11 +298,38 @@ export default async ({
 
         const next = JSON.parse(JSON.stringify(doc, finite));
         if (next.headers?.id !== id) refuse("A write keeps the row's id.");
+        const vectors = store.vectors || [];
+        const writeParams = [id, JSON.stringify(next)];
+        const vectorAssignments = vectors.map((v) => {
+          const val = at(next, v.path);
+          const encoded =
+            Array.isArray(val) && val.length === v.dimensions
+              ? `[${val.join(",")}]`
+              : null;
+          writeParams.push(encoded);
+          return {
+            column: v.column,
+            expr: `$${writeParams.length}::${store.vectorSchema}.vector(${v.dimensions})`,
+          };
+        });
         const { rowCount } = await run(
           row
-            ? `UPDATE ${store.table} SET doc = $2 WHERE id = $1`
-            : `INSERT INTO ${store.table} (id, doc) VALUES ($1, $2)`,
-          [id, JSON.stringify(next)],
+            ? `UPDATE ${store.table} SET ${[
+                "doc = $2",
+                ...vectorAssignments.map(
+                  ({ column, expr }) => `${column} = ${expr}`,
+                ),
+              ].join(", ")} WHERE id = $1`
+            : `INSERT INTO ${store.table} (${[
+                "id",
+                "doc",
+                ...vectorAssignments.map(({ column }) => column),
+              ].join(", ")}) VALUES (${[
+                "$1",
+                "$2",
+                ...vectorAssignments.map(({ expr }) => expr),
+              ].join(", ")})`,
+          writeParams,
         );
         if (rowCount != 1)
           throw deps.internalServerError.message("The row was not written.", {

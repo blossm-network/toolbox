@@ -26,6 +26,10 @@ export default async ({
   findOneSnapshotFn,
   eventStreamFn,
   handlers,
+  upcasters,
+  schemaVersion,
+  snapshotEvery = 0,
+  clearPendingBlocksFn,
   isPublic,
   // Whether the adapter's exact-event and step routes are proven. Others refuse.
   steps,
@@ -55,6 +59,21 @@ export default async ({
     }
   };
 
+  const onEventsCommittedFn =
+    snapshotEvery > 0 && saveSnapshotFn
+      ? deps.maybeWriteOperationalSnapshots({
+          findOneSnapshotFn,
+          eventStreamFn,
+          saveSnapshotFn,
+          handlers,
+          ...(upcasters && { upcasters }),
+          ...(schemaVersion != null && { schemaVersion }),
+          snapshotEvery,
+          isPublic,
+          logger: deps.logger,
+        })
+      : undefined;
+
   if (process.env.NODE_ENV != "local") await recoverPublications();
 
   const refuse = async () => {
@@ -76,6 +95,8 @@ export default async ({
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
+        ...(upcasters && { upcasters }),
+        ...(schemaVersion != null && { schemaVersion }),
       }),
       {
         path: "/stream-aggregates",
@@ -98,6 +119,8 @@ export default async ({
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
+        ...(upcasters && { upcasters }),
+        ...(schemaVersion != null && { schemaVersion }),
         ...(createReadTransactionFn && { createReadTransactionFn }),
       }),
       { path: "/:root?" },
@@ -116,6 +139,9 @@ export default async ({
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
+        ...(upcasters && { upcasters }),
+        ...(schemaVersion != null && { schemaVersion }),
+        ...(clearPendingBlocksFn && { clearPendingBlocksFn }),
         isPublic,
         publishPendingFn: recoverPublications,
       }),
@@ -131,6 +157,7 @@ export default async ({
             normalizeTransactionFn,
             ...(normalizePayloadFn && { normalizePayloadFn }),
             publishPendingFn: recoverPublications,
+            ...(onEventsCommittedFn && { onEventsCommittedFn }),
           })
         : refuse,
       { path: "/steps" },
@@ -145,6 +172,7 @@ export default async ({
         createTransactionFn: createWriteTransactionFn,
         idempotencyConflictCheckFn,
         ...(steps && { findEventsFn }),
+        ...(onEventsCommittedFn && { onEventsCommittedFn }),
         findOneSnapshotFn,
         eventStreamFn,
         handlers,
