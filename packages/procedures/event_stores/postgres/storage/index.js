@@ -66,22 +66,32 @@ export const create = async ({ store, data, transaction }) => {
   return result.rows.map((row) => decode({ kind: store.kind, row }));
 };
 
-export const save = async ({ store, data, transaction }) => {
+export const save = async ({
+  store,
+  data,
+  transaction,
+  onConflictDoNothing = false,
+}) => {
   const names = columns(store.kind);
+  const conflictClause = onConflictDoNothing
+    ? "ON CONFLICT DO NOTHING"
+    : `ON CONFLICT (hash) DO UPDATE SET ${names
+        .filter((name) => name != "hash")
+        .map((name) => `${name} = EXCLUDED.${name}`)
+        .join(", ")}`;
   const result = await deps.db.query({
     database: store.database,
     text: `INSERT INTO ${store.table} (${names.join(", ")}) VALUES (${names
       .map((_, index) => `$${index + 1}`)
       .join(", ")})
-      ON CONFLICT (hash) DO UPDATE SET ${names
-        .filter((name) => name != "hash")
-        .map((name) => `${name} = EXCLUDED.${name}`)
-        .join(", ")}
+      ${conflictClause}
       RETURNING *`,
     values: encode({ kind: store.kind, document: data }),
     transaction,
   });
-  return decode({ kind: store.kind, row: result.rows[0] });
+  return result.rows[0]
+    ? decode({ kind: store.kind, row: result.rows[0] })
+    : undefined;
 };
 
 export const findPublications = async ({ store, limit, leaseMs = 60_000 }) => {
@@ -154,18 +164,33 @@ export const incrementPublicationAttempts = async ({
   return result;
 };
 
-// Filter snapshot coverage before applying the caller's limit. The generic block
-// builder uses zero-based lastEventNumber while counters hold event lengths.
-export const streamPendingRoots = ({ store, snapshotStore, ...options }) =>
+// Uses the partial index `counts_pending_block_updated_root (updated, root) WHERE pending_block`
+// so block creation scans O(dirty_roots) rather than O(total_roots).
+export const streamPendingRoots = ({
+  store,
+  snapshotStore: _snapshotStore,
+  query = {},
+  ...options
+}) =>
   stream({
     ...options,
-    store: {
-      ...store,
-      table: `(SELECT c.root, c.value, c.updated FROM ${store.table} c
-        WHERE c.value > COALESCE((
-          SELECT (s.doc #>> '{headers,lastEventNumber}')::bigint
-          FROM ${snapshotStore.table} s WHERE s.root = c.root
-          ORDER BY s.number DESC, s.created DESC LIMIT 1
-        ), -1) + 1) AS pending_roots`,
-    },
+    store,
+    query: { ...query, pendingBlock: true },
   });
+
+// Clears `pending_block` only when no concurrent write advanced `counts.value`
+// past the sealed snapshot count.
+export const clearPendingBlocks = async ({ store, sealed, transaction }) => {
+  if (!sealed?.length) return;
+  const roots = sealed.map(({ root }) => root);
+  const sealedCounts = sealed.map(({ sealedCount }) => sealedCount);
+  await deps.db.query({
+    database: store.database,
+    text: `UPDATE ${store.table} c
+      SET pending_block = false
+      FROM unnest($1::text[], $2::bigint[]) AS s(root, sealed_count)
+      WHERE c.root = s.root AND c.value <= s.sealed_count`,
+    values: [roots, sealedCounts],
+    transaction,
+  });
+};

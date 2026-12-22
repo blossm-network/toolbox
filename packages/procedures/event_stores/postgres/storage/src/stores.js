@@ -31,25 +31,39 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
         root text NOT NULL,
         number ${number},
         created timestamptz NOT NULL,
+        committed timestamptz NOT NULL DEFAULT NOW(),
         idempotency text NOT NULL UNIQUE,
         doc jsonb NOT NULL,
         UNIQUE (root, number)
       )`);
+      await query(
+        `ALTER TABLE ${events.table}
+          ADD COLUMN IF NOT EXISTS committed timestamptz NOT NULL DEFAULT NOW()`,
+      );
       await query(`CREATE TABLE IF NOT EXISTS ${snapshots.table} (
         hash text PRIMARY KEY,
         nonce text NOT NULL UNIQUE,
         root text NOT NULL,
+        kind text NOT NULL DEFAULT 'block' CHECK (kind IN ('block', 'operational')),
         number ${number},
+        last_event_number bigint NOT NULL DEFAULT 0 CHECK (last_event_number BETWEEN 0 AND 9007199254740991),
+        schema_version integer NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
         created timestamptz NOT NULL,
+        committed timestamptz NOT NULL DEFAULT NOW(),
         doc jsonb NOT NULL,
         events bytea NOT NULL,
-        UNIQUE (root, number)
+        UNIQUE (root, kind, number)
       )`);
       await query(`CREATE TABLE IF NOT EXISTS ${counts.table} (
         root text PRIMARY KEY,
         value bigint NOT NULL CHECK (value BETWEEN 0 AND 9007199254740991),
-        updated timestamptz NOT NULL
+        updated timestamptz NOT NULL,
+        pending_block boolean NOT NULL DEFAULT true
       )`);
+      await query(
+        `ALTER TABLE ${counts.table}
+          ADD COLUMN IF NOT EXISTS pending_block boolean NOT NULL DEFAULT true`,
+      );
       await query(`CREATE TABLE IF NOT EXISTS ${blockchain.table} (
         hash text PRIMARY KEY,
         number ${number} UNIQUE,
@@ -81,13 +95,25 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
         `CREATE INDEX IF NOT EXISTS events_created_number ON ${events.table} (created, number)`,
       );
       await query(
+        `CREATE INDEX IF NOT EXISTS events_committed_number ON ${events.table} (committed, number)`,
+      );
+      await query(
         `CREATE INDEX IF NOT EXISTS snapshots_root_created ON ${snapshots.table} (root, created DESC)`,
+      );
+      await query(
+        `CREATE INDEX IF NOT EXISTS snapshots_root_schema_last_event ON ${snapshots.table} (root, schema_version, last_event_number DESC, committed DESC)`,
+      );
+      await query(
+        `CREATE INDEX IF NOT EXISTS snapshots_root_block_number ON ${snapshots.table} (root, number DESC) WHERE kind = 'block'`,
       );
       await query(
         `CREATE INDEX IF NOT EXISTS counts_updated_root ON ${counts.table} (updated, root)`,
       );
       await query(
         `CREATE INDEX IF NOT EXISTS counts_updated_reverse_root ON ${counts.table} (updated DESC, root)`,
+      );
+      await query(
+        `CREATE INDEX IF NOT EXISTS counts_pending_block_updated_root ON ${counts.table} (updated, root) WHERE pending_block`,
       );
 
       // One GIN index covers declared payload/state paths and array traversal.

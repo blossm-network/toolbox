@@ -200,6 +200,7 @@ describe("Caller bindings", () => {
       enqueuer("event-store-core-session"),
       enqueuer("view-store-account-sessions"),
       enqueuer("projection-account-sessions-play"),
+      enqueuer("projection-account-sessions-replay"),
     ]);
   });
 

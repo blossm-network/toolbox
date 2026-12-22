@@ -6,6 +6,8 @@ export default async ({
   rootStreamFn,
   playFn,
   generationFn,
+  enqueueReplayFn,
+  batchSize,
   aggregateFn,
   readFactFn,
   mutedEvents,
@@ -18,6 +20,8 @@ export default async ({
         playFn,
         rootStreamFn,
         generationFn,
+        ...(enqueueReplayFn && { enqueueReplayFn }),
+        ...(batchSize != undefined && { batchSize }),
       }),
       { path: "/replay" },
     )

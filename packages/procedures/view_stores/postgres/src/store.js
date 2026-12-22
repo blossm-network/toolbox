@@ -26,7 +26,7 @@ const queryCatalogIndexes = async ({ database, namespace }) => {
       WHERE n.nspname = $1
         AND t.relname = 'views'
         AND (c.relname = 'views_context' OR c.relname ~ $2)`,
-    values: [namespace, "^views_(search|unique|index)_"],
+    values: [namespace, "^views_(search|unique|index|vector)_"],
   });
   return new Map(rows.map((row) => [row.indexname, row.indisvalid]));
 };
@@ -167,6 +167,7 @@ export default async ({
   }
   let trigram = false;
   let extension;
+  let vectorSchema;
 
   // Phase 1: Transactional bootstrap of schema, tables, sequence, and helper functions.
   await deps.db.createTransaction({
@@ -195,15 +196,20 @@ export default async ({
           AND doc #>> '{headers,id}' = id
         )
       )`);
-      // The greatest mark each row took from each root that feeds it, as
-      // `{ key: [number, generation] }`, kept apart from the rows so that
-      // it outlasts a row's removal: an older reading that arrives after a
-      // removal is known as older, and makes no row. Nothing takes a row
-      // out of here.
+      // Normalized per-(view_id, root_key) watermarks: eliminates JSONB rewrite
+      // amplification on multi-root views and supports safe retention pruning
+      // of orphaned tombstones.
       await query(`CREATE TABLE IF NOT EXISTS ${marks} (
-        id text PRIMARY KEY,
-        marks jsonb NOT NULL
+        view_id text NOT NULL,
+        root_key text NOT NULL,
+        number bigint NOT NULL CHECK (number >= 0),
+        generation bigint NOT NULL CHECK (generation >= 0),
+        updated_at timestamptz NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (view_id, root_key)
       )`);
+      await query(
+        `CREATE INDEX IF NOT EXISTS view_marks_updated_at ON ${marks} (updated_at)`,
+      );
       // What a replay is given before it reads any root: a number above
       // zero, higher each time, whoever asks.
       await query(`CREATE SEQUENCE IF NOT EXISTS ${generations}`);
@@ -222,6 +228,35 @@ export default async ({
       );
       extension = foundExtension;
       trigram = Boolean(extension);
+
+      if (rows.vectors.length) {
+        let {
+          rows: [foundVector],
+        } = await query(
+          `SELECT quote_ident(n.nspname) AS schema FROM pg_extension e
+           JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'`,
+        );
+        if (!foundVector) {
+          await query("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public");
+          ({
+            rows: [foundVector],
+          } = await query(
+            `SELECT quote_ident(n.nspname) AS schema FROM pg_extension e
+             JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'`,
+          ));
+        }
+        if (!foundVector)
+          throw new Error(
+            "pgvector extension is required for vector view fields.",
+          );
+        vectorSchema = foundVector.schema;
+        for (const v of rows.vectors) {
+          await query(
+            `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${v.column} ${vectorSchema}.vector(${v.dimensions})`,
+          );
+        }
+      }
+
       for (const [name, body] of only.functions)
         await query(`CREATE OR REPLACE FUNCTION ${schemaName}.${name}${body}`);
     },
@@ -244,6 +279,12 @@ export default async ({
           named("views_search", text),
           `USING gin ((${text}) ${extension.schema}.gin_trgm_ops)`,
         );
+  if (vectorSchema)
+    for (const v of rows.vectors)
+      wanted.set(
+        named("views_vector", `${v.column}:${v.dimensions}:${v.metric}`),
+        `USING hnsw (${v.column} ${vectorSchema}.${v.opClass})`,
+      );
 
   const existing = await queryCatalogIndexes({ database, namespace });
 
@@ -291,6 +332,8 @@ export default async ({
     schema: rows,
     search,
     trigram,
+    vectors: rows.vectors,
+    vectorSchema,
     filters: new Set(filters.flatMap(Object.keys)),
     sorts: new Set(sorts.flatMap(Object.keys)),
   };

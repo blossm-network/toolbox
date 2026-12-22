@@ -82,13 +82,15 @@ describe("PostgreSQL view store marked mutations, on PostgreSQL", () => {
       mark,
     });
     const kept = async () =>
-      (
-        await sql({
-          database,
-          text: `SELECT marks FROM ${views.marks} WHERE id = $1`,
-          values: [id],
-        })
-      ).rows[0]?.marks;
+      Object.fromEntries(
+        (
+          await sql({
+            database,
+            text: `SELECT root_key, number, generation FROM ${views.marks} WHERE view_id = $1`,
+            values: [id],
+          })
+        ).rows.map((r) => [r.root_key, [Number(r.number), Number(r.generation)]]),
+      );
     assert.deepEqual(await kept(), { "some-key": [3, 2] });
     // The row itself says nothing of it.
     const [row] = await find({ store: views, query: { "headers.id": id } });

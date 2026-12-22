@@ -9,6 +9,7 @@ export default ({
     createTransactionFn,
     idempotencyConflictCheckFn,
     findEventsFn,
+    onEventsCommittedFn,
   }) =>
   async (req, res) => {
     if (req.body.returnEvents && !findEventsFn)
@@ -66,6 +67,7 @@ export default ({
     }
 
     if (process.env.NODE_ENV != "local") await publishPendingFn();
+    if (onEventsCommittedFn && saved.length) await onEventsCommittedFn(saved);
 
     if (req.body.returnEvents) {
       // Each event as it is stored: the one just saved, or for a duplicate

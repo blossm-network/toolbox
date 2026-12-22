@@ -6,6 +6,8 @@ export default ({
   findOneSnapshotFn,
   eventStreamFn,
   handlers,
+  upcasters,
+  schemaVersion,
   createReadTransactionFn,
 }) => async (req, res) => {
   if (req.params.root) {
@@ -13,6 +15,8 @@ export default ({
       findOneSnapshotFn,
       eventStreamFn,
       handlers,
+      ...(upcasters && { upcasters }),
+      ...(schemaVersion != null && { schemaVersion }),
     })(req.params.root);
 
     if (!result) {
@@ -37,6 +41,8 @@ export default ({
       findOneSnapshotFn,
       eventStreamFn,
       handlers,
+      ...(upcasters && { upcasters }),
+      ...(schemaVersion != null && { schemaVersion }),
       ...(createReadTransactionFn && { createReadTransactionFn }),
     })(pairs);
     res.send(results);

@@ -277,6 +277,7 @@ describe("Event store create block transaction", () => {
     });
     expect(aggregateFnFake.getCall(0)).to.have.been.calledWith(root, {
       includeEvents: true,
+      blockSnapshotsOnly: true,
       transaction,
     });
 
@@ -568,6 +569,7 @@ describe("Event store create block transaction", () => {
     });
     expect(aggregateFnFake.getCall(0)).to.have.been.calledWith(root, {
       includeEvents: true,
+      blockSnapshotsOnly: true,
     });
 
     expect(cononicalStringFake.getCall(0)).to.have.been.calledWith(
@@ -805,6 +807,7 @@ describe("Event store create block transaction", () => {
     });
     expect(aggregateFnFake.getCall(0)).to.have.been.calledWith(root, {
       includeEvents: true,
+      blockSnapshotsOnly: true,
       transaction,
     });
 
@@ -1002,6 +1005,7 @@ describe("Event store create block transaction", () => {
     });
     expect(aggregateFnFake.getCall(0)).to.have.been.calledWith(root, {
       includeEvents: true,
+      blockSnapshotsOnly: true,
       transaction,
     });
 

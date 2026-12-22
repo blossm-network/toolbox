@@ -1,4 +1,78 @@
+import { createHash } from "node:crypto";
 import deps from "../deps.js";
+
+const VECTOR_METRICS = {
+  cosine: { opClass: "vector_cosine_ops", operator: "<=>" },
+  l2: { opClass: "vector_l2_ops", operator: "<->" },
+  inner_product: { opClass: "vector_ip_ops", operator: "<#>" },
+};
+
+const MAX_VECTOR_DIMENSIONS = 2000;
+
+const isVectorDescriptor = (value) =>
+  value !== null &&
+  typeof value == "object" &&
+  !Array.isArray(value) &&
+  value.type === "vector";
+
+const extractVectors = (definition) => {
+  const vectors = [];
+  const walk = (node, prefix = "") => {
+    if (!node || typeof node != "object" || Array.isArray(node)) return node;
+    const copy = {};
+    for (const [key, value] of Object.entries(node)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (isVectorDescriptor(value)) {
+        const { dimensions, metric = "cosine" } = value;
+        if (
+          !Number.isInteger(dimensions) ||
+          dimensions < 1 ||
+          dimensions > MAX_VECTOR_DIMENSIONS
+        )
+          throw new TypeError(
+            `Vector field "${path}" dimensions must be an integer between 1 and ${MAX_VECTOR_DIMENSIONS}.`,
+          );
+        if (!Object.hasOwn(VECTOR_METRICS, metric))
+          throw new TypeError(
+            `Vector field "${path}" metric must be one of: ${Object.keys(VECTOR_METRICS).join(", ")}.`,
+          );
+        const fullPath = `body.${path}`;
+        const column = `vec_${createHash("sha256")
+          .update(`${fullPath}:${dimensions}:${metric}`)
+          .digest("hex")
+          .slice(0, 16)}`;
+        vectors.push({
+          path: fullPath,
+          field: path,
+          column,
+          dimensions,
+          metric,
+          ...VECTOR_METRICS[metric],
+        });
+        copy[key] = {
+          type: [Number],
+          default: undefined,
+          validate: (v) =>
+            v == null ||
+            (Array.isArray(v) &&
+              v.length === dimensions &&
+              v.every((n) => typeof n == "number" && Number.isFinite(n))),
+        };
+      } else if (
+        value &&
+        typeof value == "object" &&
+        !Array.isArray(value) &&
+        !(typeof value.type == "string" || Array.isArray(value.type) || typeof value.type == "function")
+      ) {
+        copy[key] = walk(value, path);
+      } else {
+        copy[key] = value;
+      }
+    }
+    return copy;
+  };
+  return { cleaned: walk(definition), vectors };
+};
 
 const typeKey = "$type";
 const kinds = {
@@ -61,11 +135,12 @@ const asJson = (value) => JSON.parse(JSON.stringify(value, kept));
 // A view row as a disconnected Mongoose model, so a query is cast exactly as
 // the MongoDB view store casts it, by the same library, with no MongoDB.
 export default (definition = {}) => {
+  const { cleaned, vectors } = extractVectors(definition);
   // A private instance keeps the model out of the global Mongoose registry.
   const mongoose = new deps.Mongoose();
   const schema = new mongoose.Schema(
     deps.viewRow({
-      body: deps.formatSchema(definition, typeKey),
+      body: deps.formatSchema(cleaned, typeKey),
       typeKey,
       uuid: deps.uuid,
       dateString: deps.dateString,
@@ -173,5 +248,5 @@ export default (definition = {}) => {
     return { kind: list ? undefined : kinds[type?.instance], list };
   };
 
-  return { cast, castUpdate, field };
+  return { cast, castUpdate, field, vectors };
 };

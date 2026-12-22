@@ -47,6 +47,7 @@ const enqueue =
     location = process.env.GCP_REGION,
     queue,
     wait = 0,
+    taskName,
   }) =>
   async ({ url, data = {}, token, method = "post" }) => {
     const parent = getClient().queuePath(project, location, queue);
@@ -60,6 +61,9 @@ const enqueue =
     const body = Buffer.from(string).toString("base64");
 
     const task = {
+      ...(taskName && {
+        name: getClient().taskPath(project, location, queue, taskName),
+      }),
       httpRequest: {
         httpMethod: method.toUpperCase(),
         url,
@@ -94,9 +98,14 @@ const enqueue =
       task,
     };
 
-    const [response] = await getClient().createTask(request);
-
-    return response;
+    try {
+      const [response] = await getClient().createTask(request);
+      return response;
+    } catch (error) {
+      // Deterministic task names make continuation enqueue idempotent across retries.
+      if (taskName && error?.code === 6) return { duplicate: true };
+      throw error;
+    }
   };
 
 export default {

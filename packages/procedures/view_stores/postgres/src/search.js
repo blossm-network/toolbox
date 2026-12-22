@@ -91,6 +91,39 @@ const parse = (text) => {
   return parts;
 };
 
+export const vectorSearch = ({ store, vector, vectorField, parameter }) => {
+  const vectors = store.vectors || [];
+  if (!vectors.length || !store.vectorSchema)
+    refuse("This view has no vector fields to search.");
+  let chosen;
+  if (vectorField) {
+    const normalized = vectorField.startsWith("body.")
+      ? vectorField
+      : `body.${vectorField}`;
+    chosen = vectors.find(
+      (v) => v.path === normalized || v.field === vectorField,
+    );
+    if (!chosen)
+      refuse("This view does not have that vector field.", {
+        field: vectorField,
+      });
+  } else if (vectors.length == 1) {
+    [chosen] = vectors;
+  } else {
+    refuse("Specify vectorField when a view declares multiple vector fields.");
+  }
+  if (vector.length !== chosen.dimensions)
+    refuse(
+      `Vector length ${vector.length} does not match field dimensions ${chosen.dimensions}.`,
+      { field: chosen.field, expected: chosen.dimensions },
+    );
+  const param = `${parameter(`[${vector.join(",")}]`)}::${store.vectorSchema}.vector(${chosen.dimensions})`;
+  return {
+    column: chosen.column,
+    distance: `${chosen.column} OPERATOR(${store.vectorSchema}.${chosen.operator}) ${param}`,
+  };
+};
+
 // The condition a row meets to be found, and what it is ranked by.
 export default ({ store, text, parameter }) => {
   const { fields, vector } = store.search;

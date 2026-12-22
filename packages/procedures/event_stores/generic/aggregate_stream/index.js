@@ -4,7 +4,14 @@ const MAX_PARALLEL = 100;
 const boundParallel = (value) =>
   Math.min(MAX_PARALLEL, Math.max(1, Number(value) || 1));
 
-export default ({ rootStreamFn, findOneSnapshotFn, eventStreamFn, handlers }) =>
+export default ({
+    rootStreamFn,
+    findOneSnapshotFn,
+    eventStreamFn,
+    handlers,
+    upcasters,
+    schemaVersion,
+  }) =>
   async (req, res) => {
     const controller =
       typeof res.once === "function" ? new AbortController() : undefined;
@@ -19,6 +26,8 @@ export default ({ rootStreamFn, findOneSnapshotFn, eventStreamFn, handlers }) =>
           findOneSnapshotFn,
           eventStreamFn,
           handlers,
+          ...(upcasters && { upcasters }),
+          ...(schemaVersion != null && { schemaVersion }),
         })(req.query.root, {
           ...(req.query.timestamp && { timestamp: req.query.timestamp }),
         });
@@ -52,6 +61,8 @@ export default ({ rootStreamFn, findOneSnapshotFn, eventStreamFn, handlers }) =>
               findOneSnapshotFn,
               eventStreamFn,
               handlers,
+              ...(upcasters && { upcasters }),
+              ...(schemaVersion != null && { schemaVersion }),
             })(root, {
               ...(req.query.timestamp && { timestamp: req.query.timestamp }),
             });

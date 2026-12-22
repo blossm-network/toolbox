@@ -20,10 +20,15 @@ export default async ({
   one,
   group,
   updateKeys,
+  checkIn,
   onShutdown,
 } = {}) => {
+  const serverOptions = {
+    ...(onShutdown && { onShutdown }),
+    ...(checkIn && { checkIn }),
+  };
   deps
-    .server(onShutdown ? { onShutdown } : undefined)
+    .server(Object.keys(serverOptions).length ? serverOptions : undefined)
     .get(deps.idStream({ streamFn, ...(queryFn && { queryFn }) }), {
       path: "/stream-ids",
     })

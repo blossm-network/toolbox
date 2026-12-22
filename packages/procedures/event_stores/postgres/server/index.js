@@ -7,6 +7,9 @@ export default async ({
   namespace = "public",
   indexes = [],
   handlers,
+  upcasters,
+  schemaVersion = 1,
+  snapshotEvery = 50,
   publishFn,
   publicationBatchSize,
   encryptFn,
@@ -43,6 +46,11 @@ export default async ({
       findOneSnapshotFn: deps.findOneSnapshot({ snapshotStore }),
       eventStreamFn: deps.eventStream({ eventStore }),
       handlers,
+      ...(upcasters && { upcasters }),
+      schemaVersion,
+      snapshotEvery,
+      clearPendingBlocksFn: ({ sealed, transaction }) =>
+        deps.clearPendingBlocks({ store: countsStore, sealed, transaction }),
       saveEventsFn: deps.saveEvents({
         eventStore,
         publicationsStore: pStore,

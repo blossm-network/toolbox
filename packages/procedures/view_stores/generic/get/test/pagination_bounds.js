@@ -70,7 +70,8 @@ describe("View pagination wire bounds", () => {
       ["limit=10000&skip=2", 10000, 2],
     ]) {
       const [call] = await run(search);
-      assert.equal(call.limit, limit);
+      // List reads request limit + 1 rows to determine hasMore without COUNT(*).
+      assert.equal(call.limit, limit + 1);
       assert.equal(call.skip, skip);
     }
   });

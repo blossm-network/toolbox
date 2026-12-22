@@ -114,9 +114,12 @@ export default ({
           .filter(({ queued }) => queued !== false)
           .map(queue)
           .filter(Boolean),
-        // A projection continues its own play through its queue.
+        // A projection continues its own play and chunked replay through its queues.
         ...(procedure == "projection"
-          ? [`projection${context ? `-${context}` : ""}-${name}-play`]
+          ? [
+              `projection${context ? `-${context}` : ""}-${name}-play`,
+              `projection${context ? `-${context}` : ""}-${name}-replay`,
+            ]
           : []),
       ]
     : [];

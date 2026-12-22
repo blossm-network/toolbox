@@ -6,7 +6,7 @@ import get from "../index.js";
 describe("View store get findAndCount and CSV count skip", () => {
   afterEach(() => restore());
 
-  it("uses findAndCountFn when provided on list GET", async () => {
+  it("skips count by default on list GET and uses findAndCountFn when includeCount=true", async () => {
     const doc = {
       headers: { id: "row-1", trace: [] },
       body: { name: "alpha" },
@@ -16,20 +16,29 @@ describe("View store get findAndCount and CSV count skip", () => {
     const findAndCountFn = fake.resolves([[doc], 1]);
     const send = fake();
     const res = { send };
-    const req = { params: {}, query: {} };
 
     await get({
       findFn,
       countFn,
       findAndCountFn,
       formatFn: (d) => d.body,
-    })(req, res);
+    })({ params: {}, query: {} }, res);
+
+    expect(findFn).to.have.been.calledOnce;
+    expect(findAndCountFn).to.not.have.been.called;
+    expect(countFn).to.not.have.been.called;
+    expect(send.firstCall.args[0]).to.not.have.property("count");
+
+    await get({
+      findFn,
+      countFn,
+      findAndCountFn,
+      formatFn: (d) => d.body,
+    })({ params: {}, query: { includeCount: "true" } }, res);
 
     expect(findAndCountFn).to.have.been.calledOnce;
-    expect(findFn).to.not.have.been.called;
     expect(countFn).to.not.have.been.called;
-    expect(send).to.have.been.calledOnce;
-    expect(send.firstCall.args[0].count).to.equal(1);
+    expect(send.secondCall.args[0].count).to.equal(1);
   });
 
   it("skips count and findAndCountFn on CSV downloads", async () => {
@@ -41,7 +50,7 @@ describe("View store get findAndCount and CSV count skip", () => {
     const countFn = fake.resolves(1);
     const findAndCountFn = fake.resolves([[doc], 1]);
     const res = { writeHead: fake(), end: fake() };
-    const req = { params: {}, query: { download: "csv" } };
+    const req = { params: {}, query: { download: "csv", includeCount: "true" } };
 
     await get({
       findFn,
@@ -56,7 +65,7 @@ describe("View store get findAndCount and CSV count skip", () => {
     expect(res.writeHead).to.have.been.calledWith(200);
   });
 
-  it("runs findFn before countFn sequentially when findAndCountFn is absent", async () => {
+  it("runs findFn before countFn sequentially when includeCount=true and findAndCountFn is absent", async () => {
     const order = [];
     const doc = {
       headers: { id: "row-1", trace: [] },
@@ -73,7 +82,7 @@ describe("View store get findAndCount and CSV count skip", () => {
       return 1;
     };
     const res = { send: fake() };
-    const req = { params: {}, query: {} };
+    const req = { params: {}, query: { includeCount: "true" } };
 
     await get({
       findFn,

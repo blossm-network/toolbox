@@ -1,7 +1,7 @@
 import deps from "./deps.js";
 import translate from "./src/query.js";
 import store from "./src/store.js";
-import search from "./src/search.js";
+import search, { vectorSearch } from "./src/search.js";
 import change, { taken } from "./src/write.js";
 
 export { store };
@@ -66,46 +66,176 @@ const run = async (fn) => {
   }
 };
 
-// The rows a query finds and, where text is searched for, the ones that
-// also hold it, best match first.
-const matching = ({ store, query, text }) => {
-  const { where, order, parameter, values } = translate(store);
+// The rows a query finds and, where text or vector is searched for, the ones
+// that also hold it, best match first.
+const matching = ({ store, query, text, vector, vectorField, sort, cursor }) => {
+  const { where, order, afterCursor, parameter, values } = translate(store);
+  const baseWhere = where(query);
   const found = text != null && search({ store, text, parameter });
+  const vec =
+    vector != null &&
+    vectorSearch({ store, vector, vectorField, parameter });
+
+  if (found && vec) {
+    return {
+      hybrid: true,
+      baseWhere,
+      found,
+      vec,
+      order,
+      parameter,
+      values,
+    };
+  }
+
+  const parts = [baseWhere];
+  if (found) parts.push(found.match);
+  if (vec) parts.push(`${vec.column} IS NOT NULL`);
+  if (cursor) parts.push(afterCursor({ sort, cursor }));
+
   return {
-    where: found ? `(${where(query)}) AND ${found.match}` : where(query),
-    order: (sort) => (found ? `${found.rank()}, ${order(sort)}` : order(sort)),
+    hybrid: false,
+    where: parts.length == 1 ? parts[0] : `(${parts.join(") AND (")})`,
+    order: (s) =>
+      found
+        ? `${found.rank()}, ${order(s)}`
+        : vec
+          ? `${vec.distance} ASC, ${order(s)}`
+          : order(s),
     parameter,
     values,
   };
 };
 
-const select = ({ store, query, text, sort, limit, skip }) => {
-  const { where, order, parameter, values } = matching({ store, query, text });
-  let statement = `SELECT doc FROM ${store.table} WHERE ${where} ORDER BY ${order(sort)}`;
-  if (limit != null) statement += ` LIMIT ${parameter(limit)}`;
-  if (skip) statement += ` OFFSET ${parameter(skip)}`;
-  return { text: statement, values };
+const select = ({
+  store,
+  query,
+  text,
+  vector,
+  vectorField,
+  sort,
+  limit,
+  skip,
+  cursor,
+}) => {
+  const match = matching({
+    store,
+    query,
+    text,
+    vector,
+    vectorField,
+    sort,
+    cursor,
+  });
+  if (match.hybrid) {
+    const candidateLimit = Math.min(
+      1000,
+      Math.max(100, ((limit ?? 50) + (skip ?? 0)) * 4),
+    );
+    const { baseWhere, found, vec, order, parameter, values } = match;
+    const candParam = parameter(candidateLimit);
+    let statement = `WITH lexical AS (
+      SELECT id, doc,
+             ROW_NUMBER() OVER (ORDER BY ${found.rank()}, id ASC) AS rnk
+      FROM ${store.table}
+      WHERE (${baseWhere}) AND ${found.match}
+      ORDER BY ${found.rank()}, id ASC
+      LIMIT ${candParam}
+    ),
+    semantic AS (
+      SELECT id, doc,
+             ROW_NUMBER() OVER (ORDER BY ${vec.distance} ASC, id ASC) AS rnk
+      FROM ${store.table}
+      WHERE (${baseWhere}) AND ${vec.column} IS NOT NULL
+      ORDER BY ${vec.distance} ASC, id ASC
+      LIMIT ${candParam}
+    ),
+    fused AS (
+      SELECT COALESCE(l.id, s.id) AS id,
+             COALESCE(l.doc, s.doc) AS doc,
+             COALESCE(1.0 / (60 + l.rnk), 0.0) + COALESCE(1.0 / (60 + s.rnk), 0.0) AS rrf_score
+      FROM lexical l
+      FULL OUTER JOIN semantic s ON l.id = s.id
+    )
+    SELECT doc FROM fused ORDER BY rrf_score DESC, ${order(sort)}`;
+    if (limit != null) statement += ` LIMIT ${parameter(limit)}`;
+    if (skip) statement += ` OFFSET ${parameter(skip)}`;
+    return { text: statement, values, efSearch: Math.max(40, candidateLimit) };
+  }
+
+  let statement = `SELECT doc FROM ${store.table} WHERE ${match.where} ORDER BY ${match.order(sort)}`;
+  if (limit != null) statement += ` LIMIT ${match.parameter(limit)}`;
+  if (skip) statement += ` OFFSET ${match.parameter(skip)}`;
+  return {
+    text: statement,
+    values: match.values,
+    ...(vector != null && {
+      efSearch: Math.max(40, Math.min(1000, ((limit ?? 50) + (skip ?? 0)) * 4)),
+    }),
+  };
 };
 
-export const find = ({ store, query, text, sort, limit, skip }) =>
+const countSql = ({ store, query, text, vector, vectorField }) => {
+  const match = matching({ store, query, text, vector, vectorField });
+  if (match.hybrid) {
+    return {
+      text: `SELECT count(*) AS count FROM ${store.table} WHERE (${match.baseWhere}) AND (${match.found.match} OR ${match.vec.column} IS NOT NULL)`,
+      values: match.values,
+    };
+  }
+  return {
+    text: `SELECT count(*) AS count FROM ${store.table} WHERE ${match.where}`,
+    values: match.values,
+  };
+};
+
+export const find = ({
+  store,
+  query,
+  text,
+  vector,
+  vectorField,
+  sort,
+  limit,
+  skip,
+  cursor,
+}) =>
   run(() =>
     withReadTimeout(store.database, async () => {
+      const built = select({
+        store,
+        query,
+        text,
+        vector,
+        vectorField,
+        sort,
+        limit,
+        skip,
+        cursor,
+      });
+      if (built.efSearch) {
+        await deps.db.query({
+          database: store.database,
+          text: `SET LOCAL hnsw.ef_search = ${Number(built.efSearch)}`,
+        });
+      }
       const { rows } = await deps.db.query({
         database: store.database,
-        ...select({ store, query, text, sort, limit, skip }),
+        text: built.text,
+        values: built.values,
       });
       return rows.map((row) => row.doc);
     }),
   );
 
-export const count = ({ store, query, text }) =>
+export const count = ({ store, query, text, vector, vectorField }) =>
   run(() =>
     withReadTimeout(store.database, async () => {
-      const { where, values } = matching({ store, query, text });
+      const built = countSql({ store, query, text, vector, vectorField });
       const { rows } = await deps.db.query({
         database: store.database,
-        text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where}`,
-        values,
+        text: built.text,
+        values: built.values,
       });
       // PostgreSQL counts in 64 bits, which arrive as text.
       const count = Number(rows[0].count);
@@ -115,7 +245,17 @@ export const count = ({ store, query, text }) =>
     }),
   );
 
-export const findAndCount = ({ store, query, text, sort, limit, skip }) =>
+export const findAndCount = ({
+  store,
+  query,
+  text,
+  vector,
+  vectorField,
+  sort,
+  limit,
+  skip,
+  cursor,
+}) =>
   run(() =>
     deps.db.createTransaction({
       database: store.database,
@@ -128,15 +268,33 @@ export const findAndCount = ({ store, query, text, sort, limit, skip }) =>
             text: `SET LOCAL statement_timeout = ${Number(timeout)}`,
           });
         }
+        const built = select({
+          store,
+          query,
+          text,
+          vector,
+          vectorField,
+          sort,
+          limit,
+          skip,
+          cursor,
+        });
+        if (built.efSearch) {
+          await deps.db.query({
+            database: store.database,
+            text: `SET LOCAL hnsw.ef_search = ${Number(built.efSearch)}`,
+          });
+        }
         const { rows: docRows } = await deps.db.query({
           database: store.database,
-          ...select({ store, query, text, sort, limit, skip }),
+          text: built.text,
+          values: built.values,
         });
-        const { where, values } = matching({ store, query, text });
+        const builtCount = countSql({ store, query, text, vector, vectorField });
         const { rows: countRows } = await deps.db.query({
           database: store.database,
-          text: `SELECT count(*) AS count FROM ${store.table} WHERE ${where}`,
-          values,
+          text: builtCount.text,
+          values: builtCount.values,
         });
         const total = Number(countRows[0].count);
         if (!Number.isSafeInteger(total))
@@ -198,6 +356,11 @@ export const remove = ({ store, query, mark }) =>
               database: store.database,
               text: `SET LOCAL statement_timeout = ${Number(timeout)}`,
             });
+          await deps.db.query({
+            database: store.database,
+            text: "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            values: [`${store.table}:${id}`],
+          });
           if (!(await taken({ store, id, mark }))) return { deletedCount: 0 };
           const { where, values } = translate(store);
           const { rowCount } = await deps.db.query({
@@ -256,6 +419,32 @@ export const write = ({ store, query, data, arrayFilters, mark }) =>
     }),
   );
 
+// Prunes orphaned tombstone marks whose view row no longer exists and whose
+// watermark is older than `retentionMs` (default 30 days). Never prunes marks
+// belonging to live rows.
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+export const pruneTombstones = ({
+  store,
+  retentionMs = THIRTY_DAYS_MS,
+  batchSize = 1000,
+}) =>
+  run(async () => {
+    const { rowCount } = await deps.db.query({
+      database: store.database,
+      text: `DELETE FROM ${store.marks}
+        WHERE (view_id, root_key) IN (
+          SELECT m.view_id, m.root_key
+          FROM ${store.marks} m
+          WHERE m.updated_at < NOW() - ($1::bigint * INTERVAL '1 millisecond')
+            AND NOT EXISTS (SELECT 1 FROM ${store.table} v WHERE v.id = m.view_id)
+          ORDER BY m.updated_at ASC
+          LIMIT $2
+        )`,
+      values: [retentionMs, batchSize],
+    });
+    return rowCount;
+  });
+
 // A view store server on PostgreSQL: the store made for what the view
 // declares, behind the routes every view store has (@blossm/view-store).
 // It takes what the MongoDB view store does, and `connection` and
@@ -267,6 +456,7 @@ export default async ({
   connection,
   namespace,
   prune,
+  tombstoneRetentionMs,
   ...server
 } = {}) => {
   const declared = deps.viewIndexes({
@@ -287,17 +477,68 @@ export default async ({
     });
     return await deps.viewStore({
       ...server,
-      findFn: ({ query, text, sort, limit, skip }) =>
-        find({ store: views, query, text, sort, limit, skip }),
-      countFn: ({ query, text }) => count({ store: views, query, text }),
-      findAndCountFn: ({ query, text, sort, limit, skip }) =>
-        findAndCount({ store: views, query, text, sort, limit, skip }),
+      findFn: ({
+        query,
+        text,
+        vector,
+        vectorField,
+        sort,
+        limit,
+        skip,
+        cursor,
+      }) =>
+        find({
+          store: views,
+          query,
+          text,
+          vector,
+          vectorField,
+          sort,
+          limit,
+          skip,
+          cursor,
+        }),
+      countFn: ({ query, text, vector, vectorField }) =>
+        count({ store: views, query, text, vector, vectorField }),
+      findAndCountFn: ({
+        query,
+        text,
+        vector,
+        vectorField,
+        sort,
+        limit,
+        skip,
+        cursor,
+      }) =>
+        findAndCount({
+          store: views,
+          query,
+          text,
+          vector,
+          vectorField,
+          sort,
+          limit,
+          skip,
+          cursor,
+        }),
       streamFn: ({ query, text, sort, parallel, signal, fn }) =>
         stream({ store: views, query, text, sort, parallel, signal, fn }),
       writeFn: ({ query, data, arrayFilters, mark }) =>
         write({ store: views, query, data, arrayFilters, mark }),
       removeFn: (query, { mark }) => remove({ store: views, query, mark }),
       generationFn: () => generation({ store: views }),
+      checkIn: async () => {
+        try {
+          await pruneTombstones({
+            store: views,
+            ...(tombstoneRetentionMs != undefined && {
+              retentionMs: tombstoneRetentionMs,
+            }),
+          });
+        } catch {
+          // Best-effort retention maintenance; never fail health check-in.
+        }
+      },
       onShutdown: () => views.database.end(),
     });
   } catch (err) {

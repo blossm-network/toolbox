@@ -350,12 +350,66 @@ export default ({ schema, filters = new Set(), sorts = new Set() }) => {
       "id ASC",
     ].join(", ");
 
+  // Keyset pagination predicate strictly after `cursor` under `sort` + `id ASC`,
+  // handling mixed ASC/DESC directions and NULLs (ASC NULLS FIRST, DESC NULLS LAST).
+  const afterCursor = ({ sort = {}, cursor }) => {
+    const entries = Object.entries(sort);
+    if (cursor.k.length !== entries.length)
+      refuse("This cursor doesn't match the current sort.");
+    const terms = entries.map(([path, direction], index) => {
+      const { kind, list } = schema.field(path);
+      if (list || path.split(".").some((segment) => /^\d+$/.test(segment)))
+        refuse("A sort can't go by a list, or by a position in one.", {
+          field: path,
+        });
+      const expr = sorts.has(path)
+        ? `(${ordering({ kind, parts: () => segments(path) })})`
+        : `(${ordering({ kind, parts: () => `${parameter(path.split("."))}::text[]` })})`;
+      const value = cursor.k[index];
+      const typedParam = (val) =>
+        kind == "number"
+          ? `${parameter(String(val))}::numeric`
+          : kind == "boolean"
+            ? `${parameter(String(val))}::boolean`
+            : kind
+              ? `${parameter(String(val))}::text COLLATE "C"`
+              : `${parameter(JSON.stringify(val))}::jsonb`;
+      const eq =
+        value === null || value === undefined
+          ? `${expr} IS NULL`
+          : `${expr} = ${typedParam(value)}`;
+      const after =
+        direction == 1
+          ? value === null || value === undefined
+            ? `${expr} IS NOT NULL`
+            : `${expr} > ${typedParam(value)}`
+          : value === null || value === undefined
+            ? "FALSE"
+            : `(${expr} < ${typedParam(value)} OR ${expr} IS NULL)`;
+      return { eq, after };
+    });
+
+    const branches = [];
+    for (let i = 0; i < terms.length; i++) {
+      if (terms[i].after === "FALSE") continue;
+      const prefix = terms.slice(0, i).map((t) => t.eq);
+      branches.push(`(${[...prefix, terms[i].after].join(" AND ")})`);
+    }
+    const idTie = [
+      ...terms.map((t) => t.eq),
+      `id > ${parameter(cursor.id)}`,
+    ].join(" AND ");
+    branches.push(`(${idTie})`);
+    return `(${branches.join(" OR ")})`;
+  };
+
   return {
     // `typed` is a query already cast, which is not cast again: a schema's
     // setters run once.
     where: (query = {}, { typed = false } = {}) =>
       fields("doc", typed ? query : schema.cast(query), true),
     order,
+    afterCursor,
     parameter,
     values,
   };

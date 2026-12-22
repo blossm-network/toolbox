@@ -131,4 +131,95 @@ describe("Command handler post", () => {
     expect(rootStreamFn).not.to.have.been.called;
     expect(res.sendStatus).not.to.have.been.called;
   });
+
+  it("chunks replay across root cursors and stores via enqueueReplayFn", async () => {
+    const stores = {
+      a: ["a-1", "a-2", "a-3"],
+      b: ["b-1", "b-2"],
+    };
+    const generationFn = fake.resolves(9);
+    const played = [];
+    const enqueued = [];
+    const handler = replay({
+      replayStores: [
+        { domain: "a", service: "s" },
+        { domain: "b", service: "s" },
+      ],
+      batchSize: 2,
+      generationFn,
+      playFn: async (play) => played.push(play),
+      enqueueReplayFn: async (task) => enqueued.push(task),
+      rootStreamFn: async ({ domain, after, limit, order, fn }) => {
+        expect(order).to.equal("root");
+        const filtered = stores[domain]
+          .slice()
+          .sort()
+          .filter((r) => (after == null ? true : r > after))
+          .slice(0, limit);
+        for (const root of filtered) await fn({ root });
+      },
+    });
+
+    const statuses = [];
+    const run = async (body = {}) => {
+      const res = {
+        status: (code) => ({ send: (payload) => statuses.push({ code, payload }) }),
+        sendStatus: (code) => statuses.push({ code }),
+      };
+      await handler({ body }, res);
+    };
+
+    // Initial request: processes a-1, a-2 and enqueues cursor a-2 on store 0
+    await run({});
+    expect(generationFn).to.have.been.calledOnce;
+    expect(enqueued).to.have.length(1);
+    expect(enqueued[0]).to.include({
+      generation: 9,
+      storeIndex: 0,
+      cursor: "a-2",
+      batchSize: 2,
+    });
+    expect(enqueued[0].taskName).to.match(/^replay-g9-s0-[0-9a-f]{16}$/);
+
+    // Drain continuation queue
+    let idx = 0;
+    while (idx < enqueued.length) {
+      const next = enqueued[idx++];
+      await run(next);
+    }
+
+    expect(generationFn).to.have.been.calledOnce;
+    expect(enqueued).to.have.length(2);
+    expect(enqueued[1]).to.include({
+      generation: 9,
+      storeIndex: 1,
+      cursor: null,
+      batchSize: 2,
+    });
+    expect(played).to.deep.equal([
+      { root: "a-1", domain: "a", service: "s", generation: 9 },
+      { root: "a-2", domain: "a", service: "s", generation: 9 },
+      { root: "a-3", domain: "a", service: "s", generation: 9 },
+      { root: "b-1", domain: "b", service: "s", generation: 9 },
+      { root: "b-2", domain: "b", service: "s", generation: 9 },
+    ]);
+    expect(statuses.every((s) => s.code === 204)).to.equal(true);
+  });
+
+  it("rejects invalid continuation checkpoints with 400", async () => {
+    const handler = replay({
+      replayStores: [{ domain: "a", service: "s" }],
+      generationFn: fake.resolves(1),
+      playFn: fake(),
+      rootStreamFn: fake(),
+      enqueueReplayFn: fake(),
+    });
+    const send = fake();
+    const status = fake.returns({ send });
+    await handler(
+      { body: { generation: 1, storeIndex: 5, cursor: null } },
+      { status, sendStatus: fake() },
+    );
+    expect(status).to.have.been.calledOnceWithExactly(400);
+  });
 });

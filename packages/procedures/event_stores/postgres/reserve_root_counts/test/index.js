@@ -22,7 +22,7 @@ describe("Postgres event store reserve root counts", () => {
     const [options] = query.firstCall.args;
     expect(options.database).to.equal("database");
     expect(options.transaction).to.equal("transaction");
-    expect(options.values).to.deep.equal(["root", 2, updated]);
+    expect(options.values).to.deep.equal(["root", 2, updated, true]);
     expect(options.text).to.include('INSERT INTO "service"."counts" AS counts');
     expect(options.text).to.include("counts.value + EXCLUDED.value");
     expect(options.text).to.include("RETURNING root, value, updated");

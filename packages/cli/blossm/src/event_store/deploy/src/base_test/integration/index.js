@@ -211,10 +211,8 @@ describe("Event store integration tests", () => {
         const parsedData = JSON.parse(data.toString());
         if (parsedData.headers.root == root) {
           expect(parsedData.headers.lastEventNumber).to.equal(0);
-        } else if (parsedData.headers.root == root3) {
-          expect(parsedData.headers.lastEventNumber).to.equal(0);
         } else {
-          //shouldn't get called
+          // root3 was committed after `now`, even though client backdated headers.created.
           expect(1).to.equal(2);
         }
       },
@@ -224,7 +222,7 @@ describe("Event store integration tests", () => {
         },
       },
     );
-    expect(aggregateCount).to.equal(2);
+    expect(aggregateCount).to.equal(1);
 
     const blockResponse = await request.post(`${url}/create-block`);
 

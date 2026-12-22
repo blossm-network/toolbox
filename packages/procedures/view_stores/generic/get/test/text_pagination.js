@@ -57,12 +57,10 @@ it("preserves text search, query and sort when following the next-page URL", asy
       assert.equal(request.text, text);
       assert.deepEqual(request.query, { "body.active": "yes" });
       assert.deepEqual(request.sort, { "body.id": 1 });
-      assert.equal(request.limit, 2);
+      assert.equal(request.limit, 3);
     }
-    assert.deepEqual(counts, [
-      { query: { "body.active": "yes" }, text },
-      { query: { "body.active": "yes" }, text },
-    ]);
+    // Count is skipped by default when includeCount is not requested.
+    assert.deepEqual(counts, []);
   } finally {
     if (previousContext === undefined) delete process.env.CONTEXT;
     else process.env.CONTEXT = previousContext;
