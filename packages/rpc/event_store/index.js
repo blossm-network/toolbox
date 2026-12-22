@@ -206,6 +206,29 @@ export default ({
           ...(claims && { claims }),
         });
 
+  const events =
+    ({
+      context,
+      claims,
+      token: { internalFn: internalTokenFn, externalFn: externalTokenFn } = {},
+    } = {}) =>
+    ({ root, action }) =>
+      deps
+        .rpc({
+          region,
+          operationNameComponents: [domain, service, "event-store"],
+        })
+        .get({ root, action })
+        .in({
+          ...(context && { context }),
+        })
+        .with({
+          path: `/events`,
+          ...(internalTokenFn && { internalTokenFn }),
+          ...(externalTokenFn && { externalTokenFn }),
+          ...(claims && { claims }),
+        });
+
   // What a named step wrote, in order.
   const step =
     ({
@@ -317,6 +340,7 @@ export default ({
         aggregate: aggregate({ context, claims, token }),
         createBlock: createBlock({ context, claims, token, enqueue }),
         event: event({ context, claims, token }),
+        events: events({ context, claims, token }),
         step: step({ context, claims, token }),
         commitStep: commitStep({ context, claims, token }),
       };
@@ -329,6 +353,7 @@ export default ({
     count: count(),
     createBlock: createBlock(),
     event: event(),
+    events: events(),
     step: step(),
     commitStep: commitStep(),
   };

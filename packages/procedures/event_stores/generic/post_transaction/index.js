@@ -1,9 +1,17 @@
 import deps from "./deps.js";
 
+const SYSTEM_ACTIONS = new Set(["step-artifact", "step-wait"]);
+
 // The payload as it will be hashed and stored: an absent one is empty, any
 // other is kept or cast by the adapter. A normalizer gets its own copy.
-export const castPayload = async ({ payload = {} }, normalizePayloadFn) =>
-  normalizePayloadFn ? normalizePayloadFn(structuredClone(payload)) : payload;
+// Reserved workflow system events bypass Mongoose strict schema stripping.
+export const castPayload = async (
+  { payload = {}, headers } = {},
+  normalizePayloadFn,
+) =>
+  normalizePayloadFn && !SYSTEM_ACTIONS.has(headers?.action)
+    ? normalizePayloadFn(structuredClone(payload))
+    : payload;
 
 // What an event says, apart from when and by whom it was written.
 export const hashContent = ({

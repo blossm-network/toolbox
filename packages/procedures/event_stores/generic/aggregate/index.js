@@ -112,7 +112,11 @@ export default ({
         limit: eventLimit,
       }),
       fn: (event) => {
-        const handler = handlers[event.headers.action];
+        const isSystem =
+          event.headers.action == "step-artifact" ||
+          event.headers.action == "step-wait";
+        const handler =
+          handlers[event.headers.action] || (isSystem ? (state) => state : null);
         if (!handler)
           throw deps.badRequestError.message("Event handler not specified.", {
             info: {

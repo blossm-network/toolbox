@@ -42,6 +42,7 @@ export default gateway({
   revokedKeyCheckFn: revokedKeyCheck,
   originKeyCheckFn: originKeyCheck,
   ...(services && { services }),
+  ...(config.spec && { spec: config.spec }),
   // Reads the secret a gateway names its callers with.
   secretFn: gcpSecret.get,
   verifyFn: ({ key }) =>

@@ -20,14 +20,16 @@ export default async ({
   algorithm,
   audience,
   issuer,
+  spec,
 }) => {
   let server = deps.server({
+    ...(spec && { spec }),
     prehook: (app) =>
       deps.corsMiddleware({
         app,
         allow,
         credentials: true,
-        methods: ["GET"],
+        methods: spec ? ["GET", "POST"] : ["GET"],
       }),
   });
 
@@ -116,9 +118,13 @@ export default async ({
         ],
       }),
     };
+    const resourceUri = spec?.mcp?.resources?.find(
+      (r) => r.route == name,
+    )?.uri;
     if (path) {
       server = server.get(get({ stream: false }), {
         path,
+        ...(resourceUri && { mcp: { resource: resourceUri } }),
         ...preMiddleware,
       });
     } else {
@@ -129,6 +135,7 @@ export default async ({
         })
         .get(get({ stream: false }), {
           path: `/${name}/:root?`,
+          ...(resourceUri && { mcp: { resource: resourceUri } }),
           ...preMiddleware,
         });
     }

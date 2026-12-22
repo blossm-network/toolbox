@@ -8,6 +8,29 @@ export default ({
   network,
 }) => {
   const internal = !network || network == process.env.NETWORK;
+  const buildData = (
+    payload = {},
+    {
+      root,
+      options,
+      headers: { idempotency } = {},
+      tx: { callerHmac, id, path } = {},
+    } = {},
+  ) => ({
+    payload,
+    headers: {
+      issued: deps.dateString(),
+      ...(idempotency && { idempotency }),
+    },
+    tx: {
+      ...(callerHmac !== undefined && { callerHmac }),
+      ...(id && { id }),
+      ...(path && { path }),
+    },
+    ...(root && { root }),
+    ...(options && { options }),
+  });
+
   const issue =
     ({
       context,
@@ -25,28 +48,13 @@ export default ({
       {
         root,
         options,
-        headers: { idempotency } = {},
-        tx: { callerHmac, id, path } = {},
-      } = {},
-    ) => {
-      const headers = {
-        issued: deps.dateString(),
-        ...(idempotency && { idempotency }),
-      };
-
-      const tx = {
-        ...(callerHmac !== undefined && { callerHmac }),
-        ...(id && { id }),
-        ...(path && { path }),
-      };
-
-      const data = {
-        payload,
         headers,
         tx,
-        ...(root && { root }),
-        ...(options && { options }),
-      };
+        timeout,
+        signal,
+      } = {},
+    ) => {
+      const data = buildData(payload, { root, options, headers, tx });
       return deps
         .rpc({
           region,
@@ -73,6 +81,64 @@ export default ({
           }),
           ...(claims && { claims }),
           ...(!internal && { path: `/${name}` }),
+          ...(timeout !== undefined && { timeout }),
+          ...(signal && { signal }),
+        });
+    };
+
+  const stream =
+    ({
+      context,
+      claims,
+      currentToken,
+      token: {
+        internalFn: internalTokenFn,
+        externalFn: externalTokenFn,
+        vouchFn: vouchTokenFn,
+      } = {},
+    } = {}) =>
+    (
+      onDataFn,
+      payload = {},
+      {
+        root,
+        options,
+        headers,
+        tx,
+        raw = true,
+        onResponseFn,
+        timeout,
+        signal,
+      } = {},
+    ) => {
+      const data = buildData(payload, { root, options, headers, tx });
+      return deps
+        .rpc({
+          region,
+          operationNameComponents: [name, domain, service, "command"],
+        })
+        .streamPost(onDataFn, data, {
+          raw,
+          ...(onResponseFn && { onResponseFn }),
+          ...(timeout !== undefined && { timeout }),
+          ...(signal && { signal }),
+        })
+        .in({
+          ...(context && { context }),
+          ...(!internal && {
+            network,
+            host: `c.${domain}.${service}.${network}`,
+          }),
+        })
+        .with({
+          ...(internalTokenFn && { internalTokenFn }),
+          ...(externalTokenFn && { externalTokenFn }),
+          ...(vouchTokenFn && { vouchTokenFn }),
+          ...(currentToken && { currentToken }),
+          ...(claims && { claims }),
+          ...(!internal && { path: `/${name}` }),
+          ...(timeout !== undefined && { timeout }),
+          ...(signal && { signal }),
         });
     };
 
@@ -86,8 +152,15 @@ export default ({
           currentToken,
           enqueue,
         }),
+        stream: stream({
+          context,
+          claims,
+          token,
+          currentToken,
+        }),
       };
     },
     issue: issue(),
+    stream: stream(),
   };
 };

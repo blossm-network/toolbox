@@ -19,15 +19,17 @@ export default async ({
   audience,
   issuer,
   redirect,
+  spec,
 }) => {
   let server = deps
     .server({
+      ...(spec && { spec }),
       prehook: (app) =>
         deps.corsMiddleware({
           app,
           allow,
           credentials: true,
-          methods: ["GET"],
+          methods: spec ? ["GET", "POST"] : ["GET"],
         }),
     })
     .get(deps.channel, {
@@ -102,6 +104,9 @@ export default async ({
     protection = "strict",
   } of views) {
     const cookieKey = key == "access" || key == "updates" ? undefined : key;
+    const resourceUri = spec?.mcp?.resources?.find(
+      (r) => r.route == name,
+    )?.uri;
     server = server.get(
       deps.get({
         procedure,
@@ -114,6 +119,7 @@ export default async ({
       }),
       {
         path: `/${name}/:id?`,
+        ...(resourceUri && { mcp: { resource: resourceUri } }),
         preMiddleware: [
           deps.authentication({
             verifyFn: verifyFn({ key }),

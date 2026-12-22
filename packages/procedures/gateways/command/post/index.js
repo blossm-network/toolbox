@@ -33,6 +33,18 @@ const isAllowedRemoteCookie = (cookie, localNetwork) => {
   );
 };
 
+const parseTimeoutMs = (value) => {
+  if (value == undefined) return undefined;
+  if (typeof value == "number" && Number.isFinite(value) && value > 0)
+    return value;
+  const text = String(value).trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const parts = /^(?=.)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text);
+  if (!parts) return undefined;
+  const [, h = 0, m = 0, s = 0] = parts;
+  return (h * 3600 + m * 60 + Number(s)) * 1000;
+};
+
 export default ({
     name,
     domain,
@@ -42,6 +54,8 @@ export default ({
     nodeExternalTokenFn,
     key,
     redirect,
+    streaming,
+    timeout,
   } = {}) =>
   async (req, res) => {
     // The node's own token, for a request that came with no user's. A node
@@ -61,11 +75,8 @@ export default ({
     const { payload, headers, root } = req.body;
 
     try {
-      let {
-        body: response,
-        headers: responseHeaders,
-        statusCode,
-      } = await deps
+      const timeoutMs = parseTimeoutMs(timeout);
+      const rpcClient = deps
         .command({
           name,
           domain,
@@ -87,30 +98,76 @@ export default ({
           ...(req.token && { currentToken: req.token }),
           ...(req.context && { context: req.context }),
           ...(req.claims && { claims: req.claims }),
-        })
-        .issue(payload, {
-          ...(root && { root }),
-          ...(req.tokenSource && { options: { tokenSource: req.tokenSource } }),
-          ...(headers.idempotency && {
-            headers: { idempotency: headers.idempotency },
-          }),
-          tx: {
-            // The gateway's server named the caller before this handler.
-            ...(req.callerHmac && { callerHmac: req.callerHmac }),
-            path: [
-              {
-                timestamp: deps.dateString(),
-                issued: headers.issued,
-                procedure: process.env.PROCEDURE,
-                hash: process.env.OPERATION_HASH,
-                domain: process.env.DOMAIN,
-                service: process.env.SERVICE,
-                network: process.env.NETWORK,
-                host: process.env.HOST,
-              },
-            ],
-          },
         });
+
+      const callOptions = {
+        ...(root && { root }),
+        ...(req.tokenSource && { options: { tokenSource: req.tokenSource } }),
+        ...(headers.idempotency && {
+          headers: { idempotency: headers.idempotency },
+        }),
+        ...(timeoutMs !== undefined && { timeout: timeoutMs }),
+        tx: {
+          // The gateway's server named the caller before this handler.
+          ...(req.callerHmac && { callerHmac: req.callerHmac }),
+          path: [
+            {
+              timestamp: deps.dateString(),
+              issued: headers.issued,
+              procedure: process.env.PROCEDURE,
+              hash: process.env.OPERATION_HASH,
+              domain: process.env.DOMAIN,
+              service: process.env.SERVICE,
+              network: process.env.NETWORK,
+              host: process.env.HOST,
+            },
+          ],
+        },
+      };
+
+      if (streaming === "sse") {
+        const controller = new AbortController();
+        const onClose = () => controller.abort();
+        res.once?.("close", onClose);
+        let started = false;
+        try {
+          await rpcClient.stream(
+            async (chunk) => {
+              await deps.writeChunk(res, chunk);
+            },
+            payload,
+            {
+              ...callOptions,
+              raw: true,
+              signal: controller.signal,
+              onResponseFn: ({ statusCode, headers: upstreamHeaders }) => {
+                started = true;
+                res.writeHead(
+                  statusCode,
+                  deps.forwardHeaders(upstreamHeaders),
+                );
+                res.flushHeaders?.();
+              },
+            },
+          );
+          if (started && !res.writableEnded) res.end();
+        } catch (streamErr) {
+          if (started) {
+            if (!res.writableEnded) res.end();
+            return;
+          }
+          throw streamErr;
+        } finally {
+          res.off?.("close", onClose);
+        }
+        return;
+      }
+
+      let {
+        body: response,
+        headers: responseHeaders,
+        statusCode,
+      } = await rpcClient.issue(payload, callOptions);
 
       // If the response has tokens, send them as cookies, each in as many
       // parts as its size needs. Opaque tokens (like refresh) provide explicit

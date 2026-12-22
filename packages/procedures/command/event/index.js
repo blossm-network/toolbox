@@ -1,7 +1,16 @@
+import { createHash } from "node:crypto";
 import deps from "./deps.js";
 
 // The step whose one event records that the whole operation finished.
 export const COMPLETE = "complete";
+
+const WAIT_SUSPENDED = Symbol("blossm.wait_suspended");
+
+export const waitRootFor = ({ domain, service, action, root }) =>
+  `_wait:${createHash("sha256")
+    .update(JSON.stringify([service, domain, action, root]))
+    .digest("hex")
+    .slice(0, 32)}`;
 
 const declared = (rules, id) => (rules || []).find((rule) => rule.id == id);
 
@@ -22,6 +31,7 @@ export const run =
     store = true,
     readStepFn,
     commitStepFn,
+    findEventsFn,
     aggregateFn,
     queryAggregatesFn,
     readFactFn,
@@ -180,36 +190,118 @@ export const run =
       ...(claims && { claims }),
     };
 
-    const { events } =
-      (await mainFn({
-        operation: { id: event.hash, rule, source: event },
-        ...set,
-        aggregateFn: aggregateFn(set),
-        queryAggregatesFn: queryAggregatesFn(set),
-        readFactFn: readFactFn(set),
-        streamFactFn: streamFactFn(set),
-        countFn: countFn(set),
-        // Another command, as a named step. It is sent the step's own key so
-        // that a second send is one it can recognise.
-        commandFn: (command) => {
-          name(command.step);
-          if (command.async)
-            throw deps.internalServerError.message(
-              "Work done for an event is not queued.",
-              { info: { step: command.step } },
-            );
-          return commandFn({
-            ...set,
-            idempotency: deps.stepKey({ ...key, step: command.step }),
-            txId,
-            path,
-          })(command);
-        },
-        logEventsFn: (events, { step } = {}) => {
-          name(step);
-          return commit({ step, events });
-        },
-      })) || {};
+    const step = {
+      // Memoizes a side-effecting step (e.g. LLM call) once per operation
+      // under a deterministic `_step:<stepKey>` root. Concurrent runs converge
+      // on the single committed artifact event returned by commitStepFn.
+      memoize: async (stepName, fn) => {
+        name(stepName);
+        const existing =
+          (await readStepFn({ ...own, ...key, step: stepName })) || [];
+        if (existing[0]) return existing[0].payload?.value;
+        const value = await fn();
+        const artifactRoot = `_step:${deps.stepKey({ ...key, step: stepName })}`;
+        const [stored] = await commit({
+          step: stepName,
+          events: [
+            {
+              root: artifactRoot,
+              action: "step-artifact",
+              payload: { value },
+              correctNumber: 0,
+            },
+          ],
+        });
+        return stored.payload?.value;
+      },
+      // Race-free durable wait for a future domain event (e.g. human approval).
+      // Registers the waiter BEFORE checking for the signal so a concurrent
+      // signal can never be missed.
+      waitFor: async ({
+        action,
+        domain = own.domain,
+        service = own.service,
+        root,
+        step: stepName = `wait:${action}:${root}`,
+      }) => {
+        if (!action || !root)
+          throw deps.internalServerError.message(
+            "step.waitFor requires action and root.",
+          );
+        name(stepName);
+        const signal = { domain, service, action, root };
+        const waitRoot = waitRootFor(signal);
+        await commit({
+          step: stepName,
+          events: [
+            {
+              root: waitRoot,
+              action: "step-wait",
+              payload: {
+                consumer: key.consumer,
+                rule,
+                operation: key.operation,
+                source: {
+                  hash: event.hash,
+                  root: event.headers.root,
+                  action: event.headers.action,
+                  domain: event.headers.domain,
+                  service: event.headers.service,
+                },
+                signal,
+              },
+            },
+          ],
+        });
+        const existingSignals = findEventsFn
+          ? (await findEventsFn({ domain, service, root, action })) || []
+          : [];
+        if (existingSignals.length) return existingSignals[0];
+        const suspended = new Error("Waiting for signal.");
+        suspended[WAIT_SUSPENDED] = true;
+        throw suspended;
+      },
+    };
+
+    let mainResult;
+    try {
+      mainResult =
+        (await mainFn({
+          operation: { id: event.hash, rule, source: event },
+          step,
+          ...set,
+          aggregateFn: aggregateFn(set),
+          queryAggregatesFn: queryAggregatesFn(set),
+          readFactFn: readFactFn(set),
+          streamFactFn: streamFactFn(set),
+          countFn: countFn(set),
+          // Another command, as a named step. It is sent the step's own key so
+          // that a second send is one it can recognise.
+          commandFn: (command) => {
+            name(command.step);
+            if (command.async)
+              throw deps.internalServerError.message(
+                "Work done for an event is not queued.",
+                { info: { step: command.step } },
+              );
+            return commandFn({
+              ...set,
+              idempotency: deps.stepKey({ ...key, step: command.step }),
+              txId,
+              path,
+            })(command);
+          },
+          logEventsFn: (events, { step: stepName } = {}) => {
+            name(stepName);
+            return commit({ step: stepName, events });
+          },
+        })) || {};
+    } catch (err) {
+      if (err?.[WAIT_SUSPENDED]) return { suspended: true };
+      throw err;
+    }
+
+    const { events } = mainResult;
 
     if (!store) return { ok: true };
 
@@ -250,7 +342,7 @@ const notice = (req) => {
 // answered 400 or 409 (Pub/Sub treats 4xx as NACK so the message is routed
 // to event-dead-letters after max-delivery-attempts rather than silently
 // dropped); transient failures answer 503 for retry.
-export default ({ rules, eventFn, runFn }) =>
+export default ({ rules, eventFn, findEventsFn, runFn }) =>
   async (req, res) => {
     const context = { rule: req.params.rule };
     try {
@@ -290,7 +382,35 @@ export default ({ rules, eventFn, runFn }) =>
           "The stored event doesn't match this notice.",
         );
 
-      await runFn({ rule: rule.id, event });
+      if (rule.signal) {
+        const waitRoot = waitRootFor({
+          domain: event.headers.domain,
+          service: event.headers.service,
+          action: event.headers.action,
+          root: event.headers.root,
+        });
+        const waiters = findEventsFn
+          ? (await findEventsFn({
+              domain: process.env.DOMAIN,
+              service: process.env.SERVICE,
+              root: waitRoot,
+              action: "step-wait",
+            })) || []
+          : [];
+        for (const waiter of waiters) {
+          const sourceRef = waiter.payload?.source;
+          const targetRule = waiter.payload?.rule;
+          if (!sourceRef?.hash || !targetRule) continue;
+          const sourceEvent = await eventFn({
+            domain: sourceRef.domain,
+            service: sourceRef.service,
+            hash: sourceRef.hash,
+          });
+          if (sourceEvent) await runFn({ rule: targetRule, event: sourceEvent });
+        }
+      } else {
+        await runFn({ rule: rule.id, event });
+      }
     } catch (error) {
       const terminal = error.statusCode == 400 || error.statusCode == 409;
       deps.logger.error("An event's work did not finish.", {

@@ -2,6 +2,7 @@ import "localenv";
 import logger from "@blossm/logger";
 
 import deps from "./deps.js";
+import { mountSpecAndMcp } from "./src/mcp.js";
 
 const SHUTDOWN_TIMEOUT_MS = 8_000;
 const drainHooks = new Set();
@@ -25,7 +26,9 @@ export default ({
   onDrain: serverDrain,
   onShutdown: serverShutdown,
   checkIn,
+  spec,
 } = {}) => {
+  const mcpRoutes = new Map();
   const app = deps.express();
   app.disable?.("x-powered-by");
   app.use?.((req, res, next) => {
@@ -57,6 +60,14 @@ export default ({
 
   const listen = ({ port } = {}) => {
     port = port || process.env.PORT || 3000;
+    if (spec) {
+      mountSpecAndMcp({
+        app,
+        spec,
+        routes: mcpRoutes,
+        asyncHandler: deps.asyncHandler,
+      });
+    }
     if (posthook) posthook(app);
     app.use(deps.errorMiddleware);
     logger.info("Starting server.", { port });
@@ -128,8 +139,16 @@ export default ({
   const methods = {
     post: (
       fn,
-      { path = "/", preMiddleware = [], postMiddleware = [] } = {},
+      { path = "/", preMiddleware = [], postMiddleware = [], mcp } = {},
     ) => {
+      if (mcp?.tool) {
+        mcpRoutes.set(`tool:${mcp.tool}`, {
+          method: "POST",
+          path,
+          preMiddleware,
+          handler: fn,
+        });
+      }
       app.post(
         path,
         ...preMiddleware,
@@ -147,8 +166,16 @@ export default ({
     },
     get: (
       fn,
-      { path = "/:id?", preMiddleware = [], postMiddleware = [] } = {},
+      { path = "/:id?", preMiddleware = [], postMiddleware = [], mcp } = {},
     ) => {
+      if (mcp?.resource) {
+        mcpRoutes.set(`resource:${mcp.resource}`, {
+          method: "GET",
+          path,
+          preMiddleware,
+          handler: fn,
+        });
+      }
       app.get(path, ...preMiddleware, deps.asyncHandler(fn), ...postMiddleware);
       return { ...methods, listen };
     },

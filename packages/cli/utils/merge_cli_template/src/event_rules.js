@@ -5,12 +5,13 @@
 // One rule per action. Its id is the name of the topic the event store
 // publishes that action to, so no two rules of one procedure share an id.
 export default (events = []) =>
-  events.flatMap(({ domain, service, actions }) =>
+  events.flatMap(({ domain, service, actions, signal }) =>
     actions.map((action) => ({
       id: `${action}.${domain}.${service}`,
       action,
       domain,
       service,
+      ...(signal === true && { signal: true }),
     })),
   );
 
@@ -49,7 +50,7 @@ export const seconds = (timeout) => {
 };
 
 const text = (value) => typeof value == "string" && value != "";
-const members = ["domain", "service", "actions"];
+const members = ["domain", "service", "actions", "signal"];
 
 // Throws for a command whose `events` the build could not deliver. Called
 // before the build writes anything. `proceduresFn` gives the workspace's
@@ -81,6 +82,8 @@ export const checkCommandEvents = ({
         );
     for (const key of ["domain", "service"])
       if (!text(entry[key])) throw new Error(`${at}.${key} is missing.`);
+    if (entry.signal !== undefined && typeof entry.signal != "boolean")
+      throw new Error(`${at}.signal must be true or false.`);
     if (!Array.isArray(entry.actions) || !entry.actions.length)
       throw new Error(`${at}.actions must hold at least one action.`);
     const store = procedures.find(

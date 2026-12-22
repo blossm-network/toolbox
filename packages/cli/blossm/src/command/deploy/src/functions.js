@@ -245,6 +245,12 @@ export default {
         .set({ token: { internalFn: gcpToken } })
         .event(hash ?? { root, number })
     ).body,
+  findEventsFn: async ({ domain, service, root, action }) =>
+    (
+      await eventStore({ domain, service })
+        .set({ token: { internalFn: gcpToken } })
+        .events({ root, action })
+    ).body?.events || [],
   readStepFn: async ({ domain, service, ...step }) =>
     (
       await eventStore({ domain, service })
