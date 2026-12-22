@@ -1,5 +1,38 @@
 import deps from "./deps.js";
 
+const isAllowedRemoteCookie = (cookie, localNetwork) => {
+  if (!localNetwork) return false;
+  const parts = cookie.split(";").slice(1);
+  let hasHttpOnly = false;
+  let hasSecure = false;
+  let domain;
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) {
+      const flag = trimmed.toLowerCase();
+      if (flag === "httponly") hasHttpOnly = true;
+      else if (flag === "secure") hasSecure = true;
+    } else {
+      const attr = trimmed.slice(0, eq).trim().toLowerCase();
+      if (attr === "domain") {
+        domain = trimmed
+          .slice(eq + 1)
+          .trim()
+          .replace(/^\./, "")
+          .toLowerCase();
+      }
+    }
+  }
+  return (
+    hasHttpOnly &&
+    hasSecure &&
+    Boolean(domain) &&
+    domain === localNetwork.toLowerCase()
+  );
+};
+
 export default ({
     name,
     domain,
@@ -109,8 +142,17 @@ export default ({
         }
       }
 
-      if (responseHeaders && responseHeaders["set-cookie"])
-        res.set("set-cookie", responseHeaders["set-cookie"]);
+      if (responseHeaders && responseHeaders["set-cookie"]) {
+        const raw = responseHeaders["set-cookie"];
+        const cookies = Array.isArray(raw) ? raw : [raw];
+        const isRemote = Boolean(network && network != process.env.NETWORK);
+        for (const cookie of cookies) {
+          if (typeof cookie !== "string" || !cookie.trim()) continue;
+          if (isRemote && !isAllowedRemoteCookie(cookie, process.env.NETWORK))
+            continue;
+          res.append("set-cookie", cookie);
+        }
+      }
 
       res.status(statusCode).send(response);
     } catch (err) {
