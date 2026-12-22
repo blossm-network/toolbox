@@ -671,7 +671,7 @@ describe("Mongodb event store aggregate", () => {
           info: {
             action,
           },
-        }
+        },
       );
       expect(e).to.equal(error);
     }
@@ -695,18 +695,33 @@ describe("Mongodb event store aggregate", () => {
     for (const [values, expected] of transitions) {
       it(`replays context values ${JSON.stringify(values)} from ${mode} without losing conflict semantics`, async () => {
         const result = await aggregate({
-          findOneSnapshotFn: async () => mode === "snapshot" ? {
-            hash: "snapshot",
-            headers: { root: "root", nonce: "root_0", number: 0, lastEventNumber: 0, created: "2026-10-22" },
-            state: {}, context: { value: values[0] }, groups: [], txIds: [],
-          } : undefined,
+          findOneSnapshotFn: async () =>
+            mode === "snapshot"
+              ? {
+                  hash: "snapshot",
+                  headers: {
+                    root: "root",
+                    nonce: "root_0",
+                    number: 0,
+                    lastEventNumber: 0,
+                    created: "2026-10-22",
+                  },
+                  state: {},
+                  context: { value: values[0] },
+                  groups: [],
+                  txIds: [],
+                }
+              : undefined,
           eventStreamFn: async ({ query, fn }) => {
             const after = query["headers.number"]?.$gt ?? -1;
             for (const [number, value] of values.entries())
-              if (number > after) await fn({
-                headers: { action: "set", number, created: "2026-10-22" },
-                payload: {}, context: { value }, tx: {},
-              });
+              if (number > after)
+                await fn({
+                  headers: { action: "set", number, created: "2026-10-22" },
+                  payload: {},
+                  context: { value },
+                  tx: {},
+                });
           },
           handlers: { set: () => ({}) },
         })("root");
@@ -780,5 +795,42 @@ describe("Mongodb event store aggregate", () => {
       shared: false,
     });
     expect(snapshotContext).to.deep.equal({ a: "one", shared: "v1" });
+  });
+  it("preserves falsy aggregate states (0, false, empty string, null) across replay and return", async () => {
+    for (const initial of [0, false, "", null]) {
+      const seenStates = [];
+      const result = await aggregate({
+        findOneSnapshotFn: async () => undefined,
+        eventStreamFn: async ({ fn }) => {
+          await fn({
+            headers: { action: "set", number: 0, created: "2026-12-21" },
+            payload: initial,
+            context: {},
+            tx: {},
+          });
+          await fn({
+            headers: { action: "check", number: 1, created: "2026-12-21" },
+            payload: initial,
+            context: {},
+            tx: {},
+          });
+        },
+        handlers: {
+          set: (prev, payload) => {
+            seenStates.push(prev);
+            return payload;
+          },
+          check: (prev, payload) => {
+            seenStates.push(prev);
+            return payload;
+          },
+        },
+      })("root");
+
+      expect(seenStates).to.deep.equal([{}, initial]);
+      expect(result).to.be.an("object");
+      expect(result.state).to.equal(initial);
+      expect(result.headers.lastEventNumber).to.equal(1);
+    }
   });
 });

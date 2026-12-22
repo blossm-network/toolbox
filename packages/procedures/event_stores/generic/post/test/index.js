@@ -11,8 +11,8 @@ chai.use(sinonChai);
 const { expect } = chai;
 
 const eventData = [
-  { event: { headers: {} }, number: 0 },
-  { event: { headers: {} } },
+  { event: { headers: { idempotency: "idemp-1" } }, number: 0 },
+  { event: { headers: { idempotency: "idemp-2" } } },
 ];
 const tx = "some-tx";
 
@@ -57,7 +57,7 @@ describe("Event store post", () => {
       idempotencyConflictCheckFn: idempotencyConflictCheckFnFake,
     })(req, res);
 
-    expect(idempotencyConflictCheckFnFake).to.not.have.been.called;
+    expect(idempotencyConflictCheckFnFake).to.have.been.calledTwice;
     expect(createTransactionFnFake).to.have.been.calledWith(
       postTransactionResult,
     );
@@ -163,7 +163,7 @@ describe("Event store post", () => {
       idempotencyConflictCheckFn: idempotencyConflictCheckFnFake,
     })(req, res);
 
-    expect(idempotencyConflictCheckFnFake).to.not.have.been.called;
+    expect(idempotencyConflictCheckFnFake).to.have.been.calledTwice;
     expect(createTransactionFnFake).to.have.been.calledWith(
       postTransactionResult,
     );

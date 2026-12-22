@@ -116,14 +116,14 @@ export const removePublication = ({ store, query: { hash } }) =>
     values: [hash],
   });
 
-export const incrementPublicationAttempts = ({
+export const incrementPublicationAttempts = async ({
   store,
   query: { hash },
   baseBackoffMs = 5_000,
   maxBackoffMs = 3_600_000,
   maxAttempts = 20,
-}) =>
-  deps.db.query({
+}) => {
+  const result = await deps.db.query({
     database: store.database,
     text: `UPDATE ${store.table}
       SET attempts = attempts + 1,
@@ -136,9 +136,23 @@ export const incrementPublicationAttempts = ({
             WHEN attempts + 1 >= $4 THEN NOW()
             ELSE quarantined_at
           END
-      WHERE hash = $1`,
+      WHERE hash = $1
+      RETURNING attempts, quarantined_at`,
     values: [hash, maxBackoffMs, baseBackoffMs, maxAttempts],
   });
+  const row = result?.rows?.[0];
+  if (row?.quarantined_at) {
+    deps.logger.error(
+      "Event publication quarantined after max delivery attempts.",
+      {
+        hash,
+        attempts: Number(row.attempts),
+        quarantinedAt: row.quarantined_at,
+      },
+    );
+  }
+  return result;
+};
 
 // Filter snapshot coverage before applying the caller's limit. The generic block
 // builder uses zero-based lastEventNumber while counters hold event lengths.

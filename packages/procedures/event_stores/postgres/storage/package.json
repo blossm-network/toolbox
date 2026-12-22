@@ -16,6 +16,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@blossm/logger": "^0.0.15",
     "@blossm/postgres-database": "^0.0.4"
   },
   "devDependencies": {
