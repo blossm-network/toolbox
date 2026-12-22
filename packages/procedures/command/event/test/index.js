@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import deps from "../deps.js";
-import event from "../index.js";
+import event, { run } from "../index.js";
 
 const rules = [
   { id: "finish", action: "answer", domain: "challenge", service: "core" },
@@ -196,5 +196,33 @@ describe("Command event route", () => {
       },
     });
     assert.equal(JSON.stringify(logged).includes("someone@example.com"), false);
+  });
+
+  it("supports stateless store:false event consumers without reading or committing steps", async () => {
+    const seen = [];
+    const readStepFn = async () => {
+      throw new Error("should not read steps");
+    };
+    const commitStepFn = async () => {
+      throw new Error("should not commit steps");
+    };
+    const runner = run({
+      rules,
+      store: false,
+      readStepFn,
+      commitStepFn,
+      aggregateFn: () => () => {},
+      queryAggregatesFn: () => () => {},
+      readFactFn: () => () => {},
+      streamFactFn: () => () => {},
+      countFn: () => () => {},
+      commandFn: () => () => {},
+      mainFn: async ({ operation }) => {
+        seen.push(operation.source.hash);
+      },
+    });
+    const result = await runner({ rule: "finish", event: stored });
+    assert.deepEqual(result, { ok: true });
+    assert.deepEqual(seen, ["source-hash"]);
   });
 });

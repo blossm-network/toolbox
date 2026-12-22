@@ -1,5 +1,6 @@
 import ensureDnsRecord from "./ensure_dns_record.js";
 import ensureResource from "./ensure_resource.js";
+import { seconds } from "../../event_rules.js";
 
 // Puts a gateway behind the environment's shared load balancer, so every
 // request passes the Cloud Armor policy before it reaches the service.
@@ -17,8 +18,13 @@ export default ({
   project,
   region,
   serviceName,
+  timeout,
   loadBalancer: { urlMap, certificateMap, securityPolicy, address },
 }) => {
+  const timeoutSeconds = timeout == undefined ? NaN : seconds(timeout);
+  const timeoutFlag = Number.isFinite(timeoutSeconds)
+    ? [`--timeout=${timeoutSeconds}`]
+    : [];
   const scope = [`--project=${project}`];
   const write = [...scope, "--quiet"];
   const backend = ["compute", "backend-services"];
@@ -54,6 +60,7 @@ export default ({
         serviceName,
         "--global",
         "--load-balancing-scheme=EXTERNAL_MANAGED",
+        ...timeoutFlag,
         ...write,
       ],
     }),
@@ -66,6 +73,7 @@ export default ({
         serviceName,
         "--global",
         `--security-policy=${securityPolicy}`,
+        ...timeoutFlag,
         ...write,
       ],
     },

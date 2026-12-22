@@ -127,6 +127,7 @@ export default ({
             project,
             region,
             serviceName,
+            timeout,
             cloudRun,
           }),
           scheduleJob({

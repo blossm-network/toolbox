@@ -9,6 +9,8 @@ import {
   stream,
   identifier,
   schema,
+  notify,
+  listen,
 } from "../index.js";
 
 const client = () =>
@@ -696,5 +698,53 @@ describe("PostgreSQL database", () => {
         ]),
     });
     expect(maxActive).to.equal(1);
+  });
+
+  it("publishes bounded payloads via pg_notify and listens on a dedicated client", async () => {
+    const database = pool();
+    await notify({
+      database,
+      channel: "blossm_updates",
+      payload: { k: "u", cs: ["c1"] },
+    });
+    expect(database.query.calledOnce).to.equal(true);
+    expect(database.query.firstCall.args).to.deep.equal([
+      "SELECT pg_notify($1, $2)",
+      ["blossm_updates", '{"k":"u","cs":["c1"]}'],
+    ]);
+
+    const hugeErr = await rejection(() =>
+      notify({ database, payload: "x".repeat(8000) }),
+    );
+    expect(hugeErr).to.be.instanceOf(RangeError);
+
+    const dedicated = Object.assign(new EventEmitter(), {
+      connect: stub().resolves(),
+      query: stub().resolves({ rows: [] }),
+      end: stub().resolves(),
+    });
+    replace(deps, "Client", function FakeClient() {
+      return dedicated;
+    });
+    const received = [];
+    const sub = await listen({
+      connection: { host: "localhost" },
+      channel: "blossm_updates",
+      onMessage: (payload) => received.push(payload),
+    });
+    expect(dedicated.connect.calledOnce).to.equal(true);
+    expect(dedicated.query.firstCall.args).to.deep.equal([
+      'LISTEN "blossm_updates"',
+    ]);
+    dedicated.emit("notification", {
+      channel: "blossm_updates",
+      payload: "hello",
+    });
+    expect(received).to.deep.equal(["hello"]);
+    await sub.close();
+    expect(dedicated.query.secondCall.args).to.deep.equal([
+      'UNLISTEN "blossm_updates"',
+    ]);
+    expect(dedicated.end.calledOnce).to.equal(true);
   });
 });

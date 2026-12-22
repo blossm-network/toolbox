@@ -19,6 +19,7 @@ export const run =
   ({
     mainFn,
     rules,
+    store = true,
     readStepFn,
     commitStepFn,
     aggregateFn,
@@ -43,15 +44,19 @@ export const run =
     };
 
     // Only what the store holds counts as finished: never what the command
-    // returned, and never a write the store has not confirmed.
+    // returned, and never a write the store has not confirmed. Stateless
+    // event consumers (`store: false`, e.g. real-time revocation push) have no
+    // event store and run idempotently on every delivery.
     const completion = async () => {
       const [stored] =
         (await readStepFn({ ...own, ...key, step: COMPLETE })) || [];
       return stored;
     };
 
-    const finished = await completion();
-    if (finished) return finished;
+    if (store) {
+      const finished = await completion();
+      if (finished) return finished;
+    }
 
     const context = event.context;
     const claims = event.tx?.claims;
@@ -205,6 +210,8 @@ export const run =
           return commit({ step, events });
         },
       })) || {};
+
+    if (!store) return { ok: true };
 
     if (
       !Array.isArray(events) ||

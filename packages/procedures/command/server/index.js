@@ -19,6 +19,7 @@ export default async ({
   // { id, action, domain, service }, and the three functions reach event
   // stores for an exact event and for named steps.
   rules,
+  store = true,
   eventFn,
   readStepFn,
   commitStepFn,
@@ -28,6 +29,7 @@ export default async ({
     deps.run({
       mainFn,
       rules,
+      store,
       readStepFn,
       commitStepFn,
       aggregateFn,

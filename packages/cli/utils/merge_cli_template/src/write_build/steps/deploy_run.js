@@ -36,6 +36,7 @@ export default ({
     loadBalancer,
     maxInstances,
     minInstances,
+    concurrency,
     cpu,
   } = {},
   cloudSqlInstance,
@@ -110,8 +111,13 @@ export default ({
         // instance at a time, and it keeps that limit across deploys, so a
         // whole CPU states the default again.
         ...(cpu == undefined
-          ? []
-          : [`--cpu=${cpu}`, `--concurrency=${cpu < 1 ? 1 : "default"}`]),
+          ? concurrency == undefined
+            ? []
+            : [`--concurrency=${concurrency}`]
+          : [
+              `--cpu=${cpu}`,
+              `--concurrency=${concurrency ?? (cpu < 1 ? 1 : "default")}`,
+            ]),
         ...(cloudSqlInstance
           ? [`--add-cloudsql-instances=${cloudSqlInstance}`]
           : []),
@@ -124,7 +130,7 @@ export default ({
           hash: operationHash,
           ...labels,
         }).reduce(
-          (string, [key, value]) => (string += `${key}=${value},`),
+          (string, [key, value]) => `${string}${key}=${value},`,
           "",
         )}`,
       ],

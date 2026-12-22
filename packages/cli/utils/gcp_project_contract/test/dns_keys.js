@@ -83,10 +83,13 @@ describe("What procedures share by name: a zone and the keys they sign with", ()
         [{ name: ZONE }, /^config\.yaml's network/],
         [
           { name: "Sentinel-Zone", domain: DOMAIN },
-          /^config\.yaml vendors\.cloud\.gcp\.dnsZone must name the Cloud DNS zone of development\.example\.test: 1 to 63 lower case/,
+          /^config\.yaml vendors\.cloud\.gcp\.dnsZones\.<env> must name the Cloud DNS zone of development\.example\.test: 1 to 63 lower case/,
         ],
-        [{ domain: DOMAIN }, /vendors\.cloud\.gcp\.dnsZone must name/],
-        [{ name: 7, domain: DOMAIN }, /vendors\.cloud\.gcp\.dnsZone must name/],
+        [{ domain: DOMAIN }, /vendors\.cloud\.gcp\.dnsZones\.<env> must name/],
+        [
+          { name: 7, domain: DOMAIN },
+          /vendors\.cloud\.gcp\.dnsZones\.<env> must name/,
+        ],
       ])
         assert.throws(
           () => zoneOf(given),

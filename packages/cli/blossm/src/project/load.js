@@ -15,6 +15,7 @@ import {
 import {
   buildServiceAccount,
   cloudRun,
+  noLegacyDnsZone,
   noSharedRuntimeAccount,
   ownRuntimeAccounts,
   postgresConnection,
@@ -110,6 +111,7 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
   try {
     // Said of config.yaml, before any one procedure is read.
     noSharedRuntimeAccount(config);
+    noLegacyDnsZone(config);
     const root = path.dirname(configFile);
     // And of the whole workspace: no two procedures run as one account.
     ownRuntimeAccounts({ env, root, procedures: procedureConfigs(root) });
@@ -152,7 +154,8 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
           gateways.includes(procedure.procedure),
         ) && {
           zone: zoneOf({
-            name: config.vendors.cloud.gcp.dnsZone,
+            name: config.vendors.cloud.gcp.dnsZones?.[env],
+            env,
             domain:
               typeof config.network == "string"
                 ? `${environmentPrefix(env, config)}${config.network}`
@@ -175,15 +178,19 @@ export default ({ target, env, project: stated, cwd = process.cwd() }) => {
       },
       procedures: places.map(({ procedure, at }) => {
         const store = storeKey(procedure.procedure);
+        const pgStore =
+          procedure.postgres ||
+          (store && storeKind(config, procedure.procedure) == "postgres"
+            ? store
+            : undefined);
         try {
           return {
             procedure,
             at,
             run: cloudRun({ env, config, procedure }),
-            ...(store &&
-              storeKind(config, procedure.procedure) == "postgres" && {
-                postgres: postgresConnection({ env, config, store }),
-              }),
+            ...(pgStore && {
+              postgres: postgresConnection({ env, config, store: pgStore }),
+            }),
           };
         } catch (error) {
           // Which of them it is: the one named may be fine and one it calls not.

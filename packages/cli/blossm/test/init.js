@@ -368,7 +368,7 @@ runtimeServiceAccounts:
     );
     assert.equal(config.defaultEnv, "production");
     assert.deepEqual(config.environmentPrefixes, { production: "" });
-    assert.equal(config.vendors.cloud.gcp.dnsZone, "example-test");
+    assert.equal(config.vendors.cloud.gcp.dnsZones.production, "example-test");
     assert.deepEqual(config.vendors.cloud.gcp.projects, { production: P });
     for (const at of procedureDirs(dir))
       assert.deepEqual(

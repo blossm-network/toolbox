@@ -3,6 +3,7 @@ import { localPostgresEnv } from "./postgres_service.js";
 
 export default ({
   procedure,
+  postgres,
   operationHash,
   port,
   publicKeyUrl,
@@ -120,6 +121,7 @@ export default ({
         ...common,
         environment: {
           ...common.environment,
+          ...(postgres ? localPostgresEnv("public") : {}),
           NAME: name,
           DOMAIN: domain,
           SERVICE: service,
@@ -181,6 +183,7 @@ export default ({
         ...common,
         environment: {
           ...common.environment,
+          ...(postgres ? localPostgresEnv("public") : {}),
           PUBLIC_KEY_URL: publicKeyUrl,
           // The gateway names each fact it calls by these, as it does deployed.
           ...(domain && { DOMAIN: domain }),

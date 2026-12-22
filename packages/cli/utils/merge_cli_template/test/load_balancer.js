@@ -114,6 +114,23 @@ describe("Gateways behind a load balancer", () => {
     });
   }
 
+  it("propagates gateway timeout to backend-services and concurrency to Cloud Run", () => {
+    const lines = calls(
+      factGateway({
+        ...options,
+        timeout: "3600s",
+        cloudRun: { loadBalancer, cpu: 1, concurrency: 500 },
+      }),
+    );
+    const deploy = at(lines, "run deploy gateway");
+    assert(lines[deploy].includes("--timeout=3600s"), lines[deploy]);
+    assert(lines[deploy].includes("--concurrency=500"), lines[deploy]);
+    const create = at(lines, "compute backend-services create gateway");
+    assert(lines[create].includes("--timeout=3600"), lines[create]);
+    const update = at(lines, "compute backend-services update gateway");
+    assert(lines[update].includes("--timeout=3600"), lines[update]);
+  });
+
   it("leaves an internal service's ingress alone", () => {
     const lines = calls(
       command({ ...options, name: "start", cloudRun: { loadBalancer } }),

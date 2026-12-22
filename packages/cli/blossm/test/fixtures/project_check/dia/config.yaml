@@ -16,7 +16,8 @@ vendors:
         development: example-network-development
       computeUrlIds:
         development: 123456789012
-      dnsZone: example-development
+      dnsZones:
+        development: example-development
       registries:
         development: us-east1-docker.pkg.dev/example-network-development/blossm
       buildServiceAccounts:

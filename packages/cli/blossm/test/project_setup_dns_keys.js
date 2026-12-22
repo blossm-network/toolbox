@@ -1645,7 +1645,7 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
 
     it("is refused a zone or a domain that is not a name, with nothing read", async () => {
       const ZONE_NAME =
-        "config.yaml vendors.cloud.gcp.dnsZone must name the Cloud DNS zone of development.example.test: 1 to 63 lower case letters, digits and dashes, starting with a letter and ending with a letter or a digit.";
+        "config.yaml vendors.cloud.gcp.dnsZones.development must name the Cloud DNS zone of development.example.test: 1 to 63 lower case letters, digits and dashes, starting with a letter and ending with a letter or a digit.";
       for (const zone of [
         undefined,
         null,
@@ -1658,9 +1658,14 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
         7,
       ])
         await refused(DECLARED, ZONE_NAME, (gcp) => {
-          if (zone === undefined) delete gcp.dnsZone;
-          else gcp.dnsZone = zone;
+          if (zone === undefined) delete gcp.dnsZones.development;
+          else gcp.dnsZones.development = zone;
         });
+      await refused(
+        DECLARED,
+        "config.yaml vendors.cloud.gcp.dnsZone must be replaced with vendors.cloud.gcp.dnsZones.<env>.",
+        (gcp) => (gcp.dnsZone = "legacy-zone"),
+      );
       for (const network of [
         "Example.test",
         "exa mple.test",
@@ -1676,7 +1681,7 @@ describe("blossm project setup, for a zone and the keys procedures sign with", (
       // there before goes by its own name.
       const state = based();
       const result = await applied(state, {
-        cwd: workspace({ change: (gcp) => (gcp.dnsZone = "z") }),
+        cwd: workspace({ change: (gcp) => (gcp.dnsZones.development = "z") }),
         reach: { zone: "z", keys: KEYS },
       });
       assert.equal(result.code, 0, result.text);

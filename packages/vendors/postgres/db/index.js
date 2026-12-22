@@ -184,4 +184,134 @@ const schema = (namespace) => {
   return identifier(namespace);
 };
 
-export { connect, query, createTransaction, stream, identifier, schema };
+const MAX_NOTIFY_BYTES = 7900;
+
+const envConnection = (env = process.env) => {
+  if (!env.PG_HOST || !env.PG_DATABASE || !env.PG_USER) return null;
+  const max = Number(env.PG_MAX);
+  const port = env.PG_PORT ? Number(env.PG_PORT) : undefined;
+  return {
+    host: env.PG_HOST,
+    database: env.PG_DATABASE,
+    user: env.PG_USER,
+    password: env.PG_PASSWORD,
+    ...(Number.isSafeInteger(port) && port > 0 && { port }),
+    ...(Number.isSafeInteger(max) && max > 0 && { max }),
+  };
+};
+
+// Publishes a notification payload on a validated PostgreSQL LISTEN/NOTIFY
+// channel. Payloads are bounded below PostgreSQL's 8000-byte limit.
+const notify = async ({ database, channel = "blossm_updates", payload }) => {
+  schema(channel);
+  const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+  if (Buffer.byteLength(text, "utf8") > MAX_NOTIFY_BYTES)
+    throw new RangeError(
+      `PostgreSQL NOTIFY payload exceeds ${MAX_NOTIFY_BYTES} UTF-8 bytes.`,
+    );
+  await query({
+    database,
+    text: "SELECT pg_notify($1, $2)",
+    values: [channel, text],
+  });
+};
+
+// Opens a dedicated non-pooled pg.Client subscribed to one LISTEN channel,
+// reconnecting with jittered exponential backoff after drops and invoking
+// onReconnect once re-subscribed so callers can signal clients to resync.
+const listen = async ({
+  connection,
+  channel = "blossm_updates",
+  onMessage,
+  onReconnect,
+  onError,
+  backoffMs = 500,
+  maxBackoffMs = 15_000,
+}) => {
+  const quotedChannel = schema(channel);
+  let closed = false;
+  let client;
+  let reconnectTimer;
+  let attempts = 0;
+
+  const scheduleReconnect = () => {
+    if (closed || reconnectTimer) return;
+    const delay =
+      Math.min(backoffMs * 2 ** attempts, maxBackoffMs) +
+      Math.floor(Math.random() * 250);
+    attempts++;
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = undefined;
+      if (closed) return;
+      try {
+        await start(true);
+      } catch (err) {
+        onError?.(err);
+        scheduleReconnect();
+      }
+    }, delay);
+    reconnectTimer.unref?.();
+  };
+
+  const start = async (isReconnect) => {
+    const next = new deps.Client(connection);
+    let retired = false;
+    const retire = (err) => {
+      if (retired) return;
+      retired = true;
+      if (client === next) client = undefined;
+      if (err) onError?.(err);
+      next.end().catch(() => {});
+      scheduleReconnect();
+    };
+    next.on("notification", (msg) => {
+      if (msg.channel === channel && typeof msg.payload === "string")
+        onMessage?.(msg.payload);
+    });
+    next.on("error", retire);
+    next.on("end", () => retire());
+    await next.connect();
+    if (closed) {
+      await next.end().catch(() => {});
+      return;
+    }
+    await next.query(`LISTEN ${quotedChannel}`);
+    client = next;
+    attempts = 0;
+    if (isReconnect) onReconnect?.();
+  };
+
+  await start(false);
+
+  return {
+    close: async () => {
+      closed = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      const active = client;
+      client = undefined;
+      if (active) {
+        try {
+          await active.query(`UNLISTEN ${quotedChannel}`);
+        } catch {
+          // Connection already closed.
+        }
+        await active.end().catch(() => {});
+      }
+    },
+  };
+};
+
+export {
+  connect,
+  query,
+  createTransaction,
+  stream,
+  identifier,
+  schema,
+  envConnection,
+  notify,
+  listen,
+};

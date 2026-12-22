@@ -17,18 +17,30 @@ import config from "./config.json" with { type: "json" };
 
 const matchDelimiter = ".$.";
 
+const PRINCIPAL_BATCH_SIZE = 100;
+const KEY_BATCH_SIZE = 50;
+
+const chunk = (list, size) => {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+};
+
 // The updates service builds the channel from these parts and from the network
 // it knows the caller by, so a projection can only reach its own network's
-// channels.
-const pushToChannel = async ({
+// channels. Within the core network pushes enqueue onto Cloud Tasks so view
+// writes never block on fan-out; satellites batch over HTTP to the core gateway.
+const pushBatch = async ({
   context,
-  principal,
-  key,
+  principals,
+  keys,
   view,
   id,
   trace,
   type,
 }) => {
+  const sameNetwork =
+    process.env.CORE_NETWORK && process.env.CORE_NETWORK === process.env.NETWORK;
   try {
     await command({
       name: "push",
@@ -41,6 +53,7 @@ const pushToChannel = async ({
           externalFn: nodeExternalToken,
           internalFn: gcpToken,
         },
+        ...(sameNetwork && { enqueue: { fn: gcpQueue.enqueue } }),
       })
       .issue({
         ...(view && { view }),
@@ -49,10 +62,10 @@ const pushToChannel = async ({
         type,
         name: process.env.NAME,
         ...(context && { context }),
-        ...(principal && { principal }),
-        // A key is a value out of a view's body, and reaches the channel's
-        // name as the text a subscriber puts in a query.
-        ...(key && { key: String(key) }),
+        ...(principals?.length && { principals }),
+        // Keys are values out of a view's body, reaching the channel name as
+        // the text a subscriber puts in a query.
+        ...(keys?.length && { keys: keys.map((k) => String(k)) }),
       });
   } catch (err) {
     logger.error("Failed to push updates.", { err });
@@ -68,23 +81,28 @@ const pushToChannels = async ({
   trace,
   type,
 }) => {
+  const keyChunks = keys?.length ? chunk(keys, KEY_BATCH_SIZE) : [null];
+  const tasks = [];
+
   if (context) {
-    //Run once if there are no keys
-    for (const key of keys || [null]) {
-      await pushToChannel({
-        context,
-        ...(key && { key }),
-        ...(view && { view }),
-        id,
-        ...(trace && { trace }),
-        type,
-      });
+    for (const keyChunk of keyChunks) {
+      tasks.push(
+        pushBatch({
+          context,
+          ...(keyChunk && { keys: keyChunk }),
+          ...(view && { view }),
+          id,
+          ...(trace && { trace }),
+          type,
+        }),
+      );
     }
   }
 
   // Each group's principals are asked of the group's own service and
-  // network. The view is already written by now, so a group that can't be
-  // asked costs its principals this update and nothing else.
+  // network, deduplicated, and sent in bounded batches.
+  const principals = [];
+  const seenPrincipals = new Set();
   await Promise.all(
     (groups || []).map(async (group) => {
       try {
@@ -102,18 +120,14 @@ const pushToChannels = async ({
           })
           .stream(
             async (principal) => {
-              for (const key of keys || [null]) {
-                //If there is no context, the channel is always the principal's channel.
-                await pushToChannel({
-                  ...(context && { context }),
-                  principal,
-                  ...(key && { key }),
-                  ...(view && { view }),
-                  id,
-                  ...(trace && { trace }),
-                  type,
-                });
-              }
+              const idKey = JSON.stringify([
+                principal?.root,
+                principal?.service,
+                principal?.network,
+              ]);
+              if (seenPrincipals.has(idKey)) return;
+              seenPrincipals.add(idKey);
+              principals.push(principal);
             },
             {
               root: group.root,
@@ -127,6 +141,26 @@ const pushToChannels = async ({
       }
     }),
   );
+
+  if (principals.length) {
+    for (const principalChunk of chunk(principals, PRINCIPAL_BATCH_SIZE)) {
+      for (const keyChunk of keyChunks) {
+        tasks.push(
+          pushBatch({
+            ...(context && { context }),
+            principals: principalChunk,
+            ...(keyChunk && { keys: keyChunk }),
+            ...(view && { view }),
+            id,
+            ...(trace && { trace }),
+            type,
+          }),
+        );
+      }
+    }
+  }
+
+  await Promise.all(tasks);
 };
 
 // What a mutation was worked out from: the aggregate that was played, as
@@ -214,8 +248,8 @@ const saveId = async ({
   });
 };
 
-const deleteId = ({ aggregate, generation, id, query, push, context }) =>
-  viewStore({
+const deleteId = async ({ aggregate, generation, id, query, push, context }) => {
+  const deleteResponse = await viewStore({
     name: config.name,
     context: config.context,
   })
@@ -236,6 +270,23 @@ const deleteId = ({ aggregate, generation, id, query, push, context }) =>
       query,
       mark: markOf({ aggregate, generation }),
     });
+
+  if (!push || !(deleteResponse?.body?.deletedCount > 0)) return;
+
+  await pushToChannels({
+    ...(context && {
+      context: {
+        root: context.root,
+        domain: process.env.CONTEXT,
+        service: context.service,
+        network: context.network,
+      },
+    }),
+    ...(aggregate.groups && { groups: aggregate.groups }),
+    id,
+    type: "delete",
+  });
+};
 
 const replayIfNeeded = async ({
   replay,

@@ -99,7 +99,8 @@ vendors:
       computeUrlIds:
         ${env}:
       # The Cloud DNS managed zone of ${domain}.
-      dnsZone: ${names.dnsZone(domain)}
+      dnsZones:
+        ${env}: ${names.dnsZone(domain)}
       registries:
         ${env}: ${names.registry(region, project)}
       # Runs every build. No procedure runs as it: each names the identity
@@ -138,7 +139,7 @@ vendors:
           cloudSql:
             # Whole cores.
             cpu:
-            # Such as 7680MiB.
+            # Such as 3840MiB.
             memory:
             # zonal or regional
             availability:

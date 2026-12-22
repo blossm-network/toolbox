@@ -14,10 +14,19 @@ export default ({
   project,
   region,
   serviceName,
+  timeout,
   cloudRun: { loadBalancer } = {},
 }) =>
   loadBalancer
-    ? loadBalance({ uri, dnsZone, project, region, serviceName, loadBalancer })
+    ? loadBalance({
+        uri,
+        dnsZone,
+        project,
+        region,
+        serviceName,
+        timeout,
+        loadBalancer,
+      })
     : [
         ensureDnsRecord({ uri, dnsZone, project }),
         mapDomain({ uri, project, region, serviceName }),

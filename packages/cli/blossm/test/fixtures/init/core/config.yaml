@@ -22,7 +22,8 @@ vendors:
       computeUrlIds:
         development:
       # The Cloud DNS managed zone of development.example.test.
-      dnsZone: development-example-test
+      dnsZones:
+        development: development-example-test
       registries:
         development: us-east1-docker.pkg.dev/example-network-development/blossm
       # Runs every build. No procedure runs as it: each names the identity
@@ -61,7 +62,7 @@ vendors:
           cloudSql:
             # Whole cores.
             cpu:
-            # Such as 7680MiB.
+            # Such as 3840MiB.
             memory:
             # zonal or regional
             availability:
