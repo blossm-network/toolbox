@@ -28,6 +28,7 @@ export const stream = ({
   sort,
   limit,
   parallel = 1,
+  signal,
   fn,
   transaction,
 }) =>
@@ -36,6 +37,7 @@ export const stream = ({
     ...buildQuery({ store, query, sort, limit }),
     transaction,
     parallel,
+    ...(signal && { signal }),
     fn: (row) => fn(decode({ kind: store.kind, row })),
   });
 
@@ -82,11 +84,7 @@ export const save = async ({ store, data, transaction }) => {
   return decode({ kind: store.kind, row: result.rows[0] });
 };
 
-export const findPublications = async ({
-  store,
-  limit,
-  leaseMs = 60_000,
-}) => {
+export const findPublications = async ({ store, limit, leaseMs = 60_000 }) => {
   const { rows } = await deps.db.query({
     database: store.database,
     text: `WITH claimed AS (

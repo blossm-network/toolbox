@@ -15,7 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/event-store-aggregate": "^0.0.20"
+    "@blossm/event-store-aggregate": "^0.0.20",
+    "@blossm/server": "^0.0.53"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

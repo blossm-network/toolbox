@@ -2,7 +2,22 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import deps from "./deps.js";
 
 const transactions = new AsyncLocalStorage();
+const clientQueues = new WeakMap();
 let cursorCount = 0;
+
+const serializeClientQuery = (client, text, values) => {
+  const prev = clientQueues.get(client) ?? Promise.resolve();
+  const run = prev.then(
+    () => client.query(text, values),
+    () => client.query(text, values),
+  );
+  const settled = run.then(
+    () => {},
+    () => {},
+  );
+  clientQueues.set(client, settled);
+  return run;
+};
 
 const connect = (connection) => {
   const database = new deps.Pool(connection);
@@ -12,11 +27,11 @@ const connect = (connection) => {
   return database;
 };
 
-const query = ({ database, text, values = [], transaction }) =>
-  (transaction || transactions.getStore()?.get(database) || database).query(
-    text,
-    values,
-  );
+const query = ({ database, text, values = [], transaction }) => {
+  const client = transaction || transactions.getStore()?.get(database);
+  if (client) return serializeClientQuery(client, text, values);
+  return database.query(text, values);
+};
 
 // Repeatable read sees one snapshot throughout. Read committed sees, in each
 // statement, what was committed before it: what a transaction needs when it
@@ -87,6 +102,8 @@ const runTransaction = async ({
 const createTransaction = ({ database, fn, isolation }) =>
   runTransaction({ database, fn, attempts: 5, isolation });
 
+const MAX_PARALLEL = 100;
+
 const stream = async ({
   database,
   text,
@@ -94,12 +111,16 @@ const stream = async ({
   transaction,
   parallel = 1,
   limit = Infinity,
+  signal,
   fn,
 }) => {
-  parallel = Math.max(1, Number(parallel) || 1);
+  if (signal?.aborted) return;
+  parallel = Math.min(MAX_PARALLEL, Math.max(1, Number(parallel) || 1));
   const read = async (client) => {
+    if (signal?.aborted) return;
     const cursor = `blossm_cursor_${++cursorCount}`;
-    await client.query(
+    await serializeClientQuery(
+      client,
       `DECLARE ${cursor} NO SCROLL CURSOR FOR ${text}`,
       values,
     );
@@ -107,13 +128,14 @@ const stream = async ({
     let failure;
 
     try {
-      while (remaining > 0) {
-        const { rows } = await client.query(
+      while (remaining > 0 && !signal?.aborted) {
+        const { rows } = await serializeClientQuery(
+          client,
           `FETCH FORWARD ${Math.min(100, remaining)} FROM ${cursor}`,
         );
         if (!rows.length) break;
         remaining -= rows.length;
-        for (let i = 0; i < rows.length; i += parallel) {
+        for (let i = 0; i < rows.length && !signal?.aborted; i += parallel) {
           const results = await Promise.allSettled(
             rows.slice(i, i + parallel).map(async (row) => fn(row)),
           );
@@ -126,7 +148,7 @@ const stream = async ({
     }
     // Always close; a close failure never replaces the original failure.
     try {
-      await client.query(`CLOSE ${cursor}`);
+      await serializeClientQuery(client, `CLOSE ${cursor}`);
     } catch (error) {
       failure ??= { error };
     }

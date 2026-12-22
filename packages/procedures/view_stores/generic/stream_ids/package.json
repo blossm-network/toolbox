@@ -21,6 +21,7 @@
     "sinon-chai": "^4.0.1"
   },
   "dependencies": {
+    "@blossm/server": "^0.0.53",
     "@blossm/view-query": "^0.0.1"
   }
 }

@@ -8,6 +8,7 @@ export default ({ countsStore, snapshotStore }) =>
     updatedBefore,
     limit,
     reverse = false,
+    signal,
     fn,
     transaction,
   }) =>
@@ -25,6 +26,7 @@ export default ({ countsStore, snapshotStore }) =>
       sort: { updated: reverse ? 1 : -1, root: 1 },
       ...(limit != undefined && { limit }),
       parallel,
+      ...(signal && { signal }),
       fn,
       transaction,
     });
