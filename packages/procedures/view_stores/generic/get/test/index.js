@@ -378,18 +378,7 @@ describe("View store get", () => {
         },
       },
     });
-    expect(countFake).to.have.been.calledWith({
-      query: {
-        "body.some-query-key": 1,
-        "headers.id": id,
-        "headers.context": {
-          root: envContextRoot,
-          domain: "some-env-context",
-          service: envContextService,
-          network: envContextNetwork,
-        },
-      },
-    });
+    expect(countFake).to.not.have.been.called;
     expect(jsonToCsvFake).to.have.been.calledWith({
       data: results.map((result) => ({
         id: result.headers.id,

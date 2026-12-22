@@ -90,6 +90,23 @@ describe("PostgreSQL view store server, on PostgreSQL", () => {
     ]);
     assert.equal(await given.countFn({ query: {}, text: "boots" }), 1);
     assert.equal(await given.countFn({ query: {} }), 2);
+    // Single-connection REPEATABLE READ findAndCount, including skip >= count.
+    const [pagedDocs, pagedTotal] = await given.findAndCountFn({
+      query: {},
+      sort: { "body.count": -1 },
+      limit: 1,
+      skip: 0,
+    });
+    assert.deepEqual(ids(pagedDocs), ["b"]);
+    assert.equal(pagedTotal, 2);
+    const [emptyPage, totalPastEnd] = await given.findAndCountFn({
+      query: {},
+      sort: { "body.count": -1 },
+      limit: 10,
+      skip: 5,
+    });
+    assert.deepEqual(emptyPage, []);
+    assert.equal(totalPastEnd, 2);
     const streamed = [];
     await given.streamFn({
       query: {},
