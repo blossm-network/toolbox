@@ -46,6 +46,7 @@ describe("Optional payload normalization", () => {
               event: {
                 headers: {
                   root: "root",
+                  idempotency: "idemp-1",
                   domain: process.env.DOMAIN,
                   service: process.env.SERVICE,
                   network: process.env.NETWORK,
