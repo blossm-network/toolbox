@@ -1,0 +1,60 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  check-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.1"
+          cache: yarn
+      - name: Install dependencies
+        env:
+          HUSKY: "0"
+        run: yarn install --frozen-lockfile
+      - name: Run runtime, workspace, lint, tooling, and package suites
+        run: yarn check-packages < /dev/null
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12@sha256:b60e90042aa6b8dbecd58e224b3e36114dbf8ad754465264c2476ad58a86e45c
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: blossm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.1"
+          cache: yarn
+      - name: Install dependencies
+        env:
+          HUSKY: "0"
+        run: yarn install --frozen-lockfile
+      - name: Run PostgreSQL integration suites
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/blossm_test
+        run: >-
+          yarn lerna run test:integration
+          --scope @blossm/postgres-database
+          --scope @blossm/postgres-event-store-storage
+          --scope @blossm/postgres-event-store-save-events
+          --scope @blossm/postgres-event-store
+          --scope @blossm/postgres-view-store
+          --stream --concurrency 1 < /dev/null
