@@ -18,12 +18,13 @@ describe("Durable publication recovery", () => {
     if (nodeEnv == undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = nodeEnv;
   });
-  it("drains pending notifications even when retry events were already committed", async () => {
+  it("drains pending notifications and skips DB transaction when all retry events were already committed", async () => {
     const publishPendingFn = fake.resolves();
+    const createTransactionFn = fake.resolves();
     await post({
       normalizeTransactionFn,
       idempotencyConflictCheckFn: async () => true,
-      createTransactionFn: (fn) => fn(),
+      createTransactionFn,
       publishPendingFn,
     })(
       {
@@ -33,7 +34,31 @@ describe("Durable publication recovery", () => {
       },
       { sendStatus() {} },
     );
+    expect(createTransactionFn.callCount).to.equal(0);
     expect(publishPendingFn.callCount).to.equal(1);
+  });
+
+  it("rejects events missing headers.idempotency with 400 before persistence", async () => {
+    const createTransactionFn = fake.resolves();
+    const publishPendingFn = fake.resolves();
+    await rejects(
+      post({
+        normalizeTransactionFn,
+        idempotencyConflictCheckFn: async () => false,
+        createTransactionFn,
+        publishPendingFn,
+      })(
+        {
+          body: {
+            eventData: [{ event: { headers: {} } }],
+          },
+        },
+        { sendStatus() {} },
+      ),
+      (error) => error.statusCode === 400,
+    );
+    expect(createTransactionFn.callCount).to.equal(0);
+    expect(publishPendingFn.callCount).to.equal(0);
   });
 
   it("waits for commitment before draining and for delivery before responding", async () => {
@@ -47,12 +72,16 @@ describe("Durable publication recovery", () => {
     const sendStatus = fake();
     const pending = post({
       normalizeTransactionFn,
+      idempotencyConflictCheckFn: async () => false,
       createTransactionFn: () =>
         new Promise((resolve) => {
           commit = resolve;
         }),
       publishPendingFn,
-    })({ body: { eventData: [] } }, { sendStatus });
+    })(
+      { body: { eventData: [{ event: { headers: { idempotency: "k-1" } } }] } },
+      { sendStatus },
+    );
     await new Promise(setImmediate);
     expect(publishPendingFn.callCount).to.equal(0);
     commit();
@@ -71,9 +100,15 @@ describe("Durable publication recovery", () => {
     await rejects(
       post({
         normalizeTransactionFn,
+        idempotencyConflictCheckFn: async () => false,
         createTransactionFn: fake.rejects(failure),
         publishPendingFn,
-      })({ body: { eventData: [] } }, { sendStatus }),
+      })(
+        {
+          body: { eventData: [{ event: { headers: { idempotency: "k-2" } } }] },
+        },
+        { sendStatus },
+      ),
       (error) => error === failure,
     );
     expect(publishPendingFn.callCount).to.equal(0);
@@ -87,9 +122,15 @@ describe("Durable publication recovery", () => {
     await rejects(
       post({
         normalizeTransactionFn,
+        idempotencyConflictCheckFn: async () => false,
         createTransactionFn,
         publishPendingFn: fake.rejects(failure),
-      })({ body: { eventData: [] } }, { sendStatus }),
+      })(
+        {
+          body: { eventData: [{ event: { headers: { idempotency: "k-3" } } }] },
+        },
+        { sendStatus },
+      ),
       (error) => error === failure,
     );
     expect(createTransactionFn.callCount).to.equal(1);
