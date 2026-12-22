@@ -20,6 +20,7 @@ export default gateway({
   })),
   allow: config.allow,
   audience: process.env.NETWORK,
+  issuer: `https://f.${process.env.CORE_NETWORK || process.env.NETWORK}`,
   redirect: config.redirect || "/auth",
   internalTokenFn: gcpToken,
   nodeExternalTokenFn: nodeExternalToken,
@@ -37,6 +38,7 @@ export default gateway({
     (key == "access" || key == "updates") && process.env.NODE_ENV != "local"
       ? verify({
           url: process.env.PUBLIC_KEY_URL,
+          key,
           ...(key != "access" && { query: { key } }),
         })
       : gcpKms.verify({

@@ -93,7 +93,7 @@ describe("Postgres event store declared schema", () => {
     await postTransaction({
       ...api,
       eventData: [event(submitted)],
-      tx: { id: 123, claims: { exp: "2026-01-01T00:00:00Z" } },
+      tx: { id: 123, claims: { exp: 1767225600 } },
     })(transaction);
 
     const [insert] = inserted("events");
@@ -106,7 +106,7 @@ describe("Postgres event store declared schema", () => {
     });
     expect(stored.tx).to.deep.equal({
       id: "123",
-      claims: { exp: "2026-01-01T00:00:00.000Z" },
+      claims: { exp: 1767225600 },
       path: [],
     });
     expect(stored.headers.pHash).to.equal(hash(stored.payload).create());

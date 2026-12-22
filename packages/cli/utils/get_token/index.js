@@ -138,9 +138,9 @@ export default async ({
       },
     },
     claims: {
-      iss: `session.core.${process.env.NETWORK}/upgrade`,
+      iss: `https://f.${process.env.CORE_NETWORK || process.env.NETWORK}`,
       aud: `${process.env.NETWORK}`,
-      exp: "9999-12-31T00:00:00.000Z",
+      exp: Math.floor(Date.now() / 1000) + 3600,
     },
   };
 
@@ -151,14 +151,12 @@ export default async ({
     .issue({ principal }, { root: sessionRoot });
 
   // Sign for what the session now holds.
-  const {
-    body: { _tokens },
-  } = await deps
+  const { body } = await deps
     .command({ name: "access", domain: "session", service: "core" })
     .set({ ...session, context: { ...session.context, principal } })
     .issue({});
 
-  return { token: _tokens[0].value };
+  return { token: body.accessToken };
 };
 
 // Shared by generated gateway integration suites; route protection and grants

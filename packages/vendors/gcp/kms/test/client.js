@@ -84,7 +84,7 @@ describe("KMS client initialization", function () {
       const {default: kms} = await import(${JSON.stringify(entry)});
       assert.equal(constructions, 0);
       const verify = kms.verify({project: "project", location: "global", ring: "ring", key: "key"});
-      const signed = {message: "message", signature: "signature", keyId: "2", algorithm: "ML-DSA-65"};
+      const signed = {message: "message", signature: "signature", keyId: "key-2", algorithm: "ML-DSA-65"};
       assert.equal(await verify(signed), false);
       assert.equal(await verify(signed), false);
       assert.equal(constructions, 1);

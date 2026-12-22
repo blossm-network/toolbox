@@ -139,7 +139,6 @@ describe("View gateway", () => {
               audience,
               algorithm,
               protection: "strict",
-              cookieKey: "updates",
             }) &&
             authorizationFake.calledWith({
               permissionsLookupFn,
@@ -149,6 +148,7 @@ describe("View gateway", () => {
               originKeyCheckFn,
               internalTokenFn,
               context,
+              route: { kind: "view", context, name },
               permissions: [
                 {
                   service: permissionService,
@@ -172,7 +172,6 @@ describe("View gateway", () => {
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledWith({
@@ -183,6 +182,7 @@ describe("View gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "view", context, name },
       permissions: [
         {
           service: permissionService,
@@ -290,7 +290,6 @@ describe("View gateway", () => {
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledWith({
@@ -301,6 +300,7 @@ describe("View gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "view", context, name },
       permissions: [
         {
           service: permissionService,
@@ -401,7 +401,6 @@ describe("View gateway", () => {
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledWith({
@@ -411,6 +410,7 @@ describe("View gateway", () => {
       revokedKeyCheckFn,
       originKeyCheckFn,
       internalTokenFn,
+      route: { kind: "view", context, name },
       permissions: "none",
       context,
     });
@@ -515,7 +515,6 @@ describe("View gateway", () => {
               audience,
               algorithm,
               protection: "strict",
-              cookieKey: "updates",
             }) &&
             authorizationFake.calledWith({
               permissionsLookupFn,
@@ -525,6 +524,7 @@ describe("View gateway", () => {
               originKeyCheckFn,
               internalTokenFn,
               context,
+              route: { kind: "view", context, name },
               permissions: [
                 {
                   service: permissionService,
@@ -657,14 +657,12 @@ describe("View gateway", () => {
       audience,
       algorithm,
       protection: "none",
-      cookieKey: "access",
     });
     expect(authenticationFake).to.have.been.calledWith({
       verifyFn: verifyFnResult,
       audience,
       algorithm,
       protection: "strict",
-      cookieKey: "access",
     });
     expect(verifyFnFake).to.have.been.calledWith({ key: "access" });
     expect(authorizationFake).to.have.been.calledOnce;
@@ -676,6 +674,7 @@ describe("View gateway", () => {
       originKeyCheckFn,
       internalTokenFn,
       context,
+      route: { kind: "view", context, name: name3 },
       permissions: [
         {
           service: permissionService,

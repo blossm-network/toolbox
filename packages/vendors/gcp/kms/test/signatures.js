@@ -83,7 +83,7 @@ describe("KMS signatures", () => {
       5: ellipticCurve(),
     });
     const { keyId, signFn } = await kms.signer(key);
-    assert.equal(keyId, "3");
+    assert.equal(keyId, "key-3");
     const signature = await signFn(message);
     const verify = kms.verify(key);
     assert.equal(await verify({ message, signature, keyId, algorithm }), true);
@@ -92,21 +92,59 @@ describe("KMS signatures", () => {
       false,
     );
     assert.equal(
-      await verify({ message, signature, keyId: "1", algorithm }),
+      await verify({ message, signature, keyId: "key-1", algorithm }),
+      false,
+    );
+    assert.equal(
+      await verify({ message, signature, keyId: "other-3", algorithm }),
+      false,
+    );
+    assert.equal(
+      await verify({ message, signature, keyId: "3", algorithm }),
       false,
     );
   });
 
-  it("gives a version's public key as PEM", async () => {
-    const version = mlDsa();
-    const { key } = keyOf({ 1: version });
+  it("gives a version's public key as PEM and all enabled versions as AKP JWKs", async () => {
+    const v1 = mlDsa();
+    const v3 = mlDsa();
+    const { key } = keyOf({
+      1: v1,
+      2: { ...mlDsa(), state: "DISABLED" },
+      3: v3,
+      4: ellipticCurve(),
+    });
     assert.equal(
       await kms.publicKey({ ...key, version: "1" }),
-      version.pair.publicKey.export({ type: "spki", format: "pem" }),
+      v1.pair.publicKey.export({ type: "spki", format: "pem" }),
     );
+    assert.equal(
+      await kms.publicKey({ ...key, version: "key-1" }),
+      v1.pair.publicKey.export({ type: "spki", format: "pem" }),
+    );
+    assert.equal(
+      await kms.publicKey({ ...key, version: "other-1" }),
+      undefined,
+    );
+    assert.deepEqual(await kms.publicKeys(key), [
+      {
+        kty: "AKP",
+        alg: "ML-DSA-65",
+        use: "sig",
+        kid: "key-3",
+        pub: v3.pair.publicKey.export({ format: "jwk" }).pub,
+      },
+      {
+        kty: "AKP",
+        alg: "ML-DSA-65",
+        use: "sig",
+        kid: "key-1",
+        pub: v1.pair.publicKey.export({ format: "jwk" }).pub,
+      },
+    ]);
   });
 
-  it("refuses a version that is absent, disabled, of another algorithm or not a number", async () => {
+  it("refuses a version that is absent, disabled, of another algorithm or not a valid kid", async () => {
     const versions = {
       1: mlDsa(),
       2: ellipticCurve(),
@@ -120,11 +158,11 @@ describe("KMS signatures", () => {
         .toString("base64");
     const verify = kms.verify(key);
     for (const [keyId, version] of [
-      ["9", versions[1]],
-      ["2", versions[2]],
-      ["3", versions[3]],
+      ["key-9", versions[1]],
+      ["key-2", versions[2]],
+      ["key-3", versions[3]],
       // A real signature by a real version, of an algorithm not asked for.
-      ["4", versions[4]],
+      ["key-4", versions[4]],
     ])
       assert.equal(
         await verify({ message, signature: signed(version), keyId, algorithm }),
@@ -132,7 +170,17 @@ describe("KMS signatures", () => {
         keyId,
       );
     const asked = calls.getPublicKey;
-    for (const keyId of ["1/../1", "01", "", " 1", "1e0", undefined, 1.5])
+    for (const keyId of [
+      "1",
+      "other-1",
+      "key-1/../1",
+      "key-01",
+      "",
+      " key-1",
+      "key-1e0",
+      undefined,
+      1.5,
+    ])
       assert.equal(
         await verify({
           message,
@@ -143,11 +191,11 @@ describe("KMS signatures", () => {
         false,
         `${keyId}`,
       );
-    // What is not a version number never reaches KMS.
+    // What is not a valid namespaced kid never reaches KMS.
     assert.equal(calls.getPublicKey, asked);
     // No algorithm asked for is no algorithm accepted.
     assert.equal(
-      await verify({ message, signature: signed(versions[1]), keyId: "1" }),
+      await verify({ message, signature: signed(versions[1]), keyId: "key-1" }),
       false,
     );
   });
@@ -161,17 +209,17 @@ describe("KMS signatures", () => {
       const signature = await first.signFn(message);
       const verify = kms.verify(key);
       const verified = () =>
-        verify({ message, signature, keyId: "1", algorithm });
+        verify({ message, signature, keyId: "key-1", algorithm });
       assert.equal(await verified(), true);
 
       versions[2] = mlDsa();
       versions[1].state = "DISABLED";
-      assert.equal((await kms.signer(key)).keyId, "1");
+      assert.equal((await kms.signer(key)).keyId, "key-1");
       assert.equal(await verified(), true);
       assert.deepEqual(calls, { getPublicKey: 1, list: 1 });
 
       clock.tick(FIVE_MINUTES);
-      assert.equal((await kms.signer(key)).keyId, "2");
+      assert.equal((await kms.signer(key)).keyId, "key-2");
       assert.equal(await verified(), false);
     } finally {
       clock.restore();
@@ -190,12 +238,12 @@ describe("KMS signatures", () => {
     };
     const verify = kms.verify(key);
     await assert.rejects(
-      verify({ message, signature, keyId: "1", algorithm }),
+      verify({ message, signature, keyId: "key-1", algorithm }),
       failure,
     );
     kms.__client.getPublicKey = working;
     assert.equal(
-      await verify({ message, signature, keyId: "1", algorithm }),
+      await verify({ message, signature, keyId: "key-1", algorithm }),
       true,
     );
   });
@@ -220,7 +268,7 @@ describe("KMS signatures", () => {
       await kms.verify(key)({
         message,
         signature,
-        keyId: "1",
+        keyId: "key-1",
         algorithm,
         format: "hex",
       }),
@@ -235,7 +283,7 @@ describe("KMS signatures", () => {
     const verify = kms.verify(key);
 
     assert.equal(
-      await verify({ message, signature, keyId: "1", algorithm }),
+      await verify({ message, signature, keyId: "key-1", algorithm }),
       true,
     );
     assert.deepEqual(calls, { getPublicKey: 1, list: 1 });
@@ -245,14 +293,14 @@ describe("KMS signatures", () => {
         await verify({
           message,
           signature,
-          keyId: `${bogus}`,
+          keyId: `key-${bogus}`,
           algorithm,
         }),
         false,
       );
     }
     assert.equal(
-      await verify({ message, signature, keyId: "1", algorithm }),
+      await verify({ message, signature, keyId: "key-1", algorithm }),
       true,
     );
     assert.deepEqual(calls, { getPublicKey: 1, list: 1 });

@@ -90,6 +90,7 @@ export default ({
         })
         .issue(payload, {
           ...(root && { root }),
+          ...(req.tokenSource && { options: { tokenSource: req.tokenSource } }),
           ...(headers.idempotency && {
             headers: { idempotency: headers.idempotency },
           }),
@@ -112,19 +113,31 @@ export default ({
         });
 
       // If the response has tokens, send them as cookies, each in as many
-      // parts as its size needs.
+      // parts as its size needs. Opaque tokens (like refresh) provide explicit
+      // `expires`; JWT cookies derive expiry from RFC 7519 NumericDate `exp`.
       if (response) {
         if (response._tokens) {
           for (const token of response._tokens) {
             if (!token.network || !token.type || !token.value) continue;
-            const { claims } = deps.decode(token.value);
+            const expires =
+              token.expires !== undefined
+                ? new Date(
+                    typeof token.expires == "number" &&
+                      token.expires < 1e12
+                      ? token.expires * 1000
+                      : token.expires,
+                  )
+                : (() => {
+                    const { claims } = deps.decode(token.value);
+                    return new Date(claims.exp * 1000);
+                  })();
             deps.writeCookie(req, res, token.type, token.value, {
               domain: token.network,
               httpOnly: true,
               secure: true,
-              // Never sent on a request another site makes.
-              sameSite: "lax",
-              expires: new Date(claims.exp),
+              sameSite:
+                token.sameSite || (token.type == "refresh" ? "strict" : "lax"),
+              expires,
             });
           }
           delete response._tokens;
@@ -135,8 +148,8 @@ export default ({
               domain: token.network,
               httpOnly: true,
               secure: true,
-              // Never sent on a request another site makes.
-              sameSite: "lax",
+              sameSite:
+                token.sameSite || (token.type == "refresh" ? "strict" : "lax"),
             });
           delete response._revoke;
         }

@@ -6,6 +6,7 @@ export default async ({
   verifyFn,
   keyClaimsFn,
   audience,
+  issuer,
   algorithm,
 }) => {
   if (jwt) {
@@ -13,6 +14,7 @@ export default async ({
       token: jwt,
       verifyFn,
       audience,
+      ...(issuer !== undefined && { issuer }),
       algorithm,
     });
     return claims;

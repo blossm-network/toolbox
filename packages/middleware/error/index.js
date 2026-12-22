@@ -44,7 +44,7 @@ export default (err, req, res, next) => {
       domain: process.env.NETWORK,
       httpOnly: true,
       secure: true,
-      sameSite: "lax",
+      sameSite: req.tokenCookie == "refresh" ? "strict" : "lax",
     });
 
   res.status(error.statusCode).send(error);

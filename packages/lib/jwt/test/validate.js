@@ -17,16 +17,17 @@ chai.use(chaiAsPromised);
 chai.use(chaiDatetime);
 
 let clock;
-const now = new Date();
+const now = new Date("2026-01-01T00:00:00.000Z");
 
 const audience = "some-aud";
+const issuer = "https://f.example.network";
 const algorithm = "ML-DSA-65";
-const keyId = "3";
+const keyId = "access-3";
 const options = {
-  issuer: "some-iss",
+  issuer,
   subject: "some-sub",
   audience,
-  expiresIn: 60,
+  expiresIn: 60000,
 };
 
 describe("Validate", () => {
@@ -164,7 +165,7 @@ describe("Validate", () => {
     const token = await create({
       options: {
         ...options,
-        expiresIn: -1,
+        expiresIn: -1000,
       },
       keyId,
       signFn: () => sig,
@@ -194,7 +195,7 @@ describe("Validate", () => {
     const token = await create({
       options: {
         ...options,
-        activeIn: 1,
+        activeIn: 1000,
       },
       keyId,
       signFn: () => sig,
@@ -239,8 +240,14 @@ describe("Signed token time claims", () => {
       keys.publicKey,
       Buffer.from(signature, "base64"),
     );
-  for (const exp of [undefined, null, "invalid", 1700000000]) {
-    it(`rejects invalid legacy expiry ${exp}`, async () => {
+  for (const exp of [
+    undefined,
+    null,
+    "invalid",
+    "2030-01-01T00:00:00.000Z",
+    1700000000.5,
+  ]) {
+    it(`rejects invalid expiry ${JSON.stringify(exp)}`, async () => {
       await assert.rejects(
         validate({
           token: tokenFor({ aud: audience, exp }),
@@ -252,15 +259,25 @@ describe("Signed token time claims", () => {
       );
     });
   }
+  const futureExp = Math.floor(Date.now() / 1000) + 60;
   // A token that is signed but does not say who it is for is a bad token,
   // refused like any other, and not a fault in checking it.
-  for (const aud of [undefined, null, 1, true, ["some-aud"], { a: 1 }])
+  for (const aud of [
+    undefined,
+    null,
+    1,
+    true,
+    [],
+    ["some-aud", 1],
+    "some-aud,other-aud",
+    { a: 1 },
+  ])
     it(`refuses a signed token whose audience is ${JSON.stringify(aud)}`, async () => {
       await assert.rejects(
         validate({
           token: tokenFor({
             aud,
-            exp: new Date(Date.now() + 60000).toISOString(),
+            exp: futureExp,
           }),
           verifyFn,
           audience,
@@ -272,6 +289,70 @@ describe("Signed token time claims", () => {
         },
       );
     });
+  it("accepts a JSON array audience containing the expected audience", async () => {
+    const claims = await validate({
+      token: tokenFor({
+        iss: issuer,
+        aud: ["other-aud", audience],
+        exp: futureExp,
+      }),
+      verifyFn,
+      audience,
+      issuer,
+      algorithm,
+    });
+    assert.deepEqual(claims.aud, ["other-aud", audience]);
+  });
+  it("enforces issuer when supplied", async () => {
+    await assert.rejects(
+      validate({
+        token: tokenFor({
+          iss: "https://f.wrong.network",
+          aud: audience,
+          exp: futureExp,
+        }),
+        verifyFn,
+        audience,
+        issuer,
+        algorithm,
+      }),
+      { statusCode: 401, message: "The token issuer is invalid." },
+    );
+  });
+  it("validates RFC 8693 act and delegation claims when present", async () => {
+    const valid = await validate({
+      token: tokenFor({
+        iss: issuer,
+        aud: audience,
+        exp: futureExp,
+        act: { sub: "agent-1", act: { sub: "orchestrator" } },
+        scopes: ["core:account:read"],
+        allowedRoots: ["root-1"],
+        maxCost: 5,
+      }),
+      verifyFn,
+      audience,
+      issuer,
+      algorithm,
+    });
+    assert.equal(valid.act.sub, "agent-1");
+    for (const bad of [
+      { act: { sub: "" } },
+      { act: "agent-1" },
+      { scopes: [] },
+      { allowedRoots: [123] },
+      { maxCost: -1 },
+    ])
+      await assert.rejects(
+        validate({
+          token: tokenFor({ aud: audience, exp: futureExp, ...bad }),
+          verifyFn,
+          audience,
+          algorithm,
+        }),
+        { statusCode: 401, message: "The token delegation claim is invalid." },
+      );
+  });
   for (const payload of ["null", '"claims"', "1", "[]", "not json"])
     it(`refuses a signed token whose claims are ${payload}`, async () => {
       const header = Buffer.from(
@@ -292,7 +373,7 @@ describe("Signed token time claims", () => {
       validate({
         token: tokenFor({
           aud: audience,
-          exp: "9999-01-01T00:00:00.000Z",
+          exp: 4102444800,
           nbf: "invalid",
         }),
         verifyFn,
@@ -303,11 +384,11 @@ describe("Signed token time claims", () => {
     );
   });
   it("rejects a token at its exact expiration instant", async () => {
-    const clock = useFakeTimers();
+    const clock = useFakeTimers(1700000000 * 1000);
     try {
       await assert.rejects(
         validate({
-          token: tokenFor({ aud: audience, exp: new Date().toISOString() }),
+          token: tokenFor({ aud: audience, exp: 1700000000 }),
           verifyFn,
           audience,
           algorithm,
@@ -318,7 +399,7 @@ describe("Signed token time claims", () => {
       clock.restore();
     }
   });
-  const live = { aud: audience, exp: "9999-01-01T00:00:00.000Z" };
+  const live = { aud: audience, exp: 4102444800 };
   it("asks the verifier for the key version the token names", async () => {
     const verified = fake(verifyFn);
     await validate({ token: tokenFor(live), verifyFn: verified, audience });
@@ -363,7 +444,7 @@ describe("Signed token time claims", () => {
     const verified = fake.returns(true);
     await assert.rejects(
       validate({
-        token: tokenFor({ aud: "other-aud", exp: "9999-01-01T00:00:00.000Z" }),
+        token: tokenFor({ aud: "other-aud", exp: 4102444800 }),
         verifyFn: verified,
         audience,
       }),
@@ -371,7 +452,7 @@ describe("Signed token time claims", () => {
     );
     await assert.rejects(
       validate({
-        token: tokenFor({ aud: audience, exp: "2000-01-01T00:00:00.000Z" }),
+        token: tokenFor({ aud: audience, exp: 946684800 }),
         verifyFn: verified,
         audience,
       }),
@@ -381,8 +462,8 @@ describe("Signed token time claims", () => {
       validate({
         token: tokenFor({
           aud: audience,
-          exp: "9999-01-01T00:00:00.000Z",
-          nbf: "9998-01-01T00:00:00.000Z",
+          exp: 4102444800,
+          nbf: 4070908800,
         }),
         verifyFn: verified,
         audience,
@@ -423,7 +504,7 @@ describe("Compact token encoding", () => {
     expect(claims.aud).to.equal(audience);
   });
   it("holds a token made with expiresAt to that instant", async () => {
-    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const expiresAt = Math.floor(Date.now() / 1000) + 60;
     const token = await create({
       options: { ...options, expiresIn: undefined, expiresAt },
       keyId,
@@ -435,7 +516,7 @@ describe("Compact token encoding", () => {
     const check = () =>
       validate({ token, verifyFn: verify, audience, algorithm });
     expect((await check()).exp).to.equal(expiresAt);
-    const clock = useFakeTimers(Date.parse(expiresAt));
+    const clock = useFakeTimers(expiresAt * 1000);
     try {
       await assert.rejects(check(), { message: "The token is expired." });
     } finally {

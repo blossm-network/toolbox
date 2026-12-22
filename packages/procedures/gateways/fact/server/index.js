@@ -19,6 +19,7 @@ export default async ({
   nodeExternalTokenFn,
   algorithm,
   audience,
+  issuer,
 }) => {
   let server = deps.server({
     prehook: (app) =>
@@ -32,6 +33,7 @@ export default async ({
 
   for (const {
     name,
+    path,
     network,
     service: factService,
     key = "access",
@@ -43,6 +45,7 @@ export default async ({
     root = false,
     local = false,
     checks,
+    delegatedCheck = false,
   } of facts) {
     const get = ({ stream }) =>
       local && services && services[name]
@@ -59,15 +62,17 @@ export default async ({
             raw,
             root,
           });
+    const cookieKey = key == "access" || key == "updates" ? undefined : key;
     const preMiddleware = {
       ...(protection != "none" && {
         preMiddleware: [
           deps.authentication({
             verifyFn: verifyFn({ key }),
             audience,
+            ...(issuer !== undefined && { issuer }),
             algorithm,
             protection,
-            cookieKey: key,
+            ...(cookieKey && { cookieKey }),
           }),
           ...(isStrict(protection)
             ? [
@@ -80,6 +85,13 @@ export default async ({
                   internalTokenFn,
                   context,
                   ...(checks && { checks }),
+                  ...(delegatedCheck && { delegatedCheck }),
+                  route: {
+                    kind: "fact",
+                    service: factService || service,
+                    domain,
+                    name,
+                  },
                   // What the scene has to be of, where the route's fact is.
                   ...(subject && {
                     subject: {
@@ -104,15 +116,22 @@ export default async ({
         ],
       }),
     };
-    server = server
-      .get(get({ stream: true }), {
-        path: `/${name}/stream/:root?`,
-        ...preMiddleware,
-      })
-      .get(get({ stream: false }), {
-        path: `/${name}/:root?`,
+    if (path) {
+      server = server.get(get({ stream: false }), {
+        path,
         ...preMiddleware,
       });
+    } else {
+      server = server
+        .get(get({ stream: true }), {
+          path: `/${name}/stream/:root?`,
+          ...preMiddleware,
+        })
+        .get(get({ stream: false }), {
+          path: `/${name}/:root?`,
+          ...preMiddleware,
+        });
+    }
   }
 
   server.listen();

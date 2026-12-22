@@ -17,6 +17,7 @@ export default async ({
   nodeExternalTokenFn,
   algorithm,
   audience,
+  issuer,
   redirect,
 }) => {
   let server = deps
@@ -51,6 +52,11 @@ export default async ({
               originKeyCheckFn,
               internalTokenFn,
               context,
+              route: {
+                kind: "view",
+                context,
+                name: view.name,
+              },
               permissions:
                 permissions instanceof Array
                   ? permissions.map((permission) => {
@@ -79,9 +85,9 @@ export default async ({
           return deps.authentication({
             verifyFn: channelVerifyFn,
             audience,
+            ...(issuer !== undefined && { issuer }),
             algorithm,
             protection,
-            cookieKey: "updates",
           })(req, res, runAuthz);
         },
       ],
@@ -95,6 +101,7 @@ export default async ({
     permissions = "none",
     protection = "strict",
   } of views) {
+    const cookieKey = key == "access" || key == "updates" ? undefined : key;
     server = server.get(
       deps.get({
         procedure,
@@ -111,9 +118,10 @@ export default async ({
           deps.authentication({
             verifyFn: verifyFn({ key }),
             audience,
+            ...(issuer !== undefined && { issuer }),
             algorithm,
             protection,
-            cookieKey: key,
+            ...(cookieKey && { cookieKey }),
           }),
           ...(isStrict(protection)
             ? [
@@ -126,6 +134,11 @@ export default async ({
                   internalTokenFn,
                   //Authenticate based on this procedures context.
                   context,
+                  route: {
+                    kind: "view",
+                    context,
+                    name,
+                  },
                   permissions:
                     permissions instanceof Array
                       ? permissions.map((permission) => {

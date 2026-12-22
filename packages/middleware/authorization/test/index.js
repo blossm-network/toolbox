@@ -622,4 +622,107 @@ describe("Authorization middleware", () => {
       }
     });
   });
+
+  describe("delegated agent tokens", () => {
+    const route = {
+      kind: "command",
+      service: "core",
+      domain: "account",
+      name: "update",
+    };
+    const run = async ({ req, options = {} }) => {
+      replace(deps, "authorize", fake());
+      const next = fake();
+      await authorizationMiddleware({
+        permissionsLookupFn,
+        terminatedSessionCheckFn: fake(),
+        deletedSceneCheckFn: fake(),
+        revokedKeyCheckFn: fake(),
+        originKeyCheckFn: fake(),
+        internalTokenFn,
+        permissions: "none",
+        route,
+        ...options,
+      })(req, null, next);
+      restore();
+      return next.firstCall.args[0];
+    };
+
+    it("allows delegated call when scope, root, and cost match", async () => {
+      const err = await run({
+        req: {
+          context: { principal },
+          body: { root: "root-1", payload: { cost: 5 } },
+          claims: {
+            act: { sub: "agent-1" },
+            scopes: ["core:account:update"],
+            allowedRoots: ["root-1"],
+            maxCost: 10,
+          },
+        },
+      });
+      expect(err).to.equal(undefined);
+    });
+
+    it("rejects missing scopes, mismatched scope, disallowed root, and over-budget cost", async () => {
+      for (const [label, req, reason] of [
+        [
+          "act without scopes",
+          { context: { principal }, claims: { act: { sub: "agent-1" } } },
+          "missing-scope",
+        ],
+        [
+          "wrong scope",
+          {
+            context: { principal },
+            claims: { act: { sub: "agent-1" }, scopes: ["core:other:read"] },
+          },
+          "missing-scope",
+        ],
+        [
+          "disallowed root",
+          {
+            context: { principal },
+            body: { root: "root-2" },
+            claims: {
+              act: { sub: "agent-1" },
+              scopes: ["core:account:update"],
+              allowedRoots: ["root-1"],
+            },
+          },
+          "root-not-allowed",
+        ],
+        [
+          "cost above maxCost",
+          {
+            context: { principal },
+            body: { payload: { cost: 25 } },
+            claims: {
+              act: { sub: "agent-1" },
+              scopes: ["core:account:update"],
+              maxCost: 10,
+            },
+          },
+          "max-cost-exceeded",
+        ],
+      ]) {
+        const err = await run({ req });
+        expect(err?.statusCode, label).to.equal(403);
+        expect(err?.publicInfo?.reason, label).to.equal(reason);
+      }
+    });
+
+    it("bypasses delegated scope enforcement on checks: none and delegatedCheck routes", async () => {
+      const req = {
+        context: { principal },
+        claims: { act: { sub: "agent-1" }, scopes: ["core:other:read"] },
+      };
+      expect(await run({ req, options: { checks: "none" } })).to.equal(
+        undefined,
+      );
+      expect(await run({ req, options: { delegatedCheck: true } })).to.equal(
+        undefined,
+      );
+    });
+  });
 });

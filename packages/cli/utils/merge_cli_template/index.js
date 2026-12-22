@@ -96,7 +96,7 @@ const envCoreNetwork = ({ env, config }) =>
   `${environmentPrefix(env, config)}${config.core?.network ?? config.network}`;
 
 const envPublicKeyUrl = ({ env, config }) =>
-  `https://f.${envCoreNetwork({ env, config })}/public-key`;
+  `https://f.${envCoreNetwork({ env, config })}/.well-known/jwks.json`;
 
 const envComputeUrlId = ({ env, config }) => {
   switch (env) {

@@ -48,7 +48,7 @@ export default ({ credentialsFn }) =>
 
       const { claims } = deps.decode(newToken.value);
       token = newToken.value;
-      exp = new Date(claims.exp).toISOString();
+      exp = new Date(claims.exp * 1000).toISOString();
 
       await deps.redis.writeObject(
         cacheKey,

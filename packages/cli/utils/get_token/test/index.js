@@ -9,7 +9,7 @@ const create = (failure) => {
   // Only the second command, session.access, answers with a token.
   const issue = stub().resolves({ body: {} });
   issue.onSecondCall().resolves({
-    body: { _tokens: [{ value: "access-token" }] },
+    body: { accessToken: "access-token" },
   });
   const set = stub().returns({ issue });
   replace(deps, "hash", async () => "password-hash");
