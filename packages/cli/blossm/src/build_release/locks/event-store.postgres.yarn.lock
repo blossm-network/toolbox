@@ -22,10 +22,10 @@
   resolved "https://registry.yarnpkg.com/@blossm/enqueue-operation/-/enqueue-operation-0.0.12.tgz#d074e270dc5923e513b3af775cec049772ec3c0f"
   integrity sha512-Fdei28gunV+MzYXKwdDxlsA2byrhcnQNIX+DgYcp8qpK+dNsP+RgUxX1orq2LF7tpEMpJM16pda4ClMbmbhwhQ==
 
-"@blossm/error-middleware@^0.0.35":
-  version "0.0.35"
-  resolved "https://registry.yarnpkg.com/@blossm/error-middleware/-/error-middleware-0.0.35.tgz#b38d7c634e0e6976b9477f4e23fd3f8be79c41a0"
-  integrity sha512-Zz4ta2r5884vgsOdfZW3+KTZvgytLiw+AIuekE/gwPk7P4jpRW8jrSk4UlYtMvWaCantjnSXe7IzfCBBbpc/fQ==
+"@blossm/error-middleware@^0.0.36":
+  version "0.0.36"
+  resolved "https://registry.yarnpkg.com/@blossm/error-middleware/-/error-middleware-0.0.36.tgz#f644792783ca46d3e63c4bb248cf861c5d7c9059"
+  integrity sha512-ZTHvndjNeHDgX4S1Fb9XYc6jqghQwZTw9WqxKsdFXIbaZEkwqPD86+yeEH0Nz2/yscWk3lw7sTn6sweKt/ykJA==
   dependencies:
     "@blossm/errors" "^0.0.41"
     "@blossm/logger" "^0.0.15"
@@ -43,28 +43,29 @@
   resolved "https://registry.yarnpkg.com/@blossm/event-outcome-consts/-/event-outcome-consts-0.0.2.tgz#24e5061b4133732c1b924c6447eb2061ee857a5f"
   integrity sha512-NFvO/E5hVg71HHmE/p8AhP7L6Zt9lSxthWHUwMtErQVOTYfW+AXLO8Lhp+jEidB1XQhYkEO5GqxLmRzHx34nCA==
 
-"@blossm/event-store-aggregate-stream@^0.0.25":
-  version "0.0.25"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-aggregate-stream/-/event-store-aggregate-stream-0.0.25.tgz#0e628484bce0593bdf264bf187bec30f08971a38"
-  integrity sha512-vsKpxn87spG6UZdpNEIxU+hS7b24mX8cVl4/NhsIp3LUxqc0lJ+ah/BQvsDErJ8B2TSpD7u6g2zFkail6C49vA==
+"@blossm/event-store-aggregate-stream@^0.0.26":
+  version "0.0.26"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-aggregate-stream/-/event-store-aggregate-stream-0.0.26.tgz#c19cc9a5cd0219245457b4a26e3a80a9136367ad"
+  integrity sha512-LgA8EstSmiV5r5dA0zaG5Db70XKOaY1NpaUZOcSNNcBjPirWueugxvZ7BZj/ewxsjPUl7PHcuVdnplup8z2lTQ==
   dependencies:
-    "@blossm/event-store-aggregate" "^0.0.20"
+    "@blossm/event-store-aggregate" "^0.0.21"
+    "@blossm/server" "^0.0.54"
 
-"@blossm/event-store-aggregate@^0.0.20":
-  version "0.0.20"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-aggregate/-/event-store-aggregate-0.0.20.tgz#8170fac7e248915a29c43b87f634889e28acac82"
-  integrity sha512-swMO2Nb8VvH7jjM9NewXlPYjxfk2UNCaFvAERasTghMPKDKK1jfjI2rjgX++GktPctttstk3CgJTKH7f+OG2ZQ==
+"@blossm/event-store-aggregate@^0.0.21":
+  version "0.0.21"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-aggregate/-/event-store-aggregate-0.0.21.tgz#0e80d0e5c85fc9757bbfc9834befdfc19998c7c9"
+  integrity sha512-prCUPxOEEVR8ALzXz95muMXsIlYSEWFNDlL3a8olC0BjfaQRzO/hMQU3C1GcM1G7oGGskaGnksLHeBy1z2ao0A==
   dependencies:
     "@blossm/errors" "^0.0.41"
 
-"@blossm/event-store-commit-step@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-commit-step/-/event-store-commit-step-0.0.4.tgz#3a52696a0be6f86a70685c0ad0e2bdf5eeeccda7"
-  integrity sha512-RO74CwVfvzB+vbSynpzXqvCKcN+q4iZecYtd3CFfkasryYu6ojk67MfHyTNTH6piZMehNO3WKAjCRj6YUlHGJw==
+"@blossm/event-store-commit-step@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-commit-step/-/event-store-commit-step-0.0.5.tgz#21bc13dc21d623cbefd8c8cdee00dd3b8ffbd80f"
+  integrity sha512-Jz3K91TJ/pk+bQA9vy74O5dd+ttd0aljeiYatRTZA/+pWkAVHAyfDgNhmXPxwY1LUsgsI1CY48exqprazPAznA==
   dependencies:
     "@blossm/errors" "^0.0.41"
     "@blossm/event-outcome-consts" "^0.0.2"
-    "@blossm/event-store-post-transaction" "^0.0.52"
+    "@blossm/event-store-post-transaction" "^0.0.53"
     "@blossm/step-key" "^0.0.2"
 
 "@blossm/event-store-count@^0.0.10":
@@ -72,24 +73,24 @@
   resolved "https://registry.yarnpkg.com/@blossm/event-store-count/-/event-store-count-0.0.10.tgz#8a03d027a0eda1a79d13372328c45589e6ba2f83"
   integrity sha512-KGLsEbq9Qmg0UNlC5vV7RLf61KafjpFprlQOa3Rmpl2+50RcfjN1iQ+OOyBTMl48LESuM9a08SpaAdD5MzmGow==
 
-"@blossm/event-store-create-block-transaction@^0.0.103":
-  version "0.0.103"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-create-block-transaction/-/event-store-create-block-transaction-0.0.103.tgz#092fa25e020b5a4a6df11999db57d3ab8754dbde"
-  integrity sha512-qj/BX6lAngF0BCMIqd2NoBh1WH/CyDbWFTlfnXxNxSj1VeCMuI7pGAU1k+gi6UguK0sCvdTM2kzmXoRR2bMz/A==
+"@blossm/event-store-create-block-transaction@^0.0.104":
+  version "0.0.104"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-create-block-transaction/-/event-store-create-block-transaction-0.0.104.tgz#41bdf5f0251f00932295b7f1a821616b2ca5dc0c"
+  integrity sha512-XjfBNjhcev2fdiDJscF7FBfebIEnSO33lDNg5dlejVXgbaU4VBLB7qvwkEj9RdPk/9DWDsnEPFPfBfY6Lnxtsg==
   dependencies:
     "@blossm/cononical-string" "^0.0.10"
     "@blossm/datetime" "^0.0.19"
-    "@blossm/event-store-aggregate" "^0.0.20"
+    "@blossm/event-store-aggregate" "^0.0.21"
     "@blossm/hash" "^0.0.14"
     "@blossm/merkle-tree" "^0.0.10"
     "@blossm/rlp" "^0.0.5"
 
-"@blossm/event-store-create-block@^0.0.106":
-  version "0.0.106"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-create-block/-/event-store-create-block-0.0.106.tgz#de71638fc7d80d235010261536bdf1d4f51c295a"
-  integrity sha512-rEP4eXHT67EDJe2RUk0yN38068WJ3D+XJRJ9SMueJCtJ7id9RHH5NkPiOwCxdSqcvq6uABqFfd1sM1LR0rGYEw==
+"@blossm/event-store-create-block@^0.0.107":
+  version "0.0.107"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-create-block/-/event-store-create-block-0.0.107.tgz#1596a923dfb35028dfef9a4545b85e0f6a7da82a"
+  integrity sha512-qkFmsiImSbXZQRTxCPJS2c8Aa4qcpcrZbyVcWjrsdMj9ahnA2kDhSaCh+pGksIun3AK0GnOsIJwX92r3F4+ybw==
   dependencies:
-    "@blossm/event-store-create-block-transaction" "^0.0.103"
+    "@blossm/event-store-create-block-transaction" "^0.0.104"
 
 "@blossm/event-store-create-publication@^0.0.2":
   version "0.0.2"
@@ -101,82 +102,84 @@
   resolved "https://registry.yarnpkg.com/@blossm/event-store-deliver-pending/-/event-store-deliver-pending-0.0.2.tgz#e30e974fad5026884fa8792812280c1cca1ade1b"
   integrity sha512-YpVk0WvUCoJb9xKPplK90sKRh41HanhvWSnyUSSd25HS8xW0NX3c9qfrd8bw/znfKVudjYl7iXseGe075DXKkQ==
 
-"@blossm/event-store-get-event@^0.0.2":
-  version "0.0.2"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-get-event/-/event-store-get-event-0.0.2.tgz#6549f70c1401b42e878cce432025b5d555f1ad79"
-  integrity sha512-/Rhe8gg5YdXk5Tqbb2iYgpGzgxlUouTvUM+nHnE47928/Lu8Y4a1osURl3X72Fsii91sBLOMaW+voMX2almVlw==
+"@blossm/event-store-get-event@^0.0.3":
+  version "0.0.3"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-get-event/-/event-store-get-event-0.0.3.tgz#ea4d84c5a5515b1041e5dc1082ba409fbd890c0c"
+  integrity sha512-uhhprtYuvl/j/dDGrSUPo+YQHxZF5NIz3Fq+WTBnc6mlujUf2Bo2M7mMG7ROm3OCCEdRgKoFN9l5QJktfcVOuA==
   dependencies:
     "@blossm/errors" "^0.0.41"
 
-"@blossm/event-store-get@^0.0.93":
-  version "0.0.93"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-get/-/event-store-get-0.0.93.tgz#ea7b4f6f87b84f200acf8a8cb3b887b03b1583b1"
-  integrity sha512-xDm0BJIpUyAAinclhLp825M6qUNECpUu+Z+02WFUNqugpefXvrRjQF8UBt7YqzDdgXfviTCC0CeQZ9ADl+R7wg==
+"@blossm/event-store-get@^0.0.94":
+  version "0.0.94"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-get/-/event-store-get-0.0.94.tgz#b59e75600c1ada9ebe42f69600e6479a95084333"
+  integrity sha512-q6vz1ooeXDWewngr0kw/OGH8upjgMYbtSkpdtoZYjrEnj9sh7KcUPRne/LEs46miVqwGjR+SKcsVkVfjcYZmAg==
   dependencies:
     "@blossm/errors" "^0.0.41"
-    "@blossm/event-store-aggregate" "^0.0.20"
-    "@blossm/event-store-query" "^0.0.35"
+    "@blossm/event-store-aggregate" "^0.0.21"
+    "@blossm/event-store-query" "^0.0.36"
 
-"@blossm/event-store-post-transaction@^0.0.52":
-  version "0.0.52"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-post-transaction/-/event-store-post-transaction-0.0.52.tgz#25d1dbc4c9f9eea1fbafce50c884f15f28b03ee0"
-  integrity sha512-clCdwWPmP7q0aIqldhHcKz1qUPRQQah0hkBtIngPB1nP6CEnD1upFnteauS2qkmISwzQ0zZTMnkhZdajhqqqxA==
+"@blossm/event-store-post-transaction@^0.0.53":
+  version "0.0.53"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-post-transaction/-/event-store-post-transaction-0.0.53.tgz#3810ff68a05875d460c1ce14d60b1f6f67cb3cb9"
+  integrity sha512-YGHBvROEGE4+1eYfixZ28AqpQT8D78KhM9DH9RuQo4JNBgEQyFXgMS1lPsR2nm/ZqEy9vTHd0npw6YaUn8e75w==
   dependencies:
     "@blossm/datetime" "^0.0.19"
     "@blossm/errors" "^0.0.41"
     "@blossm/hash" "^0.0.14"
 
-"@blossm/event-store-post@^0.0.162":
-  version "0.0.162"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-post/-/event-store-post-0.0.162.tgz#bfcae4f7eb01373cc9cabe554e5a8152e04dafb2"
-  integrity sha512-loL/vqzcoNpFl9UocZfixMTAHtNjJyhy+9JAaU5DSmyur/tsBiK6qdPEq+XR1ICmVjAvTM4gJrO3m2KH9K8sjA==
+"@blossm/event-store-post@^0.0.163":
+  version "0.0.163"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-post/-/event-store-post-0.0.163.tgz#4af37af09deb5462a31b3bde3f5231d687282ca5"
+  integrity sha512-cyBWXvd+PDCKmV2B5Su+6Ac67t8a5lwWFLOgNUswmrdeHbmAGJZ+6DgS3rR8UqhDBj7urLbUxzNPpDQo6dDEkQ==
   dependencies:
     "@blossm/errors" "^0.0.41"
     "@blossm/event-outcome-consts" "^0.0.2"
-    "@blossm/event-store-post-transaction" "^0.0.52"
+    "@blossm/event-store-post-transaction" "^0.0.53"
 
-"@blossm/event-store-query@^0.0.35":
-  version "0.0.35"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-query/-/event-store-query-0.0.35.tgz#e04b2260cd25493f550e09cc479e4a0beb26e825"
-  integrity sha512-Or69D8hLXhzU/Wsc1EWtVoMsoUTP8cdYUJ3z5Qz+7xnGcIoo4AOd3KhDoiV5joNOEX5pP74Bmt+srLoxYzPgQQ==
+"@blossm/event-store-query@^0.0.36":
+  version "0.0.36"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-query/-/event-store-query-0.0.36.tgz#2e7acc1e6a37a94b401acf9ed6d79048a06095f5"
+  integrity sha512-IcaHPCdi7BXcC59OMS5xI3fUwiJrIv3BEH9eUT3YgtgFnqx7loVtYdtFpKZ6SLPYjKQ5fcaLJK/4yCfKXDtaFg==
   dependencies:
     "@blossm/errors" "^0.0.41"
-    "@blossm/event-store-aggregate" "^0.0.20"
+    "@blossm/event-store-aggregate" "^0.0.21"
 
-"@blossm/event-store-root-stream@^0.0.14":
-  version "0.0.14"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-root-stream/-/event-store-root-stream-0.0.14.tgz#b476651adc60bedee20e207640d3f9c96817214b"
-  integrity sha512-VofQuZPIt/tmWEZAqZscHazC5AUG2Y+zp6EqOitAr7Wcyg2YLAXshA8L9YSt3r9aG6dySM1op8/pzqURb7/e/A==
-
-"@blossm/event-store-rpc@0.0.317":
-  version "0.0.317"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store-rpc/-/event-store-rpc-0.0.317.tgz#8624ef511639b4570579f830655125bfbe11ae79"
-  integrity sha512-qICIL3o/8iIcaPOWVneeBeywxOQeisZjNxKjqu4FhsrwwqQi4yIA358skrhG9Mn4lPdPxkSRXb7H8F073wiNiQ==
+"@blossm/event-store-root-stream@^0.0.15":
+  version "0.0.15"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-root-stream/-/event-store-root-stream-0.0.15.tgz#cb87342b04992713b1f6c5d4aa5b1df1a51a3dae"
+  integrity sha512-Ry4rUw3HaPyYjWV13Mo7fpm+hIfEzftMsLjWzp/L6zhPVMEOgfzXrMUqapNGJ4qJyT37w0HPYwLs2SWfIPHorg==
   dependencies:
-    "@blossm/request" "^0.0.70"
-    "@blossm/rpc" "^0.0.273"
+    "@blossm/server" "^0.0.54"
 
-"@blossm/event-store@^0.0.335":
-  version "0.0.335"
-  resolved "https://registry.yarnpkg.com/@blossm/event-store/-/event-store-0.0.335.tgz#a1dbfd650c9387804b47b1f918024545dbc414d0"
-  integrity sha512-LiDyKVC4s52Guy/9VK0aLQc2v+aIts5SKpZyCOteFQf54mjloDvZvyuLoEP9x6De17DQEGuUE79IaeZLYsGvlg==
+"@blossm/event-store-rpc@0.0.318":
+  version "0.0.318"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store-rpc/-/event-store-rpc-0.0.318.tgz#6e6e6565702b3d31c9ea0718705421e653c2c815"
+  integrity sha512-EFfglwqIuFjfnmCtLhf2XfOUrWLR6OYNtdgm8NJzS73GxMisjYLG2FH+WMtkZ1yqijq/FeQ9T0FkzOst9Cc/Cw==
+  dependencies:
+    "@blossm/request" "^0.0.71"
+    "@blossm/rpc" "^0.0.274"
+
+"@blossm/event-store@^0.0.336":
+  version "0.0.336"
+  resolved "https://registry.yarnpkg.com/@blossm/event-store/-/event-store-0.0.336.tgz#e53f205cb0174dc6b7e1aa76e7c35ad941a8825e"
+  integrity sha512-xBwUS3GaCmyf0qo2UGbiv3fZqUo8OnS0Wg/y0ygTLSI8XcvhBlztNCUQUMjMAUnwYMykiQVDqr+Agd8S25dFUQ==
   dependencies:
     "@blossm/errors" "^0.0.41"
-    "@blossm/event-store-aggregate-stream" "^0.0.25"
-    "@blossm/event-store-commit-step" "^0.0.4"
+    "@blossm/event-store-aggregate-stream" "^0.0.26"
+    "@blossm/event-store-commit-step" "^0.0.5"
     "@blossm/event-store-count" "^0.0.10"
-    "@blossm/event-store-create-block" "^0.0.106"
-    "@blossm/event-store-get" "^0.0.93"
-    "@blossm/event-store-get-event" "^0.0.2"
-    "@blossm/event-store-post" "^0.0.162"
-    "@blossm/event-store-root-stream" "^0.0.14"
+    "@blossm/event-store-create-block" "^0.0.107"
+    "@blossm/event-store-get" "^0.0.94"
+    "@blossm/event-store-get-event" "^0.0.3"
+    "@blossm/event-store-post" "^0.0.163"
+    "@blossm/event-store-root-stream" "^0.0.15"
     "@blossm/logger" "^0.0.15"
-    "@blossm/server" "^0.0.53"
+    "@blossm/server" "^0.0.54"
 
-"@blossm/event-transaction-schema@^0.0.3":
-  version "0.0.3"
-  resolved "https://registry.yarnpkg.com/@blossm/event-transaction-schema/-/event-transaction-schema-0.0.3.tgz#d10b89590a6395038fd31592328d381ead084c6e"
-  integrity sha512-PTD46BpPXQ52Hd1kZoIvg/rwEVxNH95TBuT8qbB2MZI7z5+Q0w1Yf1KkLYMH0HrDabv+D3sOU0L9hLiIfFFnZA==
+"@blossm/event-transaction-schema@^0.0.4":
+  version "0.0.4"
+  resolved "https://registry.yarnpkg.com/@blossm/event-transaction-schema/-/event-transaction-schema-0.0.4.tgz#8cb8794b892fba6cec281f3875bd5744338e92ea"
+  integrity sha512-q+O2XtnyB+w4nupGgDfci3YLQcsQFGdHhlI5+eZZnkhT+DNv2hEWyGsJ94G/0x8PirpzM/P0EQG5fz5K5NEHAA==
 
 "@blossm/express-middleware@^0.0.11":
   version "0.0.11"
@@ -197,10 +200,10 @@
   resolved "https://registry.yarnpkg.com/@blossm/forwarded-token/-/forwarded-token-0.0.3.tgz#c8fa911c72148c8ef0db18634b530ab12a08d76f"
   integrity sha512-vtmfqcbU9yiFWZoEe9LHSKHTKzDefsw5Zqz3On8YbiSXmYXXIs1l8FeqBZB0IExIDAt15UK9k8d8klO2U9iXtA==
 
-"@blossm/gcp-kms@0.0.47":
-  version "0.0.47"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-kms/-/gcp-kms-0.0.47.tgz#1f9204faeed2ca662d6c2472351b4204bde72798"
-  integrity sha512-eJdhodyP3LNuT2uEV02NKrxJiPKfTCwfV0f1YeZQYJr6AmrbaOwgL32tRxgOcVu1rddOQpCswjnapLEUoz/8hw==
+"@blossm/gcp-kms@0.0.48":
+  version "0.0.48"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-kms/-/gcp-kms-0.0.48.tgz#19da4b993dd7b7c5f1dc9a044afb1d4b78ab5b03"
+  integrity sha512-lb1KbY3KngUrD4BgyW3fH/3qwaGDjcP4TQ54EQq45QcY58iwGa65F4GQZfKg53K3mkO/EHYoymqiWIacWc/ySw==
   dependencies:
     "@google-cloud/kms" "^6.3.0"
 
@@ -220,21 +223,21 @@
   dependencies:
     "@google-cloud/pubsub" "^6.4.1"
 
-"@blossm/gcp-queue@0.0.40":
-  version "0.0.40"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-queue/-/gcp-queue-0.0.40.tgz#05d4d10020922e4c2d80f9e32cf92bc40940ec4a"
-  integrity sha512-Oa6cYV61anZ2PAwJU866LzQmesFnSJKYSlX85esOCNZK7UPQR2oBKc4sFAxI4CEADgvOXnUa6m2FOQFZaxguMg==
+"@blossm/gcp-queue@0.0.41":
+  version "0.0.41"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-queue/-/gcp-queue-0.0.41.tgz#5d66787a60a438ef2a9e0db33c0080645eead2c5"
+  integrity sha512-nAtMrrBDZCPWqpjjnX6jId59MmkTZ5UxrcB19ESP87nNTDktxunBNtRlsMns+E110gg0uNggGq2XmGi8/lOLig==
   dependencies:
     "@blossm/task-queue" "^0.0.2"
     "@google-cloud/tasks" "^7.3.1"
 
-"@blossm/gcp-token@0.0.90":
-  version "0.0.90"
-  resolved "https://registry.yarnpkg.com/@blossm/gcp-token/-/gcp-token-0.0.90.tgz#e81ddc606773ff73b4943c86aa8aae487a4ef035"
-  integrity sha512-j1eYEOYlZoFbNfa85kA0FqsDWO0Z45KV+yQBCKOQ8uHn1Y/ecSaMjRkrfmADb+flY3VjFB2U91+rv8yvVH4cBw==
+"@blossm/gcp-token@0.0.91":
+  version "0.0.91"
+  resolved "https://registry.yarnpkg.com/@blossm/gcp-token/-/gcp-token-0.0.91.tgz#0da0124fe54c030fe0efa239bdb47c90c15b27af"
+  integrity sha512-EjLW+oCvn0Ow51jTf/XswBe9SoY39aTuRY9U00NvZIHjvoCQkRC9Ezubq9dZBl1s2a5ZOekqEvgZ2ETZFxu9jA==
   dependencies:
     "@blossm/logger" "^0.0.15"
-    "@blossm/request" "^0.0.70"
+    "@blossm/request" "^0.0.71"
 
 "@blossm/hash-string@^0.0.8":
   version "0.0.8"
@@ -302,155 +305,156 @@
   resolved "https://registry.yarnpkg.com/@blossm/operation-url/-/operation-url-0.0.24.tgz#2e8229a950110383c8b1c1b769f25d009f9de3b3"
   integrity sha512-rOiHN/w+G8d2rofFQyQaGBgVVwLKA9FU2epyiCabEO3GbY4FMsogYrJoe4ITqn5Esd7RR6MQgOwTkfDbw2Fz1A==
 
-"@blossm/postgres-database@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-database/-/postgres-database-0.0.4.tgz#6b685a98b63672060fafe30d5139d92f1e9e1f08"
-  integrity sha512-2p7+ttTX2P6/Q9D8yFd27pI37xJA0kUEhuDEJFCFUsv1fiqenuwgQl3PjYn00kcqi4du2lM6+2Nlgb6N2ckKkg==
+"@blossm/postgres-database@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-database/-/postgres-database-0.0.5.tgz#b993d4f3daaea35ad1a7abbd68ebef3097ff529a"
+  integrity sha512-l144KdO+f8R8wlIyROTS/99kGG1B+BCE3cbcdEUtf4dsFasuB05/1PwM3QveR8MEHkwJhkhpdSBVsQ2f05gu3Q==
   dependencies:
     "@blossm/logger" "^0.0.15"
     pg "^8.23.1"
 
-"@blossm/postgres-event-store-count@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-count/-/postgres-event-store-count-0.0.4.tgz#f45a7153eed6d15cece6c1dec296ca51c048043b"
-  integrity sha512-4zsyi38gZY5Xm/cV5bQero+FhFb0jGrW6Llk+C5FM2WePQNnIMz60EEEQ3hGYQr+oEpWu02xtUPdRRhp3YvqtQ==
-  dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
-
-"@blossm/postgres-event-store-create-transaction@^0.0.5":
+"@blossm/postgres-event-store-count@^0.0.5":
   version "0.0.5"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-create-transaction/-/postgres-event-store-create-transaction-0.0.5.tgz#bc591cd4b97403bf2782581f7827bb8044334c52"
-  integrity sha512-60xyWzL1ITkn//dBklnVGVBWBH0SbgZhtPPHk8Rx4tSPLQ0gmf55LtJcjZ1D5gr8oLsg121M6IGdKQ0e6eFYmw==
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-count/-/postgres-event-store-count-0.0.5.tgz#4e1defaffcc68f5a9ba1e6a7efe9ff72ecc24297"
+  integrity sha512-K7OT8NAOwsDN7wohdZ9S+mW0XeBF1XUtgAjVjEILIM29xC3NsncGgwp7ohfKgq24+SOQuagRn/PESzUqLp28LQ==
   dependencies:
-    "@blossm/postgres-database" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-event-stream@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-event-stream/-/postgres-event-store-event-stream-0.0.4.tgz#21f35c7c95749e3f7a0119fc8d3edc20ae0c8217"
-  integrity sha512-S8VmWm7tXdiGjKqfMC5oZlfkT5yZrkmDUW7loSRUN0PpG1vhQ/pMefmFXQVi2grhYN4jeC8730iopJHWOg8Stw==
+"@blossm/postgres-event-store-create-transaction@^0.0.6":
+  version "0.0.6"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-create-transaction/-/postgres-event-store-create-transaction-0.0.6.tgz#862a5cf680b54a6f0c3c0b2a9f6755f5a2b63e4d"
+  integrity sha512-arNzUgUPBMSsf20QLnUY/kd9FlP4dOq/ZZ3I57IhURPr8BnLP0JRqZh/pR42H0/JODuQEhgCLwmNW9hO/6TzBg==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-database" "^0.0.5"
 
-"@blossm/postgres-event-store-find-events@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-find-events/-/postgres-event-store-find-events-0.0.4.tgz#3f4e97dad77dea048d4a361be86db4de5e457d41"
-  integrity sha512-UpQFfNqQK2c4qsvYXyQTd7QTMFUQfWXgpDeIErinWQF8e3rDLlXjN58VE82FIk6K41o9i++zrQ1+R+4Of99+vw==
+"@blossm/postgres-event-store-event-stream@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-event-stream/-/postgres-event-store-event-stream-0.0.5.tgz#1b6f9a620ff373038887cf90c997f6a11a1a2771"
+  integrity sha512-BsBFLyccsY4AmiDt1qjxhrWpApI7i7Bx58m6i5BPFOUp+dyaXYSIUOsNEG+hgR5+vGSHz0nWlNAVYrdDZPSoeg==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-find-one-snapshot@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-find-one-snapshot/-/postgres-event-store-find-one-snapshot-0.0.4.tgz#370e8b6d03e10069876c9ca96cab4b53165960db"
-  integrity sha512-RgmUqb4zQ8RwrAD5N2FuyqrQFG1X1JlXxSfm42ce9zIG3nTfti+s2IXc2LQlKBYV7Qy9VXsrlJ8pN2jrWmnqKA==
+"@blossm/postgres-event-store-find-events@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-find-events/-/postgres-event-store-find-events-0.0.5.tgz#356384b6c40f09408db394a3e290eec16b64bd21"
+  integrity sha512-g0vWYt7+mWtYepUb7g+HB9AxZinJYSMM+QTO8QMMIFHxL8pDUOpzosvpsznEdkAo6nBKqqqWYY3NDRgSWYe2jg==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-find-snapshots@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-find-snapshots/-/postgres-event-store-find-snapshots-0.0.4.tgz#4e1cdfeb61199f8a671a6df4d7bf13da7bcfa584"
-  integrity sha512-zRWe2st+PFsmHavy5ebMsdtLjq0E6Kt+Veizb/E3UY6+3xDGROvST86jc2zcqI000LPIOH04m9HNyncNJsr0rA==
+"@blossm/postgres-event-store-find-one-snapshot@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-find-one-snapshot/-/postgres-event-store-find-one-snapshot-0.0.5.tgz#6d59de3d1e76ff04a11082f2727bbc6af82928ce"
+  integrity sha512-EkKwV7LhNymMsu4aBV4wX1NtXu23jP6z9JVJYJjNGXz0xKh3DqMYpbttJB9YLkHQAFKefnSbWU7rFTtleN1DTg==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-idempotency-conflict-check@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-idempotency-conflict-check/-/postgres-event-store-idempotency-conflict-check-0.0.4.tgz#a2bcbb81790891ca658a1a0ade7ba3236bc65960"
-  integrity sha512-K/xRwEQis/FCGTv+JVySeEVMSzSE7CoqZ4PiGDIPM55VIbTNV1CkrKiCB1+L9eYVIMV38vjWdRBopfrWXxwYPQ==
+"@blossm/postgres-event-store-find-snapshots@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-find-snapshots/-/postgres-event-store-find-snapshots-0.0.5.tgz#e665a9c5291b7f1a0159c35a1b538a047351e6a1"
+  integrity sha512-93znptqNClc8NkxIsf0EvQX1LY01+0FMGYJv6OGKYupEj6d5k6yGGJopf5L0iXKyf8zCe4T9U3hD/ANTOj6/+Q==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-latest-block@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-latest-block/-/postgres-event-store-latest-block-0.0.4.tgz#d44bdb8249bdf149ea15d11b7a0003c022f7d762"
-  integrity sha512-CnK0zLs4+vavdfDd5JvJ3Efe4lqW2J7mQLO5hafU/8m4dO3pSrjnP/T9uBQoKZmQH73uGlr0iqp25B3P0foY7A==
+"@blossm/postgres-event-store-idempotency-conflict-check@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-idempotency-conflict-check/-/postgres-event-store-idempotency-conflict-check-0.0.5.tgz#c1066449e6784c534362b16724933227294975b3"
+  integrity sha512-Ppj5o4ZKgjgmKUOM9VVJ2x0/gSa63JgvngklmgpCXcG3hj6BedHdPOiFgwiwK9ybt6Jg/NcuYTbcID1lfQikYA==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-publish-pending@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-publish-pending/-/postgres-event-store-publish-pending-0.0.4.tgz#4697466eee6a157bbbd2e9ff0cc0462113b7ff11"
-  integrity sha512-QlscznBKiOBrp5sMB+XSpZeqQ8OA4bzux1aJNpcF/QFHhJDWyBZSwFFEEdBtSItiTK7AOf5cNlxFOjxvg5Hi+g==
+"@blossm/postgres-event-store-latest-block@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-latest-block/-/postgres-event-store-latest-block-0.0.5.tgz#38c2d5747e841f155445a100955ce0d94ca24acd"
+  integrity sha512-DGrdKtdSQN2TxcRnLVvY5ehz3cwnJEtYynjAtlYSQArpHoVU15dDP8clLFiS9+a+36611nVVwsm344JvlT/oUw==
+  dependencies:
+    "@blossm/postgres-event-store-storage" "^0.0.5"
+
+"@blossm/postgres-event-store-publish-pending@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-publish-pending/-/postgres-event-store-publish-pending-0.0.5.tgz#4793655bb97f33b65273175a324e4e197ab3455e"
+  integrity sha512-aNtUpqu6MevJFOcmp9muh+rWhrQOdKjGeB/dluNRzbffC9KQtfYtv5UhywvTH7jjFp925ikbiLYLUp1zqgu5sg==
   dependencies:
     "@blossm/event-store-deliver-pending" "^0.0.2"
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-reserve-root-counts@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-reserve-root-counts/-/postgres-event-store-reserve-root-counts-0.0.4.tgz#e3cce676046daf161495044e4f029185e38c7842"
-  integrity sha512-/xDCssu/U7Idw71RieZskOXc1H8wmtzzUN4IvXUnlvrG0EyNdkyzMBKoOgGGNRBe07Z0OVaLXLX+O3EzGRswtA==
+"@blossm/postgres-event-store-reserve-root-counts@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-reserve-root-counts/-/postgres-event-store-reserve-root-counts-0.0.5.tgz#88a57e2af0cde1bccb445ec8574741483e8b311c"
+  integrity sha512-5R6o4t4V2GzCSccEDxTkKatXcIrADPjHyRNpH/HPlLxIiXBwD5UYtOWWmhgUV1zj4KlRPfF7O/drpfOAIl/Jxw==
   dependencies:
     "@blossm/datetime" "^0.0.19"
-    "@blossm/postgres-database" "^0.0.4"
+    "@blossm/postgres-database" "^0.0.5"
 
-"@blossm/postgres-event-store-root-stream@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-root-stream/-/postgres-event-store-root-stream-0.0.4.tgz#7b88962a68e5b5ccb736219749ce1676b66340d8"
-  integrity sha512-ejFPm+W1VcMzKx/KNNmHSMEH1Bcu0VFu5M86vmdxUhFBM8zCg2+J/Yj8WGjOuNtCcAQXfdC+tohil8Y+cO/6wA==
-  dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
-
-"@blossm/postgres-event-store-save-block@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-save-block/-/postgres-event-store-save-block-0.0.4.tgz#6a9fb2d2bdab265e75f7e7a793e0a3ea32e623e0"
-  integrity sha512-nvr18i97EEj0CFpZLsXg4yLCUdwTqmnjoZJQT982n4tYBBSy7FPAp8W4Y+YFErplkuIUqoCbOcmgekSuX4PUtQ==
-  dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
-
-"@blossm/postgres-event-store-save-events@^0.0.5":
+"@blossm/postgres-event-store-root-stream@^0.0.5":
   version "0.0.5"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-save-events/-/postgres-event-store-save-events-0.0.5.tgz#52a1f41b84a4a62bb25427c801c9cf1fafcdc129"
-  integrity sha512-GcqnCRlygfSS4v3j0s598fmnhC6Z9cSLfE4zegwINVUQ6Fq6bY4PyXF19hVRKxwdN7255NjGeRKbhO7EUU6/7Q==
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-root-stream/-/postgres-event-store-root-stream-0.0.5.tgz#98621ad95ce38b379be17650cad48440445650b4"
+  integrity sha512-LR/YS8FY7EfIay5/xPEFerCFviFb6e2eW+KKI2aU3qML9toIJ1FWFbWBTsbCFfHzpf+p2jRlctUaIY7sGStJbw==
+  dependencies:
+    "@blossm/postgres-event-store-storage" "^0.0.5"
+
+"@blossm/postgres-event-store-save-block@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-save-block/-/postgres-event-store-save-block-0.0.5.tgz#d555ee91868f77aaf11e2dcd7e222ec331842c91"
+  integrity sha512-fwLSPpG0frDmfaonUYqBv3YohJ4w0YM3dEpO0aIaTCGC+LbuzgzL3eQbqrO7q/+4yh+34LcZ4L2uDHkzRYsX/g==
+  dependencies:
+    "@blossm/postgres-event-store-storage" "^0.0.5"
+
+"@blossm/postgres-event-store-save-events@^0.0.6":
+  version "0.0.6"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-save-events/-/postgres-event-store-save-events-0.0.6.tgz#c4c9cc2dac3adfcaaf5c26a1795cd1aae9e249dd"
+  integrity sha512-t4EYzkgFfALj1pWKohaq1Gcicy3MgzN0LkMgGZMX0iGq+dhGbbs4wzWHBkVTIC7uxygH5+fNILSAyD1G2+Q1iQ==
   dependencies:
     "@blossm/errors" "^0.0.41"
     "@blossm/event-store-create-publication" "^0.0.2"
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-save-snapshot@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-save-snapshot/-/postgres-event-store-save-snapshot-0.0.4.tgz#7c35dd1f8d51cae686ac599dfeba65aa0b1bedcd"
-  integrity sha512-BJbf1M0Y2UpPIq5klSoAJNQ93SO681kdTy/b9zeYykJVCm8fR6ICG/TTfPBFT8zvfHp1iyiuIOHS804oYuOAtg==
+"@blossm/postgres-event-store-save-snapshot@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-save-snapshot/-/postgres-event-store-save-snapshot-0.0.5.tgz#3c4bc43ce9811cd15d5141de2efbdf5948074e83"
+  integrity sha512-dvP+gR0g5GRzflYqx+4Z1KEvlnilxkuSqjpDZjYQXGA9cyHpKnpXXXum2i0+/D3L92XlI8GalbpVFJqGGtD7mA==
   dependencies:
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
 
-"@blossm/postgres-event-store-storage@^0.0.4":
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-storage/-/postgres-event-store-storage-0.0.4.tgz#a07c7364d04737dfae850b13f73b6cb4af51c0f5"
-  integrity sha512-RMl618+cLmVagXipgdOKidpkVRG+/7U8GGmXjIO4fTzzLbFaj4x6647I8xN+ckdt+SBfuafMkGod3cpfLujtqQ==
+"@blossm/postgres-event-store-storage@^0.0.5":
+  version "0.0.5"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store-storage/-/postgres-event-store-storage-0.0.5.tgz#3d3cab5984355af6009533b2cd06a06da6289f1b"
+  integrity sha512-PArRiq89H0yeMhNQ9bT85xkQR2E37vWwZe8hKyfKswxvC0q8GyEKyOkfS7+xtHl698I6AI5AYasEGxqjUoCGAQ==
   dependencies:
-    "@blossm/postgres-database" "^0.0.4"
+    "@blossm/logger" "^0.0.15"
+    "@blossm/postgres-database" "^0.0.5"
 
-"@blossm/postgres-event-store@0.0.15":
-  version "0.0.15"
-  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store/-/postgres-event-store-0.0.15.tgz#e03e6091c13c226b73f8e979faacf470a3d5770e"
-  integrity sha512-R/beTy/muHPeQIAvFgyMwto3X6jW4iuWB8y6lJPR8HcC5Q+dXh5E9kiceKyd+kAcAjCysMOZWrNwHUYLCIhffA==
+"@blossm/postgres-event-store@0.0.16":
+  version "0.0.16"
+  resolved "https://registry.yarnpkg.com/@blossm/postgres-event-store/-/postgres-event-store-0.0.16.tgz#83c205bc04548f48d8bc5fa10450eb4054dc4949"
+  integrity sha512-VU0S1MNTbGbOxMW3OcGYtiDxmf2k1u28My6m4BDcJrYz3GzH3gcROoBIRr9OktLI95tqYbxCTkQrG3JSMubkAw==
   dependencies:
     "@blossm/errors" "^0.0.41"
-    "@blossm/event-store" "^0.0.335"
-    "@blossm/event-transaction-schema" "^0.0.3"
+    "@blossm/event-store" "^0.0.336"
+    "@blossm/event-transaction-schema" "^0.0.4"
     "@blossm/format-mongodb-schema" "^0.0.20"
     "@blossm/hash" "^0.0.14"
-    "@blossm/postgres-database" "^0.0.4"
-    "@blossm/postgres-event-store-count" "^0.0.4"
-    "@blossm/postgres-event-store-create-transaction" "^0.0.5"
-    "@blossm/postgres-event-store-event-stream" "^0.0.4"
-    "@blossm/postgres-event-store-find-events" "^0.0.4"
-    "@blossm/postgres-event-store-find-one-snapshot" "^0.0.4"
-    "@blossm/postgres-event-store-find-snapshots" "^0.0.4"
-    "@blossm/postgres-event-store-idempotency-conflict-check" "^0.0.4"
-    "@blossm/postgres-event-store-latest-block" "^0.0.4"
-    "@blossm/postgres-event-store-publish-pending" "^0.0.4"
-    "@blossm/postgres-event-store-reserve-root-counts" "^0.0.4"
-    "@blossm/postgres-event-store-root-stream" "^0.0.4"
-    "@blossm/postgres-event-store-save-block" "^0.0.4"
-    "@blossm/postgres-event-store-save-events" "^0.0.5"
-    "@blossm/postgres-event-store-save-snapshot" "^0.0.4"
-    "@blossm/postgres-event-store-storage" "^0.0.4"
+    "@blossm/postgres-database" "^0.0.5"
+    "@blossm/postgres-event-store-count" "^0.0.5"
+    "@blossm/postgres-event-store-create-transaction" "^0.0.6"
+    "@blossm/postgres-event-store-event-stream" "^0.0.5"
+    "@blossm/postgres-event-store-find-events" "^0.0.5"
+    "@blossm/postgres-event-store-find-one-snapshot" "^0.0.5"
+    "@blossm/postgres-event-store-find-snapshots" "^0.0.5"
+    "@blossm/postgres-event-store-idempotency-conflict-check" "^0.0.5"
+    "@blossm/postgres-event-store-latest-block" "^0.0.5"
+    "@blossm/postgres-event-store-publish-pending" "^0.0.5"
+    "@blossm/postgres-event-store-reserve-root-counts" "^0.0.5"
+    "@blossm/postgres-event-store-root-stream" "^0.0.5"
+    "@blossm/postgres-event-store-save-block" "^0.0.5"
+    "@blossm/postgres-event-store-save-events" "^0.0.6"
+    "@blossm/postgres-event-store-save-snapshot" "^0.0.5"
+    "@blossm/postgres-event-store-storage" "^0.0.5"
     mongoose "^9.12.1"
 
-"@blossm/request@0.0.70", "@blossm/request@^0.0.70":
-  version "0.0.70"
-  resolved "https://registry.yarnpkg.com/@blossm/request/-/request-0.0.70.tgz#3c64ead954fca737639240abed4c7adb3145ca45"
-  integrity sha512-2P5NV3at5JMWNtjCF7wTb8QWNIM8iePlK0vhtR1QtbAr1u5aWXKECMKTkpkg8X0QFrTgoDcfcOS/W/CUkvxSkg==
+"@blossm/request@0.0.71", "@blossm/request@^0.0.71":
+  version "0.0.71"
+  resolved "https://registry.yarnpkg.com/@blossm/request/-/request-0.0.71.tgz#fda3399f9dd1266cc75c29c92083752ed3e5655c"
+  integrity sha512-zDIQ0C3w21FCNT8rrm1QZzKaoQG8A+L3/QbTDvu+NCDXEY5bQeD/GG3MFhrczELcSS0YXQUX5/ls97gUECf6GQ==
   dependencies:
     "@blossm/errors" "^0.0.41"
     "@blossm/url-encode-query-data" "^0.0.11"
@@ -467,10 +471,10 @@
   resolved "https://registry.yarnpkg.com/@blossm/rpc-delivery-consts/-/rpc-delivery-consts-0.0.2.tgz#27c8ec78daac5e754155b6c992200ba5d619c0e7"
   integrity sha512-KVUHse5OLRC3c6MrxrlOBN52VC6onWcU9Jc1ykhPA9r6n/D6MEDQfJRAumGLPntpgZUC95oANUr1ogIqnYZBFg==
 
-"@blossm/rpc@^0.0.273":
-  version "0.0.273"
-  resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.273.tgz#791c6ed1a931a190390fcb90288e8453e6acf216"
-  integrity sha512-Na6/rf+EyZMnyErvrgmQ/Tadle3pqWqYvYgxcWmdcVCBirbLS8ZqBchn7pbr7iw8h06Eaqe/M5I3XELabJ2bwA==
+"@blossm/rpc@^0.0.274":
+  version "0.0.274"
+  resolved "https://registry.yarnpkg.com/@blossm/rpc/-/rpc-0.0.274.tgz#97fda91d64a3a7f85088a2922341ab43a9449ab8"
+  integrity sha512-aaD8xutzhSrascapySAtlR649mG6++BsKNlv9v87ErwvlFQLi7t2YD9QOZJx65CnuhxtiWPB7upC3+eIHPIKWg==
   dependencies:
     "@blossm/enqueue-operation" "^0.0.12"
     "@blossm/errors" "^0.0.41"
@@ -482,15 +486,15 @@
     "@blossm/operation-short-name" "^0.0.2"
     "@blossm/operation-token" "^0.0.22"
     "@blossm/operation-url" "^0.0.24"
-    "@blossm/request" "^0.0.70"
+    "@blossm/request" "^0.0.71"
     "@blossm/rpc-delivery-consts" "^0.0.2"
 
-"@blossm/server@^0.0.53":
-  version "0.0.53"
-  resolved "https://registry.yarnpkg.com/@blossm/server/-/server-0.0.53.tgz#644cba78f7523a9ad7a9c3c028eaf3296b761242"
-  integrity sha512-uui8InkKdYg3WMAdXp+SzkGdZ81X1k7jFVojgmb/FDMIPMbztuENuOn5z6Gsfsg/YuYD7/fBDhBvh5Stn2/P7g==
+"@blossm/server@^0.0.54":
+  version "0.0.54"
+  resolved "https://registry.yarnpkg.com/@blossm/server/-/server-0.0.54.tgz#afacc22fb27b66e76fee9b83dea142c110903a17"
+  integrity sha512-saGFRWUkSc/QvJpJxA78S9JZV8v8nsrAU8HPSgLXfF4Sj+4zQDSu51qlS2eQMfXyexBMOBvrNk7cjNDBx2rywg==
   dependencies:
-    "@blossm/error-middleware" "^0.0.35"
+    "@blossm/error-middleware" "^0.0.36"
     "@blossm/express-middleware" "^0.0.11"
     "@blossm/logger" "^0.0.15"
     express "^4.22.3"

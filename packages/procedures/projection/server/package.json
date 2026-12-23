@@ -1,7 +1,7 @@
 {
   "name": "@blossm/projection",
   "description": "An projection server.",
-  "version": "0.0.85",
+  "version": "0.0.86",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -16,8 +16,8 @@
   },
   "dependencies": {
     "@blossm/projection-play": "^0.0.15",
-    "@blossm/projection-replay": "^0.0.9",
-    "@blossm/server": "^0.0.53"
+    "@blossm/projection-replay": "^0.0.10",
+    "@blossm/server": "^0.0.54"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

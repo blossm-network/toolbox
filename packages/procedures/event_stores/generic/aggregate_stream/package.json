@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store-aggregate-stream",
   "description": "An event store GET handler for streaming aggregates.",
-  "version": "0.0.25",
+  "version": "0.0.26",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,8 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/event-store-aggregate": "^0.0.20",
-    "@blossm/server": "^0.0.53"
+    "@blossm/event-store-aggregate": "^0.0.21",
+    "@blossm/server": "^0.0.54"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

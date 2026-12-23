@@ -1,6 +1,6 @@
 {
   "name": "@blossm/jwt",
-  "version": "0.0.77",
+  "version": "0.0.78",
   "description": "JWT token creating and validating.",
   "main": "index.js",
   "type": "module",

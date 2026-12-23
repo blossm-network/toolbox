@@ -1,7 +1,7 @@
 {
   "name": "@blossm/event-store-root-stream",
   "description": "An event store GET handler for streaming roots.",
-  "version": "0.0.14",
+  "version": "0.0.15",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,7 +15,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/server": "^0.0.53"
+    "@blossm/server": "^0.0.54"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

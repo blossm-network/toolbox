@@ -1,6 +1,6 @@
 {
   "name": "@blossm/erc2771",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Local ERC-2771 request signing for Juicebox V6 forwarders",
   "main": "index.js",
   "type": "module",

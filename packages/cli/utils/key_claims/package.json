@@ -1,6 +1,6 @@
 {
   "name": "@blossm/key-claims",
-  "version": "0.0.211",
+  "version": "0.0.212",
   "description": "Establishes the claims from the key.",
   "main": "index.js",
   "type": "module",
@@ -15,13 +15,13 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/crypt": "^0.0.11",
+    "@blossm/crypt": "^0.0.12",
     "@blossm/errors": "^0.0.41",
-    "@blossm/fact-rpc": "^0.0.214",
-    "@blossm/gcp-token": "^0.0.90"
+    "@blossm/fact-rpc": "^0.0.215",
+    "@blossm/gcp-token": "^0.0.91"
   },
   "devDependencies": {
-    "@blossm/rpc": "^0.0.273",
+    "@blossm/rpc": "^0.0.274",
     "mocha": "^12.0.3"
   }
 }

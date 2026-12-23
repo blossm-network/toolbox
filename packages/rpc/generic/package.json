@@ -1,7 +1,7 @@
 {
   "name": "@blossm/rpc",
   "description": "Calls a remote procedure within the network.",
-  "version": "0.0.273",
+  "version": "0.0.274",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -25,7 +25,7 @@
     "@blossm/operation-short-name": "^0.0.2",
     "@blossm/operation-token": "^0.0.22",
     "@blossm/operation-url": "^0.0.24",
-    "@blossm/request": "^0.0.70",
+    "@blossm/request": "^0.0.71",
     "@blossm/rpc-delivery-consts": "^0.0.2"
   },
   "devDependencies": {

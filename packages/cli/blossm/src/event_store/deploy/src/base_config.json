@@ -1,12 +1,12 @@
 {
   "dependencies": {
-    "@blossm/event-store-rpc": "0.0.317",
-    "@blossm/gcp-kms": "0.0.47",
+    "@blossm/event-store-rpc": "0.0.318",
+    "@blossm/gcp-kms": "0.0.48",
     "@blossm/gcp-pubsub": "0.0.28",
-    "@blossm/gcp-queue": "0.0.40",
-    "@blossm/gcp-secret": "0.0.69",
-    "@blossm/gcp-token": "0.0.90",
-    "@blossm/mongodb-event-store": "0.0.585"
+    "@blossm/gcp-queue": "0.0.41",
+    "@blossm/gcp-secret": "0.0.70",
+    "@blossm/gcp-token": "0.0.91",
+    "@blossm/mongodb-event-store": "0.0.586"
   },
   "devDependencies": {
     "@blossm/cononical-string": "0.0.10",
@@ -14,7 +14,7 @@
     "@blossm/format-mongodb-schema": "0.0.20",
     "@blossm/hash": "0.0.14",
     "@blossm/merkle-tree": "0.0.10",
-    "@blossm/request": "0.0.70",
+    "@blossm/request": "0.0.71",
     "@blossm/rlp": "0.0.5",
     "@blossm/uuid": "0.0.11",
     "chai": "5.3.3",

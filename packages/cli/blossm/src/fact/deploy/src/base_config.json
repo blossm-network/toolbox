@@ -1,17 +1,17 @@
 {
   "dependencies": {
-    "@blossm/event-store-rpc": "0.0.317",
-    "@blossm/fact": "0.0.89",
-    "@blossm/fact-rpc": "0.0.214",
-    "@blossm/gcp-token": "0.0.90",
-    "@blossm/node-external-token": "0.0.215"
+    "@blossm/event-store-rpc": "0.0.318",
+    "@blossm/fact": "0.0.90",
+    "@blossm/fact-rpc": "0.0.215",
+    "@blossm/gcp-token": "0.0.91",
+    "@blossm/node-external-token": "0.0.216"
   },
   "devDependencies": {
     "@blossm/create-event": "0.0.58",
-    "@blossm/crypt": "0.0.11",
-    "@blossm/event-store-rpc": "0.0.317",
+    "@blossm/crypt": "0.0.12",
+    "@blossm/event-store-rpc": "0.0.318",
     "@blossm/gcp-pubsub": "0.0.28",
-    "@blossm/request": "0.0.70",
+    "@blossm/request": "0.0.71",
     "chai": "5.3.3",
     "chai-datetime": "1.8.1",
     "express": "4.22.3",

@@ -1,6 +1,6 @@
 {
   "name": "@blossm/validate-command",
-  "version": "0.0.80",
+  "version": "0.0.81",
   "description": "Validates the paramaters found in command requests.",
   "main": "index.js",
   "type": "module",
@@ -14,7 +14,7 @@
   "dependencies": {
     "@blossm/duration-consts": "^0.0.7",
     "@blossm/errors": "^0.0.41",
-    "@blossm/validator": "^0.0.61"
+    "@blossm/validator": "^0.0.62"
   },
   "scripts": {
     "test": "mocha --recursive"

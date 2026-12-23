@@ -1,12 +1,12 @@
 {
   "dependencies": {
-    "@blossm/gcp-token": "0.0.90",
-    "@blossm/view-composite": "0.0.47",
-    "@blossm/view-store-rpc": "0.0.326"
+    "@blossm/gcp-token": "0.0.91",
+    "@blossm/view-composite": "0.0.48",
+    "@blossm/view-store-rpc": "0.0.327"
   },
   "devDependencies": {
-    "@blossm/request": "0.0.70",
-    "@blossm/view-store-rpc": "0.0.326",
+    "@blossm/request": "0.0.71",
+    "@blossm/view-store-rpc": "0.0.327",
     "chai": "5.3.3",
     "chai-datetime": "1.8.1",
     "localenv": "0.2.2",

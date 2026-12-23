@@ -1,6 +1,6 @@
 {
   "name": "@blossm/request",
-  "version": "0.0.70",
+  "version": "0.0.71",
   "description": "Http access.",
   "main": "index.js",
   "type": "module",

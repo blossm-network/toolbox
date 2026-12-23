@@ -1,22 +1,22 @@
 {
   "dependencies": {
-    "@blossm/deleted-scene-check": "0.0.82",
-    "@blossm/gcp-kms": "0.0.47",
+    "@blossm/deleted-scene-check": "0.0.83",
+    "@blossm/gcp-kms": "0.0.48",
     "@blossm/gcp-storage": "0.0.19",
-    "@blossm/gcp-token": "0.0.90",
-    "@blossm/key-claims": "0.0.211",
-    "@blossm/node-external-token": "0.0.215",
-    "@blossm/permissions-lookup": "0.0.191",
-    "@blossm/terminated-session-check": "0.0.149",
-    "@blossm/verify-access-token": "0.0.72",
-    "@blossm/view-gateway": "0.0.566"
+    "@blossm/gcp-token": "0.0.91",
+    "@blossm/key-claims": "0.0.212",
+    "@blossm/node-external-token": "0.0.216",
+    "@blossm/permissions-lookup": "0.0.192",
+    "@blossm/terminated-session-check": "0.0.150",
+    "@blossm/verify-access-token": "0.0.73",
+    "@blossm/view-gateway": "0.0.567"
   },
   "devDependencies": {
     "@blossm/datetime": "0.0.19",
     "@blossm/gcp-pubsub": "0.0.28",
-    "@blossm/get-token": "0.0.421",
-    "@blossm/jwt": "0.0.77",
-    "@blossm/request": "0.0.70",
+    "@blossm/get-token": "0.0.422",
+    "@blossm/jwt": "0.0.78",
+    "@blossm/request": "0.0.71",
     "chai": "5.3.3",
     "localenv": "0.2.2",
     "mocha": "11.8.0"

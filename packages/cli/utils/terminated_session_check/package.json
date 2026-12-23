@@ -1,6 +1,6 @@
 {
   "name": "@blossm/terminated-session-check",
-  "version": "0.0.149",
+  "version": "0.0.150",
   "description": "Checks to see if the session is terminated.",
   "main": "index.js",
   "type": "module",
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@blossm/errors": "^0.0.41",
-    "@blossm/fact-rpc": "^0.0.214"
+    "@blossm/fact-rpc": "^0.0.215"
   },
   "devDependencies": {
     "mocha": "^12.0.3"
