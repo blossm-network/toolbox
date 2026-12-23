@@ -588,7 +588,7 @@ describe("Postgres event store integration", function () {
           postTransaction({
             ...declared,
             eventData,
-            tx: { id: 123, claims: { exp: "2026-01-01T00:00:00Z" } },
+            tx: { id: 123, claims: { exp: 1767225600 } },
           }),
         );
       const makeBlock = () =>
@@ -611,7 +611,7 @@ describe("Postgres event store integration", function () {
       });
       expect(stored.tx).to.deep.equal({
         id: "123",
-        claims: { exp: "2026-01-01T00:00:00.000Z" },
+        claims: { exp: 1767225600 },
         path: [],
       });
       expect(stored.headers.pHash).to.equal(hash(stored.payload).create());

@@ -165,7 +165,7 @@ describe("Native multiple-event-store composition", () => {
     assert.equal(rootCalls.length, 0);
     assert.equal(
       eventCalls.find(({ domain }) => domain === "alpha").query[
-        "headers.created"
+        "headers.committed"
       ].$lte,
       first.timestamp,
     );
