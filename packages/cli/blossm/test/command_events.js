@@ -228,7 +228,7 @@ describe("A command that declares the events it runs on", function () {
     [
       "a member an entry does not hold",
       { events: [{ ...listened, id: "send-code" }] },
-      "events[0].id is not read: an entry holds domain, service, actions.",
+      "events[0].id is not read: an entry holds domain, service, actions, signal.",
     ],
     [
       "an entry with no actions",

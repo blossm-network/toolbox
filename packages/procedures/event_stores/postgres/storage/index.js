@@ -165,18 +165,41 @@ export const incrementPublicationAttempts = async ({
 };
 
 // Uses the partial index `counts_pending_block_updated_root (updated, root) WHERE pending_block`
-// so block creation scans O(dirty_roots) rather than O(total_roots).
+// so block creation scans O(dirty_roots) rather than O(total_roots), while still
+// excluding empty roots and roots already covered by a block snapshot before LIMIT.
 export const streamPendingRoots = ({
   store,
-  snapshotStore: _snapshotStore,
+  snapshotStore,
   query = {},
-  ...options
-}) =>
-  stream({
-    ...options,
+  sort,
+  limit,
+  parallel = 1,
+  signal,
+  fn,
+  transaction,
+}) => {
+  const { text, values } = buildQuery({
     store,
-    query: { ...query, pendingBlock: true },
+    query: { ...query, pendingBlock: true, value: { $gt: 0 } },
+    sort,
+    limit,
   });
+  const coveredGuard = snapshotStore
+    ? ` AND NOT EXISTS (SELECT 1 FROM ${snapshotStore.table} s WHERE s.root = ${store.table}.root AND s.kind = 'block' AND s.last_event_number >= ${store.table}.value - 1)`
+    : "";
+  const sql = coveredGuard
+    ? text.replace(/(?=\s+(?:ORDER BY|LIMIT)\b|$)/, coveredGuard)
+    : text;
+  return deps.db.stream({
+    database: store.database,
+    text: sql,
+    values,
+    transaction,
+    parallel,
+    ...(signal && { signal }),
+    fn: (row) => fn(decode({ kind: store.kind, row })),
+  });
+};
 
 // Clears `pending_block` only when no concurrent write advanced `counts.value`
 // past the sealed snapshot count.

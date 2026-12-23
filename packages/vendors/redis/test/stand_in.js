@@ -21,7 +21,7 @@ export const certificates = () => {
   const authority = (name) => {
     key(`${name}.key`);
     openssl(
-      ...["req", "-x509", "-new", "-key", `${name}.key`, "-days", "1"],
+      ...["req", "-x509", "-new", "-sha256", "-key", `${name}.key`, "-days", "1"],
       ...["-subj", `/CN=${name}`, "-out", `${name}.pem`],
     );
     return readFileSync(join(dir, `${name}.pem`), "utf8");
@@ -34,7 +34,7 @@ export const certificates = () => {
     );
     writeFileSync(join(dir, `${name}.ext`), `subjectAltName=${subjectAltName}`);
     openssl(
-      ...["x509", "-req", "-in", `${name}.csr`, "-CA", "authority.pem"],
+      ...["x509", "-req", "-sha256", "-in", `${name}.csr`, "-CA", "authority.pem"],
       ...["-CAkey", "authority.key", "-CAcreateserial", "-days", "1"],
       ...["-extfile", `${name}.ext`, "-out", `${name}.pem`],
     );

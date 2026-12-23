@@ -216,10 +216,14 @@ describe("Postgres event store storage", () => {
     expect(call).to.include({ database, transaction, parallel: 2 });
     expect(text.replace(/\s+/g, " ")).to.equal(
       'SELECT root, value, updated FROM "public"."counts" ' +
-        "WHERE updated >= $1 AND updated < $2 AND pending_block " +
-        "ORDER BY updated ASC, root ASC LIMIT $3",
+        "WHERE updated >= $1 AND updated < $2 AND pending_block AND value > $3 " +
+        'AND NOT EXISTS (SELECT 1 FROM "public"."snapshots" s ' +
+        'WHERE s.root = "public"."counts".root ' +
+        "AND s.kind = 'block' " +
+        'AND s.last_event_number >= "public"."counts".value - 1) ' +
+        "ORDER BY updated ASC, root ASC LIMIT $4",
     );
-    expect(values).to.deep.equal(["2026-01-01", "2026-02-01", 5]);
+    expect(values).to.deep.equal(["2026-01-01", "2026-02-01", 0, 5]);
     expect(fn.firstCall.args[0]).to.deep.equal({
       root: "root",
       value: 2,

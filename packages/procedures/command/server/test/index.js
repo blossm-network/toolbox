@@ -158,6 +158,7 @@ describe("Command handler", () => {
     expect(deps.run).to.have.been.calledOnceWith({
       mainFn,
       rules,
+      store: true,
       readStepFn,
       commitStepFn,
       aggregateFn,

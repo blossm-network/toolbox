@@ -29,10 +29,12 @@ const objects = [
   "blockchain_number_key",
   "blockchain_pkey",
   "counts",
+  "counts_pending_block_updated_root",
   "counts_pkey",
   "counts_updated_reverse_root",
   "counts_updated_root",
   "events",
+  "events_committed_number",
   "events_created_number",
   "events_document",
   "events_idempotency_key",
@@ -46,8 +48,10 @@ const objects = [
   "snapshots_document",
   "snapshots_nonce_key",
   "snapshots_pkey",
+  "snapshots_root_block_number",
   "snapshots_root_created",
-  "snapshots_root_number_key",
+  "snapshots_root_kind_number_key",
+  "snapshots_root_schema_last_event",
 ].sort();
 
 const event = (root, number, { headers, ...rest } = {}) => {
@@ -640,7 +644,7 @@ describe("Postgres event store storage integration", function () {
       );
       await violation(
         () => save({ store: main.snapshotStore, data: snapshot("root", 0) }),
-        "snapshots_root_number_key",
+        "snapshots_root_kind_number_key",
       );
       const replaced = {
         ...taken,
