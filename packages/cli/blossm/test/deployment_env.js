@@ -28,7 +28,7 @@ describe("Deployment and local environment boundaries", () => {
         Object.fromEntries(
           [...names, "jobQueueName"].map((name) => [
             name,
-            name === "yarnInstall"
+            name === "npmCi"
               ? {}
               : (options) => ({ step: name, options }),
           ]),

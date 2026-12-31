@@ -258,25 +258,26 @@ It's worth nothing that Blossm core layers are set up just like any other Blossm
 
 Here's how to set up your Blossm workflow.
 
-The Blossm CLI makes it easy to spin up procedures, run tests, deploy to any environment, replay events over projections, and manage various other details of your application. It is a dependency of your project, pinned to one exact release in its `package.json` and `yarn.lock`, never a global install. With Node and Yarn Classic installed, make the directory you will commit and add the release you choose, written in place of `<version>`:
+The Blossm CLI makes it easy to spin up procedures, run tests, deploy to any environment, replay events over projections, and manage various other details of your application. It is a dependency of your project, pinned to one exact release in its `package.json` and `package-lock.json`, never a global install. With Node and npm installed, make the directory you will commit and add the release you choose, written in place of `<version>`:
 
 <!-- owner-excerpt:start cli-install -->
 ```sh
 mkdir example-network && cd example-network
-yarn init --yes --private
-yarn add --exact @blossm/cli@<version>
+npm init -y
+npm pkg set private=true --json
+npm install --save-exact @blossm/cli@<version>
 ```
 <!-- owner-excerpt:end cli-install -->
 
-Commit `package.json` and `yarn.lock`. Every other checkout installs exactly that release, without changing either file:
+Commit `package.json` and `package-lock.json`. Every other checkout installs exactly that release, without changing either file:
 
 <!-- owner-excerpt:start cli-frozen-install -->
 ```sh
-yarn install --frozen-lockfile
+npm ci
 ```
 <!-- owner-excerpt:end cli-frozen-install -->
 
-Every `blossm` command is typed as `"$(yarn --silent bin blossm)" ...`, from this directory or any folder inside it. `yarn bin` prints the path of the `blossm` this directory installed, found from any folder inside it, and the command then runs in the folder you typed it in. Where none is installed, `yarn bin` says `Couldn't find a binary named "blossm"` and prints no path, so the command fails and never runs a `blossm` installed elsewhere on the machine. Neither `npx`, which falls back to a global install, nor `yarn blossm`, which runs the CLI from this directory instead of the folder you are in, is used, and this directory's `package.json` holds no script named `blossm`. Where the text below names a command, as `blossm project check`, it is typed this way.
+Every `blossm` command is typed as `"$(npm root)/.bin/blossm" ...`, from this directory or any folder inside it. `npm root` prints the `node_modules` directory of the project you are inside, found from any folder inside it, and the command then runs in the folder you typed it in. Where none is installed, `"$(npm root)/.bin/blossm"` does not exist, so the shell fails and never runs a `blossm` installed elsewhere on the machine. Neither `npx`, which can fall back to a global install or download a package, nor `npm exec`, is used, and this directory's `package.json` holds no script named `blossm`. Where the text below names a command, as `blossm project check`, it is typed this way.
 
 A command refuses a flag it does not have: it names the flag, never what was typed after it, does nothing and exits 1. A word that starts with a dash is read as a flag, so a folder named that way is given as a path, such as `./-draft`.
 
@@ -286,7 +287,7 @@ Then initialize the network, in a folder of its own inside this directory. Say w
 
 <!-- owner-excerpt:start init-core -->
 ```sh
-"$(yarn --silent bin blossm)" init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
+"$(npm root)/.bin/blossm" init my-network --network example.test --kind core --project example-network-development --region us-east1 --environment-prefix development.
 ```
 <!-- owner-excerpt:end init-core -->
 
@@ -294,7 +295,7 @@ A network built around another network's core is a `satellite`, and names that c
 
 <!-- owner-excerpt:start init-satellite -->
 ```sh
-"$(yarn --silent bin blossm)" init my-network --network satellite.test --kind satellite --project example-network-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
+"$(npm root)/.bin/blossm" init my-network --network satellite.test --kind satellite --project example-network-development --region us-east1 --environment-prefix development. --core-network core.test --core-registry us-east1-docker.pkg.dev/example-core-development/blossm
 ```
 <!-- owner-excerpt:end init-satellite -->
 
@@ -312,7 +313,7 @@ Every `blossm` command after this is run inside the network's folder. `blossm pr
 
 Nothing is asked of Google Cloud: init only writes files, and the project does not have to exist yet. Everything you give it is checked first, and so are the names it makes from them, such as the DNS zone. If anything is not a name Google Cloud or DNS would take, init says which, writes nothing and leaves a folder that is already there as it was. Init writes only into a new folder or an empty one: a folder that holds anything, a file or a link is refused, with nothing written and nothing in it replaced.
 
-The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `"$(yarn --silent bin blossm)" projection init` once those services are in your workspace.
+The provided `config.yaml` is where you'll specify the configurations of your app, the `services` folder is where you'll write your write-side procedures, and the `views` folder is where you'll write your read-side procedures. A satellite also gets `services/base`, the gateways that send its sessions and challenge answers on to its core, and a projection that fills the starter's view. A core's projection pushes each update through the core's own services, which the starter does not hold, so a core starts without one: add it with `"$(npm root)/.bin/blossm" projection init` once those services are in your workspace.
 
 The session gateway's routes ask of a caller what the core's do. `save` asks for a valid access token, so the build of that gateway tests it with a token made by the core's own session services. It pulls those from the core's registry, which is why your build identity is given leave to read it: by the core's owner, or by `blossm project setup` when you name the core's project, as [A network built around another's core](#a-network-built-around-anothers-core) says.
 
@@ -328,7 +329,7 @@ Three things init cannot know are left empty for you to fill in:
 
 * `vendors.cloud.gcp.computeUrlIds`, the project's number. `blossm project setup` writes it once the project is made, or you can.
 * `vendors.cloud.gcp.projectSetup`, what the project is to be made with: under `cloudSql`, the `cpu`, `memory`, `availability`, `storageSize` and `backupStartTime` of its database instance. `blossm project setup` makes the instance only once all five are chosen, and `blossm project check` compares the instance with them. What the project is under and the account that pays for it are not written here or anywhere in **config.yaml**: you give them to `blossm project check` and `blossm project setup` when you run them, and a `projectSetup` that holds either is refused.
-* For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `"$(yarn --silent bin blossm)" secret create <secretName>`, named by the `secretName` beside it.
+* For a satellite, `dependencies.<core>.keys.<env>.root`, the root of the key its core gives it when it registers the network. The secret that comes with it is stored with `"$(npm root)/.bin/blossm" secret create <secretName>`, named by the `secretName` beside it.
 
 The first version of a new password secret is `1`, which is what each store's `passwordSecret.version` is pinned to.
 
@@ -337,18 +338,18 @@ Once you're ready to write procedures and have made sense of how the files are o
 <!-- owner-excerpt:start procedure-init -->
 ```sh
 # write side:
-"$(yarn --silent bin blossm)" event-store init
-"$(yarn --silent bin blossm)" command init
-"$(yarn --silent bin blossm)" fact init
-"$(yarn --silent bin blossm)" job init
-"$(yarn --silent bin blossm)" command-gateway init
-"$(yarn --silent bin blossm)" fact-gateway init
+"$(npm root)/.bin/blossm" event-store init
+"$(npm root)/.bin/blossm" command init
+"$(npm root)/.bin/blossm" fact init
+"$(npm root)/.bin/blossm" job init
+"$(npm root)/.bin/blossm" command-gateway init
+"$(npm root)/.bin/blossm" fact-gateway init
 
 # read side:
-"$(yarn --silent bin blossm)" view-store init
-"$(yarn --silent bin blossm)" projection init
-"$(yarn --silent bin blossm)" view-composite init
-"$(yarn --silent bin blossm)" view-gateway init
+"$(npm root)/.bin/blossm" view-store init
+"$(npm root)/.bin/blossm" projection init
+"$(npm root)/.bin/blossm" view-composite init
+"$(npm root)/.bin/blossm" view-gateway init
 ```
 <!-- owner-excerpt:end procedure-init -->
 
@@ -356,15 +357,15 @@ Each procedure is a small directory made up of a `blossm.yaml` file where it's c
 
 The `testing` block of a `blossm.yaml` holds only what the build of that kind of procedure runs. Anything else stops the build and names the member, so a test can't be written that nothing runs. [What `testing` may hold](packages/cli/utils/merge_cli_template/README.md#what-testing-may-hold) lists the members of each kind.
 
-A build installs the packages the CLI release names for its kind and store, each at an exact version, starting from the Yarn lock that release resolved for it. A `blossm.yaml` may add other packages under `dependencies` and `devDependencies`, each at an exact version such as `1.2.3`. A range, a tag, a URL or a path stops the build and names the package, and so does a package the release already names. Every install, in a build, its image and `blossm test`, is frozen: it installs what the lock names and never resolves anything, so a package of `blossm.yaml` that the lock has no entry for stops the deployment before anything is submitted.
+A build installs the packages the CLI release names for its kind and store, each at an exact version, starting from the npm lock that release resolved for it. A `blossm.yaml` may add other packages under `dependencies` and `devDependencies`, each at an exact version such as `1.2.3`. A range, a tag, a URL or a path stops the build and names the package, and so does a package the release already names. Every install, in a build, its image and `blossm test`, is frozen: it installs what the lock names and never resolves anything, so a package of `blossm.yaml` that the lock has no entry for stops the deployment before anything is submitted.
 
-A procedure with packages of its own keeps its own `yarn.lock`, which holds every entry of the release's lock as the release resolved it, and its own beside them. Make it, and remake it after changing those packages or upgrading the CLI, from the procedure's folder:
+A procedure with packages of its own keeps its own `package-lock.json`, which holds every entry of the release's lock as the release resolved it, and its own beside them. Make it, and remake it after changing those packages or upgrading the CLI, from the procedure's folder:
 
 ```sh
-"$(yarn --silent bin blossm)" lock
+"$(npm root)/.bin/blossm" lock
 ```
 
-It assembles the manifest a build would install, starts from the procedure's lock while that still holds the release's, otherwise from the release's, and resolves it with Yarn 1.22.22 against the registry, with install scripts off and in a home of its own. Only `yarn.lock` is written, and only when it differs from the lock the procedure's builds use now: its own, or the release's when it has none. Review and commit it. A procedure with no packages of its own and no `yarn.lock` needs none: `lock` says so and writes nothing. One whose `yarn.lock` already equals the release's is reported up to date. When the last package of its own is removed, `lock` rewrites its `yarn.lock` to the release's bytes; that lock can then be deleted. `lock --check` writes nothing and exits non-zero when the lock is not the one `lock` would write, which suits CI. A deployment refuses a lock that does not hold the release's entries, and names the command.
+It assembles the manifest a build would install, starts from the procedure's lock while that still holds the release's, otherwise from the release's, and resolves it with npm 11.21.3 against the registry, with install scripts off and in a home of its own. Only `package-lock.json` is written, and only when it differs from the lock the procedure's builds use now: its own, or the release's when it has none. Review and commit it. A procedure with no packages of its own and no `package-lock.json` needs none: `lock` says so and writes nothing. One whose `package-lock.json` already equals the release's is reported up to date. When the last package of its own is removed, `lock` rewrites its `package-lock.json` to the release's bytes; that lock can then be deleted. `lock --check` writes nothing and exits non-zero when the lock is not the one `lock` would write, which suits CI. A deployment refuses a lock that does not hold the release's entries, and names the command.
 
 On the write side:
 
@@ -416,7 +417,7 @@ Once you're ready to run unit tests locally, from the procedure's folder:
 
 <!-- owner-excerpt:start procedure-test -->
 ```sh
-"$(yarn --silent bin blossm)" test
+"$(npm root)/.bin/blossm" test
 ```
 <!-- owner-excerpt:end procedure-test -->
 
@@ -424,7 +425,7 @@ Once you're ready to run unit tests and integration tests remotely, from the pro
 
 <!-- owner-excerpt:start procedure-dry-run -->
 ```sh
-"$(yarn --silent bin blossm)" deploy --dry-run
+"$(npm root)/.bin/blossm" deploy --dry-run
 ```
 <!-- owner-excerpt:end procedure-dry-run -->
 
@@ -434,7 +435,7 @@ And finally once you're ready to deploy after running unit and integration tests
 
 <!-- owner-excerpt:start procedure-deploy -->
 ```sh
-"$(yarn --silent bin blossm)" deploy
+"$(npm root)/.bin/blossm" deploy
 ```
 <!-- owner-excerpt:end procedure-deploy -->
 
@@ -442,7 +443,7 @@ You can always replay a projection, from its folder, with:
 
 <!-- owner-excerpt:start projection-replay -->
 ```sh
-"$(yarn --silent bin blossm)" replay
+"$(npm root)/.bin/blossm" replay
 ```
 <!-- owner-excerpt:end projection-replay -->
 
@@ -458,7 +459,7 @@ To see whether a project is ready for a procedure's first deployment, run this f
 
 <!-- owner-excerpt:start project-check -->
 ```sh
-"$(yarn --silent bin blossm)" project check -e development --for services/animals/domains/bird/event_store --account you@example.com
+"$(npm root)/.bin/blossm" project check -e development --for services/animals/domains/bird/event_store --account you@example.com
 ```
 <!-- owner-excerpt:end project-check -->
 
@@ -468,7 +469,7 @@ To have it compare what the project is under and the account that pays for it as
 ```sh
 printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
 printf 'Billing account id: '; read -r BILLING_ACCOUNT
-"$(yarn --silent bin blossm)" project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+"$(npm root)/.bin/blossm" project check -e development --for services/animals/domains/bird/event_store --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
 <!-- owner-excerpt:end project-check-parent-billing -->
 
@@ -524,7 +525,7 @@ From the network's folder, see what it would do:
 ```sh
 printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
 printf 'Billing account id: '; read -r BILLING_ACCOUNT
-"$(yarn --silent bin blossm)" project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
+"$(npm root)/.bin/blossm" project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT"
 ```
 <!-- owner-excerpt:end project-setup-plan -->
 
@@ -534,7 +535,7 @@ To make the changes, in the same shell, name the project once more:
 
 <!-- owner-excerpt:start project-setup-apply -->
 ```sh
-"$(yarn --silent bin blossm)" project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
+"$(npm root)/.bin/blossm" project setup -e development --for services/animals/domains/bird/event_store --project example-network-development --account you@example.com --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt example-network-development
 ```
 <!-- owner-excerpt:end project-setup-apply -->
 
@@ -865,7 +866,7 @@ CORE_PROJECT=example-core-development
 OPERATOR=you@example.com
 printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
 printf 'Billing account id: '; read -r BILLING_ACCOUNT
-"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
+"$(npm root)/.bin/blossm" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --plan
 ```
 <!-- owner-excerpt:end satellite-setup-plan -->
 
@@ -873,7 +874,7 @@ To apply, in the same shell, the core's project is named a third time: by **conf
 
 <!-- owner-excerpt:start satellite-setup-apply -->
 ```sh
-"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
+"$(npm root)/.bin/blossm" project setup -e development --for <procedure> --project "$SATELLITE_PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --core-project "$CORE_PROJECT" --apply --adopt "$SATELLITE_PROJECT" --adopt-core "$CORE_PROJECT"
 ```
 <!-- owner-excerpt:end satellite-setup-apply -->
 
@@ -949,7 +950,7 @@ OPERATOR=you@example.com
 printf 'Parent (organizations/<id> or folders/<id>): '; read -r PROJECT_PARENT
 printf 'Billing account id: '; read -r BILLING_ACCOUNT
 printf 'Service subnet range (a private /26 or larger): '; read -r RANGE
-"$(yarn --silent bin blossm)" project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
+"$(npm root)/.bin/blossm" project setup -e development --for <procedure> --project "$PROJECT" --account "$OPERATOR" --parent "$PROJECT_PARENT" --billing-account "$BILLING_ACCOUNT" --apply --adopt "$PROJECT" --service-subnet-range "$RANGE"
 ```
 <!-- owner-excerpt:end service-subnet-apply -->
 
@@ -959,7 +960,7 @@ Setup never deletes, updates, forces or replaces anything, and never reads what 
 
 ### What a deployment does
 
-Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run "$(yarn --silent bin blossm)" project setup --apply`. With the switch on a deployment that names no account is refused: `"$(yarn --silent bin blossm)" command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
+Before a deployment changes anything, with `redis: true` it reads the same rows, and refuses with the row that is not ready and `Run "$(npm root)/.bin/blossm" project setup --apply`. With the switch on a deployment that names no account is refused: `"$(npm root)/.bin/blossm" command deploy -e development --account "$OPERATOR"`. The account `--account` names is who the whole deployment is done as: what is read, the runtime identity it describes, makes and grants on, and the build it submits. One deployment never reads as one account and changes as another. A build that only tests reads nothing.
 
 Each of the six kinds is then deployed onto `blossm-services` with `--vpc-egress=private-ranges-only` and the tag `blossm-redis`, its runtime identity is given `roles/secretmanager.secretAccessor` on the two secrets alone, and the two are bound as `REDIS_CONNECTION` and `REDIS_PASSWORD`, each at version 1. A procedure that names a network of its own under `vpcEgress` in its **blossm.yaml** always keeps that network, and is never attached to the cache. No procedure may set `REDIS_CONNECTION`, `REDIS_PASSWORD`, `REDIS_HOST` or `REDIS_PORT` under `env` or `devEnv`.
 
@@ -1000,7 +1001,7 @@ A new grant can take a minute or two to work. Then, in this order:
    ```
    <!-- owner-excerpt:end redis-off-traffic -->
 
-4. Run `"$(yarn --silent bin blossm)" project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
+4. Run `"$(npm root)/.bin/blossm" project check -e <env> --for <procedure> --account <YOUR_ACCOUNT>` for each of them. For every `access of <procedure> to Redis secret <secret>` row that is `EXTERNAL`, remove the role from that procedure's runtime identity, the account under `runtimeServiceAccounts` in its **blossm.yaml**:
 
    <!-- owner-excerpt:start redis-off-unbind -->
    ```sh
@@ -1097,7 +1098,7 @@ Then, in this order:
    ```
    <!-- owner-excerpt:end fixed-egress-off-delete -->
 
-6. Run `"$(yarn --silent bin blossm)" project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
+6. Run `"$(npm root)/.bin/blossm" project check -e <env> --for <procedure> --project <PROJECT_ID> --account <YOUR_ACCOUNT>`. With the switch off it reads only the address and the NAT, and says `RETAINED RESOURCES MAY STILL BILL` while either is there. Remove the block only when both switches are off and every row is `READY`.
 7. Have the administrator take the two roles away again: the same loop with `remove-iam-policy-binding`, as `<ADMIN_ACCOUNT>`.
 
 Turning either switch off leaves the other as it was: the network, subnet and anything the other switch made are untouched.
@@ -1284,14 +1285,14 @@ Email addresses, codes, tokens and other personal or secret values never go into
 
 # Runtime policy
 
-This section is for working on Toolbox itself: its `yarn` commands run from the root of a Toolbox checkout, not from a network.
+This section is for working on Toolbox itself: its `npm` commands run from the root of a Toolbox checkout, not from a network.
 
 Toolbox development and generated services use the supported Node LTS runtime
 pinned in [the runtime owner](packages/cli/utils/merge_cli_template/runtime.js).
 The same module owns immutable Node, MongoDB and Docker CLI image references;
 generated builds use the Docker Compose plugin instead of retired Compose v1.
-After reviewing a runtime/image update, run `yarn runtime:sync` to update the
-checked copies, then `yarn runtime:check` and `yarn test:runtime`. Update image
+After reviewing a runtime/image update, run `npm run runtime:sync` to update the
+checked copies, then `npm run runtime:check` and `npm run test:runtime`. Update image
 digests deliberately after verifying their official registry manifests.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the Lerna test and explicit release

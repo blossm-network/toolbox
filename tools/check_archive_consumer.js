@@ -6,7 +6,7 @@
 //   node tools/check_archive_consumer.js candidate [--bundle <dir>] [--report <file>]
 //
 // Registry mode fetches the published @blossm/cli (by default the version
-// this checkout's manifest names) and lets Yarn fetch everything else from
+// this checkout's manifest names) and lets npm fetch everything else from
 // the registry. Candidate mode packs this checkout's closure with npm and
 // installs the CLI from those archives, then installs every build twice:
 // frozen from its committed lock, each @blossm entry from the registry or,
@@ -15,9 +15,9 @@
 // over the archives of the whole workspace, which proves the workspace's
 // unversioned changes work together but not the committed locks.
 //
-// Each run has its own temporary root, an empty home, its own npm and Yarn
-// caches and an environment built from nothing: no credential variable
-// reaches it. Its PATH holds only Node, Yarn Classic and a recording
+// Each run has its own temporary root, an empty home, its own npm cache
+// and an environment built from nothing: no credential variable
+// reaches it. Its PATH holds only Node, npm and a recording
 // `gcloud` that answers from the CLI's project stand-in and copies a
 // submitted build instead of sending it. Nothing reaches a cloud provider.
 import assert from "node:assert/strict";
@@ -54,9 +54,12 @@ import yaml from "yaml";
 import { denyNetwork } from "./import_only.js";
 import { npmCli } from "./npm.js";
 import { versionDist } from "./registry.js";
-import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
+import lockEntries, {
+  packageNameFromPath,
+  readLock,
+} from "../packages/cli/utils/merge_cli_template/src/package_lock.js";
 import { releaseGap } from "../packages/cli/utils/merge_cli_template/src/build_release.js";
-import buildInstall from "../packages/cli/utils/merge_cli_template/src/write_build/steps/yarn_install.js";
+import buildInstall from "../packages/cli/utils/merge_cli_template/src/write_build/steps/npm_ci.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const self = fileURLToPath(import.meta.url);
@@ -658,7 +661,7 @@ console.log(JSON.stringify({ refused: connections }));
 process.exit(0);
 `;
 
-// The build's own unit-test steps, each a Yarn script build.yaml runs, run
+// The build's own unit-test steps, each an npm script build.yaml runs, run
 // as the build runs them, with the network denied.
 const unitTests = (top, env) => {
   const file = join(top, "build.yaml");
@@ -671,10 +674,12 @@ const unitTests = (top, env) => {
         .parse(readFileSync(file, "utf8"))
         .steps.filter(
           ({ entrypoint, args }) =>
-            entrypoint == "yarn" && /^test:(base-)?unit$/.test(args?.[0]),
+            entrypoint == "npm" &&
+            args?.[0] == "run" &&
+            /^test:(base-)?unit$/.test(args?.[1]),
         )
         .map(({ args }) => {
-          const result = spawnSync("yarn", args, {
+          const result = spawnSync("npm", args, {
             cwd: top,
             env: {
               ...env,
@@ -793,12 +798,11 @@ const sandbox = (origin) => {
     npm_config_update_notifier: "false",
     npm_config_fund: "false",
     npm_config_audit: "false",
-    YARN_CACHE_FOLDER: join(top, "yarn-cache"),
-    YARN_ENABLE_TELEMETRY: "0",
+    npm_config_script_shell: "/bin/sh",
     STAND_IN_STATE: join(top, "project.json"),
     STAND_IN_ASKED: join(top, "asked"),
     STAND_IN_WRONG: join(top, "wrong"),
-    ...(origin && { npm_config_registry: origin, YARN_REGISTRY: origin }),
+    ...(origin && { npm_config_registry: origin }),
   };
   writeFileSync(env.STAND_IN_ASKED, "");
   writeFileSync(env.STAND_IN_WRONG, "");
@@ -808,27 +812,26 @@ const sandbox = (origin) => {
 const npm = ({ env }, args, cwd) =>
   ok(run(node, [npmCli(), ...args], { cwd, env }), `npm ${args.join(" ")}`);
 
-// Node, Yarn Classic at the version the workspace names, and `gcloud`.
+// Node, npm at the version the workspace names, and `gcloud`.
 const tools = (box) => {
   const { at } = box;
   symlinkSync(node, join(at.bin, "node"));
   const version = readJson(join(root, "package.json")).packageManager.replace(
-    /^yarn@/,
+    /^npm@/,
     "",
   );
-  const [packed] = JSON.parse(
-    npm(box, ["pack", `yarn@${version}`, "--json"], at.archives).stdout,
-  );
-  const yarnDir = join(box.top, "yarn");
-  mkdirSync(yarnDir);
-  ok(
-    run("tar", ["-xzf", join(at.archives, packed.filename), "-C", yarnDir]),
-    "unpacking Yarn",
-  );
   writeFileSync(
-    join(at.bin, "yarn"),
-    `#!/bin/sh\nexec "${node}" "${join(yarnDir, "package/bin/yarn.js")}" "$@"\n`,
+    join(at.bin, "npm"),
+    `#!/bin/sh\nexec "${node}" "${npmCli()}" "$@"\n`,
     { mode: 0o755 },
+  );
+  assert.equal(
+    ok(
+      run(join(at.bin, "npm"), ["--version"], { env: box.env }),
+      "npm --version",
+    ).stdout.trim(),
+    version,
+    `Expected npm ${version} in PATH`,
   );
   // As the CLI's own command-line tests stand in for gcloud: the project
   // stand-in as a program, keeping the project in a file and writing down
@@ -867,8 +870,8 @@ const tools = (box) => {
   return version;
 };
 
-const yarn = ({ env }, args, cwd) =>
-  ok(run(join(env.PATH, "yarn"), args, { cwd, env }), `yarn ${args.join(" ")}`);
+const runNpm = ({ env }, args, cwd) =>
+  ok(run(join(env.PATH, "npm"), args, { cwd, env }), `npm ${args.join(" ")}`);
 
 // Every file of the checkout's source, as path, size and modification
 // time: read from the filesystem, since a CI source snapshot has no Git.
@@ -965,13 +968,33 @@ const packCandidates = (box) => {
   });
 };
 
-// Yarn's resolutions, pointing each candidate at its archive.
-const resolutions = (archives) =>
+// npm overrides, pointing each candidate at its archive.
+const overridesOf = (archives) =>
   Object.fromEntries(
-    archives.map(({ name, file }) => [`**/${name}`, `file:${file}`]),
+    archives.map(({ name, file }) => [name, `file:${file}`]),
   );
 
-// Every @blossm entry of a Yarn lockfile, with what it resolved to.
+// Applies npm overrides and rewrites any matching direct dependency spec to
+// the same archive file so npm 11 does not reject an override conflict.
+const applyOverrides = (manifest, overrides) => {
+  const next = { ...manifest, overrides };
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+  ]) {
+    if (!manifest[field]) continue;
+    next[field] = Object.fromEntries(
+      Object.entries(manifest[field]).map(([name, spec]) => [
+        name,
+        overrides[name] ?? spec,
+      ]),
+    );
+  }
+  return next;
+};
+
+// Every @blossm entry of an npm package-lock.json, with what it resolved to.
 export const lockedBlossm = (lockfile) =>
   lockEntries(lockfile)
     .filter(({ name }) => name.startsWith("@blossm/"))
@@ -984,7 +1007,7 @@ export const lockedBlossm = (lockfile) =>
 
 // The consumer an operator would have: the CLI installed outside any
 // workspace with install scripts off, from its archive or, in registry
-// mode, through Yarn's own registry path by its exact version.
+// mode, through npm's own registry path by its exact version.
 // A bundled package outside the candidates, as its bundled archive alone
 // installs it beside this run's archives (`overrides`): the import graph of
 // a module that imports it is judged as a build's is. Nothing in it is run:
@@ -1001,11 +1024,15 @@ const inspectArchive = (box, { name, version, file }, overrides, io) => {
       main: "index.js",
       scripts: {},
       dependencies: { [name]: `file:${file}` },
-      resolutions: overrides,
+      overrides,
     }),
   );
   writeFileSync(join(top, "index.js"), `import ${JSON.stringify(name)};\n`);
-  io.yarn(box, ["install", "--ignore-scripts", "--non-interactive"], top);
+  io.npm(
+    box,
+    ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
+    top,
+  );
   const installed = join(top, "node_modules", name, "package.json");
   const inspected = judgeGraph(realpathSync(top), graphOf(top, box.env));
   return {
@@ -1022,10 +1049,14 @@ const installConsumer = (box, cli, overrides) => {
     JSON.stringify({
       private: true,
       dependencies: { "@blossm/cli": cli },
-      ...(overrides && { resolutions: overrides }),
+      ...(overrides && { overrides }),
     }),
   );
-  yarn(box, ["install", "--ignore-scripts", "--non-interactive"], consumer);
+  runNpm(
+    box,
+    ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
+    consumer,
+  );
   const installed = join(consumer, "node_modules/@blossm/cli");
   const bin = join(consumer, "node_modules/.bin/blossm");
   for (const file of [installed, join(installed, "package.json")])
@@ -1327,25 +1358,26 @@ export const classify = async (
 // registry than the canonical one, each canonical registry URL at that
 // registry's `origin`; nothing else changed. Says the copy and how many
 // `resolved` lines it changed.
-const canonicalOrigin = "https://registry.yarnpkg.com/";
+const canonicalOrigin = "https://registry.npmjs.org/";
 export const transport = (lockfile, sources, origin) => {
-  let text = readFileSync(lockfile, "utf8");
+  const data = readLock(lockfile);
   let changed = 0;
-  for (const { name, version, block, resolved } of lockEntries(lockfile)) {
-    const source = sources.get(`${name}@${version}`);
+  for (const [location, entry] of Object.entries(data.packages ?? {})) {
+    if (!location || !entry || typeof entry != "object") continue;
+    const name = entry.name ?? packageNameFromPath(location);
+    const source =
+      name && entry.version ? sources.get(`${name}@${entry.version}`) : null;
     const to =
       source?.from == "archive"
         ? `file:${source.file}`
-        : origin && resolved?.startsWith(canonicalOrigin)
-          ? `${origin}/${resolved.slice(canonicalOrigin.length)}`
+        : origin && entry.resolved?.startsWith(canonicalOrigin)
+          ? `${origin}/${entry.resolved.slice(canonicalOrigin.length)}`
           : null;
     if (!to) continue;
+    entry.resolved = to;
     changed++;
-    text = text
-      .split(block)
-      .join(block.replace(/^ {2}resolved .*$/m, `  resolved "${to}"`));
   }
-  return { text, changed };
+  return { text: `${JSON.stringify(data, null, 2)}\n`, changed };
 };
 
 // Whether two copies of a lock differ only in `resolved` lines, and in
@@ -1360,9 +1392,9 @@ export const resolvedOnly = (canonical, execution, count, origin) => {
     changed.length == count &&
     changed.every(
       ([before, after]) =>
-        before.startsWith("  resolved ") &&
-        (after.startsWith('  resolved "file:') ||
-          (origin && after.startsWith(`  resolved "${origin}/`))),
+        before.startsWith('      "resolved": ') &&
+        (after.startsWith('      "resolved": "file:') ||
+          (origin && after.startsWith(`      "resolved": "${origin}/`))),
     )
   );
 };
@@ -1377,17 +1409,17 @@ const releaseLockOf = (consumer, kind, label) => {
   );
 };
 
-// The arguments the HTTP stand-in's image runs Yarn with.
+// The arguments the HTTP stand-in's image runs npm with.
 const standInInstall = (top) => {
   const run = readFileSync(join(top, "http_dependency/Dockerfile"), "utf8")
     .split("\n")
-    .find((line) => line.startsWith("RUN yarn "));
+    .find((line) => line.startsWith("RUN npm "));
   return run ? run.split(" ").slice(2) : [];
 };
 
 // What a build's committed files are, read as bytes.
 const canonicalFiles = (dir) =>
-  ["package.json", "yarn.lock", "http_dependency/yarn.lock"]
+  ["package.json", "package-lock.json", "http_dependency/package-lock.json"]
     .map((file) =>
       existsSync(join(dir, file))
         ? `${file} ${sha512(join(dir, file))}`
@@ -1396,7 +1428,7 @@ const canonicalFiles = (dir) =>
     .join("\n");
 
 // The ways a build is installed. Each lane installs its own copy of the
-// build: `prepare` changes that copy and says how Yarn is run, and what it
+// build: `prepare` changes that copy and says how npm is run, and what it
 // says of the lock after.
 const lanes = {
   // The build's own frozen step on its committed manifest and an execution
@@ -1405,8 +1437,8 @@ const lanes = {
   frozen: ({ consumer, run, origin }) => ({
     name: "kinds",
     prepare: async ({ top, label, kind, args }) => {
-      const lockfile = join(top, "yarn.lock");
-      const http = join(top, "http_dependency/yarn.lock");
+      const lockfile = join(top, "package-lock.json");
+      const http = join(top, "http_dependency/package-lock.json");
       const lock = {
         presentBeforeInstall: existsSync(lockfile),
         frozenInstall:
@@ -1447,7 +1479,7 @@ const lanes = {
       writeFileSync(http, httpExecution);
       const httpDependencyLock = {
         frozenInstall:
-          standIn[0] == "install" && standIn.includes("--frozen-lockfile"),
+          standIn[0] == "ci" && standIn.includes("--ignore-scripts"),
         resolvedOnly: resolvedOnly(
           httpCanonical,
           httpExecution,
@@ -1478,25 +1510,23 @@ const lanes = {
       };
     },
   }),
-  // Every @blossm package from this run's archives, through Yarn's
-  // resolutions and without the frozen flag, on a copy whose lock may
+  // Every @blossm package from this run's archives, through npm
+  // overrides and `npm install`, on a copy whose lock may
   // change: the workspace's unversioned changes, not the committed locks.
   overlay: ({ candidates }) => ({
     name: "overlay",
     prepare: async ({ top, args }) => {
+      const overrides = overridesOf(candidates);
       for (const manifest of [
         join(top, "package.json"),
         join(top, "http_dependency/package.json"),
       ])
         writeFileSync(
           manifest,
-          JSON.stringify({
-            ...readJson(manifest),
-            resolutions: resolutions(candidates),
-          }),
+          JSON.stringify(applyOverrides(readJson(manifest), overrides)),
         );
       const unfrozen = (given) =>
-        given.filter((arg) => arg != "--frozen-lockfile");
+        given.map((arg, at) => (at == 0 && arg == "ci" ? "install" : arg));
       return {
         args: unfrozen(args),
         http: unfrozen(standInInstall(top)),
@@ -1536,20 +1566,20 @@ const generate = async (box, consumer, builds, chosen, io) => {
           !existsSync(join(dir, "node_modules")),
           `${dir} holds node_modules`,
         );
-      // The build's own first step: Yarn, with its arguments.
+      // The build's own first step: npm ci, with its arguments.
       const [install] = yaml
         .parse(readFileSync(join(top, "build.yaml"), "utf8"))
-        .steps.filter(({ entrypoint }) => entrypoint == "yarn");
-      assert.equal(install?.args[0], "install", `${label}: no Yarn install`);
+        .steps.filter(({ entrypoint }) => entrypoint == "npm");
+      assert.equal(install?.args[0], "ci", `${label}: no npm ci`);
       const prepared = await lane.prepare({
         top,
         label,
         kind,
         args: install.args,
       });
-      io.yarn(box, prepared.args, top);
+      io.npm(box, prepared.args, top);
       if (prepared.http)
-        io.yarn(box, prepared.http, join(top, "http_dependency"));
+        io.npm(box, prepared.http, join(top, "http_dependency"));
       prepared.after?.();
       // The environment the build's own compose file runs it with.
       const local = yaml.parse(
@@ -1569,7 +1599,7 @@ const generate = async (box, consumer, builds, chosen, io) => {
       results[lane.name][label] = {
         files,
         ...report,
-        locked: lockedBlossm(join(top, "yarn.lock")).map((entry) => ({
+        locked: lockedBlossm(join(top, "package-lock.json")).map((entry) => ({
           ...entry,
           from: prepared.from(entry),
         })),
@@ -1605,7 +1635,7 @@ const generate = async (box, consumer, builds, chosen, io) => {
 // from: an archive this run packed, or the registry, and in registry mode
 // the version the release's workspace manifest names. An entry says where
 // its lane takes it from; otherwise the mode does.
-const registryOrigin = /^https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\//;
+const registryOrigin = /^https:\/\/registry\.npmjs\.org\//;
 const fromRegistry = (resolved, origin) =>
   registryOrigin.test(resolved) ||
   Boolean(origin && resolved.startsWith(`${origin}/`));
@@ -1717,7 +1747,7 @@ export const failures = (report, expected = expectedRefusals) => {
       for (const key of judged)
         for (const item of build[key]) found.push(`${label}: ${key} ${item}`);
       for (const [step, result] of Object.entries(build.tests ?? {}))
-        if (result != "pass") found.push(`${label}: yarn ${step} ${result}`);
+        if (result != "pass") found.push(`${label}: npm ${step} ${result}`);
       if (build.imported != "pass")
         found.push(`${label}: import ${build.imported}`);
       else if (build.refused != (expected[recorded(label)] ?? 0))
@@ -1802,7 +1832,7 @@ const packPublished = (box, version) => {
 const registryIntegrity = async (
   name,
   version,
-  origin = "https://registry.yarnpkg.com",
+  origin = "https://registry.npmjs.org",
 ) => (await versionDist(origin, name, version))?.integrity ?? null;
 
 // What a run does to the world, each replaced by a stand-in in the gate's
@@ -1814,7 +1844,7 @@ const io = {
   packPublished,
   installConsumer,
   blossm,
-  yarn,
+  npm: runNpm,
 };
 
 // One run of the gate, as its report: what it found and every way it
@@ -1829,13 +1859,13 @@ export const check = async (mode, { version, bundle, origin }, given = io) => {
   const started = Date.now();
   const box = sandbox(origin);
   try {
-    const yarnVersion = given.tools(box);
+    const npmVersion = given.tools(box);
     const workspace = workspacePackages();
     let cliSpec, overrides, archives, packed, versions, published, candidates;
     const bundled = {};
     if (mode == "registry") {
       // npm fetches the archive to compare with the registry's integrity;
-      // the consumer then gets the CLI through Yarn's own registry path.
+      // the consumer then gets the CLI through npm's own registry path.
       const archive = given.packPublished(box, version);
       published = archive.published;
       archives = [archive];
@@ -1870,7 +1900,7 @@ export const check = async (mode, { version, bundle, origin }, given = io) => {
         candidate.file = join(bundle.dir, record.file);
       }
       cliSpec = `file:${candidates.find(({ name }) => name == "@blossm/cli").file}`;
-      overrides = resolutions(candidates);
+      overrides = overridesOf(candidates);
       // Every other bundled package is gated on its own bundled archive.
       const outside = (bundle?.records ?? [])
         .filter(
@@ -1881,7 +1911,7 @@ export const check = async (mode, { version, bundle, origin }, given = io) => {
             ),
         )
         .map((record) => ({ ...record, file: join(bundle.dir, record.file) }));
-      const all = resolutions([...candidates, ...outside]);
+      const all = overridesOf([...candidates, ...outside]);
       for (const record of outside)
         bundled[`${record.name}@${record.version}`] = inspectArchive(
           box,
@@ -1898,7 +1928,9 @@ export const check = async (mode, { version, bundle, origin }, given = io) => {
       }));
     }
     const consumer = given.installConsumer(box, cliSpec, overrides);
-    const consumerLocked = lockedBlossm(join(box.at.consumer, "yarn.lock"));
+    const consumerLocked = lockedBlossm(
+      join(box.at.consumer, "package-lock.json"),
+    );
     const cli = readJson(join(consumer.installed, "package.json"));
     const { stand, profiles } = await initProfiles(box, consumer, given);
     const project = checkAndPlan(box, consumer, stand, profiles, given);
@@ -1973,7 +2005,7 @@ export const check = async (mode, { version, bundle, origin }, given = io) => {
       mode,
       cli: cli.version,
       node: process.version,
-      yarn: yarnVersion,
+      npm: npmVersion,
       archives,
       consumer: {
         source: mode,

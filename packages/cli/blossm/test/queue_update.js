@@ -70,7 +70,7 @@ describe("Generated build steps", () => {
         ...Object.fromEntries(
           [...names, "jobQueueName"].map((name) => [
             name,
-            name === "yarnInstall"
+            name === "npmCi"
               ? {}
               : (options) => {
                   if (name === "updateQueue") queueOptions.push(options);

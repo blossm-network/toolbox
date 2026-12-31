@@ -71,7 +71,7 @@ describe("Generated build steps", () => {
         Object.fromEntries(
           names.map((name) => [
             name,
-            name === "yarnInstall"
+            name === "npmCi"
               ? {}
               : (options) => ({ step: name, options }),
           ]),

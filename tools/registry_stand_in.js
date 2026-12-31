@@ -180,7 +180,7 @@ const serve = async ({
   return { url: origin };
 };
 
-// Serves in a process of its own, so that a caller blocked on Yarn or npm
+// Serves in a process of its own, so that a caller blocked on npm
 // is still answered. Resolves once it listens.
 export const start = ({ records = [], upstream = npmRegistry, lag } = {}) =>
   new Promise((resolve, reject) => {

@@ -92,10 +92,10 @@ export default ({ domain, dir, preflight }) =>
           roboSay(
             {
               written:
-                "Wrote yarn.lock. Commit it: the procedure's builds install from it.",
-              current: "yarn.lock is up to date.",
+                "Wrote package-lock.json. Commit it: the procedure's builds install from it.",
+              current: "package-lock.json is up to date.",
               release:
-                "This procedure's packages resolve to the CLI release's lock unchanged, so its builds install from that lock and it needs no yarn.lock.",
+                "This procedure's packages resolve to the CLI release's lock unchanged, so its builds install from that lock and it needs no package-lock.json.",
             }[locked],
           ),
         );

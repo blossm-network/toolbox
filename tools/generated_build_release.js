@@ -1,9 +1,9 @@
 // The CLI's generated-build release: every kind and store's base manifest
 // with exact versions, its @blossm packages at their workspace versions; the
-// Yarn lock a build of each starts from; the HTTP stand-in's lock; and
+// npm lock a build of each starts from; the HTTP stand-in's lock; and
 // release.json naming them. Without arguments it checks the committed release
 // offline. With --write it synchronizes the base manifests, resolves every
-// lock against the registry with Yarn and writes them. With --release, run
+// lock against the registry with npm and writes them. With --release, run
 // by the root `version` script once Lerna has written a release's versions,
 // it first packs every package Lerna versioned into the release bundle,
 // then resolves the locks through the bundle, as the registry will serve it
@@ -33,7 +33,7 @@ import {
   backends,
   storeKey,
 } from "../packages/cli/utils/merge_cli_template/src/deployment_config.js";
-import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
+import lockEntries from "../packages/cli/utils/merge_cli_template/src/package_lock.js";
 import { archiveManifest, sri, start } from "./registry_stand_in.js";
 import { versionDist } from "./registry.js";
 import { npmCli } from "./npm.js";
@@ -51,7 +51,7 @@ const httpManifest = join(
   root,
   "packages/cli/utils/merge_cli_template/template/http_dependency/package.json",
 );
-const packageManager = "yarn@1.22.22";
+const packageManager = "npm@11.21.3";
 // Where a release's archives are kept from `version` until they are
 // published: never committed.
 export const bundleDir = join(root, ".release-bundle");
@@ -96,7 +96,7 @@ export const variants = () =>
           .map(([, layerDir]) => join(layerDir, "base_config.json"))
           .filter((file) => existsSync(file))
           .at(-1),
-        lock: `locks/${kind}${store ? `.${store}` : ""}.yarn.lock`,
+        lock: `locks/${kind}${store ? `.${store}` : ""}.package-lock.json`,
       }));
     });
 
@@ -110,7 +110,7 @@ const release = (version) => {
     cliVersion: version,
     packageManager,
     locks,
-    httpDependency: { lockfile: "locks/http-dependency.yarn.lock" },
+    httpDependency: { lockfile: "locks/http-dependency.package-lock.json" },
   };
 };
 
@@ -186,16 +186,18 @@ export const check = () => {
 // a directory of its own so no workspace is read, as the lock the
 // canonical registry will serve.
 const lockOf = (manifest, from, cache) => {
-  const dir = mkdtempSync(join(tmpdir(), "blossm-release-lock-"));
+  const tmp = mkdtempSync(join(tmpdir(), "blossm-release-lock-"));
+  const dir = join(tmp, "app");
+  mkdirSync(dir);
   try {
     writeJson(join(dir, "package.json"), manifest);
     resolveLock({ dir, packageManager, cache, from });
-    return readFileSync(join(dir, "yarn.lock"), "utf8").replaceAll(
+    return readFileSync(join(dir, "package-lock.json"), "utf8").replaceAll(
       `${from}/`,
       `${registry}/`,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true });
   }
 };
 
@@ -362,9 +364,9 @@ const writes = () => [
 export const write = async (records) => {
   // Before anything is written.
   assert.equal(
-    execFileSync("yarn", ["--version"], { encoding: "utf8" }).trim(),
+    execFileSync("npm", ["--version"], { encoding: "utf8" }).trim(),
     packageManager.split("@")[1],
-    "The release is resolved with the Yarn builds use.",
+    "The release is resolved with the npm builds use.",
   );
   const versions = workspace();
   const expected = release(readJson(join(cli, "package.json")).version);

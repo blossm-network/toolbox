@@ -56,10 +56,10 @@ const written = () =>
     .map((file) => `${file} ${readFileSync(file, "base64")}`)
     .join("\n");
 
-test("--write with another Yarn refuses before writing anything", () => {
-  const bin = mkdtempSync(join(tmpdir(), "release-yarn-"));
+test("--write with another npm refuses before writing anything", () => {
+  const bin = mkdtempSync(join(tmpdir(), "release-npm-"));
   try {
-    writeFileSync(join(bin, "yarn"), "#!/bin/sh\necho 1.0.0\n", {
+    writeFileSync(join(bin, "npm"), "#!/bin/sh\necho 1.0.0\n", {
       mode: 0o755,
     });
     const before = written();
@@ -77,7 +77,7 @@ test("--write with another Yarn refuses before writing anything", () => {
       },
     );
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /the Yarn builds use/);
+    assert.match(result.stderr, /the npm builds use/);
     assert.equal(written(), before);
   } finally {
     rmSync(bin, { recursive: true, force: true });

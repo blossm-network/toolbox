@@ -628,7 +628,7 @@ const balancer = [
 ];
 export const operations = {
   // Nothing of the project: these run inside the build's own workspace.
-  yarn: operation([], []),
+  npm: operation([], []),
   node: operation([], []),
   "docker build": operation([], []),
   "docker compose": operation(
@@ -904,7 +904,7 @@ export const stepCommands = ({ name = "", entrypoint, args = [] }) => {
   }
   if (image == "gcr.io/cloud-builders/docker" || image == "docker")
     return [command("docker", args.slice(0, 1))];
-  if (entrypoint == "yarn" || entrypoint == "node")
+  if (entrypoint == "npm" || entrypoint == "node")
     return [command(entrypoint, [])];
   throw new Error(`No one has said what a ${name} step asks of a project.`);
 };

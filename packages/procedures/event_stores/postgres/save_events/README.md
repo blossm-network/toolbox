@@ -10,7 +10,7 @@ rethrown unchanged, so the transaction owner still sees retryable codes.
 
 ## Tests
 
-`yarn test` stubs storage and needs no database. The native Mocha suite under
+`npm test` stubs storage and needs no database. The native Mocha suite under
 `test/integration` is excluded from that run. It composes this package with the
 transaction, root count and pending publication operations and the storage
 package, never the server. It needs a disposable UTF-8 PostgreSQL 14+ database
@@ -20,7 +20,7 @@ Do not point it at a production database.
 
 ```sh
 TEST_POSTGRES_URL='postgresql://localhost/blossm_test' \
-  yarn lerna run test:integration --scope @blossm/postgres-event-store-save-events --stream
+  npx lerna run test:integration --scope @blossm/postgres-event-store-save-events --stream
 ```
 
 It covers:

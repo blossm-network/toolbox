@@ -20,7 +20,7 @@ export default (blossmConfig) => [
     short: "d",
     default: false,
   },
-  // `blossm lock`: resolves the procedure's yarn.lock instead of deploying,
+  // `blossm lock`: resolves the procedure's package-lock.json instead of deploying,
   // and with `--check` only says whether it is current.
   { name: "lock", type: Boolean, default: false },
   { name: "check", type: Boolean, default: false },

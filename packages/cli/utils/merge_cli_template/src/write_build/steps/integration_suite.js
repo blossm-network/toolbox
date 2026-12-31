@@ -22,13 +22,13 @@ const escaped = (shell) => shell.replaceAll("$", () => "$$");
 
 export const suite = ({ script, strict = true }) => ({
   name: nodeImage,
-  entrypoint: strict ? "yarn" : "bash",
+  entrypoint: strict ? "npm" : "bash",
   args: strict
-    ? [script]
+    ? ["run", script]
     : [
         "-c",
         // The step succeeds only once the status is recorded.
-        escaped(`yarn ${script}\necho "$?" > "${statusFile(script)}"`),
+        escaped(`npm run ${script}\necho "$?" > "${statusFile(script)}"`),
       ],
 });
 

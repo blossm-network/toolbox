@@ -108,7 +108,7 @@ publication, the container image, Cloud SQL connectivity or IAM.
 
 ```sh
 TEST_POSTGRES_URL=postgres://user:password@127.0.0.1:5432/database \
-  yarn lerna run test:integration --scope @blossm/cli --stream
+  npx lerna run test:integration --scope @blossm/cli --stream
 ```
 
 ## Private network per procedure
@@ -641,7 +641,7 @@ by all its command gateways so that one caller has one name. Make it once,
 before the first command gateway is built:
 
 ```
-"$(yarn --silent bin blossm)" secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e <environment>
+"$(npm root)/.bin/blossm" secret create caller-hmac-key -m "$(openssl rand -hex 32)" -e <environment>
 ```
 
 A command gateway reads the secret before it listens, so its build opens by
@@ -679,7 +679,7 @@ build ran recorded exactly `0`. A missing, empty or unreadable record counts as
 a failure, and a test failure is reported even when printing logs also fails.
 Cloud Build substitutes dollars in step args, so the owner doubles every shell
 dollar; the generated args never contain a bare one.
-`test/dry_run_suites.js` executes the generated shell against `yarn` and
+`test/dry_run_suites.js` executes the generated shell against `npm` and
 `docker` doubles to hold these cases, after rejecting any bare dollar and
 undoing the doubling the way Cloud Build does.
 

@@ -12,21 +12,43 @@ import { join } from "node:path";
 import { runner } from "@blossm/robo-say";
 import { readRelease, writeLocks } from "../src/build_release.js";
 
-const entry = (selector, version, integrity = `sha512-${version}`, more = "") =>
-  `"${selector}":
-  version "${version}"
-  resolved "https://registry.yarnpkg.com/x/-/x-${version}.tgz#0"
-  integrity ${integrity}
-${more}`;
-const lock = (...entries) => `# yarn lockfile v1\n\n\n${entries.join("\n")}`;
+const pkg = (name, version, extra = {}) => [
+  `node_modules/${name}`,
+  {
+    version,
+    resolved: `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
+    integrity: `sha512-${version}`,
+    ...extra,
+  },
+];
+const lock = (entries, root = {}) =>
+  `${JSON.stringify(
+    {
+      name: "app",
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        "": { name: "app", ...root },
+        ...Object.fromEntries(entries),
+      },
+    },
+    null,
+    2,
+  )}\n`;
 
 describe("A build's release locks", () => {
   let top, scriptDir, workingDir, source;
-  const moment = '  dependencies:\n    moment "^2.31.0"\n';
-  const commandEntry = (more = moment, integrity = undefined) =>
-    entry("@blossm/command@0.0.2", "0.0.2", integrity, more);
-  const commandLock = lock(commandEntry());
-  const httpLock = lock(entry("express@4.22.3", "4.22.3"));
+  const commandEntry = (extra = {}) =>
+    pkg("@blossm/command", "0.0.2", {
+      dependencies: { moment: "^2.31.0" },
+      ...extra,
+    });
+  const commandLock = lock([commandEntry()], {
+    dependencies: { "@blossm/command": "0.0.2" },
+  });
+  const httpLock = lock([pkg("express", "4.22.3")], {
+    dependencies: { express: "4.22.3" },
+  });
   beforeEach(() => {
     top = mkdtempSync(join(tmpdir(), "blossm-release-"));
     // The CLI's layout: each kind's script beside build_release.
@@ -38,24 +60,31 @@ describe("A build's release locks", () => {
       JSON.stringify({
         schema: 1,
         cliVersion: "0.0.9",
-        packageManager: "yarn@1.22.22",
+        packageManager: "npm@11.21.3",
         locks: {
-          command: "locks/command.yarn.lock",
-          "event-store": { postgres: "locks/event-store.postgres.yarn.lock" },
+          command: "locks/command.package-lock.json",
+          "event-store": {
+            postgres: "locks/event-store.postgres.package-lock.json",
+          },
         },
-        httpDependency: { lockfile: "locks/http-dependency.yarn.lock" },
+        httpDependency: { lockfile: "locks/http-dependency.package-lock.json" },
       }),
     );
     writeFileSync(
-      join(top, "src/build_release/locks/command.yarn.lock"),
+      join(top, "src/build_release/locks/command.package-lock.json"),
       commandLock,
     );
     writeFileSync(
-      join(top, "src/build_release/locks/event-store.postgres.yarn.lock"),
-      lock(entry("@blossm/postgres-event-store@0.0.5", "0.0.5")),
+      join(
+        top,
+        "src/build_release/locks/event-store.postgres.package-lock.json",
+      ),
+      lock([pkg("@blossm/postgres-event-store", "0.0.5")], {
+        dependencies: { "@blossm/postgres-event-store": "0.0.5" },
+      }),
     );
     writeFileSync(
-      join(top, "src/build_release/locks/http-dependency.yarn.lock"),
+      join(top, "src/build_release/locks/http-dependency.package-lock.json"),
       httpLock,
     );
     workingDir = join(top, "build");
@@ -65,26 +94,26 @@ describe("A build's release locks", () => {
   });
   afterEach(() => rmSync(top, { recursive: true, force: true }));
 
-  const write = (kind, store) =>
+  const write = (kind, store, manifest = {}) =>
     writeLocks({
       release: readRelease(scriptDir),
       kind,
       store,
       workingDir,
       source,
-      manifest: {},
+      manifest,
     });
   const read = (file) => readFileSync(join(workingDir, file), "utf8");
 
   it("gives the build its kind's lock and the stand-in its own", () => {
     write("command");
-    assert.equal(read("yarn.lock"), commandLock);
-    assert.equal(read("http_dependency/yarn.lock"), httpLock);
+    assert.equal(read("package-lock.json"), commandLock);
+    assert.equal(read("http_dependency/package-lock.json"), httpLock);
   });
 
   it("picks a store's lock by its backend", () => {
     write("event-store", "postgres");
-    assert.match(read("yarn.lock"), /postgres-event-store/);
+    assert.match(read("package-lock.json"), /postgres-event-store/);
   });
 
   it("is an internal error without a lock for the kind", () =>
@@ -95,161 +124,115 @@ describe("A build's release locks", () => {
 
   // The source layer has already put the procedure's own lock in the build.
   const own = (text) => {
-    writeFileSync(join(source, "yarn.lock"), text);
-    writeFileSync(join(workingDir, "yarn.lock"), text);
+    writeFileSync(join(source, "package-lock.json"), text);
+    writeFileSync(join(workingDir, "package-lock.json"), text);
   };
 
   it("keeps a procedure's lock that extends the release's", () => {
-    const extended = lock(commandEntry(), entry("zod@3.0.0", "3.0.0"));
+    const extended = lock([commandEntry(), pkg("zod", "3.0.0")], {
+      dependencies: { "@blossm/command": "0.0.2", zod: "3.0.0" },
+    });
     own(extended);
-    write("command");
-    assert.equal(read("yarn.lock"), extended);
+    write("command", undefined, {
+      dependencies: { "@blossm/command": "0.0.2", zod: "3.0.0" },
+    });
+    assert.equal(read("package-lock.json"), extended);
   });
 
   for (const [what, text] of [
-    ["leaves an entry out", lock(entry("zod@3.0.0", "3.0.0"))],
-    ["resolves it otherwise", lock(entry("@blossm/command@0.0.2", "0.0.3"))],
-    ["changes its integrity", lock(commandEntry(moment, "sha512-other"))],
-    // What the entry asks for in turn is resolved as well.
+    [
+      "leaves an entry out",
+      lock([pkg("zod", "3.0.0")], {
+        dependencies: { "@blossm/command": "0.0.2", zod: "3.0.0" },
+      }),
+    ],
+    [
+      "drops a root dependency spec",
+      lock([commandEntry()], { dependencies: {} }),
+    ],
+    [
+      "resolves it otherwise",
+      lock([pkg("@blossm/command", "0.0.3", { dependencies: { moment: "^2.31.0" } })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
+    ],
+    [
+      "changes its integrity",
+      lock([commandEntry({ integrity: "sha512-other" })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
+    ],
     [
       "changes what it depends on",
-      lock(commandEntry('  dependencies:\n    moment "^2.0.0"\n')),
-    ],
-    ["drops what it depends on", lock(commandEntry(""))],
-    // Any field Yarn writes counts, named or not.
-    ["adds a name", lock(commandEntry(`${moment}  name "other"\n`))],
-    [
-      "adds prebuilt variants",
-      lock(
-        commandEntry(`${moment}  prebuiltVariants:\n    darwin-arm64 "x"\n`),
-      ),
+      lock([commandEntry({ dependencies: { moment: "^2.0.0" } })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
     ],
     [
-      "reorders its fields",
-      lock(
-        commandEntry().replace(/( {2}version .*\n)( {2}resolved .*\n)/, "$2$1"),
-      ),
+      "drops what it depends on",
+      lock([commandEntry({ dependencies: undefined })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
+    ],
+    [
+      "demotes a runtime release package to dev",
+      lock([commandEntry({ dev: true })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
+    ],
+    [
+      "demotes a required release package to optional",
+      lock([commandEntry({ optional: true })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
     ],
     [
       "adds an optional dependency",
-      lock(
-        commandEntry(
-          `${moment}  optionalDependencies:\n    fsevents "~2.3.2"\n`,
-        ),
-      ),
+      lock([commandEntry({ optionalDependencies: { fsevents: "~2.3.2" } })], {
+        dependencies: { "@blossm/command": "0.0.2" },
+      }),
     ],
   ])
     it(`refuses a procedure's lock that ${what}`, () => {
       own(text);
       assert.throws(() => write("command"), {
-        message: `${join(source, "yarn.lock")} does not keep the CLI release's @blossm/command@0.0.2 at 0.0.2. Run ${runner} lock in the procedure's folder.`,
+        message: `${join(source, "package-lock.json")} does not keep the CLI release's @blossm/command@0.0.2. Run ${runner} lock in the procedure's folder.`,
       });
     });
 
-  // Entries of the job release's lock, and the same after a real Yarn
-  // 1.22.22 install added `debug: 4.4.3` to the procedure: Yarn put the new
-  // selector on the release's entry and left its fields as they were.
-  const debugBody = `
-  version "4.4.3"
-  resolved "https://registry.yarnpkg.com/debug/-/debug-4.4.3.tgz#c6ae432d9bd9662582fce08709b038c58e9e3d6a"
-  integrity sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==
-  dependencies:
-    ms "^2.1.3"
-`;
-  const ms = `ms@2.1.3, ms@^2.1.1, ms@^2.1.3:
-  version "2.1.3"
-  resolved "https://registry.yarnpkg.com/ms/-/ms-2.1.3.tgz#574c8138ce1d2b5861f0b44579dbadd60c6615b2"
-  integrity sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==
-`;
-  const debug = (selectors) => `${selectors}:${debugBody}`;
-  const releaseDebug = "debug@4, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3";
-  const withDebug = () =>
+  it("allows promoting a release dev dependency when a procedure runtime dependency also uses it", () => {
+    const devRelease = lock(
+      [
+        commandEntry(),
+        pkg("debug", "4.4.3", { dev: true, dependencies: { ms: "^2.1.3" } }),
+        pkg("ms", "2.1.3", { dev: true }),
+      ],
+      {
+        dependencies: { "@blossm/command": "0.0.2" },
+        devDependencies: { debug: "4.4.3" },
+      },
+    );
     writeFileSync(
-      join(top, "src/build_release/locks/command.yarn.lock"),
-      lock(debug(releaseDebug), ms),
+      join(top, "src/build_release/locks/command.package-lock.json"),
+      devRelease,
     );
-
-  it("keeps an entry Yarn gave a selector of the procedure's own", () => {
-    withDebug();
-    const merged = lock(
-      debug("debug@4, debug@4.4.3, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3"),
-      ms,
+    const promoted = lock(
+      [
+        commandEntry(),
+        pkg("debug", "4.4.3", { dependencies: { ms: "^2.1.3" } }),
+        pkg("ms", "2.1.3"),
+        pkg("extra", "1.0.0", { dependencies: { debug: "^4.4.3" } }),
+      ],
+      {
+        dependencies: { "@blossm/command": "0.0.2", extra: "1.0.0" },
+        devDependencies: { debug: "4.4.3" },
+      },
     );
-    own(merged);
-    write("command");
-    assert.equal(read("yarn.lock"), merged);
-  });
-
-  for (const [what, text] of [
-    [
-      "splits a release entry's selectors",
-      lock(
-        debug("debug@4, debug@^4.3.4"),
-        debug("debug@^4.3.5, debug@^4.4.3"),
-        ms,
-      ),
-    ],
-    [
-      "leaves a release selector out",
-      lock(debug("debug@4, debug@^4.3.4, debug@^4.3.5"), ms),
-    ],
-  ])
-    it(`refuses a procedure's lock that ${what}`, () => {
-      withDebug();
-      own(text);
-      assert.throws(() => write("command"), {
-        message: `${join(source, "yarn.lock")} does not keep the CLI release's ${releaseDebug} at 4.4.3. Run ${runner} lock in the procedure's folder.`,
-      });
+    own(promoted);
+    write("command", undefined, {
+      dependencies: { "@blossm/command": "0.0.2", extra: "1.0.0" },
+      devDependencies: { debug: "4.4.3" },
     });
-
-  // A later key wins in Yarn, so no selector may be on two entries, the
-  // release's or any other, however the header writes it.
-  const merged = () =>
-    lock(
-      debug("debug@4, debug@4.4.3, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3"),
-      ms,
-    );
-  const other = (selectors) => `${selectors}:\n  version "9.9.9"\n`;
-  for (const [what, text, selector] of [
-    [
-      "names a release selector again without a space",
-      `${merged()}\n${other("other@1,debug@4")}`,
-      "debug@4",
-    ],
-    [
-      "names a release selector again quoted",
-      `${merged()}\n${other('"other@1","debug@^4.3.4"')}`,
-      "debug@^4.3.4",
-    ],
-    [
-      "names a release selector again with no blank line before",
-      `${merged()}${other("debug@^4.3.5")}`,
-      "debug@^4.3.5",
-    ],
-    [
-      "names a selector of its own twice",
-      `${merged()}\n${other("zod@3.0.0")}\n${other("zod@3.0.0, zod@^3.0.0")}`,
-      "zod@3.0.0",
-    ],
-  ])
-    it(`refuses a procedure's lock that ${what}`, () => {
-      withDebug();
-      own(text);
-      assert.throws(() => write("command"), {
-        message: `${join(source, "yarn.lock")} names ${selector} on more than one entry. Run ${runner} lock in the procedure's folder.`,
-      });
-    });
-
-  // Line endings are not part of an entry.
-  it("reads a lock written with CRLF as with LF", () => {
-    withDebug();
-    own(merged().replaceAll("\n", "\r\n"));
-    write("command");
-    own(
-      merged().replace('ms "^2.1.3"', 'ms "^2.1.0"').replaceAll("\n", "\r\n"),
-    );
-    assert.throws(() => write("command"), {
-      message: `${join(source, "yarn.lock")} does not keep the CLI release's debug@4, debug@^4.3.4, debug@^4.3.5, debug@^4.4.3 at 4.4.3. Run ${runner} lock in the procedure's folder.`,
-    });
+    assert.equal(read("package-lock.json"), promoted);
   });
 });

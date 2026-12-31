@@ -14,4 +14,3 @@ base_test
 build.yaml
 docker-compose.yaml
 npm-debug.log*
-yarn-error.log*

@@ -188,7 +188,7 @@ describe("blossm init", () => {
         );
         const [, command] = readme.match(
           new RegExp(
-            `<!-- owner-excerpt:start init-${kind} -->\\n\`\`\`sh\\n"\\$\\(yarn --silent bin blossm\\)" init my-network (.*)\\n\`\`\`\\n<!-- owner-excerpt:end init-${kind} -->`,
+            `<!-- owner-excerpt:start init-${kind} -->\\n\`\`\`sh\\n"\\$\\(npm root\\)/\\.bin/blossm" init my-network (.*)\\n\`\`\`\\n<!-- owner-excerpt:end init-${kind} -->`,
           ),
         );
         const result = init(command.split(" "));
@@ -278,7 +278,7 @@ runtimeServiceAccounts:
         assert(!/parent:|billingAccount|secret,/i.test(text));
         assert.match(
           text,
-          /# What the project is under and the account that pays for it are\n +# given to `"\$\(yarn --silent bin blossm\)" project check` and\n +# `"\$\(yarn --silent bin blossm\)" project setup` when they are run,\n +# with --parent and --billing-account, and are not written here\./,
+          /# What the project is under and the account that pays for it are\n +# given to `"\$\(npm root\)\/\.bin\/blossm" project check` and\n +# `"\$\(npm root\)\/\.bin\/blossm" project setup` when they are run,\n +# with --parent and --billing-account, and are not written here\./,
         );
         // Each is written, not left for the reader to supply.
         assert.deepEqual(Object.keys(written.development.cloudSql), [

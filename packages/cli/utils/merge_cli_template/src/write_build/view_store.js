@@ -1,7 +1,7 @@
 import databaseName from "../database_name.js";
 import { postgresBindings, postgresRun } from "./postgres_runtime.js";
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
-import yarnInstall from "./steps/yarn_install.js";
+import npmCi from "./steps/npm_ci.js";
 import unitTests from "./steps/unit_tests.js";
 import baseUnitTests from "./steps/base_unit_tests.js";
 import buildImage from "./steps/build_image.js";
@@ -70,7 +70,7 @@ export default ({
   const runtime = cloudRun.serviceAccount;
   const onPostgres = () => postgresRun({ postgres, namespace: database });
   return [
-    yarnInstall,
+    npmCi,
     buildImage({
       extension: imageExtension,
       containerRegistery,

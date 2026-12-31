@@ -1,5 +1,5 @@
 # Read by the Blossm CLI. Written by
-# `"$(yarn --silent bin blossm)" init` for the development
+# `"$(npm root)/.bin/blossm" init` for the development
 # environment of a network built around another network's core.
 network: satellite.test
 
@@ -15,7 +15,7 @@ core:
 # The key this network's services call the core with. The core gives the
 # root when it registers this network: write it here. Store the secret that
 # comes with it under secretName with
-# `"$(yarn --silent bin blossm)" secret create`. The secret is never
+# `"$(npm root)/.bin/blossm" secret create`. The secret is never
 # written here.
 dependencies:
   core.test:
@@ -39,7 +39,7 @@ vendors:
         development: example-network-development
       # The project's number, used for the addresses of its services. It is
       # not known until the project is made:
-      # `"$(yarn --silent bin blossm)" project setup` writes it here then.
+      # `"$(npm root)/.bin/blossm" project setup` writes it here then.
       computeUrlIds:
         development:
       # The Cloud DNS managed zone of development.satellite.test.
@@ -69,14 +69,14 @@ vendors:
         timeout: 120s
         memory: 512Mi
       # What the project is to be made with. Where a store is kept in
-      # PostgreSQL, `"$(yarn --silent bin blossm)" project setup` makes the
+      # PostgreSQL, `"$(npm root)/.bin/blossm" project setup` makes the
       # database instance with these choices and
-      # `"$(yarn --silent bin blossm)" project check` compares it with them.
+      # `"$(npm root)/.bin/blossm" project check` compares it with them.
       # No size is chosen for you: the database is most of what an idle
       # project costs.
       # What the project is under and the account that pays for it are
-      # given to `"$(yarn --silent bin blossm)" project check` and
-      # `"$(yarn --silent bin blossm)" project setup` when they are run,
+      # given to `"$(npm root)/.bin/blossm" project check` and
+      # `"$(npm root)/.bin/blossm" project setup` when they are run,
       # with --parent and --billing-account, and are not written here.
       projectSetup:
         development:

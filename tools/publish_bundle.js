@@ -18,7 +18,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import lockEntries from "../packages/cli/utils/merge_cli_template/src/yarn_lock.js";
+import lockEntries from "../packages/cli/utils/merge_cli_template/src/package_lock.js";
 import { registry as canonical } from "../packages/cli/utils/merge_cli_template/src/build_release.js";
 import { bundleDir, releaseDir } from "./generated_build_release.js";
 import { archiveManifest, sri } from "./registry_stand_in.js";
@@ -58,7 +58,7 @@ export const proveArchive = (record, file, locks) => {
 const npmRegistry = "https://registry.npmjs.org";
 
 // The record's archive as an install finds it at `origin`: listed in the
-// packument npm and Yarn resolve versions from, with its `dist` and its
+// packument npm resolves versions from, with its `dist` and its
 // downloaded bytes, or null while either is missing.
 const installable = async (origin, { name, version }) => {
   const response = await fetchFresh(`${origin}/${name.replace("/", "%2f")}`, {
@@ -87,7 +87,7 @@ const provePublished = async (origins, record, { every, total }) => {
     while (!(found = await installable(origin, record))) {
       assert(
         Date.now() < until,
-        `${record.name}@${record.version} is not on the registry yet: rerun \`npm_config_scope=@blossm yarn release:publish\`, which uploads nothing twice`,
+        `${record.name}@${record.version} is not on the registry yet: rerun \`npm_config_scope=@blossm npm run release:publish\`, which uploads nothing twice`,
       );
       await sleep(every);
     }
@@ -104,12 +104,12 @@ const provePublished = async (origins, record, { every, total }) => {
   }
 };
 
-// Where a release published to `registry` is proven: there, and for npm's
-// own registry however it is spelled, at the canonical one too, which the
-// release locks and Yarn read. `registry` has no trailing slash.
+// Where a release published to `registry` is proven: the single canonical
+// npm registry when publishing to npm, or the explicit `registry` otherwise.
+// `registry` has no trailing slash.
 export const proofOrigins = (registry) =>
   new URL(registry).origin == new URL(npmRegistry).origin
-    ? [npmRegistry, canonical]
+    ? [...new Set([npmRegistry, canonical])]
     : [registry];
 
 // Runs `npm publish`, with npm keeping the terminal: its web 2FA needs

@@ -1,4 +1,4 @@
-// Reads from an npm registry. The tools that read one block on npm and Yarn
+// Reads from an npm registry. The tools that read one block on npm
 // between reads, longer than a registry keeps an idle connection open, so
 // transient socket closures, timeouts, and 5xx/429 responses on idempotent
 // reads are retried with bounded exponential backoff.
