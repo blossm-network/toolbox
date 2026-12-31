@@ -1,6 +1,6 @@
 import assert from "assert";
 import fs from "fs";
-import install from "../../utils/merge_cli_template/src/write_build/steps/yarn_install.js";
+import install from "../../utils/merge_cli_template/src/write_build/steps/npm_ci.js";
 
 describe("Generated build steps", () => {
   it("installs production dependencies from the build lock and excludes workspace artifacts", () => {
@@ -13,10 +13,10 @@ describe("Generated build steps", () => {
       .readFileSync(new URL(".dockerignore", template), "utf8")
       .trim()
       .split("\n");
-    assert(dockerfile.includes("COPY package.json yarn.lock ./"));
+    assert(dockerfile.includes("COPY package.json package-lock.json ./"));
     assert(
       dockerfile.includes(
-        "RUN yarn install --production --frozen-lockfile --non-interactive\n",
+        "RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund\n",
       ),
     );
     assert(dockerfile.includes("USER node\n"));
@@ -38,7 +38,6 @@ describe("Generated build steps", () => {
       "*.key",
       "*.p12",
       "npm-debug.log*",
-      "yarn-error.log*",
       ".blossm-cloud-run-env.json",
     ]) {
       assert(ignored.includes(entry), entry);
@@ -49,9 +48,10 @@ describe("Generated build steps", () => {
   // what the manifest names fails, and nothing is resolved in a build.
   it("installs every build from its frozen lock", () => {
     assert.deepStrictEqual(install.args, [
-      "install",
-      "--frozen-lockfile",
-      "--non-interactive",
+      "ci",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
     ]);
   });
 
@@ -63,10 +63,10 @@ describe("Generated build steps", () => {
       ),
       "utf8",
     );
-    assert(dockerfile.includes("COPY package.json yarn.lock ./\n"));
+    assert(dockerfile.includes("COPY package.json package-lock.json ./\n"));
     assert(
       dockerfile.includes(
-        "RUN yarn install --production --frozen-lockfile --non-interactive\n",
+        "RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund\n",
       ),
     );
     assert(dockerfile.includes("USER node\n"));

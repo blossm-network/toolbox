@@ -7,7 +7,7 @@ import {
   mongoImage,
   dockerImage,
 } from "../../packages/cli/utils/merge_cli_template/runtime.js";
-import install from "../../packages/cli/utils/merge_cli_template/src/write_build/steps/yarn_install.js";
+import install from "../../packages/cli/utils/merge_cli_template/src/write_build/steps/npm_ci.js";
 import unitTests from "../../packages/cli/utils/merge_cli_template/src/write_build/steps/unit_tests.js";
 import baseUnitTests from "../../packages/cli/utils/merge_cli_template/src/write_build/steps/base_unit_tests.js";
 import integrationTests from "../../packages/cli/utils/merge_cli_template/src/write_build/steps/integration_tests.js";

@@ -12,7 +12,7 @@ import scripts from "../src/package_scripts.js";
 const release = {
   schema: 1,
   cliVersion: "0.0.9",
-  packageManager: "yarn@1.22.22",
+  packageManager: "npm@11.21.3",
 };
 const baseConfig = {
   dependencies: { "@blossm/command": "0.0.2", "@blossm/errors": "0.0.1" },
@@ -33,7 +33,7 @@ describe("A build's package manifest", () => {
       private: true,
       type: "module",
       main: "index.js",
-      packageManager: "yarn@1.22.22",
+      packageManager: "npm@11.21.3",
       blossm: { generator: "@blossm/cli", version: "0.0.9", lockSchema: 1 },
       scripts,
       dependencies: {

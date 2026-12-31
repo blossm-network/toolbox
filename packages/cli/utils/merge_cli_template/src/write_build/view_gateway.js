@@ -1,4 +1,4 @@
-import yarnInstall from "./steps/yarn_install.js";
+import npmCi from "./steps/npm_ci.js";
 import buildImage from "./steps/build_image.js";
 import unitTests from "./steps/unit_tests.js";
 import baseUnitTests from "./steps/base_unit_tests.js";
@@ -53,7 +53,7 @@ export default ({
     context ? `.${context}` : ""
   }.${envUriSpecifier}${network}`;
   return [
-    yarnInstall,
+    npmCi,
     ...(runUnitTests ? [unitTests] : []),
     ...(runBaseUnitTests ? [baseUnitTests] : []),
     buildImage({

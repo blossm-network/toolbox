@@ -77,8 +77,8 @@ describe("PostgreSQL view-store deployment", function () {
       workspaceVersion("procedures/view_stores/postgres"),
     );
     assert.equal(
-      read("yarn.lock"),
-      releaseLock("locks/view-store.postgres.yarn.lock"),
+      read("package-lock.json"),
+      releaseLock("locks/view-store.postgres.package-lock.json"),
     );
     for (const name of Object.keys({
       ...manifest.dependencies,
@@ -164,8 +164,8 @@ describe("PostgreSQL view-store deployment", function () {
       workspaceVersion("procedures/view_stores/mongodb"),
     );
     assert.equal(
-      read("yarn.lock"),
-      releaseLock("locks/view-store.mongodb.yarn.lock"),
+      read("package-lock.json"),
+      releaseLock("locks/view-store.mongodb.package-lock.json"),
     );
     const { args, variables } = deployment(yaml.parse(read("build.yaml")));
     assert(!args.some((arg) => arg.startsWith("--add-cloudsql-instances")));

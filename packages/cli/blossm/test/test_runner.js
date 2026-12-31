@@ -39,20 +39,20 @@ describe("CLI local test runner", () => {
     await assert.rejects(test.run(), /subprocess failed/);
     assert.deepStrictEqual(
       test.calls.map(({ args }) => args),
-      [["install", "--frozen-lockfile", "--non-interactive"]],
+      [["ci", "--ignore-scripts", "--no-audit", "--no-fund"]],
     );
   });
   it("fails when either inherited-stdio unit-test subprocess fails", async () => {
     for (const suite of ["test:base-unit", "test:unit"]) {
-      const test = await fixture({ fail: (args) => args[0] === suite });
+      const test = await fixture({ fail: (args) => args[1] === suite });
       await assert.rejects(test.run(), /subprocess failed/);
-      assert.strictEqual(test.calls.at(-1).args[0], suite);
+      assert.deepStrictEqual(test.calls.at(-1).args, ["run", suite]);
     }
   });
   it("propagates a real failed test through deployment without reporting success", async () => {
     const test = await fixture({
       execute: (command, args) =>
-        args[0] == "test:base-unit" &&
+        args[1] == "test:base-unit" &&
         processDeps.execFileSync(process.execPath, ["-e", "process.exit(7)"], {
           stdio: "inherit",
         }),
@@ -63,7 +63,7 @@ describe("CLI local test runner", () => {
     });
     await assert.rejects(deploy.run(), (error) => error.status === 7);
     assert.strictEqual(test.calls.length, 2);
-    assert.strictEqual(test.calls[1].args[0], "test:base-unit");
+    assert.deepStrictEqual(test.calls[1].args, ["run", "test:base-unit"]);
     assert(!deploy.logs.some((args) => args.includes("done")));
     assert.deepStrictEqual(deploy.removed, ["/fixture/build"]);
   });
@@ -75,16 +75,16 @@ describe("CLI local test runner", () => {
     assert.deepStrictEqual(
       test.calls.map(({ args }) => args),
       [
-        ["install", "--frozen-lockfile", "--non-interactive"],
-        ["test:base-unit"],
-        ["test:unit"],
+        ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        ["run", "test:base-unit"],
+        ["run", "test:unit"],
       ],
     );
   });
 });
 
-// On disk, with a Yarn stand-in that, like an install over modules Yarn
-// takes as current, does nothing where its integrity file is found.
+// On disk, with an npm stand-in that behaves like an install skipping
+// work if a prior lock marker is found unless node_modules was cleared first.
 describe("CLI local test runner's install", () => {
   let top, procedure, build;
   beforeEach(() => {
@@ -98,12 +98,15 @@ describe("CLI local test runner's install", () => {
       "1.0.0",
     );
     fsExtra.outputFileSync(
-      path.join(build, "node_modules/.yarn-integrity"),
+      path.join(build, "node_modules/.package-lock.json"),
       "{}",
     );
     fsExtra.outputFileSync(
-      path.join(build, "yarn.lock"),
-      'pkg@^1.0.0:\n  version "2.0.0"\n',
+      path.join(build, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { "node_modules/pkg": { version: "2.0.0" } },
+      }),
     );
   });
   afterEach(() => fsExtra.removeSync(top));
@@ -121,19 +124,21 @@ describe("CLI local test runner's install", () => {
         execFileSync: (command, args, { cwd }) => {
           const modules = path.join(cwd, "node_modules");
           if (
-            args[0]?.startsWith("test:") ||
-            fsExtra.existsSync(path.join(modules, ".yarn-integrity"))
+            args[0] == "run" ||
+            fsExtra.existsSync(path.join(modules, ".package-lock.json"))
           )
             return;
-          const lock = fsExtra.readFileSync(
-            path.join(cwd, "yarn.lock"),
-            "utf8",
+          const lock = JSON.parse(
+            fsExtra.readFileSync(path.join(cwd, "package-lock.json"), "utf8"),
           );
           fsExtra.outputFileSync(
             path.join(modules, "pkg/version"),
-            lock.match(/version "(.+)"/)[1],
+            lock.packages["node_modules/pkg"].version,
           );
-          fsExtra.outputFileSync(path.join(modules, ".yarn-integrity"), "{}");
+          fsExtra.outputFileSync(
+            path.join(modules, ".package-lock.json"),
+            "{}",
+          );
         },
       },
     });

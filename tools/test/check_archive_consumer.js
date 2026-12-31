@@ -31,7 +31,7 @@ import {
 } from "../check_archive_consumer.js";
 
 // A generated build in small: an entrypoint importing a template file, a
-// @blossm package that imports another Yarn hoisted beside it, and local or
+// @blossm package that imports another npm hoisted beside it, and local or
 // cloud clients chosen as a store chooses them. Kept as a file map, since
 // node_modules is never committed.
 const fixture = JSON.parse(
@@ -45,11 +45,11 @@ const write = (top, file, contents) => {
   mkdirSync(dirname(join(top, file)), { recursive: true });
   writeFileSync(join(top, file), contents);
 };
-// A `yarn` that runs a package script with sh, as Yarn runs one.
-const bin = mkdtempSync(join(realpathSync(tmpdir()), "blossm-yarn-"));
+// An `npm` that runs a package script with sh, as `npm run <script>` runs one.
+const bin = mkdtempSync(join(realpathSync(tmpdir()), "blossm-npm-"));
 writeFileSync(
-  join(bin, "yarn"),
-  `#!/bin/sh\nexec /bin/sh -c "$(node -p "JSON.parse(require('fs').readFileSync('package.json')).scripts['$1']")"\n`,
+  join(bin, "npm"),
+  `#!/bin/sh\nexec /bin/sh -c "$(node -p "JSON.parse(require('fs').readFileSync('package.json')).scripts['$2']")"\n`,
   { mode: 0o755 },
 );
 process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
@@ -111,7 +111,7 @@ test("a build missing a required template file fails", () => {
   assert(found.some((line) => line.startsWith("fixture: import fail")));
 });
 
-test("an installed package missing one runtime dependency fails, though Yarn hoisted it", () => {
+test("an installed package missing one runtime dependency fails, though npm hoisted it", () => {
   const found = judged((top) => {
     const manifest = join(top, "node_modules/@blossm/alpha/package.json");
     const { dependencies: _, ...rest } = JSON.parse(
@@ -270,7 +270,7 @@ test("registry provenance takes only the registry and the release's versions", (
   const entry = (
     name,
     version,
-    resolved = `https://registry.yarnpkg.com/${name}/-/${name.split("/")[1]}-${version}.tgz#a1`,
+    resolved = `https://registry.npmjs.org/${name}/-/${name.split("/")[1]}-${version}.tgz`,
   ) => ({
     name,
     version,
@@ -345,7 +345,7 @@ const published = "sha512-published";
 const registryCli = {
   name: "@blossm/cli",
   version: "1.0.0",
-  resolved: "https://registry.yarnpkg.com/@blossm/cli/-/cli-1.0.0.tgz#a1",
+  resolved: "https://registry.npmjs.org/@blossm/cli/-/cli-1.0.0.tgz",
   integrity: published,
 };
 const registryRun = (archive, cli) =>
@@ -744,7 +744,7 @@ test("project check and setup must show they read the project", () => {
 });
 
 // The whole gate, `check()` as it runs, with stand-ins for what it does to
-// the world: no registry, no Yarn, and a `blossm` that writes what init and
+// the world: no registry, no npm, and a `blossm` that writes what init and
 // deploy would. The sets it is held to are written here, apart from the
 // gate's own.
 const oracle = {
@@ -792,12 +792,32 @@ defaults:
   viewStore: postgres
 `;
 const registryLock = (entries) =>
-  entries
-    .map(
-      ({ name, resolved, integrity = "sha512-x" }) =>
-        `"${name}@*":\n  version "1.0.0"\n  resolved "${resolved ?? `https://registry.yarnpkg.com/${name}/-/${name.split("/")[1]}-1.0.0.tgz#a1`}"\n  integrity ${integrity}\n`,
-    )
-    .join("\n");
+  `${JSON.stringify(
+    {
+      name: "app",
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        "": { name: "app" },
+        ...Object.fromEntries(
+          entries.map(
+            ({ name, version = "1.0.0", resolved, integrity = "sha512-x" }) => [
+              `node_modules/${name}`,
+              {
+                version,
+                resolved:
+                  resolved ??
+                  `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
+                integrity,
+              },
+            ],
+          ),
+        ),
+      },
+    },
+    null,
+    2,
+  )}\n`;
 // Candidate mode's world: every @blossm package a build can need, each
 // published at 1.0.0 with sha512-x, except @blossm/redis, which is not
 // published and is in the release plan, and @blossm/connection-token, whose
@@ -832,7 +852,7 @@ const bundle = {
 const upward = (dir) =>
   existsSync(join(dir, "config.yaml")) ? dir : upward(dirname(dir));
 const standIns = (broken = {}) => ({
-  tools: () => "1.22.22",
+  tools: () => "11.21.3",
   packPublished: (box, version) => ({
     name: "@blossm/cli",
     version,
@@ -866,15 +886,19 @@ export const gateways = ${JSON.stringify(oracle.gateways)};
         locks: Object.fromEntries(
           [...kinds, "event-store", "view-store"].map((kind) => [
             kind,
-            "locks/all.yarn.lock",
+            "locks/all.package-lock.json",
           ]),
         ),
       }),
     );
-    write(installed, "src/build_release/locks/all.yarn.lock", "");
+    write(
+      installed,
+      "src/build_release/locks/all.package-lock.json",
+      registryLock([]),
+    );
     write(
       consumer,
-      "yarn.lock",
+      "package-lock.json",
       registryLock([
         broken.mode == "candidate"
           ? {
@@ -991,7 +1015,7 @@ export default {};
     }
     write(
       top,
-      "yarn.lock",
+      "package-lock.json",
       registryLock(
         packages.map((name) => ({
           name,
@@ -1004,7 +1028,7 @@ export default {};
     );
     write(
       top,
-      "http_dependency/yarn.lock",
+      "http_dependency/package-lock.json",
       registryLock([
         {
           name: "express",
@@ -1016,12 +1040,12 @@ export default {};
     write(
       top,
       "http_dependency/Dockerfile",
-      "FROM node\nRUN yarn install --production --frozen-lockfile --non-interactive\n",
+      "FROM node\nRUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund\n",
     );
     write(
       top,
       "build.yaml",
-      "steps:\n  - entrypoint: yarn\n    args: [install, --frozen-lockfile, --non-interactive]\n",
+      "steps:\n  - entrypoint: npm\n    args: [ci, --ignore-scripts, --no-audit, --no-fund]\n",
     );
     write(
       top,
@@ -1030,7 +1054,7 @@ export default {};
     );
     return done();
   },
-  yarn: (box, args, cwd) => {
+  npm: (box, args, cwd) => {
     // A bundled package outside the candidates, from its archive alone.
     if (basename(dirname(cwd)) == "bundled") {
       const { dependencies } = readJson(join(cwd, "package.json"));
@@ -1057,45 +1081,59 @@ export default {};
       );
       return;
     }
-    // The HTTP stand-in: Yarn checks each archive's integrity.
+    // The HTTP stand-in: npm checks each archive's integrity.
     if (basename(cwd) == "http_dependency") {
       broken.standIns?.push({
         args,
-        lock: readFileSync(join(cwd, "yarn.lock"), "utf8"),
+        lock: readFileSync(join(cwd, "package-lock.json"), "utf8"),
       });
-      if (readFileSync(join(cwd, "yarn.lock"), "utf8").includes("sha512-bad"))
-        throw new Error("yarn install failed: Integrity check failed");
+      if (
+        readFileSync(join(cwd, "package-lock.json"), "utf8").includes(
+          "sha512-bad",
+        )
+      )
+        throw new Error("npm ci failed: Integrity check failed");
       return;
     }
     const installed = readdirSync(join(cwd, "node_modules/@blossm")).map(
       (name) => `@blossm/${name}`,
     );
-    // Frozen: Yarn leaves the lock as it is, unless it is broken.
-    if (args.includes("--frozen-lockfile")) {
+    // Frozen: npm ci leaves the lock as it is, unless it is broken.
+    if (args[0] == "ci") {
       broken.installs?.push({
         args,
-        lock: readFileSync(join(cwd, "yarn.lock"), "utf8"),
+        lock: readFileSync(join(cwd, "package-lock.json"), "utf8"),
       });
-      if (broken.mutate)
+      if (broken.mutate) {
+        const data = readJson(join(cwd, "package-lock.json"));
+        data.packages["node_modules/extra"] = {
+          version: "1.0.0",
+          resolved: "https://registry.npmjs.org/extra/-/extra-1.0.0.tgz",
+          integrity: "sha512-x",
+        };
         writeFileSync(
-          join(cwd, "yarn.lock"),
-          `\n${registryLock([{ name: "extra" }])}`,
-          { flag: "a" },
+          join(cwd, "package-lock.json"),
+          `${JSON.stringify(data, null, 2)}\n`,
         );
+      }
       return;
     }
-    // Over the archives the manifest's resolutions name.
-    const { resolutions } = readJson(join(cwd, "package.json"));
-    broken.overlays?.push(resolutions);
+    // Over the archives the manifest's overrides name.
+    const { overrides } = readJson(join(cwd, "package.json"));
+    broken.overlays?.push(overrides);
     if (broken.touchCanonical)
-      write(join(box.top, "capture", basename(cwd)), "yarn.lock", "touched\n");
+      write(
+        join(box.top, "capture", basename(cwd)),
+        "package-lock.json",
+        "touched\n",
+      );
     write(
       cwd,
-      "yarn.lock",
+      "package-lock.json",
       registryLock(
         installed.map((name) => ({
           name,
-          resolved: resolutions[`**/${name}`],
+          resolved: overrides[name],
           integrity: archiveIntegrity(name),
         })),
       ),
@@ -1212,7 +1250,7 @@ const testing = (test) => (top) => {
   write(
     top,
     "build.yaml",
-    "steps:\n  - entrypoint: yarn\n    args: [test:unit]\n",
+    "steps:\n  - entrypoint: npm\n    args: [run, test:unit]\n",
   );
   write(top, "test/unit/route.js", test);
 };
@@ -1225,7 +1263,7 @@ test("the build's own unit-test step must pass, with the network denied", () => 
   ]) {
     const found = judged(testing(test));
     assert.equal(found.length, 1, found.join("\n"));
-    assert.match(found[0], /^fixture: yarn test:unit fail \(1\)/);
+    assert.match(found[0], /^fixture: npm run test:unit fail \(1\)/);
   }
 });
 
@@ -1319,7 +1357,7 @@ test("a lock entry must name the archive it resolved to", () => {
     name: "@blossm/redis",
     version: "1.0.0",
     resolved:
-      "https://registry.yarnpkg.com/@blossm/mongodb-database/-/mongodb-database-1.0.0.tgz#a1",
+      "https://registry.npmjs.org/@blossm/mongodb-database/-/mongodb-database-1.0.0.tgz",
   };
   assert.deepEqual(provenance("command", entry, { mode: "registry" }), [
     `command: @blossm/redis 1.0.0 is locked to ${entry.resolved}`,
@@ -1368,19 +1406,23 @@ test("the frozen lane takes published versions from the registry and only the re
   // Only @blossm/redis's resolved line points at its archive.
   for (const { args, lock } of installs) {
     assert.deepEqual(args, [
-      "install",
-      "--frozen-lockfile",
-      "--non-interactive",
+      "ci",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
     ]);
     const local = lock.split("\n").filter((line) => line.includes("file:"));
-    assert.equal(local.length, lock.includes('"@blossm/redis@*"') ? 1 : 0);
+    assert.equal(
+      local.length,
+      lock.includes('"node_modules/@blossm/redis"') ? 1 : 0,
+    );
     for (const line of local)
-      assert.equal(line, '  resolved "file:/bundle/@blossm/redis.tgz"');
+      assert.equal(line, '      "resolved": "file:/bundle/@blossm/redis.tgz",');
   }
   assert(installs.some(({ lock }) => lock.includes("redis.tgz")));
 });
 
-test("the frozen lane fails a lock Yarn changes, and every source it cannot account for", async () => {
+test("the frozen lane fails a lock npm changes, and every source it cannot account for", async () => {
   const { failures: found } = await candidateGate({ mutate: true });
   assert(
     found.some((line) => line.endsWith(": lock unchanged is false")),
@@ -1404,22 +1446,20 @@ test("the frozen lane fails a lock Yarn changes, and every source it cannot acco
 test("each locked @blossm entry is one source, or fails", async () => {
   const dir = mkdtempSync(join(tmpdir(), "classify-"));
   try {
-    const lockfile = join(dir, "yarn.lock");
-    const entry = (name, integrity) =>
-      registryLock([{ name: `@blossm/${name}`, integrity }]);
+    const lockfile = join(dir, "package-lock.json");
     writeFileSync(
       lockfile,
-      [
-        entry("same", "sha512-a"),
-        entry("retried", "sha512-a"),
-        entry("collides", "sha512-b"),
-        entry("differs", "sha512-b"),
-        entry("candidate", "sha512-c"),
-        entry("unplanned", "sha512-c"),
-        entry("repacked", "sha512-c"),
-        entry("missing", "sha512-c"),
-        registryLock([{ name: "express" }]),
-      ].join("\n"),
+      registryLock([
+        { name: "@blossm/same", integrity: "sha512-a" },
+        { name: "@blossm/retried", integrity: "sha512-a" },
+        { name: "@blossm/collides", integrity: "sha512-b" },
+        { name: "@blossm/differs", integrity: "sha512-b" },
+        { name: "@blossm/candidate", integrity: "sha512-c" },
+        { name: "@blossm/unplanned", integrity: "sha512-c" },
+        { name: "@blossm/repacked", integrity: "sha512-c" },
+        { name: "@blossm/missing", integrity: "sha512-c" },
+        { name: "express" },
+      ]),
     );
     const published = ["same", "retried", "collides", "differs"];
     const { found, sources } = await classify("build", lockfile, {
@@ -1457,7 +1497,7 @@ test("each locked @blossm entry is one source, or fails", async () => {
     assert(resolvedOnly(canonical, execution, 1));
     assert(!resolvedOnly(canonical, execution, 0));
     assert(!resolvedOnly(canonical, `${execution}x`, 1));
-    assert.match(execution, /resolved "file:\/archives\/candidate\.tgz"/);
+    assert.match(execution, /"resolved": "file:\/archives\/candidate\.tgz"/);
     // Read through another registry, every other entry is at its origin.
     const origin = "http://127.0.0.1:1";
     const moved = transport(lockfile, sources, origin);
@@ -1466,7 +1506,7 @@ test("each locked @blossm entry is one source, or fails", async () => {
     assert(!resolvedOnly(canonical, moved.text, 9));
     assert.match(
       moved.text,
-      /resolved "http:\/\/127\.0\.0\.1:1\/@blossm\/same\//,
+      /"resolved": "http:\/\/127\.0\.0\.1:1\/@blossm\/same\//,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1487,7 +1527,7 @@ test("the overlay installs every build over the workspace's archives and leaves 
     for (const { name, from } of build.locked)
       assert.equal(from, "archive", `${label} ${name}`);
   }
-  assert(overlays.every((given) => given["**/@blossm/redis"]));
+  assert(overlays.every((given) => given["@blossm/redis"]));
   // A lane that changed the generated build fails.
   const touched = await candidateGate({ touchCanonical: true });
   assert(
@@ -1513,11 +1553,11 @@ test("each build's HTTP stand-in is installed from its lock as its image does, i
   assert.deepEqual(
     [...new Set(standIns.map(({ args }) => args.join(" ")))].sort(),
     [
-      "install --production --frozen-lockfile --non-interactive",
-      "install --production --non-interactive",
+      "ci --omit=dev --ignore-scripts --no-audit --no-fund",
+      "install --omit=dev --ignore-scripts --no-audit --no-fund",
     ],
   );
-  // A lock Yarn cannot install from fails the gate.
+  // A lock npm cannot install from fails the gate.
   await assert.rejects(candidateGate({ badHttp: true }), /Integrity check/);
 });
 

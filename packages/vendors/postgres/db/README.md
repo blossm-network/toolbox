@@ -68,7 +68,7 @@ before cleanup. Streams inside an existing transaction share its retry policy.
 
 ## Tests
 
-`yarn test` uses stubbed clients and needs no database. The native Mocha suite
+`npm test` uses stubbed clients and needs no database. The native Mocha suite
 lives under `test/integration`, is excluded from the ordinary run, and requires
 a disposable PostgreSQL 14+ database. It creates one uniquely named schema,
 drops only that schema and ends its pools afterward. Do not point it at a
@@ -76,7 +76,7 @@ production database.
 
 ```sh
 TEST_POSTGRES_URL='postgresql://localhost/blossm_test' \
-  yarn lerna run test:integration --scope @blossm/postgres-database --stream
+  npx lerna run test:integration --scope @blossm/postgres-database --stream
 ```
 
 It covers a really committed transaction whose `COMMIT` acknowledgement is lost

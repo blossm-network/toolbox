@@ -2,6 +2,6 @@ import { nodeImage } from "../../../runtime.js";
 
 export default {
   name: nodeImage,
-  entrypoint: "yarn",
-  args: ["test:unit"],
+  entrypoint: "npm",
+  args: ["run", "test:unit"],
 };

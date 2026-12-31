@@ -2,6 +2,6 @@ import { nodeImage } from "../../../runtime.js";
 
 export default {
   name: nodeImage,
-  entrypoint: "yarn",
-  args: ["install", "--frozen-lockfile", "--non-interactive"],
+  entrypoint: "npm",
+  args: ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
 };

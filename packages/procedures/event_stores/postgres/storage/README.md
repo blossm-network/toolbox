@@ -88,7 +88,7 @@ outbox table without reconstructing notices for historical events.
 
 ## Tests
 
-`yarn test` uses a stubbed vendor and needs no database. The native Mocha suite
+`npm test` uses a stubbed vendor and needs no database. The native Mocha suite
 lives under `test/integration`, is excluded from the ordinary run, and requires
 a disposable UTF-8 PostgreSQL 14+ database whose role may create schemas. Every
 schema it creates carries one random marker; it drops only those schemas and
@@ -96,7 +96,7 @@ ends its pools afterward. Do not point it at a production database.
 
 ```sh
 TEST_POSTGRES_URL='postgresql://localhost/blossm_test' \
-  yarn lerna run test:integration --scope @blossm/postgres-event-store-storage --stream
+  npx lerna run test:integration --scope @blossm/postgres-event-store-storage --stream
 ```
 
 It imports only this package and the vendor, and covers:

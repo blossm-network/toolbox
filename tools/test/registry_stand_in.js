@@ -108,10 +108,26 @@ const bundleOf = (top, file, locked = {}) => {
   mkdirSync(locks);
   const resolved =
     locked.resolved ??
-    `https://registry.yarnpkg.com/${name}/-/stand-in-test-${version}.tgz#a1`;
+    `https://registry.npmjs.org/${name}/-/stand-in-test-${version}.tgz`;
   writeFileSync(
-    join(locks, "build.yarn.lock"),
-    `"${name}@${version}":\n  version "${version}"\n  resolved "${resolved}"\n  integrity ${locked.integrity ?? record.integrity}\n`,
+    join(locks, "build.package-lock.json"),
+    `${JSON.stringify(
+      {
+        name: "app",
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          "": { name: "app" },
+          [`node_modules/${name}`]: {
+            version,
+            resolved,
+            integrity: locked.integrity ?? record.integrity,
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
   );
   return { dir, locks, record, file: join(dir, record.file) };
 };
@@ -257,16 +273,13 @@ test("an upload npm still processes is waited for and proven, never sent twice",
   }
 });
 
-test("npm's registry, however it is spelled, is proven at the canonical one too", () => {
+test("npm's registry, however it is spelled, resolves to the canonical npm origin", () => {
   for (const spelling of [
     "https://registry.npmjs.org",
     "https://registry.npmjs.org/",
     "https://registry.npmjs.org:443/",
   ])
-    assert.deepEqual(proofOrigins(spelling), [
-      "https://registry.npmjs.org",
-      "https://registry.yarnpkg.com",
-    ]);
+    assert.deepEqual(proofOrigins(spelling), ["https://registry.npmjs.org"]);
   assert.deepEqual(proofOrigins("http://127.0.0.1:4873"), [
     "http://127.0.0.1:4873",
   ]);

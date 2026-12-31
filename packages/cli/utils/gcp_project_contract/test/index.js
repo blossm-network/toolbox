@@ -119,8 +119,8 @@ describe("The project contract", () => {
       ["gcloud dns record-sets describe"],
     );
     assert.deepEqual(
-      commands({ name: "node:24@sha256:abc", entrypoint: "yarn", args: [] }),
-      ["yarn"],
+      commands({ name: "node:26@sha256:abc", entrypoint: "npm", args: [] }),
+      ["npm"],
     );
   });
 });

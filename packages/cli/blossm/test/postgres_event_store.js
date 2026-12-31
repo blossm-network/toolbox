@@ -63,7 +63,7 @@ describe("PostgreSQL event-store deployment", function () {
       assert.equal(result.status, 0, result.stderr);
       return files(capture);
     });
-    assert.ok(first["yarn.lock"]);
+    assert.ok(first["package-lock.json"]);
     assert.deepEqual(second, first);
   });
 
@@ -89,12 +89,12 @@ describe("PostgreSQL event-store deployment", function () {
     // The build installs from the CLI release's lock for its kind and store,
     // and its HTTP stand-in from its own.
     assert.equal(
-      read("yarn.lock"),
-      releaseLock("locks/event-store.postgres.yarn.lock"),
+      read("package-lock.json"),
+      releaseLock("locks/event-store.postgres.package-lock.json"),
     );
     assert.equal(
-      read("http_dependency/yarn.lock"),
-      releaseLock("locks/http-dependency.yarn.lock"),
+      read("http_dependency/package-lock.json"),
+      releaseLock("locks/http-dependency.package-lock.json"),
     );
     for (const name of Object.keys({
       ...manifest.dependencies,

@@ -15,14 +15,13 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The README types the CLI as "$(yarn --silent bin blossm)": the path of the
+// The README types the CLI as "$(npm root)/.bin/blossm": the path of the
 // project's own bin, run in the folder it is typed in. With none installed
 // it fails, even where a global `blossm` is on PATH and in npm's global
 // prefix and the project has a script named `blossm`. `npx --no-install`
-// would run the global one, and `yarn blossm` runs the CLI from the
-// project's root rather than the folder it is typed in. The commands run
-// here are read from the README's own owner excerpts, so the README is what
-// this checks.
+// would run the global one, and `npm exec` can fall back or change cwd.
+// The commands run here are read from the README's own owner excerpts, so
+// the README is what this checks.
 const cli = fileURLToPath(
   new URL("../../packages/cli/blossm/bin/blossm", import.meta.url),
 );
@@ -76,7 +75,10 @@ test("the README's runner uses the project's own CLI in the folder it is typed i
     const missing = run(project, `${runner} init`);
     assert.notEqual(missing.status, 0);
     assert.doesNotMatch(missing.stdout, /global/);
-    assert.match(missing.stderr, /Couldn't find a binary named "blossm"/);
+    assert.match(
+      missing.stderr,
+      /node_modules\/\.bin\/blossm|No such file|not found/i,
+    );
 
     mkdirSync(join(project, "node_modules", ".bin"), { recursive: true });
     symlinkSync(cli, join(project, "node_modules", ".bin", "blossm"));

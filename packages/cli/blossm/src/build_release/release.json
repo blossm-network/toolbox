@@ -1,26 +1,26 @@
 {
   "schema": 1,
   "cliVersion": "0.0.2016",
-  "packageManager": "yarn@1.22.22",
+  "packageManager": "npm@11.21.3",
   "locks": {
-    "command": "locks/command.yarn.lock",
-    "command-gateway": "locks/command-gateway.yarn.lock",
+    "command": "locks/command.package-lock.json",
+    "command-gateway": "locks/command-gateway.package-lock.json",
     "event-store": {
-      "mongodb": "locks/event-store.mongodb.yarn.lock",
-      "postgres": "locks/event-store.postgres.yarn.lock"
+      "mongodb": "locks/event-store.mongodb.package-lock.json",
+      "postgres": "locks/event-store.postgres.package-lock.json"
     },
-    "fact": "locks/fact.yarn.lock",
-    "fact-gateway": "locks/fact-gateway.yarn.lock",
-    "job": "locks/job.yarn.lock",
-    "projection": "locks/projection.yarn.lock",
-    "view-composite": "locks/view-composite.yarn.lock",
-    "view-gateway": "locks/view-gateway.yarn.lock",
+    "fact": "locks/fact.package-lock.json",
+    "fact-gateway": "locks/fact-gateway.package-lock.json",
+    "job": "locks/job.package-lock.json",
+    "projection": "locks/projection.package-lock.json",
+    "view-composite": "locks/view-composite.package-lock.json",
+    "view-gateway": "locks/view-gateway.package-lock.json",
     "view-store": {
-      "mongodb": "locks/view-store.mongodb.yarn.lock",
-      "postgres": "locks/view-store.postgres.yarn.lock"
+      "mongodb": "locks/view-store.mongodb.package-lock.json",
+      "postgres": "locks/view-store.postgres.package-lock.json"
     }
   },
   "httpDependency": {
-    "lockfile": "locks/http-dependency.yarn.lock"
+    "lockfile": "locks/http-dependency.package-lock.json"
   }
 }

@@ -24,7 +24,7 @@ import viewComposite from "../src/write_build/view_composite.js";
 import viewGateway from "../src/write_build/view_gateway.js";
 import viewStore from "../src/write_build/view_store.js";
 
-// The generated shell runs for real, but its PATH holds only the `yarn` and
+// The generated shell runs for real, but its PATH holds only the `npm` and
 // `docker` doubles written below and the shells are named by absolute path.
 // Nothing here can reach gcloud, Docker, a registry or a real test suite.
 //
@@ -67,12 +67,12 @@ describe("Integration suite results in generated builds", function () {
     mkdirSync(workspace);
     prepare(workspace);
     writeFileSync(
-      path.join(bin, "yarn"),
+      path.join(bin, "npm"),
       `#!/bin/sh
-echo "yarn $*" >> "${calls}"
-case "$1" in
-  test:base-integration) exit ${base} ;;
-  test:integration) exit ${custom} ;;
+echo "npm $*" >> "${calls}"
+case "$1:$2" in
+  run:test:base-integration) exit ${base} ;;
+  run:test:integration) exit ${custom} ;;
 esac
 exit 64
 `,
@@ -116,8 +116,8 @@ exit 64
     dockerComposeLogs(suites),
   ];
   const everyCall = [
-    "yarn test:base-integration",
-    "yarn test:integration",
+    "npm run test:base-integration",
+    "npm run test:integration",
     "docker compose logs",
   ];
 
@@ -131,7 +131,7 @@ exit 64
     const result = build(dry({ runBaseIntegrationTests: true }), { base: 3 });
     assert.equal(result.status, 1);
     assert.deepEqual(result.calls, [
-      "yarn test:base-integration",
+      "npm run test:base-integration",
       "docker compose logs",
     ]);
     assert.match(result.stderr, /test:base-integration status: 3/);
@@ -141,7 +141,7 @@ exit 64
     const result = build(dry({ runIntegrationTests: true }), { custom: 2 });
     assert.equal(result.status, 1);
     assert.deepEqual(result.calls, [
-      "yarn test:integration",
+      "npm run test:integration",
       "docker compose logs",
     ]);
     assert.match(result.stderr, /test:integration status: 2/);
@@ -182,7 +182,7 @@ exit 64
       prepare: (workspace) => mkdirSync(path.join(workspace, baseStatus)),
     });
     assert.notEqual(result.status, 0);
-    assert.deepEqual(result.calls, ["yarn test:base-integration"]);
+    assert.deepEqual(result.calls, ["npm run test:base-integration"]);
   });
 
   it("fails closed when an expected result is absent, empty or unreadable", () => {
@@ -204,7 +204,7 @@ exit 64
       assert.equal(result.status, 1, name);
       assert.deepEqual(
         result.calls,
-        ["yarn test:base-integration", "docker compose logs"],
+        ["npm run test:base-integration", "docker compose logs"],
         name,
       );
       assert.match(
@@ -240,17 +240,17 @@ exit 64
     const deploy = { entrypoint: "docker", args: ["push"] };
     const strict = [baseIntegrationTests(), integrationTests(), deploy];
     for (const step of strict.slice(0, 2))
-      assert.equal(step.entrypoint, "yarn");
+      assert.equal(step.entrypoint, "npm");
 
     let result = build(strict, { base: 6 });
     assert.equal(result.status, 6);
-    assert.deepEqual(result.calls, ["yarn test:base-integration"]);
+    assert.deepEqual(result.calls, ["npm run test:base-integration"]);
 
     result = build(strict, { custom: 7 });
     assert.equal(result.status, 7);
     assert.deepEqual(result.calls, [
-      "yarn test:base-integration",
-      "yarn test:integration",
+      "npm run test:base-integration",
+      "npm run test:integration",
     ]);
 
     result = build(strict);

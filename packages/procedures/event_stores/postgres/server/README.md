@@ -226,7 +226,7 @@ outbox recovery.
 From the Toolbox root, run its package tests through the existing Lerna workflow:
 
 ```sh
-yarn lerna run test --scope '@blossm/postgres-*' --stream --concurrency 2
+npx lerna run test --scope '@blossm/postgres-*' --stream --concurrency 2
 ```
 
 The real database suite is separate and requires a disposable PostgreSQL database.
@@ -237,7 +237,7 @@ no cloud services. Do not point tests at a production database.
 
 ```sh
 TEST_POSTGRES_URL='postgresql://localhost/blossm_test' \
-  yarn lerna run test:integration --scope @blossm/postgres-event-store --stream
+  npx lerna run test:integration --scope @blossm/postgres-event-store --stream
 ```
 
 The suite exercises the actual generic POST, aggregate, query and block builder

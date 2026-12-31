@@ -23,7 +23,7 @@ const run = ({
     path.join(workingDir, "build.yaml"),
     yaml.stringify({
       steps: [
-        { name: "node", args: ["yarn"] },
+        { name: "node", args: ["npm"] },
         {
           name: "gcloud",
           args: [

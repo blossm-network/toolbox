@@ -1,6 +1,6 @@
 import { postgresBindings, postgresRun } from "./postgres_runtime.js";
 import addIamPolicyBinding from "./steps/add_iam_policy_binding.js";
-import yarnInstall from "./steps/yarn_install.js";
+import npmCi from "./steps/npm_ci.js";
 import buildImage from "./steps/build_image.js";
 import unitTests from "./steps/unit_tests.js";
 import baseUnitTests from "./steps/base_unit_tests.js";
@@ -57,7 +57,7 @@ export default ({
     service ? `.${service}` : ""
   }.${envUriSpecifier}${network}`;
   return [
-    yarnInstall,
+    npmCi,
     ...(runUnitTests ? [unitTests] : []),
     ...(runBaseUnitTests ? [baseUnitTests] : []),
     buildImage({

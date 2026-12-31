@@ -86,7 +86,7 @@ BLOSSM_TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=test' npm run tes
 Or run from the Toolbox root through Lerna:
 
 ```sh
-BLOSSM_TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=test' yarn lerna run test:integration --scope @blossm/mongodb-event-store --stream --concurrency 2
+BLOSSM_TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=test' npx lerna run test:integration --scope @blossm/mongodb-event-store --stream --concurrency 2
 ```
 
 Each suite creates and drops its own temporary database. Shared Mocha hooks

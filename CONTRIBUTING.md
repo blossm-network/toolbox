@@ -1,22 +1,22 @@
 # Tests and releases
 
-Use the supported Node runtime selected by `.nvmrc` and Yarn Classic 1.22.22.
-The root `packageManager` and committed `yarn.lock` record the workspace tool
-and dependency resolution. `yarn install --frozen-lockfile` installs and links
-workspace packages. `yarn bootstrap` is an alias for that installation; modern
+Use the supported Node runtime selected by `.nvmrc` and bundled npm 11.21.3.
+The root `packageManager` and committed `package-lock.json` record the workspace tool
+and dependency resolution. `npm ci` installs and links
+workspace packages. `npm run bootstrap` is an alias for that installation; modern
 Lerna delegates package installation and linking to the package manager.
 
 ## Verification
 
 ```sh
-yarn runtime:check
-yarn lint
-yarn test
+npm run runtime:check
+npm run lint
+npm test
 ```
 
-`yarn workspace:check` also verifies every internal range selects its local source;
+`npm run workspace:check` also verifies every internal range selects its local source;
 registry fallback cannot silently replace a reviewed workspace package.
-`yarn check-packages` runs runtime, workspace, lint and test checks. Tests include root tooling regressions and
+`npm run check-packages` runs runtime, workspace, lint and test checks. Tests include root tooling regressions and
 package scripts through Lerna, with two packages running concurrently. Test
 results are not cached. A successful placeholder script is not test coverage.
 Root tooling checks prove that Lerna propagates a package failure even when
@@ -34,7 +34,7 @@ another guide quotes by id: each opens with a whole line
 `<!-- owner-excerpt:start <id> -->` and closes with
 `<!-- owner-excerpt:end <id> -->`, outside fenced code, with no region inside
 another and each id once in the repository. A further check runs the CLI the way the README's
-own excerpts type it, `"$(yarn --silent bin blossm)"`: in the folder it is
+own excerpts type it, `"$(npm root)/.bin/blossm"`: in the folder it is
 typed in, at the project, the network and a folder inside it, and
 failing rather than running a global `blossm` or a package script when the
 project has none installed.
@@ -47,13 +47,13 @@ establish live database coverage.
 For a focused package run:
 
 ```sh
-yarn lerna run test --scope @blossm/mongodb-database --stream --concurrency 2
+npx lerna run test --scope @blossm/mongodb-database --stream --concurrency 2
 ```
 
 For a temporary exclusion while a package is explicitly deferred:
 
 ```sh
-yarn lerna run test --ignore @blossm/relayr --stream --concurrency 2
+npx lerna run test --ignore @blossm/relayr --stream --concurrency 2
 ```
 
 The default modern Lerna runner uses the workspace package manager. Its legacy
@@ -61,23 +61,23 @@ The default modern Lerna runner uses the workspace package manager. Its legacy
 the installed entrypoint is `node node_modules/lerna/dist/cli.js`. Keep Node's
 selected `bin` directory on PATH so package subprocesses use the same runtime.
 
-`yarn format` applies Prettier formatting. Lint is read-only; the pre-commit hook
+`npm run format` applies Prettier formatting. Lint is read-only; the pre-commit hook
 uses lint-staged for changed JavaScript and Prettier for JSON. CI can set
 `HUSKY=0` to skip installing local Git hooks. Do not bypass failed tests or
 replace a meaningful failure with an exit-zero placeholder.
 
 ## Dependency and runtime updates
 
-Update the owning manifest deliberately, run `yarn install` to resolve and
-review `yarn.lock`, then verify a frozen install and the affected tests. A
+Update the owning manifest deliberately, run `npm install` to resolve and
+review `package-lock.json`, then verify a frozen install (`npm ci`) and the affected tests. A
 patched direct dependency does not guarantee that nested older copies are gone;
 inspect the final graph. Test consumers outside workspace hoisting when imports
 or published package contracts change.
 
 Runtime images and Node versions have one owner at
 `packages/cli/utils/merge_cli_template/runtime.js`. After reviewing official image
-versions and digests, `yarn runtime:sync` updates the checked engine, Dockerfile,
-CI and `.nvmrc` copies; `yarn runtime:check` rejects drift.
+versions and digests, `npm run runtime:sync` updates the checked engine, Dockerfile,
+CI and `.nvmrc` copies; `npm run runtime:check` rejects drift.
 
 ## Generated-build release
 
@@ -93,12 +93,12 @@ each of the 12 kinds and stores starts from, and the HTTP stand-in's lock for
 After changing a base manifest, the stand-in's manifest or a workspace
 version, run `node tools/generated_build_release.js --write`. It sets each
 base manifest's `@blossm` versions to the workspace's, then resolves every lock
-with Yarn 1.22.22 against `registry.yarnpkg.com` in a home of its own, with
+with npm 11.21.3 against `registry.npmjs.org` in a home of its own, with
 install scripts off. Review the lock changes like any dependency update. Run
 without `--write`, it reads the committed release offline and fails on a
 version that is not exact, an `@blossm` version that is not the workspace's, a
 lock missing a direct package, an entry not from the registry or without
-integrity, or a `release.json` that does not match. `yarn test:tooling` runs
+integrity, or a `release.json` that does not match. `npm run test:tooling` runs
 that check. `--write` resolves every lock twice, each from nothing, and
 writes them only if both are the same.
 
@@ -117,7 +117,7 @@ commits:
    through a local registry stand-in (`tools/registry_stand_in.js`) that
    serves the bundle's archives and passes everything else through to the
    npm registry. Each lock is committed with the canonical
-   `registry.yarnpkg.com` URL and the bundle archive's integrity: what the
+   `registry.npmjs.org` URL and the bundle archive's integrity: what the
    registry serves once those archives are published.
 4. `release.json` takes the CLI's new version, and what was written is
    staged for the version commit.
@@ -137,13 +137,13 @@ bundle: it reads the registry alone.
 
 ## Archive-consumer gate
 
-`yarn check-packages` tests the workspace, where every `@blossm` package is
+`npm run check-packages` tests the workspace, where every `@blossm` package is
 a link to its source. The archive gate tests what an operator and a build
 get from the archives instead:
 
 ```sh
-yarn check:archives:candidate
-yarn check:archives:registry
+npm run check:archives:candidate
+npm run check:archives:registry
 ```
 
 Candidate mode packs the closure a release would publish with `npm pack`:
@@ -156,7 +156,7 @@ each in its own copy, and the generated build itself must stay byte for byte
 as it was:
 
 - **Frozen.** The build's own step, which must be exactly
-  `yarn install --frozen-lockfile --non-interactive`, on its untouched
+  `npm ci --ignore-scripts --no-audit --no-fund`, on its untouched
   manifest. Every `@blossm` entry of its lock, and of the HTTP stand-in's,
   is one source. A version the registry publishes must be locked with the
   integrity the registry publishes, and installs from the registry. A
@@ -171,17 +171,17 @@ as it was:
   it and the manifest unchanged, and the lock must keep every entry of the
   CLI release's lock. The report gives, per build, `lock` with these facts
   and the count of entries from archives and from the registry.
-- **Overlay.** The copy's manifest gets Yarn `resolutions` naming this
-  run's archive of every workspace package, and Yarn runs without
-  `--frozen-lockfile`, so the copy's lock may change. Every `@blossm` entry
+- **Overlay.** The copy's manifest gets npm `overrides` naming this
+  run's archive of every workspace package, and npm runs `install` instead of
+  `ci`, so the copy's lock may change. Every `@blossm` entry
   must then come from this run's archives. This proves the workspace's
   unversioned changes install and run together, not the committed locks;
   the report keeps it apart under `overlay`.
 
 Both lanes go through every check below. Registry mode
-installs the published `@blossm/cli` through Yarn's registry path, by
+installs the published `@blossm/cli` through npm's registry path, by
 default the version `packages/cli/blossm/package.json` names
-(`--version <v>` for another), compares the archive npm fetches and the Yarn lock with
+(`--version <v>` for another), compares the archive npm fetches and the npm lock with
 the registry's integrity, and installs each build in the frozen lane alone,
 with no bundle: every `@blossm` entry of the untouched committed locks must
 be published with the integrity it is locked with. It fails if any `@blossm` lock entry, the consumer's or a
@@ -193,8 +193,8 @@ canonical one: the installed copies of the locks point their canonical URLs
 at it, and nothing else changes.
 
 Both install the CLI into a consumer outside the workspace, in a fresh
-temporary directory with an empty home, their own npm and Yarn caches, and
-an environment holding no credential. PATH holds only Node, Yarn Classic at
+temporary directory with an empty home, their own npm cache, and
+an environment holding no credential. PATH holds only Node, npm at
 the root `packageManager` version and a recording `gcloud` that answers from
 the CLI's project stand-in and copies a submitted build instead of sending
 it. Nothing reaches a cloud provider. Each mode then:
@@ -208,7 +208,7 @@ it. Nothing reaches a cloud provider. Each mode then:
   scaffold, every procedure the core's and the satellite's `blossm init`
   writes, and both stores again on MongoDB; each store build must reach
   exactly its backend's packages;
-- installs each build with its lane's Yarn step, in a directory with no
+- installs each build with its lane's npm step, in a directory with no
   `node_modules` above it, and resolves every import of what the build runs;
 - reads each module with a JavaScript parser, so a comment is never an
   import; a module that does not parse fails, as does any `require()` or
@@ -257,10 +257,10 @@ release order under [Versions and publishing](#versions-and-publishing).
 Release commands remain explicit:
 
 ```sh
-yarn patch
-yarn minor
-yarn major
-yarn release:publish
+npm run patch
+npm run minor
+npm run major
+npm run release:publish
 ```
 
 Lerna versions packages independently and permits versioning on `master`.
@@ -270,7 +270,7 @@ are not verification commands.
 
 Release order:
 
-1. `yarn patch` (or `minor`, `major`) runs `lerna version`. After Lerna
+1. `npm run patch` (or `minor`, `major`) runs `lerna version`. After Lerna
    rewrites the versions, and before it commits and tags, the root
    `version` script packs the release bundle into `.release-bundle/`,
    writes the release locks through it (see
@@ -278,15 +278,15 @@ Release order:
    candidate gate on that bundle. Lerna commits the versions, the locks
    and the changelog together. Keep `.release-bundle/` until the release
    is published: it holds the only bytes the locks name.
-2. `yarn release:publish` runs `node tools/publish_bundle.js`, which
+2. `npm run release:publish` runs `node tools/publish_bundle.js`, which
    uploads exactly the bundle's archives with `npm publish <archive.tgz>`;
    nothing is packed again. Before each upload it proves the archive's own
    manifest names the recorded package and version, its SRI is the
    recorded one, and every entry for that version in the committed release
    locks has that SRI and the canonical registry URL. It uploads every
    archive first, then waits until an install finds each version: the
-   packument npm and Yarn resolve from lists it and its tarball downloads,
-   on npm's registry and on `registry.yarnpkg.com`. It reads every 10
+   packument npm resolves from lists it and its tarball downloads,
+   on npm's registry. It reads every 10
    seconds for up to 20 minutes per version, since npm can take minutes
    to show one. The `dist.integrity` it finds and a downloaded tarball's
    SRI must be the recorded one. If npm answers an upload with `E409`
@@ -294,13 +294,13 @@ Release order:
    of that version is still being processed: the publisher waits for it
    and proves it the same way, and never uploads it again. Any other
    upload failure stops the run.
-3. Registry mode (`yarn check:archives:registry`) then runs on the
+3. Registry mode (`npm run check:archives:registry`) then runs on the
    untouched committed locks; `release:publish` chains it once every
    version installs. A release is not usable, and no procedure is built
    from it, until registry mode passes. A metadata lookup alone is not
    enough.
 4. If an upload, its proof or registry mode is interrupted, or a version
-   takes longer than the wait to show, run `yarn release:publish` again.
+   takes longer than the wait to show, run `npm run release:publish` again.
    A version the registry already has, or is still processing, is not
    uploaded again; it passes only once its integrity and downloaded
    tarball are proven to be the bundle's, and a version published with
@@ -318,12 +318,12 @@ command arguments, documentation or captured logs. If modern npm needs browser
 approval, complete that existing authorization flow rather than disabling 2FA.
 
 The owner publishes from the release commit's clean checkout, with the
-`.release-bundle/` its `yarn patch` (or `minor`, `major`) wrote, using
+`.release-bundle/` its `npm run patch` (or `minor`, `major`) wrote, using
 security-key browser authentication and an explicit scope:
 
 ```sh
 npm login --scope=@blossm --auth-type=web --registry=https://registry.npmjs.org/
-npm_config_scope=@blossm yarn release:publish
+npm_config_scope=@blossm npm run release:publish
 ```
 
 Run `release:publish` in an interactive terminal. npm asks for web 2FA
@@ -331,7 +331,7 @@ approval of each upload and, without a terminal, fails at once with
 `EOTP`. Open the link npm prints and approve; the approval page's option
 to skip approval for 5 minutes covers the following uploads, which the
 publisher makes one after another before it waits for any. Authentication
-retries do not require another version bump: rerun `yarn release:publish`.
+retries do not require another version bump: rerun `npm run release:publish`.
 
 After publication, check the `latest` tag of each published package;
 `release:publish` has proven each version's integrity and registry mode its

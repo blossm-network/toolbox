@@ -8,13 +8,12 @@ const { red } = chalk;
 
 // Every run installs afresh, into the build alone, from its lock alone.
 // Modules copied in with the source may not be what blossm.yaml, the
-// manifest or the lock now name, and Yarn's integrity file can make an
-// install over them do nothing.
+// manifest or the lock now name.
 const installDependencies = async (workingDir) => {
   fs.removeSync(path.resolve(workingDir, "node_modules"));
   deps.execFileSync(
-    "yarn",
-    ["install", "--frozen-lockfile", "--non-interactive"],
+    "npm",
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
     {
       stdio: [process.stdin, process.stdout, process.stderr],
       cwd: workingDir,
@@ -38,14 +37,14 @@ export default async ({ workingDir }) => {
   }
 
   if (fs.existsSync(path.resolve(workingDir, "base_test/unit"))) {
-    deps.execFileSync("yarn", ["test:base-unit"], {
+    deps.execFileSync("npm", ["run", "test:base-unit"], {
       stdio: [process.stdin, process.stdout, process.stderr],
       cwd: workingDir,
     });
   }
 
   if (fs.existsSync(path.resolve(workingDir, "test/unit"))) {
-    deps.execFileSync("yarn", ["test:unit"], {
+    deps.execFileSync("npm", ["run", "test:unit"], {
       stdio: [process.stdin, process.stdout, process.stderr],
       cwd: workingDir,
     });
