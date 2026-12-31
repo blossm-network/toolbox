@@ -12,14 +12,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "24.22.1"
-          cache: yarn
+          node-version: "26.15.1"
+          cache: npm
       - name: Install dependencies
         env:
           HUSKY: "0"
-        run: yarn install --frozen-lockfile
+        run: npm ci
       - name: Run runtime, workspace, lint, tooling, and package suites
-        run: yarn check-packages < /dev/null
+        run: npm run check-packages < /dev/null
 
   postgres-integration:
     runs-on: ubuntu-latest
@@ -41,17 +41,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "24.22.1"
-          cache: yarn
+          node-version: "26.15.1"
+          cache: npm
       - name: Install dependencies
         env:
           HUSKY: "0"
-        run: yarn install --frozen-lockfile
+        run: npm ci
       - name: Run PostgreSQL integration suites
         env:
           TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/blossm_test
         run: >-
-          yarn lerna run test:integration
+          ./node_modules/.bin/lerna run test:integration
           --scope @blossm/postgres-database
           --scope @blossm/postgres-event-store-storage
           --scope @blossm/postgres-event-store-save-events

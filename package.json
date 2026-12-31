@@ -17,19 +17,19 @@
   },
   "homepage": "https://github.com/blossm-network/toolbox#readme",
   "engines": {
-    "node": ">= 24.22.1"
+    "node": ">= 26.15.1"
   },
   "scripts": {
-    "preversion": "yarn test",
+    "preversion": "npm test",
     "version": "node tools/generated_build_release.js --release && node tools/check_archive_consumer.js candidate --bundle .release-bundle && auto-changelog && git add CHANGELOG.md",
     "postversion": "git push",
-    "bootstrap": "yarn install --frozen-lockfile",
-    "test": "yarn test:tooling && lerna run test --concurrency 2",
+    "bootstrap": "npm ci",
+    "test": "npm run test:tooling && lerna run test --concurrency 2",
     "patch": "lerna version patch",
     "minor": "lerna version minor",
     "major": "lerna version major",
-    "check-packages": "yarn runtime:check && yarn workspace:check && yarn lint && yarn test",
-    "release:publish": "node tools/publish_bundle.js && yarn check:archives:registry",
+    "check-packages": "npm run runtime:check && npm run workspace:check && npm run lint && npm test",
+    "release:publish": "node tools/publish_bundle.js && npm run check:archives:registry",
     "format": "prettier --write .",
     "runtime:check": "node tools/runtime.js",
     "runtime:sync": "node tools/runtime.js --write",
@@ -68,5 +68,5 @@
       "prettier --write"
     ]
   },
-  "packageManager": "yarn@1.22.22"
+  "packageManager": "npm@11.21.3"
 }

@@ -1,15 +1,15 @@
 steps:
   - name: $_NODE_IMAGE
-    entrypoint: yarn
-    args: ["install", "--frozen-lockfile"]
+    entrypoint: npm
+    args: ["ci"]
     env: ["HUSKY=0"]
   - name: $_NODE_IMAGE
-    entrypoint: yarn
-    args: ["check-packages"]
+    entrypoint: npm
+    args: ["run", "check-packages"]
   - name: $_NODE_IMAGE
     id: archive-consumer
-    entrypoint: yarn
-    args: ["check:archives:candidate"]
+    entrypoint: npm
+    args: ["run", "check:archives:candidate"]
 
 substitutions:
-  _NODE_IMAGE: node:24.22.1@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea
+  _NODE_IMAGE: node:26.15.1@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21

@@ -5,7 +5,7 @@
   "type": "module",
   "author": "blossm.network",
   "engines": {
-    "node": ">= 24.22.1"
+    "node": ">= 26.15.1"
   },
   "publishConfig": {
     "access": "public"

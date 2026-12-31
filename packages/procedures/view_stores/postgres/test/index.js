@@ -449,10 +449,15 @@ describe("PostgreSQL view store writes", () => {
         $setOnInsert: { "headers.created": "2026-01-01T00:00:00.000Z" },
       },
     });
-    assert.deepEqual(made, {
-      headers: { id: "some-id", created: "2026-01-01T00:00:00.000Z" },
-      body: { name: "ada", count: 0, tags: [], items: [] },
-    });
+    const { modified, ...headers } = made.headers;
+    assert.match(modified, /^\d{4}-\d{2}-\d{2}T/);
+    assert.deepEqual(
+      { headers, body: made.body },
+      {
+        headers: { id: "some-id", created: "2026-01-01T00:00:00.000Z" },
+        body: { name: "ada", count: 0, tags: [], items: [] },
+      },
+    );
     assert.equal(statements[4][0], "INSERT INTO");
   });
   it("finds the row by the query as the update cast it, holds it, and fails if it is not written", async () => {

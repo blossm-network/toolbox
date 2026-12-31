@@ -17,7 +17,7 @@ const update = (file, expected) => {
   if (current === expected) return;
   if (!write)
     throw new Error(
-      `${file} differs from the runtime owner. Run yarn runtime:sync.`
+      `${file} differs from the runtime owner. Run npm run runtime:sync.`
     );
   writeFileSync(root + file, expected);
 };
