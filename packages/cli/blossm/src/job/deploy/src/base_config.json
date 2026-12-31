@@ -1,10 +1,10 @@
 {
   "dependencies": {
-    "@blossm/job": "0.0.74"
+    "@blossm/job": "0.0.75"
   },
   "devDependencies": {
-    "@blossm/datetime": "0.0.19",
-    "@blossm/request": "0.0.71",
+    "@blossm/datetime": "0.0.20",
+    "@blossm/request": "0.0.72",
     "chai": "5.3.3",
     "chai-datetime": "1.8.1",
     "localenv": "0.2.2",

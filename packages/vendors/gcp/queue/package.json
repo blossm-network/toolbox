@@ -1,6 +1,6 @@
 {
   "name": "@blossm/gcp-queue",
-  "version": "0.0.41",
+  "version": "0.0.42",
   "description": "Queues and task.",
   "main": "index.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/task-queue": "^0.0.2",
+    "@blossm/task-queue": "^0.0.3",
     "@google-cloud/tasks": "^7.3.1"
   },
   "devDependencies": {

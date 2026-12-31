@@ -1,6 +1,6 @@
 {
   "name": "@blossm/hash",
-  "version": "0.0.14",
+  "version": "0.0.15",
   "description": "Keccak-256 hash of canonical JSON values.",
   "main": "index.js",
   "type": "module",
@@ -12,7 +12,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/cononical-string": "^0.0.10",
+    "@blossm/cononical-string": "^0.0.11",
     "keccak": "^3.0.4"
   },
   "scripts": {

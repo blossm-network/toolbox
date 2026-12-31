@@ -1,6 +1,6 @@
 {
   "name": "@blossm/authenticate",
-  "version": "0.0.104",
+  "version": "0.0.105",
   "description": "Authenticate requests.",
   "main": "index.js",
   "type": "module",
@@ -12,9 +12,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/datetime": "^0.0.19",
-    "@blossm/errors": "^0.0.41",
-    "@blossm/jwt": "^0.0.78"
+    "@blossm/datetime": "^0.0.20",
+    "@blossm/errors": "^0.0.42",
+    "@blossm/jwt": "^0.0.79"
   },
   "scripts": {
     "test": "mocha --recursive"

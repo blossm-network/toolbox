@@ -1,6 +1,6 @@
 {
   "name": "@blossm/validation",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "description": "Value validation for common types.",
   "main": "index.js",
   "type": "module",

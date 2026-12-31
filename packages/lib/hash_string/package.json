@@ -1,6 +1,6 @@
 {
   "name": "@blossm/hash-string",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Hashes a string.",
   "main": "index.js",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@blossm/enqueue-operation",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "description": "Enqueues an operation.",
   "main": "index.js",
   "type": "module",

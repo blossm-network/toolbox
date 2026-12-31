@@ -1,6 +1,6 @@
 {
   "name": "@blossm/errors",
-  "version": "0.0.41",
+  "version": "0.0.42",
   "description": "A library of errors that can be thrown by the network.",
   "main": "index.js",
   "type": "module",

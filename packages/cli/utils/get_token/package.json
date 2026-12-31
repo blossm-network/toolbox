@@ -1,6 +1,6 @@
 {
   "name": "@blossm/get-token",
-  "version": "0.0.422",
+  "version": "0.0.423",
   "description": "Gets a token for a development environment.",
   "main": "index.js",
   "type": "module",
@@ -15,11 +15,11 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/command-rpc": "^0.0.315",
-    "@blossm/create-event": "^0.0.58",
-    "@blossm/crypt": "^0.0.12",
-    "@blossm/event-store-rpc": "^0.0.318",
-    "@blossm/uuid": "^0.0.11"
+    "@blossm/command-rpc": "^0.0.316",
+    "@blossm/create-event": "^0.0.59",
+    "@blossm/crypt": "^0.0.13",
+    "@blossm/event-store-rpc": "^0.0.319",
+    "@blossm/uuid": "^0.0.12"
   },
   "devDependencies": {
     "mocha": "^12.0.3"

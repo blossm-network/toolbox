@@ -1,6 +1,6 @@
 {
   "name": "@blossm/erc2771",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Local ERC-2771 request signing for Juicebox V6 forwarders",
   "main": "index.js",
   "type": "module",
@@ -15,10 +15,10 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/contract-abis-trusted-forwarder": "^0.0.2",
-    "@blossm/contract-addresses-trusted-forwarder": "^0.0.2",
-    "@blossm/errors": "^0.0.41",
-    "@blossm/providers": "^0.0.2",
+    "@blossm/contract-abis-trusted-forwarder": "^0.0.3",
+    "@blossm/contract-addresses-trusted-forwarder": "^0.0.3",
+    "@blossm/errors": "^0.0.42",
+    "@blossm/providers": "^0.0.3",
     "viem": "^2.38.0"
   },
   "devDependencies": {

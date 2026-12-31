@@ -1,7 +1,7 @@
 {
   "name": "@blossm/mongodb-event-store-reserve-root-counts",
   "description": "A mongodb event store server function that allocated event numbers.",
-  "version": "0.0.120",
+  "version": "0.0.121",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,8 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/datetime": "^0.0.19",
-    "@blossm/mongodb-database": "^0.0.136"
+    "@blossm/datetime": "^0.0.20",
+    "@blossm/mongodb-database": "^0.0.137"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

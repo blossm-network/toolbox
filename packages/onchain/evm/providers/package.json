@@ -1,6 +1,6 @@
 {
   "name": "@blossm/providers",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Read-only viem public clients from explicit HTTP RPC URLs",
   "main": "index.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/errors": "^0.0.41",
+    "@blossm/errors": "^0.0.42",
     "viem": "^2.38.0"
   },
   "devDependencies": {

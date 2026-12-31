@@ -1,6 +1,6 @@
 {
   "name": "@blossm/jwt",
-  "version": "0.0.78",
+  "version": "0.0.79",
   "description": "JWT token creating and validating.",
   "main": "index.js",
   "type": "module",
@@ -12,9 +12,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/datetime": "^0.0.19",
-    "@blossm/errors": "^0.0.41",
-    "@blossm/uuid": "^0.0.11",
+    "@blossm/datetime": "^0.0.20",
+    "@blossm/errors": "^0.0.42",
+    "@blossm/uuid": "^0.0.12",
     "base64url": "^3.0.1",
     "jwt-decode": "^4.0.0"
   },

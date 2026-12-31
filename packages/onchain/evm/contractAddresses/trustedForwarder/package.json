@@ -1,6 +1,6 @@
 {
   "name": "@blossm/contract-addresses-trusted-forwarder",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Pinned Juicebox V6 ERC2771Forwarder deployment addresses",
   "main": "index.js",
   "type": "module",
@@ -15,7 +15,7 @@
     "test": "mocha --recursive"
   },
   "dependencies": {
-    "@blossm/errors": "^0.0.41"
+    "@blossm/errors": "^0.0.42"
   },
   "devDependencies": {
     "chai": "^6.3.0",

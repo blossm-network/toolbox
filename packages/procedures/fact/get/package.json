@@ -1,7 +1,7 @@
 {
   "name": "@blossm/fact-get",
   "description": "A fact server GET handler.",
-  "version": "0.0.39",
+  "version": "0.0.40",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
@@ -15,8 +15,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@blossm/errors": "^0.0.41",
-    "@blossm/forwarded-token": "^0.0.3"
+    "@blossm/errors": "^0.0.42",
+    "@blossm/forwarded-token": "^0.0.4"
   },
   "devDependencies": {
     "chai-datetime": "^1.8.1",

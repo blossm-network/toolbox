@@ -1,6 +1,6 @@
 {
   "name": "@blossm/duration-consts",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "Constants that describe durations.",
   "main": "index.js",
   "type": "module",

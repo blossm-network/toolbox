@@ -1,6 +1,6 @@
 {
   "name": "@blossm/contract-abis-trusted-forwarder",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Pinned OpenZeppelin ERC2771Forwarder ABI for onchain operations",
   "main": "index.js",
   "type": "module",
