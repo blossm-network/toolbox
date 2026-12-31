@@ -1,4 +1,4 @@
-FROM node:24.22.1-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+FROM node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 WORKDIR /usr/src/app
 COPY package.json yarn.lock ./
 RUN yarn install --production --frozen-lockfile --non-interactive
