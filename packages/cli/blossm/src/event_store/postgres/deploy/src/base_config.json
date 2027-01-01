@@ -5,7 +5,7 @@
     "@blossm/gcp-pubsub": "0.0.29",
     "@blossm/gcp-queue": "0.0.42",
     "@blossm/gcp-token": "0.0.92",
-    "@blossm/postgres-event-store": "0.0.17"
+    "@blossm/postgres-event-store": "0.0.18"
   },
   "devDependencies": {
     "@blossm/cononical-string": "0.0.11",

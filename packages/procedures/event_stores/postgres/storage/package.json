@@ -1,7 +1,7 @@
 {
   "name": "@blossm/postgres-event-store-storage",
   "description": "PostgreSQL event store tables and document persistence.",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "main": "index.js",
   "type": "module",
   "author": "blossm.network",
