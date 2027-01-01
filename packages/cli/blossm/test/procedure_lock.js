@@ -42,6 +42,11 @@ const adds = `(start, manifest) => {
     data.packages[""].dependencies = { ...(data.packages[""].dependencies || {}), "left-pad": "1.3.0" };
     data.packages["node_modules/left-pad"] = ${JSON.stringify(leftPadEntry)};
   } else {
+    if (
+      !data.packages["node_modules/left-pad"] &&
+      !data.packages[""].dependencies?.["left-pad"]
+    )
+      return start;
     if (data.packages[""].dependencies) delete data.packages[""].dependencies["left-pad"];
     delete data.packages["node_modules/left-pad"];
   }
