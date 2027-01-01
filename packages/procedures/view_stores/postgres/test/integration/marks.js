@@ -147,4 +147,53 @@ describe("PostgreSQL view store marked mutations, on PostgreSQL", () => {
     assert.equal(await generation({ store: other }), 1);
     assert.equal(await generation({ store: other }), 2);
   });
+
+  it("upgrades a legacy JSONB view_marks table in place without losing watermarks", async () => {
+    const legacyNs = `${run}_legacy`;
+    await sql({ database, text: `CREATE SCHEMA "${legacyNs}"` });
+    await sql({
+      database,
+      text: `CREATE TABLE "${legacyNs}"."view_marks" (
+        id text PRIMARY KEY,
+        marks jsonb NOT NULL
+      )`,
+    });
+    await sql({
+      database,
+      text: `INSERT INTO "${legacyNs}"."view_marks" (id, marks) VALUES ($1, $2::jsonb)`,
+      values: ["row-1", JSON.stringify({ "root-a": [5, 0], "root-b": [2, 1] })],
+    });
+    const upgraded = await createStore({
+      database,
+      namespace: legacyNs,
+      schema: { title: String },
+    });
+    // Watermarks migrated into normalized rows.
+    const { rows } = await sql({
+      database,
+      text: `SELECT view_id, root_key, number::integer, generation::integer
+        FROM ${upgraded.marks} ORDER BY view_id, root_key`,
+    });
+    assert.deepEqual(rows, [
+      { view_id: "row-1", root_key: "root-a", number: 5, generation: 0 },
+      { view_id: "row-1", root_key: "root-b", number: 2, generation: 1 },
+    ]);
+    // Older write is rejected by the migrated watermark; newer write succeeds.
+    assert.equal(
+      await write({
+        store: upgraded,
+        query: { "headers.id": "row-1" },
+        data: { "headers.id": "row-1", "body.title": "stale" },
+        mark: { key: "root-a", number: 4, generation: 0 },
+      }),
+      null,
+    );
+    const fresh = await write({
+      store: upgraded,
+      query: { "headers.id": "row-1" },
+      data: { "headers.id": "row-1", "body.title": "fresh" },
+      mark: { key: "root-a", number: 6, generation: 0 },
+    });
+    assert.equal(fresh.body.title, "fresh");
+  });
 });

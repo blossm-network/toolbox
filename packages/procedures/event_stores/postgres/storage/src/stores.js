@@ -36,10 +36,21 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
         doc jsonb NOT NULL,
         UNIQUE (root, number)
       )`);
-      await query(
-        `ALTER TABLE ${events.table}
-          ADD COLUMN IF NOT EXISTS committed timestamptz NOT NULL DEFAULT NOW()`,
+      const { rows: existingEventCols } = await query(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'events'`,
+        [namespace],
       );
+      if (
+        existingEventCols.length &&
+        !existingEventCols.some((row) => row.column_name === "committed")
+      ) {
+        await query(
+          `ALTER TABLE ${events.table}
+            ADD COLUMN IF NOT EXISTS committed timestamptz NOT NULL DEFAULT NOW()`,
+        );
+        await query(`UPDATE ${events.table} SET committed = created`);
+      }
       await query(`CREATE TABLE IF NOT EXISTS ${snapshots.table} (
         hash text PRIMARY KEY,
         nonce text NOT NULL UNIQUE,
@@ -54,6 +65,33 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
         events bytea NOT NULL,
         UNIQUE (root, kind, number)
       )`);
+      const { rows: existingSnapshotCols } = await query(
+        `SELECT column_name FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'snapshots'`,
+        [namespace],
+      );
+      if (
+        existingSnapshotCols.length &&
+        !existingSnapshotCols.some((row) => row.column_name === "schema_version")
+      ) {
+        await query(
+          `ALTER TABLE ${snapshots.table}
+            ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'block' CHECK (kind IN ('block', 'operational')),
+            ADD COLUMN IF NOT EXISTS last_event_number bigint NOT NULL DEFAULT 0 CHECK (last_event_number BETWEEN 0 AND 9007199254740991),
+            ADD COLUMN IF NOT EXISTS schema_version integer NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
+            ADD COLUMN IF NOT EXISTS committed timestamptz NOT NULL DEFAULT NOW()`,
+        );
+        await query(
+          `UPDATE ${snapshots.table}
+            SET last_event_number = COALESCE((doc->'headers'->>'lastEventNumber')::bigint, number),
+                committed = COALESCE((doc->'headers'->>'committed')::timestamptz, created)`,
+        );
+        await query(
+          `ALTER TABLE ${snapshots.table}
+            DROP CONSTRAINT IF EXISTS snapshots_root_number_key,
+            ADD CONSTRAINT snapshots_root_kind_number_key UNIQUE (root, kind, number)`,
+        );
+      }
       await query(`CREATE TABLE IF NOT EXISTS ${counts.table} (
         root text PRIMARY KEY,
         value bigint NOT NULL CHECK (value BETWEEN 0 AND 9007199254740991),
