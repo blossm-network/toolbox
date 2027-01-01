@@ -101,6 +101,14 @@ describe("Event store integration tests", () => {
     const parsedBody1 = JSON.parse(response1.body);
     expectState(parsedBody1.state, example0);
 
+    // Server-authoritative committed timestamps are assigned during response0
+    // above; take a cutoff strictly between event 0 and subsequent writes so
+    // stream-aggregates?timestamp returns root at event 0 while excluding
+    // response2, root2, and backdated root3.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const afterFirstEvent = dateString();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
     const response2 = await request.post(url, {
       body: {
         eventData: [
@@ -212,13 +220,13 @@ describe("Event store integration tests", () => {
         if (parsedData.headers.root == root) {
           expect(parsedData.headers.lastEventNumber).to.equal(0);
         } else {
-          // root3 was committed after `now`, even though client backdated headers.created.
+          // root3 was committed after `afterFirstEvent`, even though client backdated headers.created.
           expect(1).to.equal(2);
         }
       },
       {
         query: {
-          timestamp: now,
+          timestamp: afterFirstEvent,
         },
       },
     );
@@ -543,6 +551,13 @@ describe("Event store integration tests", () => {
     expect(response1.statusCode).to.equal(204);
   });
 
+  const isAnyObject = (schema) =>
+    String(schema) == "Object" ||
+    (typeof schema == "object" &&
+      schema !== null &&
+      !(schema instanceof Array) &&
+      String(schema.type) == "Object");
+
   const findBadValue = (schema, property) => {
     return schema[property] == "String" ||
       (typeof schema[property] == "object" &&
@@ -564,6 +579,7 @@ describe("Event store integration tests", () => {
   const badObjectValue = async (key, schema) => {
     const seed = seedFor(key);
     for (const property in schema) {
+      if (isAnyObject(schema[property])) continue;
       const badValue = findBadValue(schema, property);
       await testIncorrectParams({
         payload: {
@@ -582,6 +598,7 @@ describe("Event store integration tests", () => {
   const badArraySubObjectValue = async (key, subkey, schema) => {
     const seed = seedFor(key);
     for (const property in schema[0][subkey]) {
+      if (isAnyObject(schema[0][subkey][property])) continue;
       const badValue = findBadValue(schema[0][subkey], property);
       await testIncorrectParams({
         payload: {
@@ -611,6 +628,7 @@ describe("Event store integration tests", () => {
       element != "Number"
     ) {
       for (const objProperty in element) {
+        if (isAnyObject(element[objProperty])) continue;
         if (typeof element[objProperty] == "object") {
           //this seems awk but its the only way that works.
           // ideally this should also return badValue and testIncorrect params.
@@ -628,11 +646,13 @@ describe("Event store integration tests", () => {
       }
       return "bad-array";
     } else {
-      const badValue = element == "String" ? { a: 1 } : "some-string";
-      await testIncorrectParams({
-        payload: { ...exampleToUse.payload, [property]: [badValue] },
-        action: exampleToUse.action,
-      });
+      if (!isAnyObject(element)) {
+        const badValue = element == "String" ? { a: 1 } : "some-string";
+        await testIncorrectParams({
+          payload: { ...exampleToUse.payload, [property]: [badValue] },
+          action: exampleToUse.action,
+        });
+      }
       return { some: "bad-array" };
     }
   };
@@ -641,7 +661,7 @@ describe("Event store integration tests", () => {
     //Grab a property from the schema and pass a wrong value to it.
     for (const property in config.schema) {
       // Nothing is a wrong value for an `Object`, or for a list of them.
-      if (String(config.schema[property]) == "Object") continue;
+      if (isAnyObject(config.schema[property])) continue;
       let badValue;
       if (
         typeof config.schema[property] == "object" &&

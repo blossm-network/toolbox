@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 import yaml from "yaml";
 import { connect } from "@blossm/postgres-database";
 import { hasOptions } from "@blossm/format-mongodb-schema";
+import { string as dateString } from "@blossm/datetime";
+import hash from "@blossm/hash";
+import requestClient from "@blossm/request";
 import * as chai from "chai";
 import { cliDir, load } from "../load.js";
 import { deploy, profile, procedure } from "../postgres_deploy_fixture.js";
@@ -41,6 +44,10 @@ const unheld = {
   items: [{ code: "String" }],
   // A map with a child called `type`, as a session's device is declared.
   origin: { ip: "String", type: { type: "String" } },
+  // A map with a nested `Object` child (e.g. RFC 7519 claims.aud), which
+  // accepts any value and must be skipped by the wrong-value generator while
+  // sibling typed fields and the parent map are still tested.
+  claims: { exp: "Number", aud: "Object" },
 };
 
 // Preloaded into the service: records every resolved module and every
@@ -290,6 +297,40 @@ describe("Generated PostgreSQL event-store service", function () {
       );
   });
 
+  // The generated suite's end-to-end happy path (stream-aggregates?timestamp
+  // with server-authoritative committed timestamps, blocks, and indexes) run
+  // against the live PostgreSQL event-store service on a fresh namespace.
+  it("passes the generated base integration happy path against real PostgreSQL", async () => {
+    const suite = "blossm/src/event_store/deploy/src/base_test/integration";
+    const cases = new Map();
+    await load(`${suite}/index.js`, {
+      chai,
+      chaiDatetime: () => {},
+      sinonChai: () => {},
+      crypto,
+      hash,
+      hasOptions,
+      dateString,
+      uuid: crypto.randomUUID,
+      config,
+      topics: {},
+      expectations: (
+        await import(
+          pathToFileURL(path.join(generatedSuite, "expectations.js"))
+        )
+      ).default,
+      process: {
+        env: { ...environment, MAIN_CONTAINER_NAME: new URL(url).host },
+      },
+      describe: (_name, fn) => fn(),
+      before: () => {},
+      after: () => {},
+      it: (name, fn) => cases.set(name, fn),
+      request: requestClient,
+    });
+    await cases.get("should return successfully")();
+  });
+
   it("appends, normalizes, reads and counts over HTTP", async () => {
     const eventRoot = crypto.randomUUID();
     assert.equal((await request(`/${eventRoot}`)).status, 404);
@@ -402,6 +443,10 @@ describe("Generated PostgreSQL event-store service", function () {
     assert.deepEqual(wrong("origin"), [
       { ip: { a: 1 } },
       { type: { a: 1 } },
+      "bad-object",
+    ]);
+    assert.deepEqual(wrong("claims"), [
+      { exp: "some-string" },
       "bad-object",
     ]);
     // The generated service declares what its suite imports.
