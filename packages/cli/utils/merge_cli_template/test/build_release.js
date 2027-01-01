@@ -235,4 +235,26 @@ describe("A build's release locks", () => {
     });
     assert.equal(read("package-lock.json"), promoted);
   });
+
+  it("ignores extraneous entries in a release lock when checking a procedure lock", () => {
+    const withExtraneous = lock(
+      [
+        commandEntry(),
+        pkg("mongoose/node_modules/gaxios", "7.3.1", { extraneous: true }),
+      ],
+      { dependencies: { "@blossm/command": "0.0.2" } },
+    );
+    writeFileSync(
+      join(top, "src/build_release/locks/command.package-lock.json"),
+      withExtraneous,
+    );
+    const pruned = lock([commandEntry(), pkg("zod", "3.0.0")], {
+      dependencies: { "@blossm/command": "0.0.2", zod: "3.0.0" },
+    });
+    own(pruned);
+    write("command", undefined, {
+      dependencies: { "@blossm/command": "0.0.2", zod: "3.0.0" },
+    });
+    assert.equal(read("package-lock.json"), pruned);
+  });
 });
