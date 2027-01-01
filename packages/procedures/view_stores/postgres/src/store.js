@@ -207,6 +207,33 @@ export default async ({
         updated_at timestamptz NOT NULL DEFAULT NOW(),
         PRIMARY KEY (view_id, root_key)
       )`);
+      // Upgrade legacy pre-Part-2 JSONB `view_marks (id, marks)` tables in place
+      // while preserving every stored watermark.
+      const { rows: legacyMarks } = await query(
+        `SELECT 1 FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'view_marks' AND column_name = 'marks'`,
+        [namespace],
+      );
+      if (legacyMarks.length) {
+        const legacy = `${schemaName}.view_marks_legacy`;
+        await query(`ALTER TABLE ${marks} RENAME TO view_marks_legacy`);
+        await query(`CREATE TABLE ${marks} (
+          view_id text NOT NULL,
+          root_key text NOT NULL,
+          number bigint NOT NULL CHECK (number >= 0),
+          generation bigint NOT NULL CHECK (generation >= 0),
+          updated_at timestamptz NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (view_id, root_key)
+        )`);
+        await query(
+          `INSERT INTO ${marks} (view_id, root_key, number, generation)
+            SELECT legacy.id, kv.key, (kv.value->>0)::bigint, (kv.value->>1)::bigint
+            FROM ${legacy} legacy,
+                 LATERAL jsonb_each(legacy.marks) kv
+            ON CONFLICT DO NOTHING`,
+        );
+        await query(`DROP TABLE ${legacy}`);
+      }
       await query(
         `CREATE INDEX IF NOT EXISTS view_marks_updated_at ON ${marks} (updated_at)`,
       );

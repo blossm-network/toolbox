@@ -994,5 +994,135 @@ describe("Postgres event store storage integration", function () {
         2,
       );
     });
+
+    it("should upgrade a pre-Part-2 schema (events, snapshots, counts, publications) cleanly without losing rows", async () => {
+      const legacyNs = `${run}_legacy`;
+      await database.query(`CREATE SCHEMA "${legacyNs}"`);
+      await database.query(`CREATE TABLE "${legacyNs}"."events" (
+        hash text PRIMARY KEY,
+        nonce text NOT NULL UNIQUE,
+        root text NOT NULL,
+        number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991),
+        created timestamptz NOT NULL,
+        idempotency text NOT NULL UNIQUE,
+        doc jsonb NOT NULL,
+        UNIQUE (root, number)
+      )`);
+      await database.query(`CREATE TABLE "${legacyNs}"."snapshots" (
+        hash text PRIMARY KEY,
+        nonce text NOT NULL UNIQUE,
+        root text NOT NULL,
+        number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991),
+        created timestamptz NOT NULL,
+        doc jsonb NOT NULL,
+        events bytea NOT NULL,
+        UNIQUE (root, number)
+      )`);
+      await database.query(`CREATE TABLE "${legacyNs}"."counts" (
+        root text PRIMARY KEY,
+        value bigint NOT NULL CHECK (value BETWEEN 0 AND 9007199254740991),
+        updated timestamptz NOT NULL
+      )`);
+      await database.query(`CREATE TABLE "${legacyNs}"."blockchain" (
+        hash text PRIMARY KEY,
+        number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991) UNIQUE,
+        created timestamptz NOT NULL,
+        doc jsonb NOT NULL,
+        events bytea NOT NULL,
+        snapshots bytea NOT NULL,
+        txs bytea NOT NULL
+      )`);
+      await database.query(`CREATE TABLE "${legacyNs}"."publications" (
+        hash text PRIMARY KEY,
+        created timestamptz NOT NULL,
+        attempts bigint NOT NULL DEFAULT 0,
+        doc jsonb NOT NULL
+      )`);
+      const oldEventDoc = event("r1", 0, { headers: { created: at(1) } });
+      await database.query(
+        `INSERT INTO "${legacyNs}"."events" (hash, nonce, root, number, created, idempotency, doc)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          oldEventDoc.hash,
+          oldEventDoc.headers.nonce,
+          "r1",
+          0,
+          at(1),
+          oldEventDoc.headers.idempotency,
+          oldEventDoc,
+        ],
+      );
+      const oldSnapDoc = {
+        hash: "legacy-snap-hash",
+        headers: {
+          nonce: "legacy-snap-nonce",
+          root: "r1",
+          number: 0,
+          lastEventNumber: 4,
+          created: at(2),
+        },
+        state: { ok: true },
+      };
+      await database.query(
+        `INSERT INTO "${legacyNs}"."snapshots" (hash, nonce, root, number, created, doc, events)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          oldSnapDoc.hash,
+          oldSnapDoc.headers.nonce,
+          "r1",
+          0,
+          at(2),
+          oldSnapDoc,
+          Buffer.from([1]),
+        ],
+      );
+
+      const upgraded = await stores({
+        database,
+        namespace: legacyNs,
+        indexes: ["state.ok"],
+      });
+      const { rows: foundObjects } = await database.query(
+        `SELECT c.relname AS name
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = $1 AND c.relkind IN ('r', 'i')
+          ORDER BY c.relname`,
+        [legacyNs],
+      );
+      expect(foundObjects.map((r) => r.name)).to.deep.equal(objects);
+
+      const [ev] = await find({
+        store: upgraded.eventStore,
+        query: { "headers.root": "r1", "headers.committed": { $lte: at(1) } },
+      });
+      expect(ev.hash).to.equal(oldEventDoc.hash);
+
+      const [snap] = await find({
+        store: upgraded.snapshotStore,
+        query: {
+          "headers.root": "r1",
+          "headers.kind": "block",
+          "headers.schemaVersion": 1,
+          "headers.lastEventNumber": 4,
+          "headers.committed": { $lte: at(2) },
+        },
+      });
+      expect(snap.hash).to.equal("legacy-snap-hash");
+
+      // Both block and operational snapshots with the same (root, number) now coexist.
+      await save({
+        store: upgraded.snapshotStore,
+        data: snapshot("r1", 0, {
+          headers: { kind: "operational", lastEventNumber: 5 },
+        }),
+      });
+      expect(
+        await find({
+          store: upgraded.snapshotStore,
+          query: { "headers.root": "r1" },
+        }),
+      ).to.have.length(2);
+    });
   });
 });
