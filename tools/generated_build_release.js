@@ -121,7 +121,11 @@ const lockFindings = (label, lockfile, manifest, versions) => {
   const found = [];
   for (const selector of unlocked(manifest, lockfile))
     found.push(`${label}: no entry for ${selector}`);
-  for (const { name, version, resolved, integrity } of lockEntries(lockfile)) {
+  for (const { name, version, resolved, integrity, raw } of lockEntries(
+    lockfile,
+  )) {
+    if (raw?.extraneous)
+      found.push(`${label}: ${name}@${version} is extraneous`);
     if (!resolved?.startsWith(`${registry}/`))
       found.push(`${label}: ${name}@${version} resolved from ${resolved}`);
     if (!integrity) found.push(`${label}: ${name}@${version} has no integrity`);

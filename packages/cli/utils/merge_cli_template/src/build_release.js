@@ -52,7 +52,7 @@ export const releaseGap = (own, releaseLock) => {
   }
 
   for (const [loc, relEntry] of Object.entries(relData.packages)) {
-    if (loc === "") continue;
+    if (loc === "" || relEntry.extraneous) continue;
     const name = relEntry.name ?? packageNameFromPath(loc);
     const label = `${name}@${relEntry.version}`;
     const ownEntry = ownData.packages[loc];
@@ -221,17 +221,29 @@ export const resolveLock = ({
       throw new Error(
         `Locks are resolved with ${packageManager}, and the npm found is ${version}.`,
       );
-    execFileSync(
-      "npm",
-      [
-        "install",
-        "--package-lock-only",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-      ],
-      { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] },
-    );
+    const installArgs = [
+      "install",
+      "--package-lock-only",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+    ];
+    const runInstall = () =>
+      execFileSync("npm", installArgs, {
+        cwd: dir,
+        env,
+        stdio: ["ignore", "ignore", "inherit"],
+      });
+    runInstall();
+    // npm's Arborist can emit `extraneous: true` ghost nodes on a cold
+    // resolution and prune them on the next pass; run one second pass when
+    // present so every resolved lock sits at npm's fixed point.
+    if (
+      Object.values(readLock(path.join(dir, LOCKFILE)).packages).some(
+        (entry) => entry?.extraneous,
+      )
+    )
+      runInstall();
   } finally {
     fs.removeSync(home);
   }
