@@ -57,7 +57,8 @@ export const storedIn = ({ procedure, postgres }, setup) => {
   const { database, user, cloudSqlInstance, passwordSecret } = postgres;
   const [sqlProject, sqlRegion, instance] = cloudSqlInstance.split(":");
   const [secret, version] = passwordSecret.split(":");
-  const store = storeKey(procedure.procedure);
+  // The store a procedure that is no store opts into, or the one it is.
+  const store = procedure.postgres || storeKey(procedure.procedure);
   return {
     sqlProject,
     store,

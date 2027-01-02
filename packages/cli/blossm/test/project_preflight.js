@@ -570,6 +570,23 @@ describe("blossm deploy --preflight", () => {
     assert.deepEqual(all.ran, []);
   });
 
+  it("names the store a procedure that is no store opts into", async () => {
+    const cwd = verified({
+      [`${START}/blossm.yaml`]: { ...said(dia, START), postgres: "viewStore" },
+    });
+    const views = `sql databases describe blossm_views --instance=blossm-pg --project=${P}`;
+    const { code, lines, ran } = await preflight(
+      { path: START, emitCommands: true },
+      { cwd },
+    );
+    assert.equal(code, 0);
+    assert.deepEqual(ran, []);
+    assert(lines.includes(`gcloud ${views} --format=json`), lines.join("\n"));
+    const { rows } = await checked({ only: [START] }, { cwd });
+    const row = rows.find(({ what }) => what == "database blossm_views");
+    assert(row, rows.map(({ what }) => what).join("\n"));
+  });
+
   it("reads the project as the account named, and exits by what it found", async () => {
     const answers = gateway();
     for (const line of IMAGES) answers[line] = { image_summary: {} };
