@@ -883,6 +883,17 @@ value, so none is sent.
   `service`) are not refused here. They fail when the build or the stand-in
   runs.
 
+## The order procedures deploy in
+
+`src/deploy_order.js` is the one place that says it, for `blossm deploy
+--preflight` and for a network's own deploy scripts. `KINDS` is the kinds of
+procedure in the order they deploy in, and `orderProcedures(procedures, {
+coreIsOwn })` puts `{ dir, config }` entries in that order, then by folder,
+with whatever one calls ahead of it. Each entry is given `calls`, the
+entries it needs deployed first, and `missing`, its callees that are not
+among them. A kind that is not known, a call to a later kind and procedures
+that call each other in a circle are refused.
+
 ## Verifying a workspace
 
 `blossm verify [--env <env>] [--only <dir>...] [--ignore <dir>...] [--json]`

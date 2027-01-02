@@ -148,7 +148,8 @@ const project = (network) => {
   };
 };
 
-// The rows a ready project leaves neither READY nor a person's to confirm.
+// The rows a ready project leaves neither READY nor a person's to confirm,
+// nor the first deployment's to make: it has not been deployed to.
 const undecided = async (dir, at, network) => {
   const { rows } = await check({
     target: at,
@@ -158,7 +159,9 @@ const undecided = async (dir, at, network) => {
     run: stand(project(network)).run,
   });
   return rows
-    .filter(({ status }) => !["READY", "EXTERNAL"].includes(status))
+    .filter(
+      ({ status }) => !["READY", "EXTERNAL", "WILL CREATE"].includes(status),
+    )
     .map(({ status, what, detail }) => `${status} ${what}: ${detail}`);
 };
 

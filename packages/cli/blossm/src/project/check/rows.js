@@ -9,32 +9,37 @@ import {
   grants,
   keyShapes,
   lacking,
-  names,
   procedureSubnet,
   retainedCacheAccess,
-  pushIdentity,
   networkSlice,
-  repositoryOf,
   satelliteAttachment,
   secretsRing,
   standing,
   unnamed,
 } from "@blossm/gcp-project-contract";
-import { storeKey } from "@blossm/merge-cli-template/src/deployment_config.js";
-import gatewayKeys from "@blossm/merge-cli-template/src/gateway_keys.js";
 
-// Whether a project is ready for the first deployment of one procedure and
-// of every procedure it calls, as one row per thing those deployments rely
-// on. Every row is decided from config.yaml, the procedures' blossm.yaml
+import { imageOf, keysOf, knownOf, reads, storedIn } from "./resources.js";
+
+// Whether a project is ready for the deployment of the procedures loaded,
+// as one row per thing those deployments rely on. Every row is decided
+// from config.yaml, the procedures' blossm.yaml
 // files and reads of the project's metadata. Nothing is changed, no secret is read, and no row repeats a
 // policy: it says which roles are missing and no more.
 //
-//   READY     the expected state is there
-//   MISSING   a read, or config.yaml itself, shows it is not there
-//   DRIFT     it is there, with a setting that conflicts
-//   UNKNOWN   a read was refused or incomplete, so nothing is proved
-//   EXTERNAL  it is a person's to do or confirm, where no read reaches
-export const statuses = ["READY", "MISSING", "DRIFT", "UNKNOWN", "EXTERNAL"];
+//   READY        the expected state is there
+//   WILL CREATE  it is not there, and the deployment itself makes it
+//   MISSING      a read, or config.yaml itself, shows it is not there
+//   DRIFT        it is there, with a setting that conflicts
+//   UNKNOWN      a read was refused or incomplete, so nothing is proved
+//   EXTERNAL     it is a person's to do or confirm, where no read reaches
+export const statuses = [
+  "READY",
+  "WILL CREATE",
+  "MISSING",
+  "DRIFT",
+  "UNKNOWN",
+  "EXTERNAL",
+];
 
 // The limit Cloud Run counts a region's CPU against, in thousandths.
 const cpuQuota = "run.googleapis.com/cpu_allocation";
@@ -58,8 +63,8 @@ const making = ({ absent }, facts) =>
   typeof absent == "function" ? absent(facts) : absent;
 
 // The rows of a report and how one is added, for the reads of one project.
-export const table = ({ project, read, shown }) => {
-  const rows = [];
+// `rows` are those it starts with.
+export const table = ({ project, read, shown, rows = [] }) => {
   // Two procedures that rely on one thing share its row. `id` is the name
   // the project contract has the row under, where it describes it.
   const say = (capability, what, status, detail = "", roles, actions, id) => {
@@ -248,29 +253,21 @@ export default async ({
   read,
   shown,
 }) => {
-  const gcp = config.vendors.cloud.gcp;
   const report = table({ project, read, shown });
-  const { rows, say, absent, tell, granted } = report;
+  const { rows, say, absent, tell } = report;
 
-  // The project itself, and what is known of it before it is read.
-  const known = {
+  const known = knownOf({
+    config,
+    procedures,
     project,
     env,
     region,
-    number: gcp.computeUrlIds?.[env],
+    build,
+    registry: registryPath,
     parent,
     billingAccount,
     account,
-    build,
-    push: pushIdentity(project),
-    buckets: {
-      source: names.sourceBucket(project),
-      secrets: gcp.secretsBuckets?.[env],
-      roles: gcp.rolesBuckets?.[env],
-    },
-    repository: repositoryOf(registryPath),
-    loadBalancer: !!procedures[0].run.loadBalancer,
-  };
+  });
   const projectPolicy = baseline.rows.authority.read(known);
   const described = await read(baseline.rows.project.read(known));
   const number = described.value?.projectNumber;
@@ -384,6 +381,21 @@ export default async ({
   // In the order setup sees to them, whichever procedure asks for which:
   // the zone, what is held on it, and each ring with its keys after it.
   for (const row of Object.values(reach.rows)) await held(row);
+  // A key that is there signs nothing with no version enabled. One that is
+  // not READY has said why already.
+  for (const key of shared.keys)
+    if (
+      rows.find(
+        ({ id }) => id == `kms:key:${key.location}/${key.ring}/${key.name}`,
+      )?.status == "READY"
+    )
+      await tell(
+        "applicationKeys",
+        `enabled version of key ${key.ring}/${key.name}`,
+        reads.enabledVersions(key),
+        (versions) =>
+          versions.length ? [] : ["MISSING", "no version of it is enabled"],
+      );
 
   // The network the services may share, only where config.yaml has its
   // switches: what the operator holds to read it comes with their roles.
@@ -392,31 +404,61 @@ export default async ({
   ).rows;
   for (const row of Object.values(network)) await held(row);
 
-  // What each procedure asks for itself.
-  const seen = new Set();
-  for (const { procedure, at, run, postgres } of procedures) {
+  // What each procedure asks for itself. No procedure's rows wait on
+  // another's, so they are read together, as many at once as the reader
+  // allows: each into a table of its own that starts with the rows so far,
+  // and all of them added below in the order of the procedures.
+  const accounts =
+    number &&
+    (!services.value ||
+      services.value.some?.(
+        (service) => service?.config?.name == "iam.googleapis.com",
+      ));
+  const each = async (entry, report) => {
+    const { say, tell, granted } = report;
+    const { procedure, at, run, postgres, upstream } = entry;
     const kind = procedure.procedure;
-    // Its own runtime identity. Its deployment creates it.
-    say(
-      "runtimeIdentity",
-      `runtime identity of ${at}`,
-      "READY",
-      "named, and made by its first deployment",
-    );
+    const held = (row, of = facts) => toldOnce(report, row, of, services);
+    // What is called and not deployed is to be there already. Its image is
+    // what the build of whatever calls it pulls.
+    if (upstream) {
+      if (repository?.project == project)
+        await tell(
+          "registry",
+          `image of ${at}`,
+          reads.image(imageOf(entry, registryPath)),
+          undefined,
+          project,
+          undefined,
+          undefined,
+          undefined,
+          "not there: it is called by what is deployed, so deploy it first",
+        );
+      return;
+    }
+    // Its own runtime identity. Its deployment creates it where it is not
+    // there: nothing is read of a project that is not, or has IAM off.
+    const made = ["WILL CREATE", "named, and made by its first deployment"];
+    if (!accounts) say("runtimeIdentity", `runtime identity of ${at}`, ...made);
+    else
+      await tell(
+        "runtimeIdentity",
+        `runtime identity of ${at}`,
+        reads.account(run.serviceAccount),
+        (found) => standing.rows.buildIdentity.decide(found, facts),
+        project,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        made,
+      );
 
     // PostgreSQL, for a store kept in it.
     if (postgres) {
-      const { database, user, cloudSqlInstance, passwordSecret } = postgres;
-      const [sqlProject, sqlRegion, instance] = cloudSqlInstance.split(":");
-      const [secret, version] = passwordSecret.split(":");
-      const store = storeKey(kind);
+      const { sqlProject, store, kept: named } = storedIn(entry, setup);
       // As config.yaml names them, with what it chooses for the instance.
-      const kept = {
-        ...facts,
-        choices: setup?.cloudSql,
-        sql: { instance, connection: cloudSqlInstance, region: sqlRegion },
-        stores: { [store]: { database, user, secret, version } },
-      };
+      const kept = { ...facts, ...named };
       const its = (name) => held(slices.postgres.rows[name], kept);
       if (sqlProject != project)
         say("sqlInstance", "Cloud SQL instance", "DRIFT", "of another project");
@@ -444,18 +486,9 @@ export default async ({
         await told(report, row, facts);
 
     // The keys the procedure declares, and the secret a command gateway reads.
-    const keys = [
-      ...(procedure.keys ?? []),
-      ...gatewayKeys({
-        procedure: kind,
-        env,
-        runtimeServiceAccounts: procedure.runtimeServiceAccounts,
-        buildServiceAccount: build,
-        secretBucketKeyRing: secretsRing.name,
-        secretBucketKeyLocation: secretsRing.location,
-      }),
-    ];
-    for (const { ring, name, location = "global", use } of keys) {
+    const seen = new Set();
+    for (const key of keysOf(entry, { env, build })) {
+      const { ring, name, location = "global", use } = key;
       const expected = keyShapes[use];
       const id = `${location}/${ring}/${name}/${expected.purpose}`;
       if (seen.has(id)) continue;
@@ -467,14 +500,7 @@ export default async ({
       await tell(
         stored ? "secretKeys" : "applicationKeys",
         stored ? `stored secret ${name}` : `key ${ring}/${name}`,
-        [
-          "kms",
-          "keys",
-          "describe",
-          name,
-          `--keyring=${ring}`,
-          `--location=${location}`,
-        ],
+        reads.key(key),
         (found) => {
           if (found.purpose != expected.purpose)
             return ["DRIFT", `its purpose is not ${expected.purpose}`];
@@ -485,6 +511,20 @@ export default async ({
             return ["DRIFT", `its algorithm is not ${expected.algorithm}`];
         },
       );
+      // What the key wraps, where it is kept: listed, and never read.
+      const unkept = `not stored: store it with \`blossm secret create ${name}\``;
+      if (stored && facts.buckets.secrets)
+        await tell(
+          "secretKeys",
+          `stored secret ${name}, as it is kept`,
+          reads.secretObject(facts.buckets.secrets, name),
+          (listed) => (listed.length ? [] : ["MISSING", unkept]),
+          project,
+          undefined,
+          undefined,
+          undefined,
+          unkept,
+        );
     }
 
     // What only a gateway needs: a name the world can reach it by.
@@ -557,7 +597,25 @@ export default async ({
             : [],
       );
     }
-  }
+  };
+  const tables = procedures.map(() =>
+    table({ project, read, shown, rows: [...rows] }),
+  );
+  const before = rows.length;
+  await Promise.all(
+    procedures.map((entry, index) => each(entry, tables[index])),
+  );
+  for (const { rows: its } of tables)
+    for (const row of its.slice(before))
+      say(
+        row.capability,
+        row.what,
+        row.status,
+        row.detail,
+        row.roles,
+        row.actions,
+        row.id,
+      );
 
   // Every service counts its most instances against the region's CPU. The
   // read gives the limit and not what is in use: a count over the limit is

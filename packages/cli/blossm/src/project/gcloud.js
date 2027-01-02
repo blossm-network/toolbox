@@ -29,7 +29,9 @@ import {
 // reference on 2026-12-09. No role of Cloud Storage's own that only reads
 // holds `storage.buckets.getIamPolicy`, so that read names the Security
 // Reviewer. Which domains an account has verified is the account's own to
-// see, and no role gives it.
+// see, and no role gives it. The three a whole-network check added, of a
+// bucket's objects, a key's versions and an image, were added on 2027-01-02
+// and are not yet confirmed against it.
 //
 // Google documents `gcloud quotas info list`. The gcloud this was run
 // with on 2026-12-09 has it only as `gcloud beta quotas info list`, so
@@ -71,6 +73,12 @@ export const reads = {
     "roles/iam.securityReviewer",
     "storage.buckets.getIamPolicy",
   ),
+  // Whether an object is in a bucket, by its name: listing gives nothing an
+  // object holds, and this role cannot read one.
+  "storage ls": read(
+    "roles/storage.legacyBucketReader",
+    "storage.objects.list",
+  ),
   "iam service-accounts describe": read(
     "roles/iam.serviceAccountViewer",
     "iam.serviceAccounts.get",
@@ -88,6 +96,16 @@ export const reads = {
     "cloudkms.keyRings.getIamPolicy",
   ),
   "kms keys describe": read("roles/cloudkms.viewer", "cloudkms.cryptoKeys.get"),
+  // What versions a key has and the state of each.
+  "kms keys versions list": read(
+    "roles/cloudkms.viewer",
+    "cloudkms.cryptoKeyVersions.list",
+  ),
+  // Whether an image is in the registry, and nothing of its layers.
+  "artifacts docker images describe": read(
+    "roles/artifactregistry.reader",
+    "artifactregistry.repositories.downloadArtifacts",
+  ),
   "sql instances describe": read(
     "roles/cloudsql.viewer",
     "cloudsql.instances.get",
@@ -228,7 +246,12 @@ export const outcome = (error) => {
     )
   )
     return { unknown: LOGIN };
-  if (/NOT_FOUND|not found|does not exist|\b404\b/i.test(stderr))
+  // The last is how `gcloud storage ls` says it of an object.
+  if (
+    /NOT_FOUND|not found|does not exist|\b404\b|matched no objects/i.test(
+      stderr,
+    )
+  )
     return { missing: true };
   return { unknown: "the read failed for another reason" };
 };
@@ -289,7 +312,9 @@ const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 // that project nothing is read but the contract's two reads of its
 // repository, argument for argument: any other read of it is refused here,
 // before anything is run. Its project is never said: a line shown has a
-// place for it.
+// place for it. `exact` gives a read of the project looked at as the
+// arguments it would be run with, for a person to run themselves: nothing
+// is left out of it, so it is not for a report.
 //
 // The contract's four first reads of a project are made together the first
 // time any of them is asked for: one at a time, in the contract's order.
@@ -298,6 +323,10 @@ const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 // the project. A read charged to the shared project that is refused for
 // asking too often is made once more after a minute, and no more: `sleep`
 // stands in for the minute in tests.
+//
+// No more than `LIMIT` reads are running at once, whoever asks for them:
+// what asks for many at a time is answered as fast as that allows.
+export const LIMIT = 8;
 export default ({
   projects: [looked, ...others],
   satellite,
@@ -318,6 +347,20 @@ export default ({
   const answers = new Map();
   // By project: whether its own reads are charged to it.
   const charges = new Map();
+  let running = 0;
+  const waiting = [];
+  // One of the `LIMIT` places, handed on to whoever waits when it is done.
+  const placed = async (read) => {
+    if (running < LIMIT) running++;
+    else await new Promise((resolve) => waiting.push(resolve));
+    try {
+      return await read();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
   const command = (args, project) => {
     const words = args.join(" ");
     const key = Object.keys(reads).find((key) => {
@@ -362,31 +405,35 @@ export default ({
   // further than this reader.
   const once = async (args, project, first, refused) => {
     const { role, own, full } = command(args, project);
-    const attempt = () => {
-      issued.push(full);
-      return run([...full, ...(account ? [`--account=${account}`] : [])]).then(
-        (stdout) => {
-          try {
-            const value = JSON.parse(stdout);
-            // The project's policy decides rows of every part, so one that
-            // is not in the form of a policy proves nothing to any of them.
-            return args.slice(0, 2).join(" ") == "projects get-iam-policy" &&
-              !formed.policy(value)
-              ? { unknown: unformed[1] }
-              : { value };
-          } catch {
-            return { unknown: "the answer was incomplete" };
-          }
-        },
-        (error) => {
-          refused?.(typeof error?.stderr == "string" ? error.stderr : "");
-          const { denied, ...told } = outcome(error);
-          return denied && role
-            ? { ...told, roles: [role, ...(own ? [charged] : [])] }
-            : told;
-        },
-      );
-    };
+    const attempt = () =>
+      placed(() => {
+        issued.push(full);
+        return run([
+          ...full,
+          ...(account ? [`--account=${account}`] : []),
+        ]).then(
+          (stdout) => {
+            try {
+              const value = JSON.parse(stdout);
+              // The project's policy decides rows of every part, so one that
+              // is not in the form of a policy proves nothing to any of them.
+              return args.slice(0, 2).join(" ") == "projects get-iam-policy" &&
+                !formed.policy(value)
+                ? { unknown: unformed[1] }
+                : { value };
+            } catch {
+              return { unknown: "the answer was incomplete" };
+            }
+          },
+          (error) => {
+            refused?.(typeof error?.stderr == "string" ? error.stderr : "");
+            const { denied, ...told } = outcome(error);
+            return denied && role
+              ? { ...told, roles: [role, ...(own ? [charged] : [])] }
+              : told;
+          },
+        );
+      });
     let answer = await attempt();
     if (first && !own && answer.limited) {
       await sleep(60_000);
@@ -447,5 +494,9 @@ export default ({
     if (!answers.has(at)) answers.set(at, once(args, project));
     return answers.get(at);
   };
-  return { read, shown, issued };
+  const exact = (args) => [
+    ...command(args, looked).full,
+    ...(account ? [`--account=${account}`] : []),
+  ];
+  return { read, shown, exact, issued };
 };

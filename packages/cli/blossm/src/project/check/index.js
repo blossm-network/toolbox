@@ -4,12 +4,19 @@ import normalize from "@blossm/normalize-cli";
 import load, { Refusal, given } from "../load.js";
 import reader from "../gcloud.js";
 import rows from "./rows.js";
+import resources from "./resources.js";
 
 // `blossm project check -e <env> --for <procedure> [--parent <parent>]
 // [--billing-account <id>]`: says whether the project config.yaml names is
-// ready for that procedure's first deployment. It only reads. The answer is the table and the exit code:
+// ready for that procedure's first deployment, and that of every procedure
+// it calls. `--only <procedure>`, as often as there are procedures, is of
+// those alone, with what they call to be there already, and `--all` of
+// every procedure of the workspace but those under an `--ignore <folder>`.
+// It only reads, and with `--emit-commands` not even that: the reads of
+// what the procedures rely on are printed for a person to run. The answer
+// is the table and the exit code:
 //
-//   0   every row is READY
+//   0   every row is READY, or is what the deployment itself makes
 //   1   something is MISSING or in DRIFT
 //   2   nothing is, but a read proved nothing (UNKNOWN)
 //   3   only a person's part is left (EXTERNAL)
@@ -67,17 +74,28 @@ export const report = (found, { satellite, networking } = {}) => {
 // gcloud.
 export const check = async ({
   target,
+  all,
+  only,
+  ignore,
   env,
   project,
-  account,
-  parent,
-  billingAccount,
   cwd,
-  run,
-  sleep,
+  ...reading
 }) => {
+  // Refused first, as it was before there was anything else to refuse.
+  given({ parent: reading.parent, billingAccount: reading.billingAccount });
+  return checkLoaded(
+    load({ target, all, only, ignore, env, project, cwd }),
+    reading,
+  );
+};
+
+// The same, of what `load` has already worked out.
+export const checkLoaded = async (
+  loaded,
+  { account, parent, billingAccount, run, sleep } = {},
+) => {
   const expected = given({ parent, billingAccount });
-  const loaded = load({ target, env, project, cwd });
   // A network that is not the core: what it leans on there.
   const { satellite } = loaded;
   const gcloud = reader({
@@ -98,6 +116,23 @@ export const check = async ({
   };
 };
 
+// The reads of what the procedures loaded rely on, each as a line for a
+// person to run, as `account` where one is named. Nothing is run here: the
+// reader that words them is given a gcloud that refuses.
+const word = (arg) =>
+  /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+export const commands = (loaded, account) => {
+  const { exact } = reader({
+    projects: [loaded.project],
+    satellite: loaded.satellite,
+    account,
+    run: () => Promise.reject(new Error("Nothing is run here.")),
+  });
+  return resources(loaded).map(
+    ({ read }) => `gcloud ${exact(read).map(word).join(" ")}`,
+  );
+};
+
 export default async (args) => {
   const input = await normalize({
     entrypointType: "path",
@@ -112,6 +147,10 @@ export default async (args) => {
         required: true,
       },
       { name: "for", short: "f", type: String },
+      { name: "all", type: Boolean },
+      { name: "only", type: [String] },
+      { name: "ignore", type: [String] },
+      { name: "emit-commands", type: Boolean },
       { name: "project", short: "p", type: String },
       { name: "account", short: "a", type: String },
       // Each time it is given, for one given twice to be refused.
@@ -120,14 +159,24 @@ export default async (args) => {
     ],
   });
   try {
+    const asked = {
+      target: input.for,
+      all: input.all,
+      only: input.only,
+      ignore: input.ignore,
+      env: input.env,
+      project: input.project,
+    };
+    if (input.emitCommands) {
+      console.log(commands(load(asked), input.account).join("\n"));
+      return;
+    }
     const {
       rows: found,
       satellite,
       networking,
     } = await check({
-      target: input.for,
-      env: input.env,
-      project: input.project,
+      ...asked,
       account: input.account,
       parent: input.parent,
       billingAccount: input.billingAccount,
