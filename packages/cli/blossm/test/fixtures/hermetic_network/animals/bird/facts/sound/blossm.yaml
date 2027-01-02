@@ -1,0 +1,24 @@
+# The sound a bird last made, read from the store beside it.
+procedure: fact
+name: sound
+domain: bird
+service: animals
+testing:
+  dependencies:
+    - domain: bird
+      service: animals
+      procedure: event-store
+  steps:
+    - pre:
+        - action: chirp
+          domain: bird
+          service: animals
+          root: some-bird
+          payload:
+            volume: 3
+            sound: caw
+      root: some-bird
+      response:
+        sound: caw
+runtimeServiceAccounts:
+  development: blossm-bird-sound@blossm-network-development.iam.gserviceaccount.com

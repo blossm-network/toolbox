@@ -1,0 +1,26 @@
+# Issues a command to another network, named by the caller's context. Its
+# step names a placeholder service and network no test starts or stands in
+# for, so its call has nowhere to go.
+procedure: command
+name: migrate
+domain: bird
+service: animals
+payload:
+  sound: string
+testing:
+  validate:
+    ok:
+      - sound: weetweet
+    bad:
+      - sound: 3
+  steps:
+    - payload:
+        sound: weetweet
+      context:
+        account:
+          root: some-account-root
+          service: some-account-service
+          network: some.account-network
+      code: 202
+runtimeServiceAccounts:
+  development: blossm-bird-migrate@blossm-network-development.iam.gserviceaccount.com

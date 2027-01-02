@@ -1,0 +1,35 @@
+# The store every other procedure of this workspace reads or writes.
+procedure: event-store
+domain: bird
+service: animals
+actions:
+  - chirp
+schema:
+  volume: Number
+  sound: String
+indexes:
+  - sound
+testing:
+  handlers:
+    - action: chirp
+      examples:
+        - state:
+            volume: 1
+            sound: tweet
+          payload:
+            volume: 2
+            sound: peep
+          result:
+            volume: 2
+            sound: peep
+  examples:
+    - action: chirp
+      payload:
+        volume: 1
+        sound: gwaack
+    - action: chirp
+      payload:
+        volume: 2
+        sound: piu
+runtimeServiceAccounts:
+  development: blossm-bird-store@blossm-network-development.iam.gserviceaccount.com

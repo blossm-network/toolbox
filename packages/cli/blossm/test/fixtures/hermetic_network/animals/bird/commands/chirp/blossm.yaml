@@ -1,0 +1,24 @@
+# Saves a chirp to the store beside it.
+procedure: command
+name: chirp
+domain: bird
+service: animals
+payload:
+  volume:
+    type: number
+    default: 4
+  sound: string
+testing:
+  validate:
+    ok:
+      - volume: 2
+        sound: weetweet
+    bad:
+      - sound: 3
+  steps:
+    - payload:
+        volume: 2
+        sound: weetweet
+      code: 202
+runtimeServiceAccounts:
+  development: blossm-bird-chirp@blossm-network-development.iam.gserviceaccount.com

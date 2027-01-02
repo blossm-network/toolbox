@@ -1,0 +1,22 @@
+# What the projection beside it writes.
+procedure: view-store
+name: dashboard
+context: aviary
+schema:
+  latestSound: String
+indexes:
+  - - latestSound: 1
+testing:
+  examples:
+    - update:
+        latestSound: caw
+      get:
+        body:
+          latestSound: caw
+    - update:
+        latestSound: peep
+      get:
+        body:
+          latestSound: peep
+runtimeServiceAccounts:
+  development: blossm-dashboard-store@blossm-network-development.iam.gserviceaccount.com
