@@ -20,12 +20,10 @@ import writePackage from "./src/package_manifest.js";
 import { lockProcedure, readRelease, writeLocks } from "./src/build_release.js";
 import writeConfig from "./src/write_config.js";
 import writeBuild from "./src/write_build/index.js";
-import checkTesting from "./src/testing_contract.js";
-import checkCustomEnv from "./src/custom_env.js";
-import checkRouteProtection from "./src/route_protection.js";
 import gatewayKeys from "./src/gateway_keys.js";
-import eventRules, { checkCommandEvents } from "./src/event_rules.js";
+import eventRules from "./src/event_rules.js";
 import procedureConfigs from "./src/procedure_configs.js";
+import { verifyManifest } from "./src/verify/manifest.js";
 import {
   eventStoreKind,
   viewStoreKind,
@@ -39,6 +37,7 @@ import {
   dnsZoneOf,
   ownRuntimeAccounts,
   reservedVariables,
+  configTimeout,
 } from "./src/deployment_config.js";
 
 const envDependencyKeyEnvironmentVariables = ({ env, config }) => {
@@ -226,17 +225,6 @@ const configMemory = ({ config, blossmConfig }) => {
   );
 };
 
-const configTimeout = ({ config, blossmConfig }) => {
-  if (config.timeout) return config.timeout;
-  return (
-    (blossmConfig.vendors.cloud.gcp.defaults.timeoutOverrides &&
-      blossmConfig.vendors.cloud.gcp.defaults.timeoutOverrides[
-        config.procedure
-      ]) ||
-    blossmConfig.vendors.cloud.gcp.defaults.timeout
-  );
-};
-
 const copyScript = async (scripts, workingDir) => {
   try {
     await access(scripts, fs.constants.R_OK);
@@ -299,26 +287,31 @@ const configure = async (
 
   try {
     const config = yaml.parse(fs.readFileSync(configPath, "utf8"));
-    // Both before anything is written or added to it. The events first: a
-    // step of the testing block may state one of them.
+    // Before anything is written or added to it, and so before any build:
+    // everything the manifest can be held to on its own, said together.
+    // What only a deployment is held to is checked below, as it is used.
     const blossmConfig = rootDir.config();
-    if (config.procedure == "command")
-      checkCommandEvents({
+    const procedures = procedureConfigs(rootDir.path());
+    const source = path.resolve(process.cwd(), sourcePath);
+    const refused = (
+      await verifyManifest({
         config,
-        eventStore: eventStoreKind(blossmConfig),
-        timeout: configTimeout({ config, blossmConfig }),
-        proceduresFn: () =>
-          procedureConfigs(rootDir.path()).map(({ config }) => config),
-      });
-    checkTesting(config);
-    checkCustomEnv(config);
-    checkRouteProtection(config);
-    // Before anything is written, and so before any build. The copy being
-    // assembled is the procedure itself, wherever it is put.
+        dir: source,
+        app: blossmConfig,
+        env,
+        procedures,
+        cliSrc: path.resolve(scriptDir, "../.."),
+        at: path.relative(rootDir.path(), source) || ".",
+        deployment: false,
+      })
+    ).filter(({ severity }) => severity == "error");
+    if (refused.length)
+      throw new Error(refused.map(({ message }) => message).join("\n"));
+    // The copy being assembled is the procedure itself, wherever it is put.
     ownRuntimeAccounts({
       env,
       root: rootDir.path(),
-      procedures: procedureConfigs(rootDir.path()).filter(
+      procedures: procedures.filter(
         ({ file }) =>
           fs.realpathSync(path.dirname(file)) != fs.realpathSync(workingDir),
       ),
@@ -333,7 +326,7 @@ const configure = async (
       kind,
       store: storeKind(blossmConfig, kind),
       workingDir,
-      source: path.resolve(process.cwd(), sourcePath),
+      source,
       manifest: writePackage({ config, baseConfig, release, workingDir }),
     });
     delete config.dependencies;

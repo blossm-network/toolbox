@@ -23,6 +23,7 @@ const fixture = async (domain, operation, { configFailure } = {}) => {
       "fact",
       "viewComposite",
       "spec",
+      "verify",
     ].map((name) => [name, operation]),
   );
   return load(
