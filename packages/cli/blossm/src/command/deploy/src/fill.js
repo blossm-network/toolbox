@@ -24,5 +24,8 @@ const fillPayload = ({ payload, schema }) => {
   return newPayload;
 };
 
+// A payload declared as `object` has no fields to fill.
 export default async (payload) =>
-  fillPayload({ payload, schema: config.payload });
+  config.payload === "object"
+    ? payload
+    : fillPayload({ payload, schema: config.payload });

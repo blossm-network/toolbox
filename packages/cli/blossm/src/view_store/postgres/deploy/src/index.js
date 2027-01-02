@@ -41,7 +41,7 @@ export default await viewStore({
   schema: config.schema,
   indexes: config.indexes,
   sorts: config.sorts,
-  ...(config.keys && { updateKeys: config.keys }),
+  ...(config.updateKeys && { updateKeys: config.updateKeys }),
   ...(query && { queryFn: query }),
   ...(formatCsv && { formatCsv }),
   ...(sort && { sortFn: sort }),

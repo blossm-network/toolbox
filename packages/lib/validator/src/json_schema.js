@@ -38,6 +38,8 @@ const hasSchemaOptions = (value) => {
   return Object.keys(value).every((k) => SCHEMA_OPTION_KEYS.has(k));
 };
 
+// One entry for each validator a payload rule may name: those that take one
+// JSON value. Validators of functions or of several values have none.
 const VALIDATOR_MAPPINGS = {
   string: () => ({ type: "string" }),
   number: () => ({ type: "number" }),
@@ -65,6 +67,7 @@ const VALIDATOR_MAPPINGS = {
   positiveNumber: () => ({ type: "number", exclusiveMinimum: 0 }),
   percentRange: () => ({ type: "number", minimum: 0, maximum: 100 }),
   dayRange: () => ({ type: "integer", minimum: 1, maximum: 31 }),
+  dateRange: () => ({ type: "number", minimum: 1, maximum: 31 }),
   monthRange: () => ({ type: "integer", minimum: 1, maximum: 12 }),
   yearRange: () => ({ type: "integer" }),
   location: () => ({
@@ -84,6 +87,39 @@ const VALIDATOR_MAPPINGS = {
     },
   }),
 };
+
+export const PAYLOAD_VALIDATORS = new Set(Object.keys(VALIDATOR_MAPPINGS));
+
+const RULE_OPTION_KEYS = new Set([
+  "type",
+  "optional",
+  "default",
+  "title",
+  "in",
+  "is",
+  "enum",
+  "properties",
+  "min",
+  "max",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "description",
+  "nullable",
+  "required",
+]);
+
+// Whether a payload rule is a validator with options, and not a map of an
+// object's fields that has a field named `type`. Such a map with no other
+// field is written `{ type: "object", properties: { type: ... } }`.
+export const hasRuleOptions = (rule) =>
+  rule !== null &&
+  typeof rule == "object" &&
+  !Array.isArray(rule) &&
+  Object.keys(rule).every((key) => RULE_OPTION_KEYS.has(key)) &&
+  (Array.isArray(rule.type)
+    ? rule.type.length === 1
+    : PAYLOAD_VALIDATORS.has(rule.type));
 
 const applyBounds = (schema, rule) => {
   const out = { ...schema };
@@ -124,26 +160,6 @@ export const toJsonSchema = (rule) => {
   }
   if (typeof rule != "object") return {};
 
-  if (typeof rule.type == "string" && VALIDATOR_MAPPINGS[rule.type]) {
-    const base = VALIDATOR_MAPPINGS[rule.type]();
-    if (rule.properties && typeof rule.properties == "object") {
-      const nested = payloadToJsonSchema(rule.properties);
-      return applyBounds(
-        {
-          ...base,
-          properties: nested.properties,
-          ...(nested.required?.length && { required: nested.required }),
-          additionalProperties: rule.additionalProperties ?? false,
-        },
-        rule,
-      );
-    }
-    if (rule.items !== undefined) {
-      return applyBounds({ ...base, items: toJsonSchema(rule.items) }, rule);
-    }
-    return applyBounds(base, rule);
-  }
-
   if (rule.type === "vector") {
     const schema = {
       type: "array",
@@ -156,13 +172,32 @@ export const toJsonSchema = (rule) => {
     return applyBounds(schema, rule);
   }
 
-  return payloadToJsonSchema(rule);
+  if (!hasRuleOptions(rule)) return payloadToJsonSchema(rule);
+
+  const base = Array.isArray(rule.type)
+    ? { type: "array", items: toJsonSchema(rule.type[0]) }
+    : VALIDATOR_MAPPINGS[rule.type]();
+  if (rule.properties && typeof rule.properties == "object") {
+    const nested = payloadToJsonSchema(rule.properties);
+    base.properties = nested.properties;
+    if (nested.required) base.required = nested.required;
+    base.additionalProperties = false;
+  }
+  // A list is held to `in` item by item, as the command's validation holds it.
+  if (Array.isArray(rule.in)) {
+    if (base.type == "array") base.items = { ...base.items, enum: [...rule.in] };
+    else base.enum = [...rule.in];
+  }
+  // `$network` is resolved per request, so it has no constant to state.
+  if (rule.is !== undefined && rule.is !== "$network") base.const = rule.is;
+  return applyBounds(base, rule);
 };
 
 // Converts a map of named validator rules into an object JSON Schema 2020-12.
 export const payloadToJsonSchema = (rules = {}) => {
+  // A payload declared as `object`, or not as a map of rules, is any object.
   if (!rules || typeof rules != "object" || Array.isArray(rules))
-    return { type: "object", properties: {}, additionalProperties: true };
+    return { type: "object", additionalProperties: true };
 
   const properties = {};
   const required = [];
@@ -171,7 +206,9 @@ export const payloadToJsonSchema = (rules = {}) => {
       rawRule &&
       typeof rawRule == "object" &&
       !Array.isArray(rawRule) &&
-      (rawRule.optional === true || rawRule.required === false);
+      (rawRule.optional === true ||
+        rawRule.required === false ||
+        rawRule.default !== undefined);
     properties[key] = toJsonSchema(rawRule);
     if (!isOptional) required.push(key);
   }
@@ -266,6 +303,8 @@ export const mongooseSchemaToJsonSchema = (definition) => {
 };
 
 export default {
+  PAYLOAD_VALIDATORS,
+  hasRuleOptions,
   toJsonSchema,
   payloadToJsonSchema,
   mongooseSchemaToJsonSchema,

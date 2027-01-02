@@ -39,17 +39,12 @@ const factResourceUri = ({ service, domain, name }) =>
 const viewResourceUri = ({ context, name }) =>
   `blossm://view/${[context, name].filter(Boolean).join("/")}`;
 
-const commandInputSchema = ({ route, commandConfig }) => {
-  const payloadSchema = commandConfig?.payloadSchema
-    ? payloadToJsonSchema(commandConfig.payloadSchema)
-    : route?.payloadSchema
-      ? payloadToJsonSchema(route.payloadSchema)
-      : { type: "object", additionalProperties: true };
-
+const commandInputSchema = ({ commandConfig }) => {
   return {
     type: "object",
     properties: {
-      payload: payloadSchema,
+      // A command that isn't in the workspace takes any object.
+      payload: payloadToJsonSchema(commandConfig?.payload ?? "object"),
       ...(commandConfig?.root && { root: { type: "string" } }),
       idempotency: { type: "string" },
     },
@@ -76,7 +71,7 @@ const buildCommandGatewaySpec = ({ config, procedures = [], host }) => {
         p.service == targetService,
     );
     const routePath = `/${route.name}`;
-    const inputSchema = commandInputSchema({ route, commandConfig });
+    const inputSchema = commandInputSchema({ commandConfig });
     const description =
       route.description ||
       commandConfig?.description ||

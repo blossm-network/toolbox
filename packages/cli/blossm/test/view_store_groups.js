@@ -11,7 +11,15 @@ const lookup = async (entrypoint, declaration) => {
     {
       viewStore: (options) => options,
       optionalImport: async () => undefined,
-      config: { schema: {}, indexes: [], sorts: [], group: true },
+      config: {
+        schema: {},
+        indexes: [],
+        sorts: [],
+        group: true,
+        updateKeys: ["status"],
+        // The keys a procedure signs with: not what a view is updated by.
+        keys: [{ ring: "r", name: "n", use: "sign" }],
+      },
       gcpSecret: { get: () => {} },
       gcpToken: "internal",
       process: {
@@ -38,7 +46,7 @@ const lookup = async (entrypoint, declaration) => {
   );
   const context = { principal: { root: "someone" } };
   const groups = await options.groupsLookupFn({ token: "t", context });
-  return { asked, groups, context, group: options.group };
+  return { asked, groups, context, options };
 };
 
 describe("Generated view store group lookup", () => {
@@ -51,11 +59,12 @@ describe("Generated view store group lookup", () => {
     ],
   ])
     it(`asks as the caller on ${name}`, async () => {
-      const { asked, groups, context, group } = await lookup(
+      const { asked, groups, context, options } = await lookup(
         entrypoint,
         declaration,
       );
-      assert.strictEqual(group, true);
+      assert.strictEqual(options.group, true);
+      assert.deepStrictEqual(options.updateKeys, ["status"]);
       assert.deepStrictEqual(groups, ["a-group"]);
       const [{ named, set }] = asked;
       assert.deepStrictEqual(named, {

@@ -43,6 +43,9 @@ describe("Postgres event store storage", () => {
       indexes: ["name"],
     });
     expect(createTransaction.firstCall.args[0].database).to.equal(database);
+    expect(createTransaction.firstCall.args[0].isolation).to.equal(
+      "READ COMMITTED",
+    );
     for (const call of query.getCalls()) {
       expect(call.args[0].transaction).to.equal(transaction);
       expect(call.args[0].database).to.equal(database);
