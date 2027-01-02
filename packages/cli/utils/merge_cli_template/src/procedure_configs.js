@@ -2,10 +2,10 @@ import yaml from "yaml";
 import path from "path";
 import fs from "fs-extra";
 
-// Every procedure configuration of the workspace at `dir`, with its file.
-// Never follows symlinks or installed and generated trees, and leaves a
-// directory with its own config.yaml alone: that is another workspace.
-const procedureConfigs = (dir, configs = [], root = dir) => {
+// Every blossm.yaml of the workspace at `dir`. Never follows symlinks or
+// installed and generated trees, and leaves a directory with its own
+// config.yaml alone: that is another workspace.
+export const procedureFiles = (dir, files = [], root = dir) => {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   if (
     dir !== root &&
@@ -15,28 +15,29 @@ const procedureConfigs = (dir, configs = [], root = dir) => {
         (entry.isFile() || entry.isSymbolicLink()),
     )
   )
-    return configs;
+    return files;
   for (const entry of entries) {
     if (entry.isSymbolicLink()) continue;
     const filePath = path.join(dir, entry.name);
-    if (entry.isFile() && ["blossm.yaml", "blossm.yml"].includes(entry.name)) {
-      let config;
-      try {
-        config = yaml.parse(fs.readFileSync(filePath, "utf8"));
-      } catch (cause) {
-        throw new Error(`Invalid procedure configuration: ${filePath}`, {
-          cause,
-        });
-      }
-      if (config?.procedure) configs.push({ config, file: filePath });
-    } else if (
+    if (entry.isFile() && ["blossm.yaml", "blossm.yml"].includes(entry.name))
+      files.push(filePath);
+    else if (
       entry.isDirectory() &&
       !["node_modules", ".git", ".blossm", ".nx"].includes(entry.name)
-    ) {
-      procedureConfigs(filePath, configs, root);
-    }
+    )
+      procedureFiles(filePath, files, root);
   }
-  return configs;
+  return files;
 };
 
-export default procedureConfigs;
+// Every procedure configuration of that workspace, with its file.
+export default (dir) =>
+  procedureFiles(dir).flatMap((file) => {
+    let config;
+    try {
+      config = yaml.parse(fs.readFileSync(file, "utf8"));
+    } catch (cause) {
+      throw new Error(`Invalid procedure configuration: ${file}`, { cause });
+    }
+    return config?.procedure ? [{ config, file }] : [];
+  });

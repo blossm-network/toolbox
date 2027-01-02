@@ -345,3 +345,116 @@ export const viewIndexes = ({ indexes, sorts, context } = {}) => {
     })),
   };
 };
+
+// What a PostgreSQL store can keep, read from the schema as it is written
+// and without Mongoose: a store refuses the same when it starts, which is
+// after it is deployed. Each gives what is wrong in words, and nothing when
+// all is well.
+
+// The types whose values survive a JSON round trip, by the names a schema
+// is written with. `Object` is how Mixed is also written.
+export const JSON_TYPES = [
+  "String",
+  "Number",
+  "Boolean",
+  "Date",
+  "Mixed",
+  "Object",
+];
+
+export const VECTOR_METRICS = ["cosine", "l2", "inner_product"];
+export const MAX_VECTOR_DIMENSIONS = 2000;
+
+const isMap = (value) =>
+  value !== null && typeof value == "object" && !Array.isArray(value);
+
+const typeName = (type) =>
+  typeof type == "function" ? type.name : typeof type == "string" ? type : null;
+
+const schemaErrors = (schema, { what, vectors = false }) => {
+  if (schema === undefined || schema === null) return [];
+  if (!isMap(schema)) return [`${what} schema must be a map.`];
+  const errors = [];
+  const walk = (value, path) => {
+    if (Array.isArray(value)) {
+      if (Array.isArray(value[0]))
+        return errors.push(
+          `Unsupported ${what} schema type at ${path}: array of arrays.`,
+        );
+      // A list with no member named keeps any.
+      if (value.length) walk(value[0], `${path}.$`);
+    } else if (isMap(value)) {
+      if (vectors && value.type === "vector") {
+        const { dimensions, metric = "cosine" } = value;
+        if (
+          !Number.isInteger(dimensions) ||
+          dimensions < 1 ||
+          dimensions > MAX_VECTOR_DIMENSIONS
+        )
+          errors.push(
+            `Vector field "${path}" dimensions must be an integer between 1 and ${MAX_VECTOR_DIMENSIONS}.`,
+          );
+        if (!VECTOR_METRICS.includes(metric))
+          errors.push(
+            `Vector field "${path}" metric must be one of: ${VECTOR_METRICS.join(", ")}.`,
+          );
+      } else if (hasOptions(value)) walk(value.type, path);
+      else
+        for (const [key, child] of Object.entries(value))
+          walk(child, `${path}.${key}`);
+    } else if (!JSON_TYPES.includes(typeName(value)))
+      errors.push(
+        `Unsupported ${what} schema type at ${path}: ${typeName(value) ?? JSON.stringify(value) ?? typeof value}.`,
+      );
+  };
+  for (const [name, field] of Object.entries(schema)) walk(field, name);
+  return errors;
+};
+
+export const validateEventStoreSchema = (schema) =>
+  schemaErrors(schema, { what: "PostgreSQL event-store" });
+
+// Whether a path is one an index can be on: each part a name, and none a
+// position in a list.
+const plain = (path) =>
+  path.split(".").every((segment) => segment.length && !/^\d+$/.test(segment));
+
+// `indexes` as a view declares them: `[[{ name: "text" }, { weights }]]`.
+export const validateViewStoreSchema = (schema, indexes) => {
+  const errors = schemaErrors(schema, {
+    what: "PostgreSQL view-store",
+    vectors: true,
+  });
+  if (indexes === undefined || indexes === null) return errors;
+  if (!Array.isArray(indexes)) return [...errors, "indexes must be a list."];
+  indexes.forEach((index, i) => {
+    const at = `indexes[${i}]`;
+    if (!Array.isArray(index) || !isMap(index[0]))
+      return errors.push(
+        `${at} must be a list of the fields it is on, then its options.`,
+      );
+    const [keys, options = {}] = index;
+    if (!isMap(options))
+      return errors.push(`${at}[1] must be a map of options.`);
+    for (const [path, order] of Object.entries(keys))
+      if (!plain(path) || ![1, -1, "text"].includes(order))
+        errors.push(`${at}: an index can't be on "${path}".`);
+    const text = Object.keys(keys).filter((path) => keys[path] == "text");
+    const { weights = {} } = options;
+    if (
+      !isMap(weights) ||
+      Object.keys(weights).some((path) => !text.includes(path))
+    )
+      return errors.push(
+        `${at}: an index's weights are for its own text fields.`,
+      );
+    for (const path of text) {
+      const weight = weights[path] ?? 1;
+      if (!Number.isInteger(weight) || weight < 1 || weight > 99999)
+        errors.push(
+          `${at}: the weight of "${path}" is a whole number from 1 to 99,999.`,
+        );
+    }
+  });
+  return errors;
+};

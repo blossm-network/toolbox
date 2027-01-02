@@ -11,7 +11,8 @@ const numericDate = {
   validate: (value) => typeof value == "number" && Number.isSafeInteger(value),
 };
 
-const isNonEmptyString = (value) => typeof value == "string" && value.length > 0;
+const isNonEmptyString = (value) =>
+  typeof value == "string" && value.length > 0;
 
 const isStringArray = (value) =>
   Array.isArray(value) && value.length > 0 && value.every(isNonEmptyString);
@@ -26,6 +27,62 @@ const isValidAct = (value, depth = 1) => {
   return true;
 };
 
+const isCallerHmac = (value) => /^[0-9a-f]{64}$/.test(value);
+
+const isAud = (value) =>
+  typeof value == "string" ||
+  (Array.isArray(value) &&
+    value.every((audience) => typeof audience == "string"));
+
+const isMaxCost = (value) =>
+  typeof value == "number" && Number.isFinite(value) && value >= 0;
+
+// What Mongoose casts to a String path without failing.
+const isText = (value) =>
+  ["string", "number", "boolean"].includes(typeof value);
+
+const isPrincipal = (value) =>
+  value !== null &&
+  typeof value == "object" &&
+  !Array.isArray(value) &&
+  ["root", "service", "network"].every(
+    (key) => value[key] == undefined || isText(value[key]),
+  );
+
+// The claims the schema below checks with more than a cast, each with what
+// it must be. The schema and `validateClaims` both read these.
+const claimRules = {
+  aud: [isAud, "a string or a list of strings"],
+  exp: [numericDate.validate, "an integer NumericDate (Unix epoch seconds)"],
+  iat: [numericDate.validate, "an integer NumericDate (Unix epoch seconds)"],
+  nbf: [numericDate.validate, "an integer NumericDate (Unix epoch seconds)"],
+  principal: [isPrincipal, "a map of root, service and network"],
+  act: [
+    (value) => isValidAct(value),
+    "a map with a `sub` of 1 to 256 characters, nested at most 4 deep",
+  ],
+  scopes: [isStringArray, "a non-empty list of non-empty strings"],
+  allowedRoots: [isStringArray, "a non-empty list of non-empty strings"],
+  maxCost: [isMaxCost, "a finite number of at least 0"],
+};
+
+// The same checks without Mongoose, for a tool that reads claims before
+// anything runs. Each gives what is wrong in words, and nothing when all is
+// well. A claim that is left out is not checked, as in the schema.
+export const validateCallerHmac = (value) =>
+  typeof value == "string" && isCallerHmac(value)
+    ? []
+    : ["callerHmac must be 64 lowercase hexadecimal characters."];
+
+export const validateClaims = (claims) => {
+  if (claims == undefined) return [];
+  if (typeof claims != "object" || Array.isArray(claims))
+    return ["claims must be a map."];
+  return Object.entries(claimRules)
+    .filter(([key, [valid]]) => claims[key] != undefined && !valid(claims[key]))
+    .map(([key, [, expectation]]) => `claims.${key} must be ${expectation}.`);
+};
+
 const open = { _id: false, strict: false, minimize: false };
 
 // The caller supplies the Schema constructor, so the schema belongs to the
@@ -37,7 +94,7 @@ export default (Schema) =>
       // is never kept, so nothing else is taken here.
       callerHmac: {
         type: String,
-        validate: (value) => /^[0-9a-f]{64}$/.test(value),
+        validate: isCallerHmac,
       },
       id: String,
       claims: {
@@ -46,10 +103,7 @@ export default (Schema) =>
             iss: String,
             aud: {
               type: Object,
-              validate: (value) =>
-                typeof value == "string" ||
-                (Array.isArray(value) &&
-                  value.every((audience) => typeof audience == "string")),
+              validate: claimRules.aud[0],
             },
             sub: String,
             exp: numericDate,
@@ -68,7 +122,7 @@ export default (Schema) =>
             },
             act: {
               type: Object,
-              validate: (value) => isValidAct(value),
+              validate: claimRules.act[0],
             },
             scopes: {
               type: Object,
@@ -80,10 +134,7 @@ export default (Schema) =>
             },
             maxCost: {
               type: Object,
-              validate: (value) =>
-                typeof value == "number" &&
-                Number.isFinite(value) &&
-                value >= 0,
+              validate: claimRules.maxCost[0],
             },
           },
           open,

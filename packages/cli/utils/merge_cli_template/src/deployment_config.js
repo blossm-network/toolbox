@@ -370,3 +370,11 @@ export const cloudRun = ({
     loadBalancer: loadBalancer({ env, config }),
   };
 };
+
+// How long a procedure's service is given: its own timeout, or else the
+// one config.yaml gives its kind, or every kind.
+export const configTimeout = ({ config, blossmConfig }) => {
+  if (config.timeout) return config.timeout;
+  const defaults = blossmConfig?.vendors?.cloud?.gcp?.defaults;
+  return defaults?.timeoutOverrides?.[config.procedure] || defaults?.timeout;
+};

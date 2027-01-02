@@ -882,3 +882,48 @@ value, so none is sent.
   dependency that leaves out part of what names it (an event store with no
   `service`) are not refused here. They fail when the build or the stand-in
   runs.
+
+## Verifying a workspace
+
+`blossm verify [--env <env>] [--only <dir>...] [--ignore <dir>...] [--json]`
+holds every procedure of the workspace to what this CLI would build and
+deploy, without building anything. It exits 1 when any finding is an error,
+and gives each with its file, its key and what is wrong. `--only` and
+`--ignore` take folders relative to the workspace: findings are given for
+the first, or everywhere, and never for the second. The whole workspace is
+still read, since a procedure is held against the others.
+
+`src/verify/index.js` is the same check as a library:
+`verifyWorkspace`, `verifyManifest`, `loadProcedures`, `extractEffects` and
+`SOURCE_FILES`.
+
+- `src/verify/manifest.js` reads one `blossm.yaml`: the keys its kind reads
+  (`KINDS`, the one home for them), the contracts the build enforces
+  (`testing`, `env`, route protection, `events`, `keys`, the deployment
+  profile and the lock), a command's payload rules, and what its test steps
+  put on the wire. A command's validator, filler and normalizer are run on
+  its own `testing.validate` and `testing.normalize` examples: the generated
+  files of `@blossm/cli` are run as they are written, so nothing is checked
+  by a second copy of them. A PostgreSQL store's `schema` and `indexes` are
+  held to what the store keeps. A build runs these same checks before it
+  writes anything, and says every finding together.
+- `src/verify/effects.js` reads a procedure's source without running it: the
+  entry files and every file beside them they import. It gives each
+  `aggregateFn`, `queryAggregatesFn`, `countFn`, `readFactFn`, `streamFactFn`
+  and `commandFn` call, each secret and key used through
+  `@blossm/gcp-secret` and `@blossm/gcp-kms`, each emitted event, the
+  handlers' keys and the `tokens` and `revoke` a command can answer with. A
+  value is a string when the source states it, `undefined` when it is left
+  out and `null` when it is only known as the code runs.
+- `src/verify/index.js` holds the two against each other. A call whose
+  domain the source states must be named by `testing.dependencies`, the
+  procedure's own store or its `events`, since a deployment lets a procedure
+  reach only those. A call's service or network that is only known as the
+  code runs is not held to one. A secret needs
+  `{ ring: secrets-bucket, name, use: decrypt }` under `keys`, and a key its
+  ring, name and use.
+
+What is only known as the code runs is never a finding. A procedure's own
+`validate.js`, `fill.js` or `normalize.js` that imports a package not
+installed where the check runs is a warning, and its examples are left
+unchecked.

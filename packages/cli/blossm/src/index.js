@@ -20,6 +20,7 @@ import job from "./job/index.js";
 import fact from "./fact/index.js";
 import viewComposite from "./view_composite/index.js";
 import spec from "./spec/index.js";
+import verify from "./verify/index.js";
 
 const domains = [
   "init",
@@ -38,6 +39,7 @@ const domains = [
   "fact",
   "view-composite",
   "spec",
+  "verify",
 ];
 
 // `blossm deploy`, `blossm test` and `blossm lock` run the deploy of the
@@ -120,6 +122,8 @@ const forward = async (input) => {
       return viewComposite(input.args);
     case "spec":
       return spec(input.args);
+    case "verify":
+      return verify(input.args);
     case "replay":
       return projection(["replay", ...input.args]);
     // Only `deploy`, `test` and `lock` reach here: the domain is one of the choices.

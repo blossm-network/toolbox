@@ -66,7 +66,7 @@ export const releaseGap = (own, releaseLock) => {
   }
 };
 
-const releaseLockOf = ({ release, kind, store }) => {
+export const releaseLockOf = ({ release, kind, store }) => {
   const selected = release.locks[kind];
   const lock = typeof selected == "string" ? selected : selected?.[store];
   if (!lock)
@@ -178,7 +178,9 @@ export const unlocked = (manifest, lockfile) => {
     )
       missing.push(`${name}@${version}`);
   }
-  for (const [name, version] of Object.entries(manifest.devDependencies || {})) {
+  for (const [name, version] of Object.entries(
+    manifest.devDependencies || {},
+  )) {
     const entry = packages[`node_modules/${name}`];
     if (
       root.devDependencies?.[name] !== version ||
