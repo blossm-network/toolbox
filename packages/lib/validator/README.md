@@ -8,6 +8,19 @@ followed by options.
 one invalid-argument error, or returns null. Composite validators such as `name`
 and `location` return an error directly when invalid and `undefined` on success.
 
+`PAYLOAD_VALIDATORS` is the set of validator names a command's `payload` rule
+may name: each takes one JSON value. `fn`, `fnArray`, `numbersEqual`,
+`numberRange`, `scheduleIntervalRange` and `dayTimeRange` are not in it.
+`hasRuleOptions(rule)` is true when a rule is a validator with options: an
+object whose keys are all rule options (`type`, `optional`, `default`, `title`,
+`in`, `is`, `enum`, `properties`, `min`, `max`, `minLength`, `maxLength`,
+`pattern`, `description`, `nullable`, `required`) and whose `type` is one of
+those names or a one-item list. Any other object is a map of an object's
+fields, so `{ type: "string", name: "string" }` is an object with the fields
+`type` and `name`. An object whose only field is named `type` is written
+`{ type: "object", properties: { type: "string" } }`. Generated command
+validation and `payloadToJsonSchema` both read rules by these two.
+
 Existing policies are explicit:
 
 - `string` permits empty strings by default. Set `shouldAllowEmptyString: false`

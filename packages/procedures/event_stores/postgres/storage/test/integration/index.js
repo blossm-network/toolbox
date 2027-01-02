@@ -170,6 +170,50 @@ describe("Postgres event store storage integration", function () {
     expect(rows.filter(({ valid }) => !valid)).to.deep.equal([]);
     return rows.map(({ name }) => name).sort();
   };
+  // The schema as it was before Part 2: what a startup upgrades in place.
+  const legacy = async (namespace) => {
+    await database.query(`CREATE SCHEMA "${namespace}"`);
+    await database.query(`CREATE TABLE "${namespace}"."events" (
+      hash text PRIMARY KEY,
+      nonce text NOT NULL UNIQUE,
+      root text NOT NULL,
+      number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991),
+      created timestamptz NOT NULL,
+      idempotency text NOT NULL UNIQUE,
+      doc jsonb NOT NULL,
+      UNIQUE (root, number)
+    )`);
+    await database.query(`CREATE TABLE "${namespace}"."snapshots" (
+      hash text PRIMARY KEY,
+      nonce text NOT NULL UNIQUE,
+      root text NOT NULL,
+      number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991),
+      created timestamptz NOT NULL,
+      doc jsonb NOT NULL,
+      events bytea NOT NULL,
+      UNIQUE (root, number)
+    )`);
+    await database.query(`CREATE TABLE "${namespace}"."counts" (
+      root text PRIMARY KEY,
+      value bigint NOT NULL CHECK (value BETWEEN 0 AND 9007199254740991),
+      updated timestamptz NOT NULL
+    )`);
+    await database.query(`CREATE TABLE "${namespace}"."blockchain" (
+      hash text PRIMARY KEY,
+      number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991) UNIQUE,
+      created timestamptz NOT NULL,
+      doc jsonb NOT NULL,
+      events bytea NOT NULL,
+      snapshots bytea NOT NULL,
+      txs bytea NOT NULL
+    )`);
+    await database.query(`CREATE TABLE "${namespace}"."publications" (
+      hash text PRIMARY KEY,
+      created timestamptz NOT NULL,
+      attempts bigint NOT NULL DEFAULT 0,
+      doc jsonb NOT NULL
+    )`);
+  };
   const all = (store, options) => find({ store, limit: null, ...options });
   const count = (store, root, value, updated = created) =>
     database.query(`INSERT INTO ${store.table} VALUES ($1, $2, $3)`, [
@@ -997,47 +1041,7 @@ describe("Postgres event store storage integration", function () {
 
     it("should upgrade a pre-Part-2 schema (events, snapshots, counts, publications) cleanly without losing rows", async () => {
       const legacyNs = `${run}_legacy`;
-      await database.query(`CREATE SCHEMA "${legacyNs}"`);
-      await database.query(`CREATE TABLE "${legacyNs}"."events" (
-        hash text PRIMARY KEY,
-        nonce text NOT NULL UNIQUE,
-        root text NOT NULL,
-        number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991),
-        created timestamptz NOT NULL,
-        idempotency text NOT NULL UNIQUE,
-        doc jsonb NOT NULL,
-        UNIQUE (root, number)
-      )`);
-      await database.query(`CREATE TABLE "${legacyNs}"."snapshots" (
-        hash text PRIMARY KEY,
-        nonce text NOT NULL UNIQUE,
-        root text NOT NULL,
-        number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991),
-        created timestamptz NOT NULL,
-        doc jsonb NOT NULL,
-        events bytea NOT NULL,
-        UNIQUE (root, number)
-      )`);
-      await database.query(`CREATE TABLE "${legacyNs}"."counts" (
-        root text PRIMARY KEY,
-        value bigint NOT NULL CHECK (value BETWEEN 0 AND 9007199254740991),
-        updated timestamptz NOT NULL
-      )`);
-      await database.query(`CREATE TABLE "${legacyNs}"."blockchain" (
-        hash text PRIMARY KEY,
-        number bigint NOT NULL CHECK (number BETWEEN 0 AND 9007199254740991) UNIQUE,
-        created timestamptz NOT NULL,
-        doc jsonb NOT NULL,
-        events bytea NOT NULL,
-        snapshots bytea NOT NULL,
-        txs bytea NOT NULL
-      )`);
-      await database.query(`CREATE TABLE "${legacyNs}"."publications" (
-        hash text PRIMARY KEY,
-        created timestamptz NOT NULL,
-        attempts bigint NOT NULL DEFAULT 0,
-        doc jsonb NOT NULL
-      )`);
+      await legacy(legacyNs);
       const oldEventDoc = event("r1", 0, { headers: { created: at(1) } });
       await database.query(
         `INSERT INTO "${legacyNs}"."events" (hash, nonce, root, number, created, idempotency, doc)
@@ -1123,6 +1127,19 @@ describe("Postgres event store storage integration", function () {
           query: { "headers.root": "r1" },
         }),
       ).to.have.length(2);
+    });
+
+    it("should upgrade a pre-Part-2 schema once when six instances start at the same time", async () => {
+      const namespace = `${run}_legacy_race`;
+      await legacy(namespace);
+      // A pool each, as each instance has: none waits on another's connection.
+      const started = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          stores({ database: pool(1), namespace, indexes: ["state.ok"] }),
+        ),
+      );
+      expect(started).to.have.length(6);
+      expect(await layout(namespace)).to.deep.equal(objects);
     });
   });
 });

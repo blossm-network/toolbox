@@ -21,7 +21,7 @@ export default viewStore({
   indexes: config.indexes,
   sorts: config.sorts,
   secretFn: gcpSecret.get,
-  ...(config.keys && { updateKeys: config.keys }),
+  ...(config.updateKeys && { updateKeys: config.updateKeys }),
   ...(query && { queryFn: query }),
   ...(formatCsv && { formatCsv }),
   ...(sort && { sortFn: sort }),

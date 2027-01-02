@@ -16,6 +16,9 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
 
   await deps.db.createTransaction({
     database,
+    // Each statement sees what was committed before it: what an initializer
+    // ahead of this one made is seen once the lock is had.
+    isolation: "READ COMMITTED",
     fn: async (transaction) => {
       const query = (text, values = []) =>
         deps.db.query({ database, transaction, text, values });

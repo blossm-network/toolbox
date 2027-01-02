@@ -33,7 +33,14 @@ describe("Contract-driven OpenAPI 3.1, AsyncAPI 3.0, and MCP spec generation", (
         name: "start",
         description: "Start a new session",
         effects: ["write"],
-        payloadSchema: { email: "email" },
+        payload: {
+          email: "email",
+          device: {
+            type: "object",
+            properties: { type: { type: "string", in: ["mobile", "agent"] } },
+            optional: true,
+          },
+        },
       });
       writeYaml("services/core/domains/session/command_gateway/blossm.yaml", {
         procedure: "command-gateway",
@@ -64,6 +71,32 @@ describe("Contract-driven OpenAPI 3.1, AsyncAPI 3.0, and MCP spec generation", (
       assert.equal(specs.mcp.tools[0].name, "core_session_start");
       assert.equal(specs.mcp.tools[0].description, "Start a new session");
       assert.equal(specs.mcp.resources[0].uri, "blossm://view/items");
+      const payload = {
+        type: "object",
+        properties: {
+          email: { type: "string", format: "email" },
+          device: {
+            type: "object",
+            properties: { type: { type: "string", enum: ["mobile", "agent"] } },
+            required: ["type"],
+            additionalProperties: false,
+          },
+        },
+        required: ["email"],
+        additionalProperties: false,
+      };
+      assert.deepEqual(specs.mcp.tools[0].inputSchema, {
+        type: "object",
+        properties: { payload, idempotency: { type: "string" } },
+        required: ["payload"],
+        additionalProperties: false,
+      });
+      assert.deepEqual(
+        specs.openapi.paths["/c/core/session/start"].post.requestBody.content[
+          "application/json"
+        ].schema.properties.payload,
+        payload,
+      );
 
       const gwSpec = buildGatewaySpec({
         config: {
@@ -77,6 +110,13 @@ describe("Contract-driven OpenAPI 3.1, AsyncAPI 3.0, and MCP spec generation", (
       assert.equal(gwSpec.openapi.openapi, "3.1.0");
       assert.ok(gwSpec.openapi.paths["/start"]);
       assert.equal(gwSpec.mcp.tools[0].name, "core_session_start");
+      assert.deepEqual(gwSpec.mcp.tools[0].inputSchema.properties.payload, payload);
+      assert.deepEqual(
+        gwSpec.openapi.paths["/start"].post.requestBody.content[
+          "application/json"
+        ].schema.properties.payload,
+        payload,
+      );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
