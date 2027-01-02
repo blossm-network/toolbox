@@ -123,6 +123,15 @@ export default async ({ database, namespace = "public", indexes = [] }) => {
         quarantined_at timestamptz,
         doc jsonb NOT NULL
       )`);
+      // A pre-Part-2 `publications_pending` is on other columns and covers
+      // quarantined rows: dropped here, it is made below as it is now.
+      const { rows: leased } = await query(
+        `SELECT 1 FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'publications' AND column_name = 'locked_until'`,
+        [namespace],
+      );
+      if (!leased.length)
+        await query(`DROP INDEX IF EXISTS ${schema}.publications_pending`);
       await query(
         `ALTER TABLE ${publications.table}
           ADD COLUMN IF NOT EXISTS locked_until timestamptz,
