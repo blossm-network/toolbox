@@ -241,8 +241,14 @@ export default ({
               ...common,
               image: `${commonServiceImagePrefix}.${dependency.service}.${dependency.domain}.${dependency.name}:latest`,
               container_name: `${operationHash}.${network}`,
+              // A command that opts into PostgreSQL connects at startup here
+              // as it does in its own test.
+              ...(dependencyConfig?.postgres && { depends_on: postgresReady }),
               environment: {
                 ...commonEnvironment,
+                ...(dependencyConfig?.postgres
+                  ? localPostgresEnv("public")
+                  : {}),
                 PROCEDURE: dependency.procedure,
                 OPERATION_HASH: operationHash,
                 DOMAIN: dependency.domain,

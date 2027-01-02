@@ -58,7 +58,6 @@ export default ({
     ...config.testing.dependencies,
   ];
   const selected = { eventStore, viewStore };
-  const usesPostgres = stores.some((store) => onPostgres(store, selected));
   const databases = [
     ...new Set(
       stores
@@ -96,6 +95,15 @@ export default ({
     eventStore,
     viewStore,
   });
+
+  // The fixture exists when the main procedure or any dependency waits for
+  // it; a dependency's own configuration can opt in, which only its generated
+  // service shows.
+  const usesPostgres =
+    onPostgres({ procedure, postgres: config.postgres }, selected) ||
+    Object.values(_procedureServices).some(
+      ({ depends_on }) => depends_on?.[postgresServiceKey],
+    );
 
   const main = mainService({
     procedure,

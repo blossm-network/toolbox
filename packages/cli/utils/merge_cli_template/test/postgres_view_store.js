@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import yaml from "yaml";
@@ -354,5 +360,50 @@ describe("PostgreSQL view-store local fixture", () => {
     assert.deepEqual(Object.keys(services).sort(), ["db", "main"]);
     assert.equal(services.main.environment.MONGODB_DATABASE, "team_sessions");
     assert.deepEqual(services.main.depends_on, ["db"]);
+  });
+
+  it("gives a dependency command that opts into PostgreSQL the fixture", async () => {
+    const command = {
+      procedure: "command",
+      service: "updates",
+      domain: "stream",
+      name: "push",
+    };
+    const folder = path.join(directory, "push");
+    mkdirSync(folder);
+    writeFileSync(
+      path.join(folder, "blossm.yaml"),
+      yaml.stringify({ ...command, postgres: "viewStore" }),
+    );
+    const gateway = (dependencies) =>
+      generate({
+        procedure: "command-gateway",
+        service: "updates",
+        domain: "stream",
+        name: undefined,
+        context: undefined,
+        config: { procedure: "command-gateway", testing: { dependencies } },
+        viewStore: "mongodb",
+      });
+
+    const { services } = await gateway([command]);
+    const push = Object.values(services).find(
+      (service) => service.environment?.PROCEDURE == "command",
+    );
+    assert.ok(services.postgres);
+    assert.deepEqual(push.depends_on, {
+      postgres: { condition: "service_healthy" },
+    });
+    assert.equal(push.environment.PG_HOST, services.postgres.container_name);
+    assert.equal(push.environment.PG_NAMESPACE, "public");
+    assert.equal(
+      push.environment.PG_PASSWORD,
+      services.postgres.environment.POSTGRES_PASSWORD,
+    );
+
+    // A command without the opt-in stays off the fixture.
+    const plain = await gateway([{ ...command, name: "other" }]);
+    assert.deepEqual(Object.keys(plain.services).length, 2);
+    assert.equal(plain.services.postgres, undefined);
   });
 });
