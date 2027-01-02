@@ -216,6 +216,11 @@ export default async ({
       );
       if (legacyMarks.length) {
         const legacy = `${schemaName}.view_marks_legacy`;
+        // A table's rename leaves its key's name, which the new table's
+        // key is to have.
+        await query(
+          `ALTER TABLE ${marks} RENAME CONSTRAINT view_marks_pkey TO view_marks_legacy_pkey`,
+        );
         await query(`ALTER TABLE ${marks} RENAME TO view_marks_legacy`);
         await query(`CREATE TABLE ${marks} (
           view_id text NOT NULL,
