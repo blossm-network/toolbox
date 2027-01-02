@@ -1,0 +1,39 @@
+# Keeps the dashboard's latest sound from the chirps saved to the store.
+procedure: projection
+name: dashboard
+context: aviary
+events:
+  - domain: bird
+    service: animals
+    actions:
+      - chirp
+testing:
+  handlers:
+    - event:
+        domain: bird
+        service: animals
+      examples:
+        - id: some-id
+          state:
+            volume: 1
+            sound: caw
+          result:
+            id: some-id
+            update:
+              latestSound: caw
+  steps:
+    - event:
+        action: chirp
+        domain: bird
+        service: animals
+      root: some-bird
+      payload:
+        volume: 1
+        sound: piu
+      result:
+        query: {}
+        values:
+          - body:
+              latestSound: piu
+runtimeServiceAccounts:
+  development: blossm-dashboard-projection@blossm-network-development.iam.gserviceaccount.com

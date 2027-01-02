@@ -6,7 +6,7 @@ import deploy from "./deploy/index.js";
 import init from "./init/index.js";
 import replay from "./replay/index.js";
 
-const configFn = (config) => {
+export const configFn = (config) => {
   return {
     name: config.name,
     operationName: operationShortName([

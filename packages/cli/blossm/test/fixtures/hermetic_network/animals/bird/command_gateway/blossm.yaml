@@ -1,0 +1,11 @@
+# The public way in to the chirp command.
+procedure: command-gateway
+domain: bird
+service: animals
+commands:
+  - name: chirp
+    protection: none
+allow:
+  - "http://localhost:4200"
+runtimeServiceAccounts:
+  development: blossm-bird-gateway@blossm-network-development.iam.gserviceaccount.com

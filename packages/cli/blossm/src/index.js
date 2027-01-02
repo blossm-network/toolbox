@@ -128,6 +128,10 @@ const forward = async (input) => {
       return projection(["replay", ...input.args]);
     // Only `deploy`, `test` and `lock` reach here: the domain is one of the choices.
     default:
+      // `blossm test --network` tests the workspace's procedures together on
+      // this machine. It is loaded only when asked for.
+      if (input.domain == "test" && input.args.includes("--network"))
+        return (await import("./test/network.js")).default(input.args);
       return (await tryShortcuts(input))?.();
   }
 };

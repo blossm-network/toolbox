@@ -421,6 +421,14 @@ Once you're ready to run unit tests locally, from the procedure's folder:
 ```
 <!-- owner-excerpt:end procedure-test -->
 
+To run the unit and integration suites a build runs, for every procedure of the network together, on your machine alone, from anywhere in the network's folder:
+
+```sh
+"$(npm root)/.bin/blossm" test --network --postgres postgres://postgres:postgres@127.0.0.1:5432/postgres
+```
+
+Each procedure is started from your source beside the procedures and stand-ins its build would start, on the PostgreSQL 17 server you name (or `TEST_POSTGRES_URL`), under schemas made for the run and dropped after it. It needs `defaults.eventStore` and `defaults.viewStore` set to `postgres`, and it uses no cloud credentials and no Docker Compose: the cloud packages are replaced by local doubles, so a passing run says nothing of Pub/Sub delivery, IAM or KMS. A call to a host the run did not start is refused as an `Unmapped host`. `--only <folder>` (repeatable) runs the procedures in a folder, and `--ignore <prefix>` (repeatable) leaves out those whose folder, from the network's root, starts with it. Packages come from the network's own `node_modules` when it holds what a procedure needs, and are otherwise installed once per lock into `.blossm/cache/deps`, which is not to be committed.
+
 Once you're ready to run unit tests and integration tests remotely, from the procedure's folder:
 
 <!-- owner-excerpt:start procedure-dry-run -->

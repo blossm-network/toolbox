@@ -5,7 +5,7 @@ import operationShortName from "@blossm/operation-short-name";
 import deploy from "./deploy/index.js";
 import init from "./init/index.js";
 
-const configFn = (config) => {
+export const configFn = (config) => {
   return {
     operationName: operationShortName([
       config.domain,
