@@ -488,12 +488,32 @@ It reads the project your **config.yaml** names for the environment and changes 
 | Status | Meaning |
 | --- | --- |
 | `READY` | The expected state is there. |
+| `WILL CREATE` | It is not there, and the deployment itself makes it: a procedure's runtime identity before its first deployment. It holds nothing back. |
 | `MISSING` | A read, **config.yaml** or the workspace shows it is not there. A procedure that is called and is not in the workspace is one of these. |
 | `DRIFT` | It is there, with a setting that conflicts. |
 | `UNKNOWN` | A read was refused or incomplete, so nothing is proved. |
 | `EXTERNAL` | It is yours to do or confirm, where no read reaches. |
 
-It exits 0 when every row is `READY`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity and each procedure's own runtime identity, and for a `vpcConnectors` or a `vendors.cache` that **config.yaml** still names, whatever either says, and 70 when it stopped on a fault of its own and proved nothing.
+It exits 0 when every row is `READY` or `WILL CREATE`, 1 when something is `MISSING` or in `DRIFT`, 2 when a read proved nothing and 3 when only `EXTERNAL` rows are left, which it calls `PROJECT READY; EXTERNAL CONFIRMATIONS REMAIN`. It exits 64 when it refused before reading anything, as for a project or a setting **config.yaml** gets wrong, or for anything no deployment does without: the registry, the build identity and each procedure's own runtime identity, and for a `vpcConnectors` or a `vendors.cache` that **config.yaml** still names, whatever either says, and 70 when it stopped on a fault of its own and proved nothing.
+
+To check for more than one procedure, name them another way. `--only <procedure>`, as often as there are procedures, is of those alone: what they call and is not among them is to be deployed already, and the check looks for its image in the registry and for nothing else of it. `--all` is of every procedure of the workspace but those under an `--ignore <folder>`, which is given as often as there are folders, each relative to the workspace. What the rest call under an ignored folder is to be deployed already, as with `--only`. One of `--for`, `--only` and `--all` is given, and never two.
+
+Besides what a procedure's deployment relies on, the check looks for what a running service would fail without: each stored secret a procedure declares in `keys` or reads by name in its source, as the object `blossm secret create` wrote (`<name>.txt.encrypted` in the secrets bucket, listed and never read), and at least one enabled version of every signing key. The reads of each procedure are made together, no more than eight at once, and the rows are in the same order however they answer.
+
+`--emit-commands` reads nothing. It prints the `gcloud` read of each thing the procedures rely on, one per line, for you to run yourself:
+
+```sh
+"$(npm root)/.bin/blossm" project check -e development --all --emit-commands
+```
+
+`blossm deploy --preflight` says what deploying would need before anything is built, in two parts:
+
+```sh
+"$(npm root)/.bin/blossm" deploy --preflight -e development --all
+"$(npm root)/.bin/blossm" deploy --preflight -e development --all --account you@example.com
+```
+
+The first part asks nothing of Google Cloud. It verifies the workspace as `blossm verify` does, prints the order the procedures deploy in and lists what their deployments rely on in the project, and with `--emit-commands` prints the read of each and stops. The second part runs only when `--account` names who to read as and `--emit-commands` is not given: it reads the project as `blossm project check` does and exits as it does. It changes nothing and submits no build. The procedures are the one at the path given, or here, those named with `--only`, or all of them with `--all` and `--ignore`. It exits 1 where the workspace does not verify and 64 where it is refused, as for procedures that call each other in a circle.
 
 The project's row compares its number with `computeUrlIds.<env>`: a number that is not written yet is `MISSING`, and one that is another project's is in `DRIFT`. The parent's row says only whether the project is under the parent `--parent` gives, as `under the parent given` or `under a different parent`, and the billing account's row only whether the account linked is the one `--billing-account` gives, as `linked to the account given` or `linked to a different account`. Neither row ever says which parent or account either is. Without its flag a row is `EXTERNAL`, yours to confirm, once the read it would be compared with has been made: so a project that is otherwise ready and is given neither flag ends at exit 3. A project with no account linked is `MISSING` with or without the flag, and a read that was refused is `UNKNOWN`. A flag given twice, empty or not in its form is refused before anything is read, without the value being said back, and so is a `projectSetup` that says something it cannot mean or that holds a parent or a billing account.
 

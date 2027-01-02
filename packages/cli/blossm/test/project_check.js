@@ -107,7 +107,7 @@ const DIA_REPORT = [
   "READY     key ring secrets-bucket",
   "READY     push identity",
   "READY     build identity acts as the push identity",
-  "READY     runtime identity of services/core/domains/session/event_store       named, and made by its first deployment",
+  "READY     runtime identity of services/core/domains/session/event_store",
   "READY     Cloud SQL instance blossm-pg",
   "READY     database blossm",
   "EXTERNAL  database login blossm_runtime                                       made and confirmed in SQL by a person: run the verification query project setup prints for blossm, and every value must be true",
@@ -452,7 +452,7 @@ describe("blossm project check", () => {
       for (const command of Object.keys(reads))
         assert.match(
           command,
-          / (describe|list|get-iam-policy|list-user-verified)$/,
+          / (describe|list|ls|get-iam-policy|list-user-verified)$/,
         );
     });
   });
@@ -1066,6 +1066,7 @@ describe("blossm project check", () => {
       assert.deepEqual(added, {
         [`runtime identity of ${session}/command_gateway`]: "READY",
         "stored secret caller-hmac-key": "READY",
+        "stored secret caller-hmac-key, as it is kept": "READY",
         "DNS zone example-development": "READY",
         "build identity administers the zone": "READY",
         "DNS delegation": "EXTERNAL",
@@ -1075,6 +1076,7 @@ describe("blossm project check", () => {
         [`runtime identity of ${session}/commands/start`]: "READY",
         "key ring jwt": "READY",
         "key jwt/access": "READY",
+        "enabled version of key jwt/access": "READY",
       });
       // And that command's event store, with the database it is kept in.
       assert.equal(result.by["database blossm"].status, "READY");

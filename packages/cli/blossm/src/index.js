@@ -132,6 +132,12 @@ const forward = async (input) => {
       // this machine. It is loaded only when asked for.
       if (input.domain == "test" && input.args.includes("--network"))
         return (await import("./test/network.js")).default(input.args);
+      // `blossm deploy --preflight` says what deploying would need, and
+      // deploys nothing.
+      if (input.domain == "deploy" && input.args.includes("--preflight"))
+        return (await import("./project/deploy_preflight.js")).default(
+          input.args,
+        );
       return (await tryShortcuts(input))?.();
   }
 };

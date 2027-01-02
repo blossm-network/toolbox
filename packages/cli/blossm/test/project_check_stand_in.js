@@ -61,6 +61,9 @@ const bucket = {
   projectNumber: `${N}`,
 };
 const account = { email: "some-account", projectId: P, disabled: false };
+// The identity a procedure of the fixture runs as, as it is read.
+export const RUNTIME = (name) =>
+  `iam service-accounts describe ${name}@${P}.iam.gserviceaccount.com --project=${P}`;
 
 // A project that holds everything Dia's session event store asks for, as
 // the exact reads the check makes of it and what each answers. It has been
@@ -177,6 +180,7 @@ export const ready = () => ({
     bind(builder, grants.build.passwordSecret),
   ),
   [`iam service-accounts get-iam-policy ${BUILD} --project=${P}`]: policy(),
+  [RUNTIME("blossm-session")]: account,
 });
 
 // What a gateway asks for besides, with the command it routes to.
@@ -186,6 +190,10 @@ export const VERIFIED = `domains list-user-verified --project=${P}`;
 // The ring that key is kept in, and both as Cloud KMS names them.
 export const JWT = `kms keyrings describe jwt --location=global --project=${P}`;
 export const jwt = `projects/${P}/locations/global/keyRings/jwt`;
+// The versions of that key that can be signed with.
+export const ENABLED = `kms keys versions list --keyring=jwt --key=access --location=global --filter=state=ENABLED --project=${P}`;
+// The secret a command gateway reads, as it is kept.
+export const STORED = `storage ls gs://${P}-secrets/caller-hmac-key.txt.encrypted --project=${P}`;
 export const ZONE = `dns managed-zones describe example-development --project=${P}`;
 export const ZONE_POLICY = `dns managed-zones get-iam-policy example-development --project=${P}`;
 // What a command that signs asks for: its ring and its key.
@@ -196,6 +204,7 @@ export const signing = () => ({
     purpose: "ASYMMETRIC_SIGN",
     versionTemplate: { algorithm: "PQ_SIGN_ML_DSA_65" },
   },
+  [ENABLED]: [{ name: `${jwt}/cryptoKeys/access/cryptoKeyVersions/1` }],
 });
 export const gateway = () => ({
   ...ready(),
@@ -211,6 +220,9 @@ export const gateway = () => ({
   [ZONE_POLICY]: policy(bind(builder, grants.build.zone)),
   [VERIFIED]: [{ id: "example.network" }],
   [ORG]: { constraint: "constraints/run.managed.requireInvokerIam" },
+  [RUNTIME("blossm-session-gateway")]: account,
+  [RUNTIME("blossm-session-start")]: account,
+  [STORED]: [{ url: `gs://${P}-secrets/caller-hmac-key.txt.encrypted` }],
 });
 
 // What gcloud prints when it fails, with what must never be repeated.
